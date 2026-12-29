@@ -575,7 +575,19 @@ mod tests {
         assert!(failed(Some(ScriptFailureDetail::Arguments {
             function: "tickets.create".into()
         })));
+        assert!(failed(Some(ScriptFailureDetail::Arguments {
+            function: "fail".into()
+        })));
+        assert!(failed(Some(ScriptFailureDetail::ScriptFailed {
+            message: "é".repeat(512)
+        })));
         for invalid in [
+            ScriptFailureDetail::ScriptFailed {
+                message: "  ".into(),
+            },
+            ScriptFailureDetail::ScriptFailed {
+                message: "é".repeat(513),
+            },
             ScriptFailureDetail::ValueType {
                 name: "bad name\n".into(),
                 key: false,

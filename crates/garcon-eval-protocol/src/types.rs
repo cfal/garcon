@@ -3,6 +3,7 @@ pub use garcon_contract::script_library::{
     MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary, is_script_builtin, is_script_method,
     valid_group, valid_library_id,
 };
+pub use garcon_contract::script_result::MAX_SCRIPT_DIAGNOSTIC_BYTES;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

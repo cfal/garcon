@@ -295,6 +295,10 @@ fn public_stub_signatures_match_interactive_calls() {
     let stub = ruff_python_parser::parse_module(STUB).unwrap();
     let mut signatures = BTreeMap::new();
     collect_signatures(&stub.syntax().body, "", &mut signatures);
+    assert_eq!(
+        return_type(signatures.remove("fail").unwrap()[0]),
+        Some("NoReturn")
+    );
     check_typed_annotations(&signatures);
     for function in ScriptFunction::all() {
         let name = function.qualified_name();

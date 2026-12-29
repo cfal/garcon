@@ -22,7 +22,7 @@ pub fn is_script_builtin(name: &str) -> bool {
 }
 
 fn pure(name: &str) -> bool {
-    name == "str" || is_script_builtin(name)
+    matches!(name, "str" | "fail") || is_script_builtin(name)
 }
 
 pub(super) fn reserved(name: &str) -> bool {
@@ -257,6 +257,13 @@ impl Analysis<'_> {
             if !accepts_host_call(function, &c.arguments) {
                 self.scope.error = Some(format!("Invalid arguments to {target}"));
             }
+        } else if target == "fail" {
+            let args = &c.arguments;
+            if !matches!((&*args.args, &*args.keywords), ([arg], []) if !matches!(arg, Expr::Starred(_)))
+                && !matches!((&*args.args, &*args.keywords), ([], [kw]) if kw.arg.as_deref() == Some("message"))
+            {
+                self.scope.error = Some("Pass one argument to fail(message).".into());
+            }
         } else if pure(target) {
             if !c.arguments.keywords.is_empty() {
                 self.scope.error = Some(format!("Invalid arguments to {target}"));
@@ -304,6 +311,11 @@ impl<'a> Visitor<'a> for Analysis<'_> {
                 self.visit_body(&w.body);
                 self.scope.loops -= 1;
                 self.visit_body(&w.orelse);
+                return;
+            }
+            Stmt::Raise(_) | Stmt::Assert(_) => {
+                self.scope.error =
+                    Some(r#"Use fail("message") instead of raise or assert."#.into());
                 return;
             }
             Stmt::Break(_) | Stmt::Continue(_) if self.scope.loops > 0 => {}

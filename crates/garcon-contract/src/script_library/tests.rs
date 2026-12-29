@@ -66,7 +66,25 @@ fn tickets_clear_is_read_only() {
 
 #[test]
 fn rejects_invalid_unused_code_and_declarations() {
+    for args in [
+        "",
+        "1, 2",
+        "other=1",
+        "**{'message':'x'}",
+        "*['x']",
+        "1, message='x'",
+    ] {
+        assert!(
+            parse_library(&format!("def check(): fail({args})\n{FILE}")).is_err(),
+            "{args}"
+        );
+    }
+    for statement in ["raise ValueError()", "assert False"] {
+        let error = parse_library(&format!("def check(): {statement}\n{FILE}")).unwrap_err();
+        assert!(error.contains(r#"fail("message")"#), "{error}");
+    }
     for name in [
+        "fail",
         "start_child_workflow",
         "get_child_workflow",
         "answer_child_workflow",

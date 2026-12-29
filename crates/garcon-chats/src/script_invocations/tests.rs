@@ -1115,6 +1115,28 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
         ),
         (
+            ScriptErrorCode::Runtime,
+            Some(Detail::ScriptFailed {
+                message: "Unknown alias: opsu".into(),
+            }),
+            Phase::Runtime,
+            "SCRIPT_FAILED",
+            "Unknown alias: opsu",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            Some(Detail::Arguments {
+                function: "fail".into(),
+            }),
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "Pass one nonblank string to `fail(message)`.",
+            None,
+            None,
+        ),
+        (
             ScriptErrorCode::InvalidArgument,
             value("NoneType", false),
             Phase::Runtime,
@@ -1410,6 +1432,16 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
 fn syntax_failures_name_the_construct_and_replacement() {
     use ScriptSyntaxConstruct as Construct;
     for (construct, name, message) in [
+        (
+            Construct::Statement,
+            Some("raise"),
+            r#"Scripts cannot use `raise`. Use `fail("message")` instead."#,
+        ),
+        (
+            Construct::Statement,
+            Some("assert"),
+            r#"Scripts cannot use `assert`. Use `fail("message")` instead."#,
+        ),
         (
             Construct::Call,
             Some("print"),

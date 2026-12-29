@@ -15,7 +15,8 @@ def _g_at(line, column, fn):
     return invoke
 
 def _g_fail(reason, kind=None, key=False, function=None):
-    _g_error(reason, kind, key, function, _g_location[0], _g_location[1])
+    location = _g_block if reason == "failed" else _g_location
+    _g_error(reason, kind, key, function, location[0], location[1])
 
 def _g_returned(line, column, value):
     _g_location[0] = line
@@ -145,10 +146,21 @@ def _g_finish(value, saved):
         _g_check(saved, [_g_limit], 0, saving=True)
     return [silent, value, saved]
 
-def _g_checked(line, column, fn):
+_g_block = [1, 1]
+
+def _g_script_fail(*args, **kwargs):
+    message = args[0] if args else kwargs.get("message")
+    if len(args) + len(kwargs) != 1 or type(message) is not str or not message.strip():
+        _g_fail("arguments", "fail")
+    _g_fail("failed", message)
+
+def _g_checked(line, column, fn, block=False):
     def invoke(*args, **kwargs):
         _g_location[1] = column
         _g_location[0] = line
+        if block:
+            _g_block[0] = line
+            _g_block[1] = column
         result = fn(*args, **kwargs)
         _g_location[0] = 1
         _g_location[1] = 1

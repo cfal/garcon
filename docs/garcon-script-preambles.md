@@ -4,6 +4,8 @@ A script preamble pairs instructions with Python functions a chat can call in a
 [Garcon Script block](garcon-script.md). Use a text preamble for instructions
 alone. A Python file can give a parent and its children different roles.
 
+Use `fail("Unknown alias: " + alias)` in a helper to stop the whole block. The agent sees your text and the line in its own block that called the preamble.
+
 After an update, look at your installed Python preambles under **Preambles**.
 A script that no longer fits stays in the catalog, but it is off and its row
 shows the reason. Edit that entry in place, so chats and schedules keep their

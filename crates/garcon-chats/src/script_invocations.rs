@@ -1487,8 +1487,7 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
                 Some("async") => "Scripts run synchronously. Call the function directly.",
                 Some("match") => "Use `if` and `elif` instead.",
                 Some("class") => "Use a dictionary or a function instead.",
-                Some("raise") => "Return text that describes the problem instead.",
-                Some("assert") => "Use `if` and return text that describes the problem instead.",
+                Some("raise" | "assert") => r#"Use `fail("message")` instead."#,
                 Some("global" | "nonlocal") => "Return the value from the function instead.",
                 Some("yield") => "Return a list instead.",
                 _ => UNAVAILABLE,
@@ -1636,6 +1635,8 @@ fn step_failure(
             "SYNTAX",
             "The script uses syntax that Garcon cannot run. Check the marked line for a typo or an unsupported construct.",
         ),
+        (ScriptErrorCode::Runtime, Some(ScriptFailureDetail::ScriptFailed { message })) => diagnostic(Phase::Runtime, "SCRIPT_FAILED", &message),
+        (ScriptErrorCode::InvalidArgument, Some(Arguments { function })) if function == "fail" => invalid("Pass one nonblank string to `fail(message)`.".into()),
         (ScriptErrorCode::Runtime, _) => diagnostic(
             Phase::Runtime,
             "RUNTIME",

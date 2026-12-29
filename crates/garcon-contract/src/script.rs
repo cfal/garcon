@@ -325,6 +325,9 @@ pub enum ScriptStepReply {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum ScriptFailureDetail {
+    ScriptFailed {
+        message: String,
+    },
     UnavailablePreambleData,
     MissingPreambleKey {
         key: String,
@@ -404,6 +407,10 @@ impl ScriptFailureDetail {
                 })
         };
         match self {
+            Self::ScriptFailed { message } => {
+                !message.trim().is_empty()
+                    && message.len() <= crate::script_result::MAX_SCRIPT_DIAGNOSTIC_BYTES
+            }
             Self::MissingPreambleKey { key } => valid_data_key(key),
             Self::ValueType { name, .. }
             | Self::StringConversion { name }
@@ -415,7 +422,9 @@ impl ScriptFailureDetail {
             | Self::NonFiniteNumber
             | Self::IntegerRange
             | Self::CallLimit => true,
-            Self::Arguments { function } => ScriptFunction::from_qualified_name(function).is_some(),
+            Self::Arguments { function } => {
+                function == "fail" || ScriptFunction::from_qualified_name(function).is_some()
+            }
             Self::Syntax { name, .. } => name.as_deref().is_none_or(path),
         }
     }
