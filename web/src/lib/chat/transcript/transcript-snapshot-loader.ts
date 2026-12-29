@@ -207,7 +207,7 @@ export class TranscriptSnapshotLoader {
 		if (!chatId) return [];
 		const maxAttempts = 2;
 
-		for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+		for (let attempt = 1; ; attempt += 1) {
 			const snapshotRead = this.host.transcriptCache.trackSnapshotRead(chatId);
 			const cachedCursorAtStart = this.host.transcriptCache.readAppliedCursor(chatId);
 			const cachedViewAtStart = cachedCursorAtStart?.transcriptViewId;
@@ -237,32 +237,22 @@ export class TranscriptSnapshotLoader {
 				if (demand.kind === 'cursor-ahead') {
 					await this.host.recoverTranscriptCursorAhead(chatId, demand.transcriptViewId ?? this.host.transcriptViewId);
 					options.signal?.throwIfAborted();
-					if (!isCurrent()) {
-						this.host.abortSnapshotLoad(epoch);
-						return this.host.chatMessages;
-					}
-					if (attempt < maxAttempts - 1) {
-						this.host.abortSnapshotLoad(epoch);
-						continue;
-					}
-					throw new Error('Chat generation changed while loading messages');
+				} else {
+					const result = this.#applySnapshotDemand(
+						chatId,
+						demand,
+						epoch,
+						cachedViewAtStart,
+						updated => { epoch = updated; },
+					);
+					if (result.kind === 'complete') return result.messages;
 				}
-				const result = this.#applySnapshotDemand(
-					chatId,
-					demand,
-					epoch,
-					cachedViewAtStart,
-					isCurrent,
-					updated => { epoch = updated; },
-				);
-				if (result.kind === 'complete') return result.messages;
 				if (!isCurrent()) {
 					this.host.abortSnapshotLoad(epoch);
 					return this.host.chatMessages;
 				}
-				if (attempt === maxAttempts - 1) {
-					throw new Error('Chat generation changed while loading messages');
-				}
+				if (attempt === maxAttempts) throw new Error('Chat generation changed while loading messages');
+				this.host.abortSnapshotLoad(epoch);
 			} catch (error) {
 				if (options.signal?.aborted || !isCurrent()) {
 					this.host.abortSnapshotLoad(epoch);
@@ -279,7 +269,6 @@ export class TranscriptSnapshotLoader {
 				snapshotRead.release();
 			}
 		}
-		throw new Error('Chat generation changed while loading messages');
 	}
 
 	#applySnapshotDemand(
@@ -287,7 +276,6 @@ export class TranscriptSnapshotLoader {
 		demand: Exclude<Awaited<ReturnType<typeof loadTranscriptPageDemand>>, { kind: 'invalidated' | 'cursor-ahead' }>,
 		epoch: number,
 		cachedViewAtStart: string | undefined,
-		isCurrent: () => boolean,
 		onEpoch: (epoch: number) => void,
 	): { kind: 'retry' } | { kind: 'complete'; messages: ChatMessage[] } {
 		const cachedView = this.host.transcriptCache.readAppliedCursor(chatId)?.transcriptViewId;
@@ -300,19 +288,16 @@ export class TranscriptSnapshotLoader {
 			return { kind: 'retry' };
 		}
 		if (demand.kind === 'unavailable') {
-			if (!isCurrent()) return { kind: 'complete', messages: this.host.chatMessages };
 			this.options.onHistoryUnavailable(chatId, demand.response.historyState);
 			return { kind: 'complete', messages: [] };
 		}
 		if (demand.kind === 'view-changed') {
-			this.host.abortSnapshotLoad(epoch);
 			return { kind: 'retry' };
 		}
 		const result = this.host.setFromPage(chatId, demand.page, epoch, undefined, demand);
 		if (result === 'applied' || result === 'stale') {
 			return { kind: 'complete', messages: this.host.chatMessages };
 		}
-		this.host.abortSnapshotLoad(epoch);
 		return { kind: 'retry' };
 	}
 

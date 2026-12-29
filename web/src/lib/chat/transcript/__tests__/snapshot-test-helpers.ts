@@ -14,18 +14,22 @@ export function afterMicrotasks(count: number, action: () => void): void {
 	queueMicrotask(advance);
 }
 
+export function pendingUntilAborted(options?: { signal?: AbortSignal | null }): Promise<never> {
+	return new Promise((_resolve, reject) => {
+		const signal = options?.signal;
+		if (!signal) {
+			reject(new Error('Expected an attempt signal'));
+			return;
+		}
+		signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+	});
+}
+
 export function abortablePendingRead<T>(value: T) {
 	let attempted = false;
 	return (options?: { signal?: AbortSignal | null }): Promise<T> => {
 		if (attempted) return Promise.resolve(value);
 		attempted = true;
-		return new Promise<T>((_resolve, reject) => {
-			const signal = options?.signal;
-			if (!signal) {
-				reject(new Error('Expected an attempt signal'));
-				return;
-			}
-			signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-		});
+		return pendingUntilAborted(options);
 	};
 }

@@ -1529,27 +1529,6 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
-	it('satisfies stronger non-forced demand already covered by the forced run', async () => {
-		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
-		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
-		const { registry } = fixture({ cache, loadTranscriptSnapshot });
-		seed(cache);
-		switchPanel(registry, 'chat-1');
-		const initial = registry.loadChatSnapshot('chat-1');
-		const stronger = registry.loadChatSnapshot('chat-1', { minimumLimit: 1 });
-		const forced = registry.loadChatSnapshot('chat-1', { minimumLimit: 1, force: true });
-		expect(forced).toBe(initial);
-		await vi.waitFor(() => expect(attempts).toHaveLength(2));
-		attempts[1]?.succeed();
-
-		await expect(initial).resolves.toBe(true);
-		await expect(forced).resolves.toBe(true);
-		await expect(stronger).resolves.toBe(true);
-		expect(attempts).toHaveLength(2);
-		registry.destroy();
-		cache.flush();
-	});
-
 	it('refreshes a stale sibling after replay satisfies the pending load', async () => {
 		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
 		const { loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
@@ -1576,6 +1555,89 @@ describe('ConversationPanelRegistry', () => {
 
 		expect(registry.panel(left.surfaceId)?.transcript.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3, 4, 5]);
 		expect(stale.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3, 4, 5]);
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('refreshes a previously attached sibling after an empty replay page advances its head past loaded rows', async () => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const rows = Array.from({ length: 5 }, (_, index) => message(index + 1));
+		let reads = 0;
+		const { registry } = fixture({
+			cache,
+			loadTranscriptSnapshot: async (transcript, chatId, options) => {
+				reads += 1;
+				if (reads === 1) {
+					const epoch = transcript.beginSnapshotLoad();
+					transcript.setFromPage(chatId, {
+						transcriptViewId: 'view-1',
+						messages: rows,
+						lastOrdinal: 5,
+						pageOldestOrdinal: 1,
+						pageNewestOrdinal: 5,
+						nextBeforeOrdinal: null,
+						hasMore: false,
+						resendCandidates: [],
+					}, epoch);
+					registry.applyCommittedBatch({
+						chatId,
+						transcriptViewId: 'view-1',
+						messages: [message(7)],
+						firstOrdinal: 7,
+						lastOrdinal: 7,
+						resendCandidates: [],
+						noticeRevision: 0,
+					});
+					return;
+				}
+				const signal = options.signal;
+				if (!signal) throw new Error('Expected an attempt signal');
+				await new Promise<never>((_resolve, reject) => {
+					signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+				});
+			},
+		});
+		cache.replace('chat-1', 'view-1', rows.slice(0, 3), 3, null);
+		const left = presentation('chat-view:window-left', 'chat-1');
+		const right = presentation('chat-view:window-right', 'chat-1');
+		registry.reconcile([left, right]);
+		const sibling = registry.panel(right.surfaceId)!.transcript;
+		expect(sibling.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3]);
+		expect(sibling.hasLaterMessages).toBe(false);
+
+		const pending = registry.loadChatSnapshot('chat-1');
+		await vi.waitFor(() => expect(reads).toBe(2));
+		const replay = registry.beginReconnectReplay('chat-1', 'view-1');
+		registry.invalidateChatSnapshot('chat-1');
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
+		expect(registry.applyReconnectReplayPage(replay, 'chat-1', {
+			transcriptViewId: 'view-1',
+			messages: [],
+			firstOrdinal: 6,
+			lastOrdinal: 5,
+			resendCandidates: [],
+			noticeRevision: 0,
+		})).toBe('applied');
+		expect(sibling.lastOrdinal).toBe(5);
+		expect(sibling.loadedThroughOrdinal).toBe(3);
+		expect(sibling.hasLaterMessages).toBe(true);
+		expect(registry.finishReconnectReplay(replay, 'chat-1')).toBe('applied');
+		cache.markValidated('chat-1');
+
+		await expect(pending).resolves.toBe(true);
+		expect(sibling.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3, 4, 5]);
+		expect(sibling.hasLaterMessages).toBe(false);
+		expect(registry.applyCommittedBatch({
+			chatId: 'chat-1',
+			transcriptViewId: 'view-1',
+			messages: [message(6)],
+			firstOrdinal: 6,
+			lastOrdinal: 6,
+			resendCandidates: [],
+			noticeRevision: 0,
+		})).toEqual({ kind: 'applied', localRecoverySurfaceIds: [] });
+		expect(registry.panel(left.surfaceId)?.transcript.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3, 4, 5, 6]);
+		expect(sibling.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3, 4, 5, 6]);
 		registry.destroy();
 		cache.flush();
 	});
@@ -1663,27 +1725,6 @@ describe('ConversationPanelRegistry', () => {
 		expect(sibling.entries[0]?.ordinal).toBe(1);
 		expect(sibling.lastOrdinal).toBe(101);
 		navigationRead.mockRestore();
-		registry.destroy();
-		cache.flush();
-	});
-
-	it('forwards completed forced demand through regrouping to a stronger waiter', async () => {
-		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
-		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
-		const { registry } = fixture({ cache, loadTranscriptSnapshot });
-		seed(cache);
-		switchPanel(registry, 'chat-1');
-		const initial = registry.loadChatSnapshot('chat-1', { purpose: 'activation' });
-		const stronger = registry.loadChatSnapshot('chat-1', { minimumLimit: 1, purpose: 'activation' });
-		const forced = registry.loadChatSnapshot('chat-1', { minimumLimit: 1, force: true, purpose: 'activation' });
-		registry.setCombineMessages(true);
-		await vi.waitFor(() => expect(attempts).toHaveLength(2));
-		attempts[1]?.succeed();
-
-		await expect(initial).resolves.toBe(true);
-		await expect(forced).resolves.toBe(true);
-		await expect(stronger).resolves.toBe(true);
-		expect(attempts).toHaveLength(2);
 		registry.destroy();
 		cache.flush();
 	});

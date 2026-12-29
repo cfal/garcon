@@ -166,25 +166,14 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		for (const [surfaceId, transfer] of this.#pendingSurfaceTransfers) {
 			this.#pendingSurfaceTransfers.set(surfaceId, { ...transfer, target: regrouped(transfer.target) });
 		}
-		const pending = this.#snapshotLoads.takeAll();
-		const pendingOptions = new Map(pending.map(handoff => [handoff.chatId, handoff.options]));
-		this.#combineMessages = enabled;
-		if (!enabled) this.#inactiveWindows.clear();
-		const restores = targets.map(({ panel, target }) =>
-			panel.prepareRegroup(enabled, target, pendingOptions.get(panel.chatId)),
-		);
-		for (const restore of restores) restore();
-		for (const handoff of pending) {
-			if (handoff.refreshRequired || handoff.forceRequired) {
-				this.#snapshotLoads.requireRegroupedRefresh(
-					handoff.chatId,
-					handoff.refreshRequired,
-					handoff.forceRequired,
-				);
-			}
-			this.#snapshotLoads.linkHandoff(handoff);
-			handoff.resolve(this.#snapshotLoads.pendingPromise(handoff.chatId) ?? false);
-		}
+		this.#snapshotLoads.regroup(optionsFor => {
+			this.#combineMessages = enabled;
+			if (!enabled) this.#inactiveWindows.clear();
+			const restores = targets.map(({ panel, target }) =>
+				panel.prepareRegroup(enabled, target, optionsFor(panel.chatId)),
+			);
+			for (const restore of restores) restore();
+		});
 	}
 
 	get transcriptCache(): ChatTranscriptCache {
@@ -526,8 +515,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		if (outcome.status !== 'applied') {
 			this.#discardHiddenPanels(batch.chatId);
 			this.#inactiveWindows.removeChat(batch.chatId);
-			const pending = this.#snapshotLoads;
-			pending.requireRefresh(batch.chatId);
+			this.#snapshotLoads.requireRefresh(batch.chatId);
 			return { kind: 'chat-recovery-required', outcome };
 		}
 		const overlayMutation = this.options.overlays.applyCommittedBatch(batch);

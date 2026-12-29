@@ -24,7 +24,7 @@ import type { ChatDisplayRow } from '../active-transcript-state.svelte.js';
 import type { OptimisticUserInput } from '../optimistic-user-input.js';
 import { mergeRowsWithOptimisticInputs } from '../transcript-row-projection.js';
 import { ConversationTranscriptOverlayStore } from '../conversation-transcript-overlay-store.svelte.js';
-import { afterMicrotasks } from './snapshot-test-helpers.js';
+import { afterMicrotasks, pendingUntilAborted } from './snapshot-test-helpers.js';
 
 vi.mock('$lib/api/chats.js', () => ({
 	getChatMessages: vi.fn(),
@@ -2005,14 +2005,7 @@ describe('ActiveTranscriptState', () => {
 		vi.mocked(getChatMessages).mockImplementation((_request, options) => {
 			reads += 1;
 			if (reads > 1) return Promise.reject(new Error('replacement failed'));
-			return new Promise<never>((_resolve, reject) => {
-				const signal = options?.signal;
-				if (!signal) {
-					reject(new Error('Expected an attempt signal'));
-					return;
-				}
-				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-			});
+			return pendingUntilAborted(options);
 		});
 		const controller = new AbortController();
 		const first = chat.loadMessages('chat-1', { signal: controller.signal });
@@ -2272,17 +2265,10 @@ describe('ActiveTranscriptState', () => {
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
 			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
 		});
-		const hold = (signal: AbortSignal | undefined) => new Promise<never>((_resolve, reject) => {
-			if (!signal) {
-				reject(new Error('Expected an attempt signal'));
-				return;
-			}
-			signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-		});
 		if (combined) {
-			vi.mocked(getCombinedChatMessages).mockImplementation((_request, options) => hold(options?.signal ?? undefined));
+			vi.mocked(getCombinedChatMessages).mockImplementation((_request, options) => pendingUntilAborted(options));
 		} else {
-			vi.mocked(getChatMessages).mockImplementation((_request, options) => hold(options?.signal ?? undefined));
+			vi.mocked(getChatMessages).mockImplementation((_request, options) => pendingUntilAborted(options));
 		}
 		const controller = new AbortController();
 		const load = chat.loadMessages('chat-1', { signal: controller.signal });
@@ -2345,7 +2331,9 @@ describe('ActiveTranscriptState', () => {
 		const clearError = chat.captureReconnectReplayError();
 		if (!clearError) throw new Error('Expected a replay-clearable error');
 
-		expect(chat.clearReconnectReplayError('other-view', 0)).toBe(false);
+		chat.transcriptViewId = 'other-view';
+		expect(clearError()).toBe(false);
+		chat.transcriptViewId = 'generation-1';
 		chat.historyState = {
 			kind: 'degraded',
 			errorCode: 'CARRYOVER_NOT_IMPORTED',
