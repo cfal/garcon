@@ -545,6 +545,7 @@ impl Operations {
         });
         if let Err(error) = &mut outcome.answer {
             error.function = Some(function_name(&request.call).into());
+            map_read_deadline_error(error, request.budget.deadline());
         }
         self.usage.operation(
             ScriptUsageKind::from_legacy(request.invocation.origin.legacy),
@@ -1009,6 +1010,12 @@ fn selection_error(
         Failure::InvalidCatalog | Failure::PermissionOverrideRequired => fallback,
     };
     error(index, function, code, message)
+}
+
+pub(super) fn map_read_deadline_error(error: &mut ScriptResultError, deadline: Instant) {
+    if error.code == "WORKSPACE_READ_REFUSED" && Instant::now() >= deadline {
+        error.code = "DEADLINE_EXCEEDED".into();
+    }
 }
 
 pub(super) fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {

@@ -187,7 +187,7 @@ impl Operations {
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let rule = ScriptPermissionKey::ReadChats;
         self.preflight(request, &[rule])?;
-        let refused = || read_failure(request.index, request.budget.deadline());
+        let refused = || read_error(request.index);
         let chat = match &input.chat_id {
             Some(id) => id.clone(),
             None => ChatId::parse_str(request.invocation.origin.ledger_key.chat_id())
@@ -470,9 +470,7 @@ impl Operations {
                 binding,
             )
             .await?;
-        authority
-            .admit()
-            .map_err(|_| read_failure(request.index, authority.deadline))?;
+        authority.admit().map_err(|_| read_error(request.index))?;
         authority
             .run_read(request.index, current, |_| async move {
                 let query = AgentModelQuery {

@@ -208,7 +208,7 @@ impl Operations {
         let key = None;
         self.preflight(request, &[])?;
         let chat = request.invocation.origin.ledger_key.chat_id();
-        let error = || read_failure(request.index, request.budget.deadline());
+        let error = || read_error(request.index);
         let chats = self.scope.chats.clone();
         let target = Target::capture(&chats, chat).ok_or_else(error)?;
         let query = (chat, &target.selection, input);
@@ -245,7 +245,7 @@ impl Operations {
         ) -> ScriptCallResult,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let (target, authority) = self.authorize_schedule_read(request, input).await?;
-        let error = || read_failure(request.index, request.budget.deadline());
+        let error = || read_error(request.index);
         let chats = self.scope.chats.clone();
         let check = || target.check_read(&authority, &chats);
         let index = self
@@ -316,7 +316,7 @@ impl Operations {
         input: &ScriptGetSchedule,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let (target, authority) = self.authorize_schedule_read(request, input).await?;
-        let error = || read_failure(request.index, request.budget.deadline());
+        let error = || read_error(request.index);
         let chats = self.scope.chats.clone();
         let check = || target.check_read(&authority, &chats);
         let (revision, prompt) = self

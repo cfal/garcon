@@ -152,7 +152,7 @@ impl Authorized {
     where
         F: Future<Output = ExecutorResult<T>>,
     {
-        let refused = || read_failure(index, self.deadline);
+        let refused = || read_error(index);
         let disclosure = self.take_disclosure(target_current).ok_or_else(refused)?;
         let read_current: ScriptDisclosureGuard = Rc::new({
             let disclosure = disclosure.clone();
@@ -374,9 +374,7 @@ async fn run_list(
     parent: Option<&str>,
     signal: &CancellationToken,
 ) -> Result<ScriptHostOutcome, ScriptResultError> {
-    authority
-        .check()
-        .map_err(|_| read_failure(index, authority.deadline))?;
+    authority.check().map_err(|_| read_error(index))?;
     if let Err(error) = check_script_filter(index, input.filter.as_deref()) {
         return authority.reject(index, error);
     }
@@ -407,9 +405,7 @@ async fn run_search(
     input: &SearchTranscriptsRequest,
     signal: &CancellationToken,
 ) -> Result<ScriptHostOutcome, ScriptResultError> {
-    authority
-        .check()
-        .map_err(|_| read_failure(index, authority.deadline))?;
+    authority.check().map_err(|_| read_error(index))?;
     if let Err(error) = check_script_filter(index, input.filter.as_deref()) {
         return authority.reject(index, error);
     }
@@ -497,7 +493,7 @@ impl Operations {
         summary: &str,
         query: &impl serde::Serialize,
     ) -> Result<Authorized, ScriptResultError> {
-        let error = || read_failure(request.index, request.budget.deadline());
+        let error = || read_error(request.index);
         let authority = self
             .authorize_workspace(
                 request,
@@ -875,18 +871,6 @@ fn workspace_error(index: u32, code: &str, message: &str) -> ScriptResultError {
         message: message.into(),
         line: None,
         call_index: Some(index),
-    }
-}
-
-fn read_failure(index: u32, deadline: Instant) -> ScriptResultError {
-    if Instant::now() >= deadline {
-        workspace_error(
-            index,
-            "DEADLINE_EXCEEDED",
-            "The script operation exceeded its deadline.",
-        )
-    } else {
-        read_error(index)
     }
 }
 

@@ -504,21 +504,6 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 )
                 .await;
                 assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
-                rule.set(ScriptPermissionValue::Allow);
-                let mut expired = workspace_authority(rule.clone(), key, &request, &signal)
-                    .await
-                    .unwrap();
-                expired.admit().unwrap();
-                expired.deadline = Instant::now();
-                let outcome = run_search(
-                    &expired,
-                    0,
-                    (&registry, &projector, search.clone()),
-                    &request,
-                    &signal,
-                )
-                .await;
-                assert!(matches!(outcome, Err(error) if error.code == "DEADLINE_EXCEEDED"));
             }
             drop(search);
             registry.drain().await;
@@ -527,22 +512,16 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
         .await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn workspace_read_reports_an_expired_script_deadline() {
-    let signal = CancellationToken::new();
-    let authority = workspace_authority(
-        Rc::new(Cell::new(ScriptPermissionValue::Allow)),
-        ScriptPermissionKey::ReadChats,
-        &(),
-        &signal,
-    )
-    .await
-    .unwrap();
-    authority.admit().unwrap();
-    let outcome = authority
-        .run_read(0, Rc::new(|| true), |_| std::future::pending())
-        .await;
-    assert!(matches!(outcome, Err(error) if error.code == "DEADLINE_EXCEEDED"));
+#[test]
+fn workspace_read_reports_an_expired_script_deadline() {
+    use super::super::map_read_deadline_error;
+    let mut expired = read_error(0);
+    map_read_deadline_error(&mut expired, Instant::now());
+    assert_eq!(expired.code, "DEADLINE_EXCEEDED");
+    assert_eq!(expired.message, read_error(0).message);
+    let mut in_time = read_error(0);
+    map_read_deadline_error(&mut in_time, Instant::now() + Duration::from_secs(60));
+    assert_eq!(in_time.code, "WORKSPACE_READ_REFUSED");
 }
 
 #[tokio::test]

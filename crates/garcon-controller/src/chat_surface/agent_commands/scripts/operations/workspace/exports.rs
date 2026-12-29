@@ -90,7 +90,7 @@ impl Operations {
                 (&input.chat_id, "Render a handoff from the selected chat")
             }
         };
-        let refused = || read_failure(request.index, request.budget.deadline());
+        let refused = || read_error(request.index);
         let target = TranscriptTarget::for_request(scope, request, chat)
             .await
             .ok_or_else(refused)?;
