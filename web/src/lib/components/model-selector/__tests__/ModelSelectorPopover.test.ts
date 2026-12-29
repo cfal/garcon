@@ -306,9 +306,11 @@ describe('ModelSelectorPopover', () => {
 		await openPopover();
 		const content = popoverContent();
 		const input = content.querySelector('[data-slot="model-selector-search-input"]')!;
+		await waitFor(() => expect(document.activeElement).toBe(input));
 		await fireEvent.keyDown(input, { key: 'ArrowDown' });
 		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-1$/));
 		component.applyExecutors([localExecutor, remoteExecutor]);
+		await Promise.resolve();
 		await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 		expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-1$/);
 		await fireEvent.keyDown(input, { key: 'Enter' });
