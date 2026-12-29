@@ -142,12 +142,13 @@ describe('ConversationWorkspace Escape abort handling', () => {
 			.mockResolvedValueOnce(scriptPolicySnapshot);
 		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', policyConnected: true });
 		await waitFor(() => expect(screen.getByTestId('composer-script-error').textContent).toContain('Synthetic initial policy failure'));
-		const refresh = screen.getByTestId('composer-script-refresh');
-		expect(refresh).toHaveProperty('disabled', false);
-		await fireEvent.click(refresh);
+		const retry = screen.getByRole('button', { name: 'Retry Script policy' });
+		expect(retry).toHaveProperty('disabled', false);
+		await fireEvent.click(retry);
 		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));
 		expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2);
 		expect(screen.getByTestId('composer-script-error').textContent).toBe('');
+		expect(retry).toHaveProperty('disabled', true);
 	});
 
 	it('aborts and ignores a pending Script save when the chat changes executor', async () => {
