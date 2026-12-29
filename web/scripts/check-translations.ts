@@ -43,12 +43,14 @@ export function pluralProblems(catalog: Catalog, locale: string): string[] {
 	return Object.entries(catalog).flatMap(([key, message]) => {
 		if (typeof message === 'string') return [];
 		const covered = message.flatMap(({ match }) => Object.keys(match));
-		const prefix = `${plural(message)?.selector}=`;
-		if (message.length > 1 || covered.some((form) => !form.startsWith(prefix))) {
+		const form = (category: string) => `${plural(message)?.selector}=${category}`;
+		const allowed = [...pluralCategories, '*'].map(form);
+		if (message.length > 1 || covered.some((name) => !allowed.includes(name))) {
 			return [`${key}: plural must be one definition with one declared selector`];
 		}
-		const has = (category: string) => covered.includes(prefix + category);
-		const missing = has('*') ? [] : pluralCategories.filter((category) => !has(category));
+		const missing = covered.includes(form('*'))
+			? []
+			: pluralCategories.filter((category) => !covered.includes(form(category)));
 		return missing.length > 0 ? [`${key}: plural must cover ${missing.join(', ')}`] : [];
 	});
 }

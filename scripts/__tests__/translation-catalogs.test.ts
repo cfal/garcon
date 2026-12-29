@@ -69,6 +69,7 @@ describe('translation catalogs', () => {
     for (const message of [
       [{ ...definition!, match: { 'other=one': 'a', 'other=many': 'b', 'other=other': 'c' } }],
       [{ ...total, match: { 'totalPlural=one': 'a', 'countPlural=*': 'b' } }],
+      [{ ...total, match: { 'countPlural=*, totalPlural=one': 'a', 'countPlural=*': 'b' } }],
       [...plural({ one: 'a', many: 'b' }), ...plural({ '*': 'c' })],
     ]) {
       expect(pluralProblems({ run: message }, 'es')).toEqual(['run: plural must be one definition with one declared selector']);
