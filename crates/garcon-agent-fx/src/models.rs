@@ -334,12 +334,13 @@ impl ModelListings {
                         return self.run_uncached(signal).await;
                     }
                     let fresh_key = listing_key(&snapshot.binary, &fresh)?;
-                    match self.cached.borrow_mut().plan(
+                    let fresh_plan = self.cached.borrow_mut().plan(
                         &fresh_key,
                         snapshot.generation,
                         read,
                         self.clock.now_ms(),
-                    ) {
+                    );
+                    match fresh_plan {
                         ListingPlan::Cached(result) => return result,
                         ListingPlan::Uncached => return self.run_uncached(signal).await,
                         ListingPlan::Revalidate { epoch, .. } | ListingPlan::Refresh(epoch) => {
