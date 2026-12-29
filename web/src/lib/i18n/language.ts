@@ -66,11 +66,15 @@ export function savedLanguage(): LanguagePreference {
 	return isLocale(saved) ? saved : AUTOMATIC_LANGUAGE;
 }
 
+export function saveLanguage(preference: LanguagePreference): boolean {
+	if (preference === AUTOMATIC_LANGUAGE) removeLocalStorageItem(LOCAL_STORAGE_KEYS.language);
+	else setLocalStorageItem(LOCAL_STORAGE_KEYS.language, preference);
+	return savedLanguage() === preference;
+}
+
 export function changeLanguage(preference: string): boolean {
 	const target = isLocale(preference) ? preference : AUTOMATIC_LANGUAGE;
-	if (target === AUTOMATIC_LANGUAGE) removeLocalStorageItem(LOCAL_STORAGE_KEYS.language);
-	else setLocalStorageItem(LOCAL_STORAGE_KEYS.language, target);
-	if (savedLanguage() !== target) return false;
+	if (!saveLanguage(target)) return false;
 	if (target !== appliedPreference) window.location.reload();
 	return true;
 }

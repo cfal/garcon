@@ -1,5 +1,6 @@
 import { test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
+import type { AuthStatusResponse } from '../../../contract/auth.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 type Catalog = Readonly<Record<string, string>>;
@@ -72,3 +73,50 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
     }
   });
 }, 120_000);
+
+test('first-run setup asks for the language before the account', async () => {
+  await withChromiumFixture('setup-language', async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }) => {
+    const ja = await catalog('ja');
+    const es = await catalog('es');
+    const context = await browser.newContext({ locale: 'ja-JP', serviceWorkers: 'block' });
+    watchBrowserErrors(context);
+    await context.route('**/api/v1/auth/status', (route) => route.fulfill({
+      json: { needsSetup: true, authDisabled: false, isAuthenticated: false } satisfies AuthStatusResponse,
+    }));
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    try {
+      await page.goto(`${integration.garcon.baseUrl}/`);
+      await browserExpect(page.getByRole('heading', { name: ja.auth_setup_title, exact: true })).toBeVisible();
+      const automatic = page.getByRole('radio', { name: `${ja.settings_language_automatic} 日本語`, exact: true });
+      await browserExpect(automatic).toBeChecked();
+
+      const desktop = page.viewportSize()!;
+      await page.setViewportSize({ width: 375, height: 500 });
+      await page.mouse.move(180, 250);
+      await page.mouse.wheel(0, 1_000);
+      const next = page.getByRole('button', { name: ja.onboarding_continue, exact: true });
+      await browserExpect(next).toBeInViewport({ ratio: 1 });
+      await next.click();
+      await browserExpect(page.getByRole('heading', { name: ja.settings_tab_authentication, exact: true })).toBeInViewport({ ratio: 1 });
+      await page.getByRole('button', { name: ja.onboarding_back, exact: true }).click();
+      await browserExpect(page.getByRole('heading', { name: ja.auth_setup_title, exact: true })).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize(desktop);
+
+      await automatic.focus();
+      await page.keyboard.press('ArrowUp');
+      await browserExpect(page.getByRole('radio', { name: 'Español', exact: true })).toBeChecked();
+      await browserExpect(page.getByRole('heading', { name: es.auth_setup_title, exact: true })).toBeVisible();
+      await page.getByRole('button', { name: es.onboarding_continue, exact: true }).click();
+
+      await browserExpect(page.locator('html')).toHaveAttribute('lang', 'es');
+      await browserExpect(page.getByLabel(es.auth_login_username, { exact: true })).toBeVisible();
+      await browserExpect(page.getByRole('radio')).toHaveCount(0);
+      await page.getByRole('button', { name: es.onboarding_back, exact: true }).click();
+      await browserExpect(page.getByRole('radio', { name: 'Español', exact: true })).toBeChecked();
+      assertNoBrowserErrors();
+    } finally {
+      await context.close();
+    }
+  });
+}, 60_000);

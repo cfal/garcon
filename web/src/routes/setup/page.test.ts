@@ -7,6 +7,8 @@ import Setup from './+page.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn<typeof goto>() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => '/tools' + path }));
+const page = vi.hoisted(() => ({ url: new URL('https://example.test/tools/setup') }));
+vi.mock('$app/state', () => ({ page }));
 const auth = { register: vi.fn<AuthStore['register']>() } satisfies Pick<AuthStore, 'register'>;
 vi.mock('$lib/context', () => ({ getAuth: () => auth }));
 
@@ -15,8 +17,13 @@ afterEach(() => {
 	vi.resetAllMocks();
 });
 
-async function fill(username = ' user ', password = 'password', confirm = password) {
+function renderAccountStep(): void {
+	page.url = new URL('https://example.test/tools/setup?step=account');
 	render(Setup);
+}
+
+async function fill(username = ' user ', password = 'password', confirm = password) {
+	renderAccountStep();
 	for (const [label, value] of [
 		[m.auth_login_username(), username],
 		[m.auth_login_password(), password],
@@ -62,7 +69,21 @@ it('disables repeat clicks until registration succeeds', async () => {
 	await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/tools/'));
 });
 
-it('offers the language picker on the setup page', () => {
+it('starts with the language and continues to the account', async () => {
+	page.url = new URL('https://example.test/tools/setup');
 	render(Setup);
-	expect(screen.getByRole('combobox', { name: m.settings_language() })).toBeTruthy();
+	expect(screen.getByRole('heading', { name: m.auth_setup_title() })).toBeTruthy();
+	expect(screen.getByRole('group', { name: m.settings_language() })).toBeTruthy();
+	expect(screen.queryByLabelText(m.auth_login_username())).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: m.onboarding_continue() }));
+	expect(goto).toHaveBeenCalledWith('/tools/setup?step=account');
+});
+
+it('leaves language out of the account step but can go back to it', async () => {
+	renderAccountStep();
+	expect(screen.getByRole('heading', { name: m.settings_tab_authentication() })).toBeTruthy();
+	expect(screen.queryByRole('radio')).toBeNull();
+	expect(screen.queryByRole('combobox')).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: m.onboarding_back() }));
+	expect(goto).toHaveBeenCalledWith('/tools/setup');
 });
