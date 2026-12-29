@@ -8,113 +8,53 @@ export function collapseWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-function wordCount(text: string): number {
-  return text.trim().split(/\s+/).filter(Boolean).length;
-}
-
-export function catalogTranslationProblems(
-  english: Readonly<Record<string, unknown>>,
-  translated: Readonly<Record<string, unknown>>,
-): string[] {
-  const problems: string[] = [];
-  for (const key of Object.keys(english)) {
-    if (!(key in translated)) {
-      problems.push(`missing ${key}`);
-      continue;
-    }
-    const value = translated[key];
-    if (typeof value !== 'string' || !value.trim()) problems.push(`empty ${key}`);
-  }
-  for (const key of Object.keys(translated)) {
-    if (!(key in english)) problems.push(`unexpected ${key}`);
-  }
-  return problems;
-}
-
-export function manualPageProblems(
-  english: ManualPageContent,
-  translated: ManualPageContent,
-): string[] {
-  const problems: string[] = [];
-  const title = collapseWhitespace(english.title);
-  const description = collapseWhitespace(english.description);
-  if (
-    (title || description)
-    && title === collapseWhitespace(translated.title)
-    && description === collapseWhitespace(translated.description)
-  ) {
-    problems.push('title and description match English');
-  }
-  const englishParagraphs = new Set(
-    english.paragraphs.map(collapseWhitespace).filter((paragraph) => wordCount(paragraph) >= 8),
-  );
-  for (const paragraph of translated.paragraphs.map(collapseWhitespace)) {
-    if (wordCount(paragraph) >= 8 && englishParagraphs.has(paragraph)) {
-      problems.push(`paragraph matches English: ${paragraph.slice(0, 80)}`);
-      break;
-    }
-  }
-  return problems;
-}
-
-export function missingInlineCode(
-  english: readonly string[],
-  translated: readonly string[],
-): string[] {
-  const remaining = translated.map(collapseWhitespace);
-  return english.map(collapseWhitespace).filter((code) => {
-    const index = remaining.indexOf(code);
-    if (index === -1) return true;
-    remaining.splice(index, 1);
-    return false;
+export function missingFrom(expected: readonly string[], actual: readonly string[]): string[] {
+  const remaining = [...actual];
+  return expected.filter((value) => {
+    const index = remaining.indexOf(value);
+    if (index !== -1) remaining.splice(index, 1);
+    return index === -1;
   });
 }
 
-export function leftoverBoldMarkers(html: string): string[] {
+export function manualPageProblems(english: ManualPageContent, translated: ManualPageContent): string[] {
+  const problems: string[] = [];
+  if (english.title === translated.title && english.description === translated.description) {
+    problems.push('title and description match English');
+  }
+  const longParagraphs = new Set(
+    english.paragraphs.map(collapseWhitespace).filter((paragraph) => paragraph.split(' ').length >= 8),
+  );
+  const copied = translated.paragraphs.map(collapseWhitespace).find((paragraph) => longParagraphs.has(paragraph));
+  if (copied) problems.push(`paragraph matches English: ${copied.slice(0, 80)}`);
+  return problems;
+}
+
+export function collectText(rewriter: HTMLRewriter, selector: string): string[] {
+  const texts: string[] = [];
+  rewriter.on(selector, {
+    element() { texts.push(''); },
+    text(chunk) { texts[texts.length - 1] += chunk.text; },
+  });
+  return texts;
+}
+
+export function boldProblems(html: string): string[] {
+  const rewriter = new HTMLRewriter();
+  const nested = collectText(rewriter, 'strong strong');
   let codeDepth = 0;
   let text = '';
-  new HTMLRewriter()
+  rewriter
     .on('pre, code, script, style', {
       element(element) {
         codeDepth += 1;
         element.onEndTag(() => { codeDepth -= 1; });
       },
     })
-    .on('body', {
-      text(chunk) {
-        if (codeDepth === 0) text += chunk.text;
-      },
-    })
+    .on('body', { text(chunk) { if (codeDepth === 0) text += chunk.text; } })
     .transform(html);
-  const snippets: string[] = [];
-  for (let index = text.indexOf('**'); index !== -1; index = text.indexOf('**', index + 2)) {
-    snippets.push(text.slice(Math.max(0, index - 40), index + 42).replace(/\s+/g, ' ').trim());
-  }
-  return snippets;
-}
-
-export function nestedStrongMarkers(html: string): string[] {
-  let depth = 0;
-  let nested = '';
-  const snippets: string[] = [];
-  new HTMLRewriter()
-    .on('strong', {
-      element(element) {
-        depth += 1;
-        element.onEndTag(() => {
-          depth -= 1;
-          if (depth === 1 && nested.trim()) {
-            snippets.push(collapseWhitespace(nested));
-            nested = '';
-          }
-        });
-      },
-    })
-    .on('body', {
-      text(chunk) {
-        if (depth >= 2) nested += chunk.text;
-      },
-    })
-    .transform(html);
-  return snippets;
+  return [
+    ...Array.from(text.matchAll(/[^*]{0,40}\*\*[^*]{0,40}/g), ([snippet]) => `unrendered ** in text: ${collapseWhitespace(snippet)}`),
+    ...nested.filter((snippet) => snippet.trim()).map((snippet) => `nested <strong> in text: ${collapseWhitespace(snippet)}`),
+  ];
 }

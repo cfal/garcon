@@ -1,15 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { languages } from './metadata.mjs';
 
-const catalogRoot = new URL('./src/content/i18n/', import.meta.url);
-const readCatalog = (locale) => JSON.parse(readFileSync(new URL(`${locale}.json`, catalogRoot), 'utf8'));
-const english = readCatalog('en');
-const catalogs = Object.fromEntries(
-  readdirSync(catalogRoot)
-    .filter((file) => file.endsWith('.json') && file !== 'en.json')
-    .map((file) => file.slice(0, -'.json'.length))
-    .sort()
-    .map((locale) => [locale, readCatalog(locale)]),
-);
+const catalogs = Object.values(languages).map(({ lang }) =>
+  [lang, JSON.parse(readFileSync(new URL(`./src/content/i18n/${lang}.json`, import.meta.url), 'utf8'))]);
 
 const groups = [
   { key: 'start', items: ['index', 'getting-started', 'installation', 'concepts', 'workflows'] },
@@ -24,10 +17,7 @@ const groups = [
   { key: 'website', link: 'https://garconcode.com/' },
 ];
 
-export const sidebar = groups.map(({ key, ...group }) => ({
-  label: english[`sidebar.${key}`],
-  translations: Object.fromEntries(
-    Object.entries(catalogs).map(([locale, catalog]) => [locale, catalog[`sidebar.${key}`]]),
-  ),
-  ...group,
-}));
+export const sidebar = groups.map(({ key, ...group }) => {
+  const translations = Object.fromEntries(catalogs.map(([lang, catalog]) => [lang, catalog[`sidebar.${key}`]]));
+  return { label: translations.en, translations, ...group };
+});

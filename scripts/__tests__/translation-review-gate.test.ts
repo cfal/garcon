@@ -1,184 +1,108 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  declaresTranslationsUnchanged,
-  parseNameStatus,
-  staleMessages,
-  staleTranslations,
-  translationReview,
-} from '../translation-review-gate.ts';
+import { parseNameStatus, translationReview, type FileChange } from '../translation-review-gate.ts';
 
-const settings = JSON.stringify({ baseLocale: 'en', locales: ['en', 'zh-CN', 'es'] });
+const settings = 'web/project.inlang/settings.json';
+const english = 'web/messages/en.json';
+const spanish = 'web/messages/es.json';
+const manual = 'docs/website/src/content/docs/';
 
-function review(
-  files: Record<string, { base?: string; head?: string }>,
-): string[] {
-  const all = { 'web/project.inlang/settings.json': { base: settings, head: settings }, ...files };
-  const changes = Object.entries(all)
-    .filter(([, file]) => file.base !== file.head)
-    .map(([path, file]) => ({
-      status: file.base === undefined ? 'added' as const : file.head === undefined ? 'deleted' as const : 'modified' as const,
-      path,
-    }));
-  return staleTranslations({
-    base: 'base',
-    head: 'head',
-    changes,
-    read: (revision, path) => all[path as keyof typeof all]?.[revision as 'base' | 'head'] ?? null,
-  });
+interface Step {
+  readonly reason?: string;
+  readonly files: Record<string, unknown>;
+  readonly moves?: Record<string, string>;
 }
 
-const catalog = (messages: Record<string, unknown>) => JSON.stringify(messages);
+function review(start: Record<string, unknown>, steps: Step[], byCommit = true): string[] {
+  const text = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value);
+  const states: Record<string, unknown>[] = [{ [settings]: { baseLocale: 'en', locales: ['en', 'zh-CN', 'es'] }, ...start }];
+  const between = (from: Record<string, unknown>, to: Record<string, unknown>, moves: Record<string, string>): FileChange[] => [
+    ...Object.entries(moves).map(([previous, path]) => ({ previous, path })),
+    ...[...new Set([...Object.keys(from), ...Object.keys(to)])]
+      .filter((path) => from[path] !== to[path] && !(path in moves) && !Object.values(moves).includes(path))
+      .map((path) => ({ previous: path, path })),
+  ];
+  const commits = steps.map(({ reason = '', files, moves = {} }, index) => {
+    const next = { ...states[index]!, ...files };
+    for (const previous of Object.keys(moves)) delete next[previous];
+    states.push(next);
+    return { base: String(index), head: String(index + 1), unchangedReason: reason, changes: between(states[index]!, next, moves) };
+  });
+  return translationReview({
+    base: '0',
+    head: String(steps.length),
+    changes: between(states[0]!, states.at(-1)!, Object.assign({}, ...steps.map(({ moves }) => moves))),
+    commits: byCommit ? commits : [],
+    read: (revision, path) => states[Number(revision)]![path] === undefined ? null : text(states[Number(revision)]![path]),
+  });
+}
 
 describe('translation review gate', () => {
   test('flags only translations that did not follow a changed message', () => {
     expect(review({
-      'web/messages/en.json': { base: catalog({ save: 'Save', open: 'Open' }), head: catalog({ save: 'Save now', open: 'Open' }) },
-      'web/messages/zh-CN.json': { base: catalog({ save: '保存', open: '打开' }), head: catalog({ save: '立即保存', open: '打开' }) },
-      'web/messages/es.json': { base: catalog({ save: 'Guardar', open: 'Abrir' }), head: catalog({ save: 'Guardar', open: 'Abrir' }) },
-    })).toEqual(['web/messages/es.json: save']);
+      [english]: { save: 'Save', open: 'Open', gone: 'Gone' },
+      'web/messages/zh-CN.json': { save: '保存', open: '打开', gone: '没了' },
+      [spanish]: { save: 'Guardar', open: 'Abrir', gone: 'Ido' },
+    }, [{ files: {
+      [english]: { save: 'Save now', open: 'Open', added: 'Added' },
+      'web/messages/zh-CN.json': { save: '立即保存', open: '打开', added: '新增' },
+      [spanish]: { save: 'Guardar', open: 'Abrir', added: 'Añadido' },
+    } }])).toEqual(['web/messages/es.json: save']);
   });
 
-  test('ignores added and removed messages', () => {
-    expect(staleMessages(
-      { before: { gone: 'Gone' }, after: { added: 'Added' } },
-      { before: { gone: 'Ido' }, after: { added: 'Añadido' } },
-    )).toEqual([]);
+  test("covers the manual's shared labels", () => {
+    const root = 'docs/website/src/content/i18n/';
+    expect(review(
+      { [`${root}en.json`]: { 'search.label': 'Search' }, [`${root}es.json`]: { 'search.label': 'Buscar' } },
+      [{ files: { [`${root}en.json`]: { 'search.label': 'Search manual' } } }],
+    )).toEqual([`${root}es.json: search.label`]);
   });
 
   test('covers nested manual pages and the CLI reference', () => {
-    const page = 'docs/website/src/content/docs/executors/connect.md';
     expect(review({
-      [page]: { base: 'Connect', head: 'Connect a machine' },
-      'docs/website/src/content/docs/zh-cn/executors/connect.md': { base: '连接', head: '连接一台机器' },
-      'docs/website/src/content/docs/es/executors/connect.md': { base: 'Conectar', head: 'Conectar' },
-      'docs/cli.md': { base: 'Start', head: 'Start now' },
-      'docs/cli.zh-cn.md': { base: '开始', head: '开始' },
-      'docs/cli.es.md': { base: 'Iniciar', head: 'Iniciar ahora' },
-    })).toEqual(['docs/website/src/content/docs/es/executors/connect.md', 'docs/cli.zh-cn.md']);
+      [`${manual}executors/connect.md`]: 'Connect',
+      [`${manual}zh-cn/executors/connect.md`]: '连接',
+      [`${manual}es/executors/connect.md`]: 'Conectar',
+      'docs/cli.md': 'Start', 'docs/cli.zh-cn.md': '开始', 'docs/cli.es.md': 'Iniciar',
+    }, [{ files: {
+      [`${manual}executors/connect.md`]: 'Connect a machine',
+      [`${manual}zh-cn/executors/connect.md`]: '连接一台机器',
+      'docs/cli.md': 'Start now', 'docs/cli.es.md': 'Iniciar ahora',
+    } }])).toEqual([`${manual}es/executors/connect.md`, 'docs/cli.zh-cn.md']);
   });
 
   test('ignores translation-only edits, new pages and deleted pages', () => {
-    expect(review({
-      'docs/website/src/content/docs/es/git.md': { base: 'Git', head: 'Git y cambios' },
-      'docs/website/src/content/docs/new.md': { head: 'New' },
-      'docs/website/src/content/docs/old.md': { base: 'Old' },
-      'docs/website/src/content/docs/es/old.md': { base: 'Viejo' },
-    })).toEqual([]);
+    const start = { [`${manual}git.md`]: 'Git', [`${manual}es/git.md`]: 'Git' };
+    expect(review(start, [{ files: { [`${manual}es/git.md`]: 'Git y cambios', [`${manual}new.md`]: 'New' } }])).toEqual([]);
+    expect(review(start, [{ files: { [`${manual}git.md`]: undefined, [`${manual}es/git.md`]: undefined } }])).toEqual([]);
+    expect(review(start, [{ files: { [`${manual}git.md`]: 'Git now', [`${manual}es/git.md`]: undefined } }])).toEqual([`${manual}es/git.md`]);
   });
 
-  test('accepts an explained trailer', () => {
-    expect(declaresTranslationsUnchanged('Fix a typo\n\nTranslations-Unchanged: English spelling only')).toBe(true);
-    expect(declaresTranslationsUnchanged('Fix a typo\n\nTranslations-Unchanged: typo')).toBe(false);
+  test('follows renamed pages, and a trailer on an earlier edit still excuses them', () => {
+    const start = { [`${manual}git.md`]: 'Git', [`${manual}es/git.md`]: 'Git' };
+    const moves = { [`${manual}git.md`]: `${manual}trees.md`, [`${manual}es/git.md`]: `${manual}es/trees.md` };
+    const rename = { moves, files: { [`${manual}trees.md`]: 'Git and worktrees', [`${manual}es/trees.md`]: 'Git' } };
+    expect(review(start, [rename])).toEqual([`${manual}es/trees.md`]);
+    const excused = [{ files: { [`${manual}git.md`]: 'Git and worktrees' }, reason: 'spelling only' }, rename];
+    expect(review(start, excused)).toEqual([]);
+    expect(review(start, [...excused, { files: { [`${manual}trees.md`]: 'Worktrees' } }])).toEqual([`${manual}es/trees.md`]);
   });
 
-  test('only accepts the trailer in the final trailer paragraph', () => {
-    expect(declaresTranslationsUnchanged('Fix\n\nTranslations-Unchanged: English spelling only\n\nMore text')).toBe(false);
-    expect(declaresTranslationsUnchanged('Fix\n\nTranslations-Unchanged: English spelling only\nMore text')).toBe(false);
-    expect(declaresTranslationsUnchanged('Fix\n\nTranslations-Unchanged: English spelling only\n continued reason')).toBe(true);
-    expect(declaresTranslationsUnchanged('Fix\n\nTranslations-Unchanged: English spelling only\nSigned-off-by: Example')).toBe(true);
-  });
-
-  test('covers the manual i18n catalogs per key', () => {
-    expect(review({
-      'docs/website/src/content/i18n/en.json': { base: catalog({ 'search.label': 'Search' }), head: catalog({ 'search.label': 'Search manual' }) },
-      'docs/website/src/content/i18n/es.json': { base: catalog({ 'search.label': 'Buscar' }), head: catalog({ 'search.label': 'Buscar' }) },
-      'docs/website/src/content/i18n/zh-CN.json': { base: catalog({ 'search.label': '搜索' }), head: catalog({ 'search.label': '搜索手册' }) },
-    })).toEqual(['docs/website/src/content/i18n/es.json: search.label']);
-  });
-
-  test('follows renamed manual pages and flags translations that only moved', () => {
-    const oldPage = 'docs/website/src/content/docs/git.md';
-    const newPage = 'docs/website/src/content/docs/git-worktrees.md';
-    const oldTranslation = 'docs/website/src/content/docs/es/git.md';
-    const newTranslation = 'docs/website/src/content/docs/es/git-worktrees.md';
-    const read = (revision: string, path: string) => ({
-      base: { [oldPage]: 'Git', [oldTranslation]: 'Git' },
-      head: { [newPage]: 'Git and worktrees', [newTranslation]: 'Git' },
-    } as Record<string, Record<string, string>>)[revision]?.[path] ?? null;
-    const changes = [
-      { status: 'renamed' as const, path: newPage, previous: oldPage },
-      { status: 'renamed' as const, path: newTranslation, previous: oldTranslation },
-    ];
-    expect(staleTranslations({
-      base: 'base',
-      head: 'head',
-      changes,
-      read: (revision, path) => revision === 'head' && path === 'web/project.inlang/settings.json' ? settings : read(revision, path),
-    })).toEqual([newTranslation]);
-  });
-
-  test('a trailer only excuses English keys changed by the commit that carries it', () => {
-    const revisions: Record<string, Record<string, string>> = {
-      base: {
-        'web/project.inlang/settings.json': settings,
-        'web/messages/en.json': catalog({ first: 'First message text', second: 'Second message text' }),
-        'web/messages/es.json': catalog({ first: 'Primero', second: 'Segundo' }),
-      },
-      c1: {
-        'web/project.inlang/settings.json': settings,
-        'web/messages/en.json': catalog({ first: 'First message changed', second: 'Second message text' }),
-        'web/messages/es.json': catalog({ first: 'Primero', second: 'Segundo' }),
-      },
-      c2: {
-        'web/project.inlang/settings.json': settings,
-        'web/messages/en.json': catalog({ first: 'First message changed', second: 'Second message changed' }),
-        'web/messages/es.json': catalog({ first: 'Primero', second: 'Segundo' }),
-      },
-    };
-    const read = (revision: string, path: string) => revisions[revision]?.[path] ?? null;
-    const changes = [{ status: 'modified' as const, path: 'web/messages/en.json' }];
-    const commits = [
-      { base: 'base', head: 'c1', message: 'Tweak first\n\nTranslations-Unchanged: Wording only', changes },
-      { base: 'c1', head: 'c2', message: 'Change second meaning', changes },
-    ];
-    expect(staleTranslations({ base: 'base', head: 'c2', changes, read })).toEqual([
-      'web/messages/es.json: first',
-      'web/messages/es.json: second',
-    ]);
-    expect(translationReview({ base: 'base', head: 'c2', changes, commits, read })).toEqual([
-      'web/messages/es.json: second',
-    ]);
-  });
-
-  test('caches each revision and path read during a review', () => {
-    const revisions: Record<string, Record<string, string>> = {
-      base: {
-        'web/project.inlang/settings.json': settings,
-        'web/messages/en.json': catalog({ first: 'First message text', second: 'Second message text' }),
-        'web/messages/es.json': catalog({ first: 'Primero', second: 'Segundo' }),
-      },
-      c1: {
-        'web/project.inlang/settings.json': settings,
-        'web/messages/en.json': catalog({ first: 'First message changed', second: 'Second message text' }),
-        'web/messages/es.json': catalog({ first: 'Primero', second: 'Segundo' }),
-      },
-      c2: {
-        'web/project.inlang/settings.json': settings,
-        'web/messages/en.json': catalog({ first: 'First message changed', second: 'Second message changed' }),
-        'web/messages/es.json': catalog({ first: 'Primero', second: 'Segundo' }),
-      },
-    };
-    const counts = new Map<string, number>();
-    const read = (revision: string, path: string) => {
-      const key = `${revision}:${path}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      return revisions[revision]?.[path] ?? null;
-    };
-    const changes = [{ status: 'modified' as const, path: 'web/messages/en.json' }];
-    const commits = [
-      { base: 'base', head: 'c1', message: 'Tweak first', changes },
-      { base: 'c1', head: 'c2', message: 'Change second meaning', changes },
-    ];
-    translationReview({ base: 'base', head: 'c2', changes, commits, read });
-    expect([...counts.values()].every((count) => count === 1)).toBe(true);
+  test('a trailer excuses only English changed by its own commit, and needs a reason', () => {
+    const start = { [english]: { first: 'First', second: 'Second' }, [spanish]: { first: 'Primero', second: 'Segundo' } };
+    const first = { files: { [english]: { first: 'First changed', second: 'Second' } } };
+    const second = { files: { [english]: { first: 'First changed', second: 'Second changed' } } };
+    expect(review(start, [{ ...first, reason: 'Wording only' }, second])).toEqual([`${spanish}: second`]);
+    expect(review(start, [{ ...first, reason: 'typo' }])).toEqual([`${spanish}: first`]);
+    expect(review(start, [{ ...first, reason: 'Wording only' }, { files: { [english]: { first: 'Other', second: 'Second' } } }]))
+      .toEqual([`${spanish}: first`]);
+    expect(review(start, [{ ...first, reason: 'Wording only' }], false)).toEqual([`${spanish}: first`]);
   });
 
   test('parses git name-status records including renames', () => {
-    expect(parseNameStatus('M\0a.md\0R100\0old.md\0new.md\0A\0b.md\0D\0c.md\0')).toEqual([
-      { status: 'modified', path: 'a.md' },
-      { status: 'renamed', path: 'new.md', previous: 'old.md' },
-      { status: 'added', path: 'b.md' },
-      { status: 'deleted', path: 'c.md' },
+    expect(parseNameStatus('M\0a.md\0R100\0old.md\0new.md\0D\0c.md\0')).toEqual([
+      { previous: 'a.md', path: 'a.md' },
+      { previous: 'old.md', path: 'new.md' },
+      { previous: 'c.md', path: 'c.md' },
     ]);
   });
 });
