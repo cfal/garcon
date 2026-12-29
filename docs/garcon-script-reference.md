@@ -641,7 +641,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 
 | Failure | Response |
 | --- | --- |
-| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. |
+| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. Text may follow the closing tag on the same or next line only if no text precedes the block. |
 | `SYNTAX`, `INVALID_ARGUMENT`, `RUNTIME` | Check block placement, argument order, keyword names and types. |
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |

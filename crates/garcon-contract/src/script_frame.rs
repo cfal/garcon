@@ -129,6 +129,7 @@ impl Serialize for ScriptKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptFrameError {
     Invalid,
+    Surrounded,
     Mixed,
     TooLarge,
 }
@@ -136,7 +137,7 @@ pub enum ScriptFrameError {
 impl ScriptFrameError {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Invalid => "INVALID_SCRIPT_FRAME",
+            Self::Invalid | Self::Surrounded => "INVALID_SCRIPT_FRAME",
             Self::Mixed => "MIXED_SCRIPT_COMMANDS",
             Self::TooLarge => "SCRIPT_TOO_LARGE",
         }
@@ -146,6 +147,9 @@ impl ScriptFrameError {
         match self {
             Self::Invalid => {
                 "Place one complete <garcon-script> block at the end of the response, tags on their own lines, outside Markdown fences, no tool call after it."
+            }
+            Self::Surrounded => {
+                "There is text on both sides of the <garcon-script> block. Put the block at the end of the response."
             }
             Self::Mixed => "Do not combine a script with other commands in one message.",
             Self::TooLarge => "Script source exceeds 64 KiB.",
@@ -222,15 +226,8 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
         return Some(reject(ScriptFrameError::Mixed));
     }
     let suffix = after.trim_start();
-    if (!before.is_empty() && !suffix.is_empty())
-        || !after
-            .split('\n')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-    {
-        return Some(reject(ScriptFrameError::Invalid));
+    if !before.is_empty() && !suffix.is_empty() {
+        return Some(reject(ScriptFrameError::Surrounded));
     }
     let source = if raw.contains('\n') {
         let Some(lines) = raw.strip_prefix("\r\n").or_else(|| raw.strip_prefix('\n')) else {
@@ -293,17 +290,20 @@ mod tests {
     }
 
     #[test]
-    fn invalid_frame_message_points_to_trailing_block_while_parser_stays_unchanged() {
-        let expected = "Place one complete <garcon-script> block at the end of the response, tags on their own lines, outside Markdown fences, no tool call after it.";
-        assert_eq!(ScriptFrameError::Invalid.message(), expected);
-        let surrounded = assistant("Intro\n<garcon-script>\nreturn 1\n</garcon-script>\nReport.");
-        let frame = extract_script(&surrounded).unwrap();
-        assert_eq!(
-            frame.source.err().map(|error| error.message()),
-            Some(expected)
-        );
-        let leading = assistant("<garcon-script>\nreturn 1\n</garcon-script>\nReport.");
-        assert_eq!(extract_script(&leading).unwrap().source, Ok("return 1"));
+    fn trailing_text_is_allowed_only_when_the_script_comes_first() {
+        for separator in ["", "\n"] {
+            let text = format!("<garcon-script>\nreturn 1\n</garcon-script>{separator}Report.");
+            let leading = assistant(&text);
+            let frame = extract_script(&leading).unwrap();
+            assert_eq!(frame.source, Ok("return 1"));
+            assert_eq!(frame.remainder, "Report.");
+
+            let surrounded = assistant(&format!("Intro\n{text}"));
+            let error = extract_script(&surrounded).unwrap().source.unwrap_err();
+            assert_eq!(error.code(), "INVALID_SCRIPT_FRAME");
+            assert!(error.message().contains("both sides"));
+            assert!(error.message().contains("at the end"));
+        }
     }
 
     #[test]
@@ -330,7 +330,8 @@ mod tests {
             format!("{script}\n{script}"),
             format!("{OPEN}\n{script}\n{CLOSE}"),
             format!("{OPEN}return 1\n{CLOSE}"),
-            format!("{script} trailing"),
+            format!("{script}{CLOSE}"),
+            format!("{script}<garcon-get-chat-id />"),
             format!("{OPEN}{}{CLOSE}", "x".repeat(SCRIPT_MAX_SOURCE_BYTES + 1)),
         ] {
             assert!(extract_script(&assistant(&text)).unwrap().source.is_err());
