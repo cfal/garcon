@@ -19,6 +19,10 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
     use ScriptCall as Call;
     use ScriptCallResult as Answer;
     match (call, answer) {
+        (
+            Call::SetPreambleData { .. } | Call::DeletePreambleData { .. },
+            Answer::PreambleData {},
+        ) => Ok(Json::Null),
         (Call::ReplyParent(_), Answer::ReplyParent(result)) if result.is_valid() => direct(result),
         (Call::WatchTurns(_), Answer::WatchTurns(result))
         | (Call::WatchChildTurns(_), Answer::WatchChildTurns(result))

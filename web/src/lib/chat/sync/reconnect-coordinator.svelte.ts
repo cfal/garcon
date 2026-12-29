@@ -23,6 +23,14 @@ import type {
 	TranscriptBufferedBatch,
 	TranscriptReplayApplyResult,
 } from '$lib/chat/transcript/transcript-reconnect-replay.js';
+import type {
+	ActiveTranscriptState,
+	ChatSnapshotLoadOptions,
+} from '$lib/chat/transcript/active-transcript-state.svelte.js';
+
+interface ReconnectPanel {
+	readonly transcript: Pick<ActiveTranscriptState, 'captureReconnectReplayError'>;
+}
 
 interface ReconnectWsPort {
 	isConnected: boolean;
@@ -36,11 +44,12 @@ export interface ReconnectPanelRegistryPort {
 	readonly transcriptCache: Pick<ChatTranscriptCache,
 		'readAppliedCursor' | 'markValidated' | 'markStaleExcept' | 'trackReplayValidation'>;
 	visibleChatIds(): readonly string[];
-	panelsForChat(chatId: string): readonly unknown[];
+	visibleErroredChatIds(): readonly string[];
+	panelsForChat(chatId: string): readonly ReconnectPanel[];
 	hasInactiveWindow(chatId: string): boolean;
 	markChatStale(chatId: string): void;
 	handleViewReplacement(chatId: string): void;
-	loadChatSnapshot(chatId: string): Promise<boolean>;
+	loadChatSnapshot(chatId: string, options?: ChatSnapshotLoadOptions): Promise<boolean>;
 	invalidateChatSnapshot(chatId: string): void;
 	beginReconnectReplay(chatId: string, transcriptViewId: string): number;
 	applyReconnectReplayPage(
@@ -98,12 +107,18 @@ interface TranscriptReplayInput {
 	readonly apply: (message: ChatSubscribedMessage) => Promise<boolean | void> | boolean | void;
 }
 
+interface ForegroundRecovery {
+	readonly epoch: number;
+	promise: Promise<void>;
+}
+
 export class ChatReconnectCoordinator {
 	#wasConnected = false;
 	#hasConnectedBefore = false;
 	#reconnectEpoch = 0;
 	readonly #suppressedChats = new Map<string, symbol>();
 	#suppressedRefreshEpoch: number | null = null;
+	readonly #foregroundRecoveries = new Map<string, ForegroundRecovery>();
 
 	constructor(private readonly options: ChatReconnectCoordinatorOptions) {}
 
@@ -182,6 +197,27 @@ export class ChatReconnectCoordinator {
 		await this.#handleConnected();
 	}
 
+	recoverVisibleErroredPanels(): Promise<void> {
+		if (!this.options.ws.isConnected) return Promise.resolve();
+		const epoch = this.#reconnectEpoch;
+		return Promise.all(this.options.panels.visibleErroredChatIds()
+			.map(chatId => this.#recoverErroredPanel(chatId, epoch)))
+			.then(() => undefined);
+	}
+
+	#recoverErroredPanel(chatId: string, epoch: number): Promise<void> {
+		const current = this.#foregroundRecoveries.get(chatId);
+		if (current?.epoch === epoch) return current.promise;
+		const entry: ForegroundRecovery = { epoch, promise: Promise.resolve() };
+		entry.promise = this.#loadRenderedSnapshot(chatId, epoch).finally(() => {
+			if (this.#foregroundRecoveries.get(chatId) === entry) {
+				this.#foregroundRecoveries.delete(chatId);
+			}
+		});
+		this.#foregroundRecoveries.set(chatId, entry);
+		return entry.promise;
+	}
+
 	async #handleConnected(): Promise<void> {
 		const chatId = this.options.sessions.selectedChatId;
 
@@ -225,6 +261,9 @@ export class ChatReconnectCoordinator {
 		}
 		const replayToken = panels.beginReconnectReplay(chatId, cursor.transcriptViewId);
 		const validation = panels.transcriptCache.trackReplayValidation(chatId);
+		const replayErrorClearers = panels.panelsForChat(chatId)
+			.map(panel => panel.transcript.captureReconnectReplayError())
+			.filter(clear => clear !== null);
 		try {
 			const message = await this.#replayTranscript({
 				chatId,
@@ -253,6 +292,7 @@ export class ChatReconnectCoordinator {
 				return;
 			}
 			panels.transcriptCache.markValidated(chatId);
+			for (const clearError of replayErrorClearers) clearError();
 		} catch {
 			panels.abortReconnectReplay(replayToken, chatId);
 			if (epoch === this.#reconnectEpoch) await this.#loadRenderedSnapshot(chatId, epoch);
@@ -274,7 +314,7 @@ export class ChatReconnectCoordinator {
 		if (epoch !== this.#reconnectEpoch) return;
 		panels.invalidateChatSnapshot(chatId);
 		try {
-			await panels.loadChatSnapshot(chatId);
+			await panels.loadChatSnapshot(chatId, { force: true });
 		} catch {
 			if (epoch === this.#reconnectEpoch) panels.markChatStale(chatId);
 		}

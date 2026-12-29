@@ -721,7 +721,7 @@ inherit execution settings, or make either chat wait for the other. `--parent` i
 creation-only and cannot be used with `resume`. Use `set-parent` to edit delegation
 later.
 
-`garcon-cli list preambles` marks a broken text preamble as `unavailable`.
+`garcon-cli list preambles` marks a preamble as `unavailable` when the controller reports a text or script error. With `--json`, the CLI returns the controller’s catalog unchanged.
 Repair the file or save a replacement before selecting it in a new chat.
 
 For `start` and `start-async`, omit both preamble flags to let the server

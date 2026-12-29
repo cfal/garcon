@@ -1,20 +1,11 @@
+import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client';
 import { PreamblesStore } from '../preambles-store.svelte';
 import type { Preamble, PreamblesSnapshot } from '$shared/preambles';
 
 function preamble(id: string): Preamble {
-	return {
-		id,
-		enabled: true,
-		title: `Preamble ${id}`,
-		content: `Content ${id}`,
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-		createdAt: '2029-01-01T00:00:00.000Z',
-		updatedAt: '2029-01-01T00:00:00.000Z',
-	};
+	return globalPreamble(id, `Preamble ${id}`, `Content ${id}`);
 }
 
 function snapshot(revision: number, ids: string[]): PreamblesSnapshot {
@@ -40,6 +31,15 @@ describe('PreamblesStore', () => {
 	it('keeps unavailable script source in the editor only', async () => {
 		const script = { ...preamble('a'), content: '', script: 'source' };
 		const catalog = { revision: 1, preambles: [script], scriptErrors: { a: 'Combined limit' } };
+		const store = new PreamblesStore({ get: vi.fn().mockResolvedValue(catalog) });
+		await store.ensureLoaded();
+		expect(store.preambles[0]?.script).toBe('');
+		expect(store.snapshot?.preambles[0]?.script).toBe('source');
+	});
+
+	it('masks script source with composition errors', async () => {
+		const script = { ...preamble('a'), content: '', script: 'source' };
+		const catalog = { revision: 1, preambles: [script], textErrors: { a: 'Combined limit' } };
 		const store = new PreamblesStore({ get: vi.fn().mockResolvedValue(catalog) });
 		await store.ensureLoaded();
 		expect(store.preambles[0]?.script).toBe('');

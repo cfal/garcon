@@ -1,6 +1,6 @@
 import type {
 	ActiveTranscriptPort,
-	ChatLoadMessagesOptions,
+	ChatSnapshotLoadOptions,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import type { LocalNoticeSource } from '$lib/chat/transcript/local-notice.js';
@@ -62,7 +62,7 @@ export type SessionTranscriptLoadTarget = Pick<
 	transcriptCache: Pick<ChatTranscriptCache, 'readAppliedCursor'>;
 };
 
-export type PanelTranscriptSnapshotLoader = (options: ChatLoadMessagesOptions) => Promise<boolean>;
+export type PanelTranscriptSnapshotLoader = (options: ChatSnapshotLoadOptions) => Promise<boolean>;
 
 type SessionComposerState = Pick<
 	ComposerState,

@@ -75,6 +75,8 @@
 		getProjectResolution,
 		getGitBranchActions,
 		getChatDrafts,
+		getForegroundRecovery,
+		hasForegroundRecovery,
 		getConversationUi,
 		getConversationLifecycles,
 		getConversationPanels,
@@ -177,6 +179,7 @@
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
 	const projectResolution = getProjectResolution();
+	const foregroundRecovery = hasForegroundRecovery() ? getForegroundRecovery() : null;
 	const reconnectCoordinator = new ChatReconnectCoordinator({
 		ws,
 		panels: conversationPanels,
@@ -237,6 +240,9 @@
 	});
 
 	reconnectCoordinator.mount();
+	onMount(() => foregroundRecovery?.registerTranscriptRecovery(
+		() => reconnectCoordinator.recoverVisibleErroredPanels(),
+	));
 
 	function currentPanel() {
 		return conversationPanels.composerPanel;
@@ -701,17 +707,18 @@
 	const scriptPermission = $derived.by(() => {
 		const session = currentScriptPolicy;
 		if (!session) return;
-		const resetKey = JSON.stringify({
+		const target = {
 			...session.target,
 			executorId: sessions.selectedChat?.executorId ?? 'local',
-			policyRevision: session.snapshot?.policyRevision ?? 'loading',
-		});
+		};
+		const resetKey = JSON.stringify({ ...target, policyRevision: session.snapshot?.policyRevision ?? 'loading' });
 		return {
 			value: session.snapshot?.chatScriptPermissions ?? 'executor',
 			ceiling: session.snapshot?.ceiling,
 			disabled: directAdmissionPending || !session.fresh,
 			busy: session.writing || session.refreshing,
 			error: session.error,
+			targetKey: JSON.stringify(target),
 			resetKey,
 			onRefresh: () => {
 				if (!session.fresh && !session.refreshing) void session.refresh();

@@ -18,10 +18,10 @@
 </script>
 
 <nav
-	class="flex-shrink-0 border-t border-border bg-card pb-safe"
+	class="flex-shrink-0 border-t border-border bg-card"
 	aria-label={m.mobile_workspace_navigation()}
 >
-	<div class="flex items-center justify-around px-1 py-1">
+	<div class="flex items-center justify-around px-1 pt-1 pb-[max(var(--spacing),calc(env(safe-area-inset-bottom,0px)*0.35))]">
 		<button
 			type="button"
 			class="flex flex-col items-center gap-0.5 px-1 min-[360px]:px-2 py-1.5 rounded-md text-muted-foreground hover:text-foreground transition-colors"

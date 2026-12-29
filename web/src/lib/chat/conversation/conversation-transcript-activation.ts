@@ -1,7 +1,7 @@
 import { getChatSnapshot } from '$lib/api/chats.js';
 import {
 	INITIAL_VISIBLE_MESSAGES,
-	type ChatLoadMessagesOptions,
+	type ChatSnapshotLoadOptions,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type {
 	PanelTranscriptSnapshotLoader,
@@ -17,6 +17,7 @@ type TranscriptActivationDeps = Pick<
 export interface TranscriptActivationOptions {
 	minimumMessageLimit?: number;
 	restoreBottom?: boolean;
+	force?: boolean;
 }
 
 export async function loadChatTranscript(
@@ -41,9 +42,10 @@ export async function loadChatTranscript(
 
 	const executionResponse = deps.conversationUi.captureExecutionResponse();
 	const initialSnapshotPromise = getChatSnapshot(chatId, 1).catch(() => null);
-	const loadOptions: ChatLoadMessagesOptions = {
+	const loadOptions: ChatSnapshotLoadOptions = {
 		minimumLimit: minimumMessageLimit,
 		purpose: 'activation',
+		...(options.force ? { force: true } : {}),
 	};
 	if (loadPanelSnapshot) {
 		const loaded = await loadPanelSnapshot(loadOptions);

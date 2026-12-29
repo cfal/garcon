@@ -56,12 +56,14 @@ import {
 import {
 	ActiveTranscriptPresentationState,
 	INITIAL_VISIBLE_MESSAGES,
+	type ChatLoadStatus,
 } from './active-transcript-presentation-state.svelte.js';
 export type {
 	ActiveTranscriptPort,
 	ChatCursor,
 	ChatLoadMessagesOptions,
 	ChatRestoreResult,
+	ChatSnapshotLoadOptions,
 } from './active-transcript-port.js';
 export type { ChatDisplayRow } from './transcript-row-projection.js';
 export { INITIAL_VISIBLE_MESSAGES } from './active-transcript-presentation-state.svelte.js';
@@ -90,10 +92,26 @@ export interface SharedTranscriptCommit {
 	readonly outcome: Extract<ChatTranscriptApplyResult, { status: 'applied' }>;
 }
 
+interface SnapshotSettledState {
+	loadStatus: ChatLoadStatus;
+	loadError: string | null;
+	replayClearableError: symbol | null;
+}
+
+type TranscriptCommitBuffer =
+	| {
+			owner: 'snapshot';
+			chatId: string | null;
+			settled: SnapshotSettledState;
+			batches: TranscriptAppendBatch[];
+	  }
+	| { owner: number; batches: TranscriptAppendBatch[] };
+
 export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 	readonly transcriptCache: ChatTranscriptCache;
 	pagingRevision = $state(0);
-	#commitBuffer: { owner: 'snapshot' | number; batches: TranscriptAppendBatch[] } | null = null;
+	#commitBuffer: TranscriptCommitBuffer | null = null;
+	#replayClearableError: symbol | null = null;
 	#loadEpoch = 0;
 	#windowNavigationEpoch = 0;
 	#activeWindowNavigationEpoch: number | null = null;
@@ -132,7 +150,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		});
 		this.#snapshots = new TranscriptSnapshotLoader(this, {
 			isCurrentLoad: epoch => epoch === this.#loadEpoch,
-			finishFailedLoad: (chatId, epoch) => this.#finishFailedSnapshotLoad(chatId, epoch),
 			onHistoryUnavailable: (chatId, history) => this.#setUnavailableHistory(chatId, history),
 			onSnapshotResendCandidates: options.onSnapshotResendCandidates,
 			growVisibleWindow: () => this.growExpandedVisibleWindow(),
@@ -333,32 +350,101 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		return 'applied';
 	}
 
-	beginSnapshotLoad(): number {
+	beginSnapshotLoad(chatId = this.activeChatId): number {
 		const epoch = this.#beginLoadEpoch();
-		this.#commitBuffer = { owner: 'snapshot', batches: this.#commitBuffer?.batches ?? [] };
+		const settled = this.#settledLoadState();
+		const batches = this.#commitBuffer?.batches ?? [];
+		this.#commitBuffer = { owner: 'snapshot', chatId, settled, batches };
 		this.isLoadingMessages = true;
 		this.loadStatus = 'loading';
 		this.loadError = null;
+		this.#replayClearableError = null;
 		return epoch;
+	}
+
+	#settledLoadState(): SnapshotSettledState {
+		return this.#commitBuffer?.owner === 'snapshot' ? this.#commitBuffer.settled : {
+			loadStatus: this.loadStatus,
+			loadError: this.loadError,
+			replayClearableError: this.#replayClearableError,
+		};
+	}
+
+	#restoreSettledLoadState(settled: SnapshotSettledState): void {
+		this.loadStatus = settled.loadStatus;
+		this.loadError = settled.loadError;
+		this.#replayClearableError = settled.replayClearableError;
 	}
 
 	abortSnapshotLoad(epoch: number): void {
 		if (epoch !== this.#loadEpoch) return;
-		this.#commitBuffer = null;
-		this.isLoadingMessages = false;
+		if (this.#commitBuffer?.owner === 'snapshot') this.#restoreSettledLoadState(this.#commitBuffer.settled);
+		this.#drainSnapshotLoad(epoch);
 	}
 
-	#finishFailedSnapshotLoad(chatId: string, epoch: number): boolean {
+	failSnapshotLoad(
+		chatId: string,
+		epoch: number,
+		message: string,
+		replayClearable: boolean,
+	): boolean {
 		if (epoch !== this.#loadEpoch) return false;
 		if (this.activeChatId && this.activeChatId !== chatId) {
 			this.abortSnapshotLoad(epoch);
 			return false;
 		}
-
-		const buffered = this.#takeBufferedBatches();
-		this.isLoadingMessages = false;
-		this.#replayBufferedBatches(chatId, buffered);
+		this.#drainSnapshotLoad(epoch);
+		this.loadStatus = 'error';
+		this.loadError = message;
+		this.#replayClearableError = replayClearable ? Symbol() : null;
 		return true;
+	}
+
+	captureReconnectReplayError(): (() => boolean) | null {
+		const { transcriptViewId } = this;
+		const { loadStatus, replayClearableError } = this.#settledLoadState();
+		if (this.historyState.kind !== 'complete' || loadStatus !== 'error' || !replayClearableError) return null;
+		return () => {
+			if (
+				this.isLoadingMessages
+				|| this.loadStatus !== 'error'
+				|| this.#replayClearableError !== replayClearableError
+				|| this.transcriptViewId !== transcriptViewId
+				|| !this.#hasContinuousView()
+			) return false;
+			this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
+			this.loadError = null;
+			this.#replayClearableError = null;
+			return true;
+		};
+	}
+
+	#hasContinuousView(): boolean {
+		if (!this.activeChatId || this.historyState.kind !== 'complete') return false;
+		if (this.hasLaterMessages || this.loadedThroughOrdinal !== this.lastOrdinal) return false;
+		const cursor = this.transcriptCache.readAppliedCursor(this.activeChatId);
+		return cursor !== null
+			&& !cursor.stale
+			&& cursor.transcriptViewId === this.transcriptViewId
+			&& cursor.lastOrdinal === this.lastOrdinal;
+	}
+
+	#drainSnapshotLoad(epoch: number): void {
+		if (epoch !== this.#loadEpoch) return;
+		const buffer = this.#commitBuffer;
+		this.#commitBuffer = null;
+		this.isLoadingMessages = false;
+		if (buffer?.owner !== 'snapshot' || !buffer.chatId) return;
+		const cached = this.transcriptCache.readAppliedCursor(buffer.chatId);
+		let batches = buffer.batches;
+		if (cached && !cached.stale) {
+			if (this.transcriptViewId !== '' && cached.transcriptViewId !== this.transcriptViewId) return;
+			batches = batches.filter(batch => batch.transcriptViewId === cached.transcriptViewId);
+			if (buffer.batches.length > 0 && batches.length === 0) return;
+		}
+		if (this.#replayBufferedBatches(buffer.chatId, batches) !== 'applied') {
+			this.transcriptCache.markStale(buffer.chatId);
+		}
 	}
 
 	#takeBufferedBatches(): TranscriptAppendBatch[] {
@@ -385,8 +471,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		return 'applied';
 	}
 
-	installCachedSnapshot(chatId: string): PageApplyResult {
-		return this.#snapshots.installCachedSnapshot(chatId);
+	installCachedSnapshot(chatId: string, onEpoch?: (epoch: number) => void): PageApplyResult {
+		return this.#snapshots.installCachedSnapshot(chatId, onEpoch);
 	}
 
 	snapshotHandoffGuard(): () => boolean {
@@ -403,36 +489,51 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		demanded?: DemandedTranscriptWindow,
 	): PageApplyResult {
 		if (epoch !== this.#loadEpoch) return 'stale';
-
-		const buffered = this.#takeBufferedBatches();
-		const hasBufferedGenerationChange = buffered.some(
-			(batch) => batch.transcriptViewId !== page.transcriptViewId,
-		);
+		const hasBufferedGenerationChange = this.#commitBuffer?.batches.some(
+			batch => batch.transcriptViewId !== page.transcriptViewId,
+		) ?? false;
 		if (hasBufferedGenerationChange) {
 			this.#invalidatePageLoad();
-			this.isLoadingMessages = false;
 			return 'view-changed';
 		}
 
-		this.invalidatePendingHistoryLoad();
-		this.historyState = { kind: 'complete' };
-		const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode(this, chatId, page);
-		if (installMode === 'replace') this.#invalidatePageLoad();
-		this.#snapshots.installWindow(chatId, page, installMode);
-		this.options.onRecoveredMessages?.(chatId, page.messages);
-		if (requiredInstallMode === 'replace') this.#windowSelectionRevision += 1;
-		if (page.resendCandidates !== undefined) {
-			this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, demanded?.page ?? page);
+		const snapshotContinuation = this.#commitBuffer?.owner === 'snapshot'
+			? { chatId: this.#commitBuffer.chatId, settled: this.#commitBuffer.settled }
+			: null;
+		const buffered = this.#takeBufferedBatches();
+		try {
+			this.invalidatePendingHistoryLoad();
+			this.historyState = { kind: 'complete' };
+			const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode(this, chatId, page);
+			if (installMode === 'replace') this.#invalidatePageLoad();
+			this.#snapshots.installWindow(chatId, page, installMode);
+			this.options.onRecoveredMessages?.(chatId, page.messages);
+			if (requiredInstallMode === 'replace') this.#windowSelectionRevision += 1;
+			if (page.resendCandidates !== undefined) {
+				this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, demanded?.page ?? page);
+			}
+			if (this.combineMessages) {
+				if (installMode === 'preserve-window') this.#pageLoader.seed('earlier', null);
+				else if (demanded?.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, demanded.finalChunk);
+				else this.#pageLoader.seedRestoredAnchorTarget(chatId);
+			}
+			this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
+			this.loadError = null;
+			this.#replayClearableError = null;
+			this.isLoadingMessages = false;
+		} catch (error) {
+			if (snapshotContinuation) {
+				this.#commitBuffer = { owner: 'snapshot', ...snapshotContinuation, batches: buffered };
+				this.isLoadingMessages = true;
+			}
+			throw error;
 		}
-		if (this.combineMessages) {
-			if (installMode === 'preserve-window') this.#pageLoader.seed('earlier', null);
-			else if (demanded?.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, demanded.finalChunk);
-			else this.#pageLoader.seedRestoredAnchorTarget(chatId);
+		const result = this.#replayBufferedBatches(chatId, buffered);
+		if (result !== 'applied') {
+			this.transcriptCache.markStale(chatId);
+			if (snapshotContinuation) this.#restoreSettledLoadState(snapshotContinuation.settled);
 		}
-		this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
-		this.loadError = null;
-		this.isLoadingMessages = false;
-		return this.#replayBufferedBatches(chatId, buffered);
+		return result;
 	}
 
 	loadMessages(chatId: string, options: ChatLoadMessagesOptions = {}): Promise<ChatMessage[]> {
@@ -503,14 +604,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 
 	regroup(chatId: string, enabled: boolean): void {
 		this.combineMessages = enabled;
+		if (this.#commitBuffer?.owner === 'snapshot') this.abortSnapshotLoad(this.#loadEpoch);
 		this.#loadEpoch += 1;
-		if (this.#commitBuffer?.owner === 'snapshot') {
-			this.isLoadingMessages = false;
-			this.loadStatus = this.transcriptViewId ? 'loaded' : 'idle';
-			if (this.#replayBufferedBatches(chatId, this.#takeBufferedBatches()) !== 'applied') {
-				this.transcriptCache.markStale(chatId);
-			}
-		}
 		this.#invalidatePageLoad();
 		this.invalidatePendingWindowNavigation();
 		this.windowRevision += 1;
@@ -591,6 +686,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.hasEarlierMessages = false;
 		this.hasLaterMessages = false;
 		this.loadError = null;
+		this.#replayClearableError = null;
 	}
 
 	async navigateToWindow(
@@ -730,6 +826,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		if (this.hasLaterMessages) this.isUserScrolledUp = true;
 		this.loadStatus = page.messages.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;
+		this.#replayClearableError = null;
 		if (this.activeChatId) this.options.onRecoveredMessages?.(this.activeChatId, page.messages);
 		this.feedMutations.record('replacement');
 	}

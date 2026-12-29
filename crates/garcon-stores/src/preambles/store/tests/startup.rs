@@ -38,17 +38,15 @@ async fn restored_matching_text_cannot_break_the_whole_catalog() {
         let mut definition = store.snapshot().preambles[1].definition.clone();
         definition.enabled = false;
         let _fault = fail_next_directory_sync(&root.0.path().join("preambles").join(REMOTE));
-        store
-            .update(
-                REMOTE.into(),
-                definition,
-                CatalogTimestamp::fixture(EPOCH),
-                store.revision(),
-                || Ok(()),
-                no_references(),
-            )
-            .await
-            .unwrap();
+        update(
+            &store,
+            REMOTE,
+            definition,
+            store.revision(),
+            no_references(),
+        )
+        .await
+        .unwrap();
         assert!(!root.open().await.snapshot().preambles[1].definition.enabled);
     })
     .await;
@@ -99,15 +97,7 @@ async fn unfinishable_committed_body_survives_a_failed_save() {
         edit.content = "Next".into();
         let failure = fail_next_directory_sync(&root.dir());
         assert!(
-            store
-                .update(
-                    LOCAL.into(),
-                    edit,
-                    CatalogTimestamp::fixture(EPOCH),
-                    1,
-                    || Ok(()),
-                    no_references()
-                )
+            update(&store, LOCAL, edit, 1, no_references())
                 .await
                 .is_err()
         );
@@ -344,28 +334,6 @@ async fn failed_new_folder_flush_never_publishes_a_body() {
 }
 
 #[tokio::test]
-async fn failed_bundled_write_skips_only_that_entry() {
-    run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let bundles = bundled::definitions().unwrap();
-        let dir = root.path().join("preambles").join(&bundles[1].id);
-        let _failure = garcon_base::json_file_store::testing::fail_directory_sync(&dir);
-        let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
-            .await
-            .unwrap();
-        assert_eq!(store.snapshot().preambles.len(), bundles.len() - 1);
-        assert!(
-            !store
-                .snapshot()
-                .preambles
-                .iter()
-                .any(|entry| entry.id == bundles[1].id)
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn unreadable_pending_blocks_hand_edit_and_repair() {
     run_local(async {
         let root = Workspace::create().await;
@@ -415,15 +383,7 @@ async fn hand_edit_publishes_only_the_written_revision_and_keeps_pending_on_erro
             fs::write(root.file("content.txt.new"), "Discard")
                 .await
                 .unwrap();
-            let writer = Rc::new(FaultWriter {
-                rename,
-                write_started: Notify::new(),
-                release_write: Notify::new(),
-            });
-            writer.release_write.notify_one();
-            let store = PreambleStore::open_with_writer(root.0.path(), writer)
-                .await
-                .unwrap();
+            let store = root.open_with_fault(rename).await;
             assert_eq!(store.revision(), 1 + u64::from(rename));
             assert!(fs::try_exists(root.file("content.txt.new")).await.unwrap());
             let error = store
@@ -517,33 +477,27 @@ async fn script_over_combined_limit_can_be_switched_off_or_shortened() {
             let snapshot = store.snapshot();
             let mut definition = snapshot.preambles[1].definition.clone();
             assert_eq!(definition.script.as_deref(), Some(source.as_str()));
-            assert!(definition.script_error().unwrap().contains("combined"));
-            let decoded =
-                garcon_contract::preambles::normalize_preambles_snapshot(&json!(snapshot)).unwrap();
-            assert_eq!(
-                decoded.preambles[1].definition.script_error(),
-                definition.script_error()
-            );
+            let error = definition.text_error.as_deref().unwrap();
+            assert!(error.contains("combined"));
+            assert_eq!(json!(snapshot)["textErrors"][REMOTE], error);
             definition.enabled = shorten;
             let expected = if shorten {
                 source.replace(&"x".repeat(32000), "short")
             } else {
                 source
             };
-            definition.script = Some(expected.parse().unwrap());
+            definition.script = Some(expected.parse().expect("shortened source parses"));
             let _no_body_write = (!shorten)
                 .then(|| fail_next_directory_sync(&root.0.path().join("preambles").join(REMOTE)));
-            store
-                .update(
-                    REMOTE.into(),
-                    definition,
-                    CatalogTimestamp::fixture(EPOCH),
-                    store.revision(),
-                    || Ok(()),
-                    no_references(),
-                )
-                .await
-                .unwrap();
+            update(
+                &store,
+                REMOTE,
+                definition,
+                store.revision(),
+                no_references(),
+            )
+            .await
+            .unwrap();
             for saved in [store.snapshot(), root.open().await.snapshot()] {
                 let entry = &saved.preambles[1].definition;
                 assert_eq!(entry.enabled, shorten);

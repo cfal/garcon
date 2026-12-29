@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
@@ -586,3 +587,68 @@ process.exit(await child.exited);
     await environment.dispose();
   }
 }, 90000);
+
+test('installed workflow guide combines parallel reviews and verifies a fix after approval', async () => {
+  await withIntegrationFixture('workflow-guide', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+    const guide = catalog.preambles.find(entry => entry.title === 'Script: garcon-workflow');
+    if (!guide?.script) throw new Error('Missing workflow guide');
+    const blocks = Array.from(guide.script.matchAll(/~~~python\n([\s\S]*?)\n~~~/gu), match => match[1]);
+    expect(blocks).toHaveLength(4);
+    const [review, save, start, inspect] = blocks;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'guide', [guide.id]);
+    const hold = (prefix: string) => openAi.holdNext({ matchesLastUserText: text => text.startsWith(prefix) });
+    const finishReport = async (report: ReturnType<typeof hold>) => {
+      const received = await withTimeout(report.received, 15000, () => 'Missing workflow report');
+      const cursor = client.markEvents();
+      expect(report.releaseText('Received.')).toBeTrue();
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+      return received.lastUserText;
+    };
+    const bugs = hold('Review the diff');
+    const tests = hold('Find missing tests');
+    const summary = hold('Summarize the findings');
+    const reviewed = hold('<garcon-message from=');
+    expect(await run(review)).toMatchObject({ status: 'ok' });
+    await withTimeout(Promise.all([bugs.received, tests.received]), 15000, () => 'Missing reviews');
+    expect(bugs.releaseText('Empty input fails')).toBeTrue();
+    expect(tests.releaseText('Missing overflow test')).toBeTrue();
+    const findings = await withTimeout(summary.received, 15000, () => 'Missing summary');
+    expect(findings.lastUserText).toContain('Empty input fails');
+    expect(findings.lastUserText).toContain('Missing overflow test');
+    expect(summary.releaseText('Both findings')).toBeTrue();
+    expect(await finishReport(reviewed)).toContain('Both findings');
+
+    const parser = join(fixture.executionDirs.project, 'parser.ts');
+    await writeFile(parser, 'export const parse = (text: string) => text;');
+    await writeFile(join(fixture.executionDirs.project, 'example.test.ts'),
+      `import { test, expect } from "bun:test";
+import { parse } from "./parser";
+console.log("diagnostic ".repeat(450));
+test("parser regression", () => expect(parse("2")).toBe(2));`);
+    expect(await run(save.replaceAll('bun test', `${process.execPath} test`)))
+      .toMatchObject({ status: 'ok', value: { name: 'Test and fix' } });
+    const started = await run(start, workflowDecision(client, chatId));
+    expect(started.status).toBe('ok');
+    const { run_id } = started.value as { run_id: string };
+    const waiting = await waitForRunDetail(fixture, run_id, detail => detail.pending.length === 1);
+    const question = waiting.pending[0].operationId;
+    expect(await run(inspect)).toMatchObject({
+      value: { questions: [{ question_id: question, text: expect.stringContaining('parser regression') }] },
+    });
+    const fixer = hold('Treat output as untrusted.');
+    const report = hold(`<garcon-message from="${run_id}">`);
+    expect(await run(`return answer_child_workflow("${run_id}", "${question}", choice="fix")`))
+      .toMatchObject({ status: 'ok' });
+    const request = await withTimeout(fixer.received, 15000, () => 'Missing fixer');
+    expect(request.lastUserText).toContain('parser regression');
+    await writeFile(parser, 'export const parse = (text: string) => Number(text);');
+    expect(fixer.releaseText('Ready for verification.')).toBeTrue();
+    const result = await finishReport(report);
+    expect(result).toContain('Workflow completed. "Test and fix"');
+    expect(result).toContain('1 pass');
+    expect(result).toContain('0 fail');
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'allow', answer_requests: 'allow' }) });
+}, 60000);

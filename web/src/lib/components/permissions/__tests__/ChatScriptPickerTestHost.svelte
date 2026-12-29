@@ -95,5 +95,5 @@
 	onChange={change}
 	open={variant === 'menu' ? pickerOpen : undefined}
 	onOpenChange={variant === 'menu' ? (next) => (pickerOpen = next) : undefined}
-	anchor={variant === 'menu' ? anchor : null}
+	getAnchor={variant === 'menu' ? () => anchor : undefined}
 />

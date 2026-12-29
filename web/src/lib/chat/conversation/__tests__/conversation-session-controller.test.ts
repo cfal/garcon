@@ -805,15 +805,17 @@ describe('ConversationSessionController', () => {
 		deps.chatState.loadMessages = vi.fn().mockResolvedValue([]);
 		const controller = new ConversationSessionController(deps);
 
-		await controller.loadPanelChat('chat-1', panelTranscript, loadPanelSnapshot);
+		await controller.loadPanelChat('chat-1', panelTranscript, loadPanelSnapshot, { force: true });
 
 		expect(loadPanelSnapshot).toHaveBeenCalledWith({
 			minimumLimit: 0,
 			purpose: 'activation',
+			force: true,
 		});
 		expect(panelLoad).toHaveBeenCalledWith('chat-1', {
 			minimumLimit: 0,
 			purpose: 'activation',
+			force: true,
 		});
 		expect(markValidated).not.toHaveBeenCalled();
 		expect(deps.chatState.loadMessages).not.toHaveBeenCalled();

@@ -785,14 +785,7 @@
 		{/if}
 		<div
 			data-workspace-content
-			class={[
-				'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-				!isMobile &&
-					!hideChatList &&
-					!chatListAutohide.active &&
-					localSettings.chatListDock === 'right' &&
-					'any-pointer-coarse:me-3',
-			]}
+			class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
 			{@attach collapseAutohiddenChatListOnWorkspaceInteraction}
 		>
 			<div class="min-h-0 flex-1 overflow-hidden">

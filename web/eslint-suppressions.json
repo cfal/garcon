@@ -29,11 +29,6 @@
       "count": 1
     }
   },
-  "src/lib/chat/conversation/conversation-panel-registry.svelte.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/lib/chat/sessions/chat-session-records.ts": {
     "complexity": {
       "count": 1
@@ -120,11 +115,6 @@
   },
   "src/lib/components/layout/app-shell-route-sync.svelte.ts": {
     "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/lib/components/rich-text/MermaidViewerDialog.svelte": {
-    "svelte/max-lines-per-block": {
       "count": 1
     }
   },

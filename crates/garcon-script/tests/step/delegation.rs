@@ -9,7 +9,12 @@ fn replay(source: &str, expected: Value, mut receipt: Value) {
     let mut script = request(source);
     let interrupt = Interrupt::new();
     let reply = step(&script, &interrupt);
-    let ScriptStepReply::Need { index: 0, call } = reply else {
+    let ScriptStepReply::Need {
+        chat_data: _,
+        index: 0,
+        call,
+    } = reply
+    else {
         panic!("{reply:?}")
     };
     assert_eq!(
@@ -26,7 +31,7 @@ fn replay(source: &str, expected: Value, mut receipt: Value) {
         step(&script, &interrupt),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(serde_json::from_value(receipt).unwrap()),
-            persist: None,
+            chat_data: None,
         }
     );
 }

@@ -106,6 +106,7 @@ describe('sidebar tree guide geometry', () => {
 			const { container } = render(SidebarDisplayPreview, {
 				options: {
 					...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
+					collapseDelegatedChatsByDefault: false,
 					chatItemLayout: 'single-line',
 					chatFontScale,
 				},
@@ -143,6 +144,7 @@ describe('sidebar tree guide geometry', () => {
 			const { container } = render(SidebarDisplayPreview, {
 				options: {
 					...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
+					collapseDelegatedChatsByDefault: false,
 					hideIdleDelegatedChats: false,
 					chatItemLayout,
 				},
@@ -164,6 +166,7 @@ describe('sidebar tree guide geometry', () => {
 		const { container } = render(SidebarDisplayPreview, {
 			options: {
 				...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
+				collapseDelegatedChatsByDefault: false,
 				groupingFields: [{ field: 'project', enabled: true }],
 				groupNestedProjectPaths: false,
 				chatItemLayout: 'single-line',

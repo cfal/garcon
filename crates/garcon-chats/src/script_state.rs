@@ -10,15 +10,15 @@ use garcon_base::{
     keyed_lock::KeyedLock,
 };
 use garcon_contract::{
-    script::{SCRIPT_MAX_VALUE_BYTES, ScriptObject, object_depth_is_valid, script_fits_encoded},
-    script_result::ScriptPersistStatus,
+    script::{SCRIPT_MAX_VALUE_BYTES, ScriptObject, object_is_valid, script_fits_encoded},
+    script_result::ScriptChatDataStatus,
 };
 use garcon_ledger::{
     contracts::TranscriptViewId,
     store::{LedgerKey, LedgerPin, TranscriptLedgerStore},
 };
 use garcon_stores::persistence::DetachedWrites;
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 const VERSION: u32 = 1;
@@ -29,32 +29,8 @@ const MAX_FILE_BYTES: usize = SCRIPT_MAX_VALUE_BYTES + 128;
 pub struct ScriptStateSnapshot {
     version: u32,
     pub revision: u64,
-    #[serde(deserialize_with = "read_dictionary")]
+    #[serde(deserialize_with = "garcon_js::json::unique_entries")]
     pub data: ScriptObject,
-}
-
-fn read_dictionary<'de, D: Deserializer<'de>>(decoder: D) -> Result<ScriptObject, D::Error> {
-    struct Dictionary;
-
-    impl<'de> de::Visitor<'de> for Dictionary {
-        type Value = ScriptObject;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a script state dictionary")
-        }
-
-        fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut fields = ScriptObject::new();
-            while let Some((key, value)) = map.next_entry()? {
-                if fields.insert(key, value).is_some() {
-                    return Err(de::Error::custom("duplicate state key"));
-                }
-            }
-            Ok(fields)
-        }
-    }
-
-    decoder.deserialize_map(Dictionary)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -78,21 +54,21 @@ pub enum ScriptStateError {
 impl ScriptStateError {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Unavailable => "STATE_UNAVAILABLE",
-            Self::Corrupt => "STATE_CORRUPT",
-            Self::Invalid => "INVALID_PERSIST",
-            Self::Conflict => "STATE_CONFLICT",
+            Self::Unavailable => "CHAT_DATA_UNAVAILABLE",
+            Self::Corrupt => "CHAT_DATA_CORRUPT",
+            Self::Invalid => "INVALID_CHAT_DATA",
+            Self::Conflict => "CHAT_DATA_CONFLICT",
             Self::Cancelled => "CANCELLED",
-            Self::WriteFailed => "STATE_WRITE_FAILED",
-            Self::Unknown => "STATE_WRITE_UNKNOWN",
+            Self::WriteFailed => "CHAT_DATA_WRITE_FAILED",
+            Self::Unknown => "CHAT_DATA_WRITE_UNKNOWN",
         }
     }
 
-    pub fn persist_status(self) -> ScriptPersistStatus {
+    pub fn chat_data_status(self) -> ScriptChatDataStatus {
         match self {
-            Self::Unknown => ScriptPersistStatus::Unknown,
-            Self::Conflict => ScriptPersistStatus::Conflict,
-            _ => ScriptPersistStatus::Discarded,
+            Self::Unknown => ScriptChatDataStatus::Unknown,
+            Self::Conflict => ScriptChatDataStatus::Conflict,
+            _ => ScriptChatDataStatus::Discarded,
         }
     }
 }
@@ -147,8 +123,8 @@ impl ScriptStateStore {
         snapshot: &ScriptStateSnapshot,
         data: ScriptObject,
         guard: Rc<dyn Fn() -> bool>,
-    ) -> Result<ScriptPersistStatus, ScriptStateError> {
-        if !object_depth_is_valid(&data) || !script_fits_encoded(&data, SCRIPT_MAX_VALUE_BYTES) {
+    ) -> Result<ScriptStateSnapshot, ScriptStateError> {
+        if !object_is_valid(&data) {
             return Err(ScriptStateError::Invalid);
         }
         let update = Update {
@@ -156,12 +132,7 @@ impl ScriptStateStore {
             data,
             guard,
         };
-        let saved = self.access(key, view, Some(update)).await?;
-        Ok(if saved.revision == snapshot.revision {
-            ScriptPersistStatus::Unchanged
-        } else {
-            ScriptPersistStatus::Committed
-        })
+        self.access(key, view, Some(update)).await
     }
 
     async fn access(

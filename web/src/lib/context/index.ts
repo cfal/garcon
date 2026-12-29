@@ -43,6 +43,7 @@ import type { TransientLayerRegistry } from '$lib/workspace/transient-layers.sve
 import type { SurfaceFrameRegistry } from '$lib/workspace/surface-frame-registry';
 import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts';
 import type { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
+import type { ForegroundRecoveryCoordinator } from '$lib/app/foreground-recovery-coordinator.js';
 import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
 import type { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
 import type { GitBranchSelectorState } from '$lib/git/targets/git-branch-selector-state.svelte.js';
@@ -79,6 +80,8 @@ export const [getSidebarSearch, setSidebarSearch] = createContext<SidebarSearchS
 export const [getSidebarOrder, setSidebarOrder] =
 	createContext<Pick<SidebarOrderController, 'moveChatToBoundary'>>();
 export const [getGhCapability, setGhCapability] = createContext<GhCapabilityContext>();
+export const [getForegroundRecovery, setForegroundRecovery, hasForegroundRecovery] =
+	createContext<Pick<ForegroundRecoveryCoordinator, 'registerTranscriptRecovery'>>();
 export const [getSidebarProjectCollapse, setSidebarProjectCollapse] =
 	createContext<SidebarProjectCollapseStore>();
 export const [getAppTitle, setAppTitle] = createContext<AppTitleStore>();

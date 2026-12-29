@@ -1,3 +1,6 @@
+#[path = "recipes/bundled_examples.rs"]
+mod bundled_examples;
+
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::garcon_commands::{GarconEdgeCommand, extract_garcon_commands};
 use garcon_contract::garcon_ticket_command::GarconTicketCommand;
@@ -199,6 +202,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         )
     };
     match call {
+        ScriptCall::SetPreambleData { .. } | ScriptCall::DeletePreambleData { .. } => unreachable!(),
         ScriptCall::ChatId => (
             ScriptCallResult::ChatId {
                 chat_id: CHAT.into(),
@@ -378,9 +382,9 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             ScriptCallResult::AddChatRow,
             json!({"chat_id":row.chat_id,"transcript_view_id":"synthetic-view","ordinal":1,"duplicate":row.idempotency_key.is_some()}),
         ),
-        ScriptCall::ChatStatus(_) => workspace_answer(
+        ScriptCall::ChatStatus(request) => workspace_answer(
             ScriptCallResult::ChatStatus,
-            json!({"chat_id":CHAT,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
+            json!({"chat_id":request.chat_id.as_ref().unwrap_or(&chat_id),"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
         ),
         ScriptCall::ListAgents(_) => workspace_answer(
             ScriptCallResult::ListAgents,
@@ -444,13 +448,19 @@ fn workspace_answer<T: serde::de::DeserializeOwned>(
     )
 }
 
+fn python_examples(text: &str) -> impl Iterator<Item = &str> {
+    text.split("~~~python\n")
+        .skip(1)
+        .map(|fence| fence.split_once("\n~~~").expect("closed example fence").0)
+}
+
 fn run_recipe(recipe: Recipe) {
     let mut request = ScriptStepRequest {
         version: SCRIPT_VERSION,
         libraries: vec![],
         source: recipe.python.to_owned(),
         profile: ScriptProfile::Interactive {
-            persist: None,
+            chat_data: None,
             args: Some(serde_json::from_value::<ScriptObject>(recipe.args).unwrap()),
         },
         answers: vec![],
@@ -462,6 +472,7 @@ fn run_recipe(recipe: Recipe) {
     assert_eq!(
         reply,
         ScriptStepReply::Need {
+            chat_data: None,
             index: 0,
             call: expected.clone()
         },
@@ -486,7 +497,7 @@ fn run_recipe(recipe: Recipe) {
     );
     let done = ScriptStepReply::Done {
         result: ScriptReturn::Value(serde_json::from_value::<ScriptValue>(result).unwrap()),
-        persist: None,
+        chat_data: None,
     };
     assert_eq!(step(&request, &interrupt), done, "{}", recipe.xml);
     assert_eq!(step(&request, &interrupt), done);
@@ -560,14 +571,11 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         },
     )
     .unwrap();
-    let examples: Vec<_> = text
-        .split("~~~python\n")
-        .skip(1)
-        .map(|fence| fence.split_once("\n~~~").unwrap().0)
-        .collect();
-    assert_eq!(ScriptFunction::all().count(), 69);
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
-    for function in ScriptFunction::all() {
+    let examples: Vec<_> = python_examples(&text).collect();
+    let ordinary = || ScriptFunction::all().filter(|function| !function.preamble_only());
+    assert_eq!(ordinary().count(), 69);
+    assert_eq!(examples.len(), ordinary().count() + 2);
+    for function in ordinary() {
         let prefix = format!("return {}(", function.qualified_name());
         assert!(
             examples.iter().any(|source| source.starts_with(&prefix)),
@@ -587,7 +595,7 @@ fn tickets_list_defaults_match_an_empty_keyword_expansion() {
                 libraries: vec![],
                 source: source.to_owned(),
                 profile: ScriptProfile::Interactive {
-                    persist: None,
+                    chat_data: None,
                     args: None,
                 },
                 answers: vec![],
@@ -699,18 +707,18 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
             libraries: vec![],
             source: source.to_owned(),
             profile: ScriptProfile::Interactive {
-                persist: Some(ScriptObject::new()),
+                chat_data: Some(ScriptObject::new()),
                 args: None,
             },
             answers: Vec::new(),
         };
         let interrupt = Interrupt::new();
-        if source == "persist['checked'] = True" {
+        if source == "chat_data['checked'] = True" {
             assert_eq!(
                 step(&request, &interrupt),
                 ScriptStepReply::Done {
                     result: ScriptReturn::Silent,
-                    persist: Some(ScriptObject::from([(
+                    chat_data: Some(ScriptObject::from([(
                         "checked".into(),
                         ScriptValue::Bool(true)
                     )])),
@@ -719,7 +727,12 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
             continue;
         }
         let first = step(&request, &interrupt);
-        let ScriptStepReply::Need { index: 0, call } = first else {
+        let ScriptStepReply::Need {
+            chat_data: _,
+            index: 0,
+            call,
+        } = first
+        else {
             panic!("{source}: {first:?}")
         };
         assert!(call.is_valid(), "{source}: {call:?}");
@@ -735,7 +748,7 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
             } else {
                 ScriptReturn::Silent
             },
-            persist: Some(ScriptObject::new()),
+            chat_data: Some(ScriptObject::new()),
         };
         assert_eq!(step(&request, &interrupt), expected, "{source}");
         assert_eq!(step(&request, &interrupt), expected, "{source}");

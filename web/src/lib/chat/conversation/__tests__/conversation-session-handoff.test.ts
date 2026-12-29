@@ -471,7 +471,9 @@ describe('ConversationSessionController', () => {
 				deps.sessions.byId['chat-1'] = idle;
 				deps.sessions.selectedChat = idle;
 				deps.composerState.inputText = 'Start on the new agent';
-				mockRunChat.mockRejectedValueOnce(new ApiError(status, 'Rejected', errorCode));
+				mockRunChat.mockRejectedValueOnce(
+					new ApiError(status, 'Rejected', errorCode, undefined, errorCode === 'SESSION_BUSY'),
+				);
 
 				expect(await controller.submitForChat('chat-1')).toBe('rejected');
 

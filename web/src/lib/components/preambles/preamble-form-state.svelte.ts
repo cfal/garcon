@@ -36,6 +36,7 @@ export class PreambleFormState {
 	script = $state<string | undefined>();
 	readingFile = $state(false);
 	#editingInstalledScript = false;
+	#unchanged = '';
 
 	importScript(source: string, filename: string): void {
 		this.script = source;
@@ -114,6 +115,10 @@ export class PreambleFormState {
 		);
 	}
 
+	get hasChanges(): boolean {
+		return this.#contents() !== this.#unchanged;
+	}
+
 	get canAddPath(): boolean {
 		return this.pathRules.length < PREAMBLE_PATH_RULE_MAX_COUNT;
 	}
@@ -148,6 +153,22 @@ export class PreambleFormState {
 		this.tagFilterTags = preamble ? [...preamble.tagFilter.tags] : [];
 		this.saving = false;
 		this.error = null;
+		this.#unchanged = this.#contents();
+	}
+
+	#contents(): string {
+		return JSON.stringify([
+			this.enabled,
+			this.title,
+			this.snippetShortName,
+			this.content,
+			this.script,
+			this.scopeType,
+			this.pathRules,
+			this.agentIds,
+			this.tagFilterMode,
+			this.tagFilterTags,
+		]);
 	}
 
 	addPath(projectPath = ''): string | null {

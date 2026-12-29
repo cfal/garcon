@@ -8,20 +8,7 @@ import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import { PREAMBLE_ERROR_CODES, type Preamble, type PreamblesSnapshot } from '$shared/preambles';
 import { DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID } from '$shared/agents';
 import PreamblesSectionTestHost from './PreamblesSectionTestHost.svelte';
-
-function globalPreamble(id: string, title: string, content: string): Preamble {
-	return {
-		id,
-		enabled: true,
-		title,
-		content,
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-		createdAt: '2029-01-01T00:00:00.000Z',
-		updatedAt: '2029-01-01T00:00:00.000Z',
-	};
-}
+import { globalPreamble } from './preamble-fixtures.js';
 
 function projectPreamble(id: string, title: string, content: string): Preamble {
 	return {
@@ -79,6 +66,28 @@ describe('PreamblesSection', () => {
 				tagFilter: { mode: 'all', tags: ['review-needed'] },
 			},
 		});
+	});
+
+	it('shows shipped source with a Built in mark only on built-in rows', async () => {
+		const source = 'preamble(name="Shipped", groups={"default":{"guidance":"Hello"}})';
+		const builtIn = {
+			...globalPreamble('built', 'Script: example', ''),
+			builtIn: true as const,
+			script: source,
+		};
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 1,
+				preambles: [builtIn, globalPreamble('custom', 'Custom', 'Custom text')],
+			},
+		});
+
+		expect(document.querySelectorAll('[data-slot="preamble-built-in"]')).toHaveLength(1);
+		expect(screen.getByText('Built in')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Script: example' }));
+		await waitFor(() => {
+			expect(document.querySelector('.cm-content')?.textContent).toBe(source);
+		}, { timeout: 5000 });
 	});
 
 	it('renders singular and plural project path counts', () => {
@@ -148,6 +157,7 @@ describe('PreamblesSection', () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
 		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
+		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('stays off until you edit it');
 		expect(screen.queryByText('Manual only')).toBeNull();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
@@ -737,10 +747,11 @@ describe('Python preamble editor', () => {
 		});
 		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
 		render(PreamblesSectionTestHost, {
-			snapshot: { revision: 1, preambles: [installed], scriptErrors: { example: reason } },
+			snapshot: { revision: 1, preambles: [installed], textErrors: { example: reason } },
 			deps: { update },
 		});
 		expect(screen.getByText(reason)).toBeTruthy();
+		expect(screen.queryByText(/stays off until you edit it/)).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Example' }));
 		const editor = await pythonEditor(original);
 		if (enabled) {

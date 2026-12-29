@@ -3,6 +3,7 @@
 	import {
 		menuTriggerClass,
 		mobileMenuTriggerClass,
+		openMenuAnchorClass,
 		workflowMenuAnchorClass,
 	} from './sidebar-row-menu';
 	import { cn } from '$lib/utils/cn';
@@ -146,13 +147,16 @@
 				: cn(
 						'absolute z-20',
 						workflowMenuAnchorClass,
-						hasAdditionalLines ? 'top-1' : 'top-1/2 -translate-y-1/2',
+						menuOpen && openMenuAnchorClass,
+						hasAdditionalLines ? 'top-0.5' : 'top-1/2 -translate-y-1/2',
 					)}
 			style={isAtCursor ? cursorAnchorStyle : undefined}
 		>
 			<DropdownMenuTrigger
 				bind:ref={menuTrigger}
-				class={isAtCursor ? 'block w-px h-px opacity-0 pointer-events-none' : menuTriggerClass}
+				class={isAtCursor
+					? 'block w-px h-px opacity-0 pointer-events-none'
+					: menuTriggerClass(row.selected)}
 				tabindex={isAtCursor ? -1 : 0}
 				data-sidebar-touch-drag-ignore
 				data-sidebar-run-menu={run.runId}

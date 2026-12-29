@@ -8,6 +8,9 @@ use sha2::{Digest, Sha256};
 use std::{io, path::PathBuf};
 
 fn source(entry: &Preamble) -> (&'static str, &str) {
+    if entry.built_in {
+        return ("built-in", "");
+    }
     match &entry.definition.script {
         Some(script) => ("script", script),
         None => ("text", &entry.definition.content),
@@ -27,8 +30,9 @@ impl PreamblesFile {
     }
 }
 
-pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
+pub(super) fn encode(file: &PreamblesFile, revision: u64) -> Result<Vec<u8>> {
     let mut value = serde_json::to_value(file)?;
+    value["revision"] = revision.into();
     for (row, entry) in value["preambles"]
         .as_array_mut()
         .ok_or("Invalid serialized catalog")?
@@ -38,6 +42,7 @@ pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
         let fields = row.as_object_mut().ok_or("Invalid serialized preamble")?;
         fields.shift_remove("content");
         fields.shift_remove("script");
+        fields.shift_remove("builtIn");
         let (kind, _) = source(entry);
         fields.insert("kind".into(), kind.into());
         fields.insert("sha256".into(), file.stored_hash(entry).into());
@@ -65,16 +70,21 @@ async fn regular(path: &Path) -> io::Result<bool> {
 }
 
 async fn directory(path: &Path, create: bool) -> io::Result<bool> {
+    if create
+        && let Err(error) = private_file::async_directory_builder().create(path).await
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(error);
+    }
     match metadata(path).await? {
         Some(m) if private_file::is_directory(&m) => {}
-        Some(_) => {
+        None if !create => return Ok(false),
+        _ => {
             return Err(io::Error::other(format!(
                 "Expected a directory at {}",
                 path.display()
             )));
         }
-        None if !create => return Ok(false),
-        None => private_file::async_directory_builder().create(path).await?,
     }
     if create {
         OwnerOnly::Directory.restrict_async(path).await?;
@@ -83,9 +93,13 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
     Ok(true)
 }
 
-async fn folder(path: &Path, id: &str, create: bool) -> io::Result<Option<PathBuf>> {
+pub(super) fn folder_path(path: &Path, id: &str) -> PathBuf {
+    path.with_file_name("preambles").join(id)
+}
+
+pub(super) async fn folder(path: &Path, id: &str, create: bool) -> io::Result<Option<PathBuf>> {
     let root = path.with_file_name("preambles");
-    let dir = root.join(id);
+    let dir = folder_path(path, id);
     Ok((directory(&root, create).await? && directory(&dir, create).await?).then_some(dir))
 }
 
@@ -100,30 +114,44 @@ fn warn(error: io::Error) {
     create_logger("preambles").warn(&error.to_string());
 }
 
-fn owned_file(name: &str) -> bool {
-    let names = [
-        "content.txt",
-        "script.py",
-        "content.txt.new",
-        "script.py.new",
-    ];
-    if names.contains(&name) {
-        return true;
-    }
-    garcon_base::json_file_store::temporary_file_base(name)
-        .is_some_and(|base| names.contains(&base))
+fn body_file(name: &str) -> bool {
+    matches!(
+        name,
+        "content.txt" | "script.py" | "content.txt.new" | "script.py.new"
+    )
 }
 
-async fn retire(path: &Path, id: &str) -> io::Result<()> {
+fn owned_file(name: &str) -> bool {
+    body_file(name) || name == "data.json"
+}
+
+async fn remove_files(path: &Path, id: &str, owned: fn(&str) -> bool) -> io::Result<()> {
     if let Some(dir) = folder(path, id, false).await? {
         let mut entries = fs::read_dir(&dir).await?;
         while let Some(entry) = entries.next_entry().await? {
-            if owned_file(&entry.file_name().to_string_lossy()) {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if owned(garcon_base::json_file_store::temporary_file_base(&name).unwrap_or(&name)) {
                 remove(&entry.path()).await.unwrap_or_else(warn);
             }
         }
-        drop(entries);
-        fs::remove_dir(dir).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn retire(path: &Path, id: &str) -> io::Result<()> {
+    remove_files(path, id, owned_file).await?;
+    if let Some(dir) = folder(path, id, false).await? {
+        fs::remove_dir(&dir).await?;
+        sync_directory(containing_dir(&dir)).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn sync_root(path: &Path) -> io::Result<()> {
+    let root = path.with_file_name("preambles");
+    if directory(&root, false).await? {
+        sync_directory(&root).await?;
     }
     Ok(())
 }
@@ -165,6 +193,9 @@ async fn stage(
     staged: &mut Vec<(Body, bool)>,
 ) -> Result<()> {
     for entry in &after.preambles {
+        if entry.built_in {
+            continue;
+        }
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
         if old.map(source) == Some((kind, text)) {
@@ -237,8 +268,22 @@ pub(super) async fn commit(
                 .unwrap_or_else(warn);
         }
     }
-    for id in &after.retired_preamble_ids[before.retired_preamble_ids.len()..] {
-        retire(path, id).await.unwrap_or_else(warn);
+    for entry in &after.preambles {
+        if entry.built_in
+            && !before
+                .preambles
+                .iter()
+                .any(|old| old.built_in && old.id == entry.id)
+        {
+            remove_files(path, &entry.id, body_file)
+                .await
+                .unwrap_or_else(warn);
+        }
+    }
+    for entry in &before.preambles {
+        if !after.preambles.iter().any(|current| current.id == entry.id) {
+            retire(path, &entry.id).await.unwrap_or_else(warn);
+        }
     }
     Ok(())
 }
@@ -302,7 +347,7 @@ pub(super) async fn convert(
     raw: &[u8],
     file: &PreamblesFile,
 ) -> Result<()> {
-    let payload = file.byte_payload()?;
+    let payload = encode(file, file.revision)?;
     if payload.len() > PREAMBLES_FILE_MAX_BYTES {
         return Err("Migrated preambles.json would exceed the maximum file size".into());
     }

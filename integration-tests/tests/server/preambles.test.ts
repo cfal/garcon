@@ -31,7 +31,16 @@ const BUNDLED_PREAMBLES = [
   { id: 'd5597052-6f66-4564-b9fa-bd8660725c47', title: 'Garcon: Scheduled prompts' },
   { id: '9b0a6bc3-92fc-4472-9cb9-8481590111f3', title: 'Garcon: Tickets' },
   { id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66', title: 'Garcon: Captain' },
-  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Garcon: Script (overlap)' },
+  { id: 'cd0161e4-f5ab-4f2e-ab25-1db7347d742b', title: 'Script: garcon-captain' },
+  { id: 'f12a27a5-3ae9-455e-acfe-058123a61a5c', title: 'Script: garcon-agent' },
+  { id: 'e553cc77-d8e1-4694-be4a-79b9eacb688e', title: 'Script: garcon-task' },
+  { id: 'c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e', title: 'Script: garcon-message' },
+  { id: '0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41', title: 'Script: garcon-schedule' },
+  { id: 'b8d27419-1996-4e4a-a339-598a0c5aae78', title: 'Script: garcon-ticket' },
+  { id: '93741e2a-fc84-47c3-a3d6-7cb9851919ad', title: 'Script: garcon-amp' },
+  { id: '02c4ff52-571d-437e-b0ce-9785b0f5918d', title: 'Script: garcon-manager' },
+  { id: 'a42f7939-4761-4aa5-8f5f-6d7ad9a28d41', title: 'Script: garcon-workflow' },
+  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Script: all calls' },
 ] as const;
 
 async function createPreamble(
@@ -191,6 +200,44 @@ describe('preambles', () => {
     });
   });
 
+  test('restores a deleted built-in and revives a saved chat selection', async () => {
+    await withIntegrationFixture('restore-built-in-preambles', async (fixture) => {
+      const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      const deleted = preambleByTitle(catalog, 'Script: garcon-captain');
+      const chatId = fixture.newChatId();
+      const held = fixture.fakeProviders.openAi.holdNext({
+        model: fixture.directAgents.openAi.provider.model,
+      });
+      const started = await fixture.client.startDirectChat({
+        chatId,
+        content: 'Synthetic restore selection prompt',
+        projectPath: fixture.dirs.project,
+        agent: fixture.directAgents.openAi,
+        orderedPreambleIds: [deleted.id],
+      });
+      await held.received;
+      expect(held.releaseText('Synthetic restore response')).toBeTrue();
+      await fixture.client.waitForTurnTerminal(chatId, started.turnId);
+
+      const removed = await fixture.client.delete<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: catalog.revision,
+        id: deleted.id,
+      });
+      const selection = selectionApi(fixture, chatId);
+      expect((await selection.target()).projection.unavailable)
+        .toEqual([{ id: deleted.id, reason: 'missing' }]);
+
+      await fixture.client.post('/api/v1/preambles/restore', {
+        expectedRevision: removed.snapshot.revision,
+        ids: [deleted.id],
+      });
+      const revived = await selection.target();
+      expect(revived.projection.unavailable).toEqual([]);
+      expect(revived.projection.eligiblePreambles)
+        .toEqual([{ id: deleted.id, title: deleted.title }]);
+    });
+  });
+
   test('backfills partial workspaces without restoring deletions or replacing edits', async () => {
     const custom: Preamble = {
       id: 'd68a2ba6-b137-439e-a73e-4e3029079a36',
@@ -226,12 +273,13 @@ describe('preambles', () => {
       ]);
       expect(snapshot.preambles[0]).toEqual(custom);
       expect(snapshot.preambles[1]).toEqual(editedBundle);
-      expect(snapshot.preambles.slice(2).every((preamble) => !preamble.enabled)).toBeTrue();
+      expect(snapshot.preambles.slice(2).every((preamble) => preamble.builtIn && !preamble.enabled)).toBeTrue();
 
       const path = join(fixture.dirs.workspace, 'preambles.json');
       const installedFile = await readFile(path, 'utf8');
       expect(JSON.parse(installedFile)).toMatchObject({
         revision: 8,
+        legacyRetiredCount: 1,
         retiredPreambleIds: [retiredBundleId],
       });
 

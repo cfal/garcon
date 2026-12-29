@@ -18,7 +18,7 @@ use garcon_stores::{
 };
 use http::Request;
 use serde_json::{Value, json};
-use tokio::task::LocalSet;
+use tokio::{fs, task::LocalSet};
 use url::Url;
 
 use crate::{
@@ -206,6 +206,9 @@ async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations()
         let root = tempfile::tempdir().unwrap();
         let invalidations = Rc::new(RefCell::new(Vec::new()));
         let service = service(root.path(), invalidations.clone()).await;
+        fs::create_dir_all(root.path().join("preambles").join(ID))
+            .await
+            .unwrap();
         let preamble = json!({
             "enabled": true, "title": "Synthetic", "content": "Original", "scope": {"type": "global"},
         });
@@ -373,6 +376,64 @@ preamble(name="Example", version="1", description="Roles", groups={
 }
 
 #[tokio::test]
+async fn data_requires_an_explicit_old_value_before_setting_a_key() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = service(root.path(), Rc::new(RefCell::new(Vec::new()))).await;
+            let path = "/api/v1/preambles/data";
+            let mut set =
+                json!({"id":ID,"key":"count","value":{"type":"json","text":"9007199254740993"}});
+            let (status, _) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            set["expected"] = Value::Null;
+            let (status, _) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            let script = r#"preamble(name="Example", groups={"default": {"guidance": "Hello"}})"#;
+            let create = json!({"expectedRevision":0,"preamble":{
+                "enabled":false,"title":"Example","content":"","script":script,"scope":{"type":"global"}
+            }});
+            let (status, _) = request(&service, Method::POST, PATH, create).await;
+            assert_eq!(status, StatusCode::CREATED);
+            let (status, ready) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(ready["entries"][0]["value"], set["value"]);
+            assert_eq!(ready["entries"][0]["bytes"], 16);
+            assert!(ready["entries"][0]["chatId"].is_null());
+            let (status, conflict) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(conflict["errorCode"], "PREAMBLE_DATA_CHANGED");
+            assert_eq!(request(&service, Method::POST, path, json!({"id":ID})).await.1, ready);
+            let stale = json!({"id":ID,"expectedRevision":0});
+            assert_eq!(request(&service, Method::DELETE, path, stale).await.0, StatusCode::CONFLICT);
+            let delete = json!({"id":ID,"key":"count","value":null,"expected":set["value"]});
+            let (status, empty) = request(&service, Method::PUT, path, delete).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(empty["entries"], json!([]));
+            let directory = root.path().join("preambles").join(ID);
+            let fault = garcon_base::json_file_store::testing::fail_directory_sync(&directory);
+            let (status, uncertain) = request(&service, Method::PUT, path, set.clone()).await;
+            drop(fault);
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(uncertain["errorCode"], "PREAMBLE_DATA_CHANGED");
+            assert_eq!(uncertain["error"], "The data may have been saved. Read it again.");
+            let (_, saved) = request(&service, Method::POST, path, json!({"id":ID})).await;
+            assert_eq!(saved["entries"][0]["value"], set["value"]);
+            let file = directory.join("data.json");
+            tokio::fs::write(&file, b"invalid").await.unwrap();
+            let (_, broken) = request(&service, Method::POST, path, json!({"id":ID})).await;
+            assert_eq!(broken["state"], "unreadable");
+            assert_ne!(request(&service, Method::PUT, path, set).await.0, StatusCode::OK);
+            assert_eq!(tokio::fs::read(&file).await.unwrap(), b"invalid");
+            let reset = json!({"id":ID,"expectedRevision":null});
+            let (status, cleared) = request(&service, Method::DELETE, path, reset).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(cleared["entries"], json!([]));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn read_only_preamble_catalog_reports_the_failed_flush_before_a_stale_revision() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
@@ -384,9 +445,49 @@ async fn read_only_preamble_catalog_reports_the_failed_flush_before_a_stale_revi
         assert!(status.is_success());
         let _fault = fail_next_directory_sync(root.path());
         let reopened = service(root.path(),invalidations).await;
-        let (status,body) = request(&reopened,Method::DELETE,PATH,json!({"expectedRevision":0,"id":ID})).await;
-        assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
-        let reason = body["error"].as_str().unwrap();
-        assert!(reason.contains("flush") && reason.contains("preambles.json"),"{body}");
+        for (method,path,payload) in [
+            (Method::DELETE,PATH,json!({"expectedRevision":0,"id":ID})),
+            (Method::POST,"/api/v1/preambles/restore",json!({"expectedRevision":0,"ids":[ID]})),
+        ] {
+            let (status,body) = request(&reopened,method,path,payload).await;
+            assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
+            let reason = body["error"].as_str().unwrap();
+            assert!(reason.contains("flush") && reason.contains("preambles.json"),"{body}");
+        }
     }).await;
+}
+
+#[tokio::test]
+async fn restore_rejects_empty_duplicate_and_ineligible_selections() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = service(root.path(), Rc::new(RefCell::new(Vec::new()))).await;
+            for (ids, reason) in [
+                (json!([ID, ID]), "Preamble is invalid"),
+                (
+                    json!([]),
+                    "Select one or more deleted or edited built-in preambles",
+                ),
+                (
+                    json!([ID]),
+                    "Select one or more deleted or edited built-in preambles",
+                ),
+            ] {
+                let (status, body) = request(
+                    &service,
+                    Method::POST,
+                    "/api/v1/preambles/restore",
+                    json!({"expectedRevision":0,"ids":ids}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(body["error"], reason);
+                assert_eq!(
+                    body["errorCode"],
+                    PreambleErrorCode::VALIDATION_FAILED.as_str()
+                );
+            }
+        })
+        .await;
 }

@@ -38,6 +38,9 @@ const ROW_OPTIONS: &[&str] = &[
 #[serde(rename_all = "snake_case")]
 pub enum ScriptFunction {
     ChatId,
+    GetPreambleData,
+    SetPreambleData,
+    DeletePreambleData,
     ReplyParent,
     WatchChildTurns,
     GetChildTurn,
@@ -154,12 +157,54 @@ impl ScriptFunction {
         Self::AnswerQuestion,
     ];
 
-    pub fn all() -> impl Iterator<Item = Self> {
-        Self::TOP_LEVEL.into_iter().chain(
-            TICKET_ACTIONS
-                .iter()
-                .filter_map(|verb| TicketAction::from_wire(verb).map(Self::Ticket)),
+    pub fn changes_state(self, to_file: bool) -> bool {
+        use ScriptFunction::*;
+        match self {
+            ExportChat | ExportHandoff => to_file,
+            ChatId
+            | GetPreambleData
+            | GetChildTurn
+            | GetTurn
+            | ListSavedWorkflows
+            | GetSavedWorkflow
+            | ListChildWorkflows
+            | GetChildWorkflow
+            | ListChildChats
+            | ListChats
+            | SearchTranscripts
+            | ReadChat
+            | ChatStatus
+            | ListAgents
+            | ListModels
+            | ListPreambles
+            | ListSchedules
+            | GetSchedule
+            | ScheduleHistory
+            | Ticket(TicketAction::List | TicketAction::Read | TicketAction::History) => false,
+            _ => true,
+        }
+    }
+
+    pub fn preamble_only(self) -> bool {
+        matches!(
+            self,
+            Self::GetPreambleData | Self::SetPreambleData | Self::DeletePreambleData
         )
+    }
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::TOP_LEVEL
+            .into_iter()
+            .chain([
+                Self::GetPreambleData,
+                Self::SetPreambleData,
+                Self::DeletePreambleData,
+            ])
+            .chain(
+                TICKET_ACTIONS
+                    .iter()
+                    .filter_map(|verb| TicketAction::from_wire(verb).map(Self::Ticket)),
+            )
     }
 
     pub fn from_qualified_name(name: &str) -> Option<Self> {
@@ -170,6 +215,9 @@ impl ScriptFunction {
         use TicketAction as Ticket;
         match self {
             Self::ChatId => (&[], &[]),
+            Self::GetPreambleData => (&[], &["key", "default"]),
+            Self::SetPreambleData => (&["key", "value"], &[]),
+            Self::DeletePreambleData => (&["key"], &[]),
             Self::ReplyParent => (&["body"], &["title", "collapsible", "type", "color"]),
             Self::ArchiveChildChat
             | Self::StopChat
@@ -402,6 +450,7 @@ impl ScriptFunction {
 
     pub const fn positional_parameters(self) -> &'static [&'static str] {
         match self {
+            Self::GetPreambleData => &["key"],
             Self::ChatStatus
             | Self::ArchiveChat
             | Self::UnarchiveChat
@@ -424,7 +473,8 @@ impl ScriptFunction {
     pub(crate) fn positional_accepts_dict(self, name: &str) -> bool {
         matches!(
             (self, name),
-            (Self::Ticket(TicketAction::Update), "patch")
+            (Self::SetPreambleData, "value")
+                | (Self::Ticket(TicketAction::Update), "patch")
                 | (Self::GetTurn | Self::GetChildTurn, "turn")
         )
     }
@@ -483,6 +533,9 @@ impl ScriptFunction {
         use TicketAction as Ticket;
         match self {
             Self::ChatId => "chat_id",
+            Self::GetPreambleData => "get_preamble_data",
+            Self::SetPreambleData => "set_preamble_data",
+            Self::DeletePreambleData => "delete_preamble_data",
             Self::ReplyParent => "reply_parent",
             Self::WatchChildTurns => "watch_child_turns",
             Self::GetChildTurn => "get_child_turn",
@@ -565,6 +618,8 @@ impl ScriptFunction {
             | Self::StartChildChat
             | Self::ResumeChildChat
             | Self::StopChildChat => Some(Key::RunChildChats),
+            Self::GetPreambleData => None,
+            Self::SetPreambleData | Self::DeletePreambleData => Some(Key::PreambleData),
             Self::ArchiveChildChat => Some(Key::ArchiveChildChat),
             Self::DeleteChildChat => Some(Key::DeleteChildChat),
             Self::ListChats
@@ -617,11 +672,21 @@ impl ScriptFunction {
 }
 
 impl ScriptCall {
+    pub fn changes_state(&self) -> bool {
+        self.function().changes_state(match self {
+            Self::ExportChat(options) => options.to_file,
+            Self::ExportHandoff(options) => options.to_file,
+            _ => false,
+        })
+    }
+
     pub const fn function(&self) -> ScriptFunction {
         use ScriptFunction as Function;
         use TicketAction as Ticket;
 
         match self {
+            Self::SetPreambleData { .. } => Function::SetPreambleData,
+            Self::DeletePreambleData { .. } => Function::DeletePreambleData,
             Self::ChatId => Function::ChatId,
             Self::ReplyParent(_) => Function::ReplyParent,
             Self::WatchChildTurns(_) => Function::WatchChildTurns,

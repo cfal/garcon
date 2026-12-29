@@ -48,7 +48,7 @@ import {
 	type SubmissionSelection,
 } from './submission-readiness.js';
 import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
-import { canQueueRefusedRun, classifySubmission, type AcceptedInputRoute } from '$lib/chat/conversation/submission-classifier.js';
+import { classifySubmission, type AcceptedInputRoute } from '$lib/chat/conversation/submission-classifier.js';
 import {
 	ConversationAgentTarget,
 	type DisplayedExecutionSelection,
@@ -444,12 +444,13 @@ export class ConversationSessionController {
 		chatId: string,
 		transcript: SessionTranscriptLoadTarget,
 		loadPanelSnapshot: PanelTranscriptSnapshotLoader,
+		options: TranscriptActivationOptions = {},
 	): Promise<void> {
 		try {
 			await loadChatTranscript(
 				this.deps,
 				chatId,
-				{ restoreBottom: false },
+				{ ...options, restoreBottom: false },
 				transcript,
 				loadPanelSnapshot,
 			);
@@ -723,10 +724,8 @@ export class ConversationSessionController {
 				text: plan.text,
 				content: plan.text,
 				expectedQueueDestination: destination?.destination,
-				queueOnBusy: canQueueRefusedRun({
-					text: plan.text, changesSettings: Boolean(settings || carried),
-					model: context.model, savedModel: chat.model ?? null,
-				}),
+				queueOnBusy: !settings && !carried && !plan.text.trimStart().startsWith('/') &&
+					(context.model === undefined || context.model === chat.model),
 				...(carried ? { handoff: carried.request } : {}),
 			}, carried);
 		} finally {

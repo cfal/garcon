@@ -1,4 +1,5 @@
 <script lang="ts">
+	import '../shared/inline-image-thumbnail.css';
 	import { onDestroy, tick } from 'svelte';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -268,7 +269,7 @@
 	{/if}
 {/snippet}
 
-<span bind:this={element} class="markdown-image" {title}>
+<span bind:this={element} class="markdown-image inline-image-thumbnail" {title}>
 	{#if unavailable}
 		<span
 			class="markdown-image-error not-prose inline-flex max-w-full items-center gap-2 rounded-md border border-status-error-border bg-status-error px-3 py-2 text-sm text-status-error-foreground"
@@ -316,26 +317,8 @@
 
 <style>
 	.markdown-image {
-		--inline-image-max-width: 640px;
-		--inline-image-max-height: 320px;
 		display: inline-block;
-		max-width: min(100%, var(--inline-image-max-width));
 		vertical-align: middle;
-	}
-
-	:global(html[data-inline-image-thumbnail-size='small']) .markdown-image {
-		--inline-image-max-width: 320px;
-		--inline-image-max-height: 180px;
-	}
-
-	:global(html[data-inline-image-thumbnail-size='large']) .markdown-image {
-		--inline-image-max-width: 960px;
-		--inline-image-max-height: 480px;
-	}
-
-	:global(html[data-inline-image-thumbnail-size='full']) .markdown-image {
-		--inline-image-max-width: 100%;
-		--inline-image-max-height: none;
 	}
 
 	img {

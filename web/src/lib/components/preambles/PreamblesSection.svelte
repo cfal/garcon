@@ -2,12 +2,14 @@
 	import { untrack } from 'svelte';
 	import { ApiError } from '$lib/api/client.js';
 	import { Button } from '$lib/components/ui/button';
-	import { getPreambles } from '$lib/context';
+	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
+	import { getAppShell, getPreambles } from '$lib/context';
 	import { filterPreambles } from '$lib/preambles/preamble-filter.js';
 	import {
 		PREAMBLE_ERROR_CODES,
 		type Preamble,
 		type PreambleDefinitionInput,
+		type RestorablePreamble,
 	} from '$shared/preambles';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileText from '@lucide/svelte/icons/file-text';
@@ -19,7 +21,9 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import PreambleFormDialog from './PreambleFormDialog.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import PreambleStorageDialog from './PreambleStorageDialog.svelte';
 	import PreambleRow from './PreambleRow.svelte';
+	import RestoreBuiltInPreamblesDialog from './RestoreBuiltInPreamblesDialog.svelte';
 
 	interface Props {
 		active: boolean;
@@ -31,10 +35,14 @@
 		| { kind: 'edit'; preamble: Preamble; revision: number };
 
 	let { active }: Props = $props();
+	const appShell = getAppShell();
 	const preambles = getPreambles();
 	let query = $state('');
 	let form = $state<PreambleFormTarget>({ kind: 'closed' });
 	let removeTarget = $state<{ preamble: Preamble; revision: number } | null>(null);
+	let restoreTarget = $state<{ entries: readonly RestorablePreamble[]; revision: number } | null>(null);
+	let restoreError = $state<string | null>(null);
+	let storageTarget = $state<Preamble | null>(null);
 	let removing = $state(false);
 	let removeError = $state<string | null>(null);
 	let catalogMutationBusy = $state(false);
@@ -72,6 +80,11 @@
 	function closeForm(): void {
 		form = { kind: 'closed' };
 		editConflict = false;
+	}
+
+	function openChat(chatId: string): void {
+		appShell.dismissPreambles();
+		void gotoChat(chatId);
 	}
 
 	function openRemove(preamble: Preamble): void {
@@ -208,6 +221,28 @@
 		operationError = null;
 		await preambles.refreshInBackground();
 	}
+
+	function openRestore(): void {
+		const revision = preambles.snapshot?.revision;
+		const entries = preambles.snapshot?.restorablePreambles ?? [];
+		if (operationLocked || revision === undefined || entries.length === 0) return;
+		restoreTarget = { entries, revision };
+		restoreError = null;
+	}
+
+	async function restoreBuiltIns(ids: readonly string[]): Promise<void> {
+		if (!restoreTarget || operationLocked) return;
+		catalogMutationBusy = true;
+		restoreError = null;
+		try {
+			await preambles.restore(ids, restoreTarget.revision);
+			restoreTarget = null;
+		} catch (error) {
+			restoreError = error instanceof Error ? error.message : m.preambles_restore_error();
+		} finally {
+			catalogMutationBusy = false;
+		}
+	}
 </script>
 
 <div class="space-y-4">
@@ -313,10 +348,12 @@
 						{preamble}
 						{index}
 						total={preambles.preambles.length}
-						error={preambles.snapshot?.textErrors?.[preamble.id] ?? preambles.snapshot?.scriptErrors?.[preamble.id]}
+						textError={preambles.snapshot?.textErrors?.[preamble.id]}
+						scriptError={preambles.snapshot?.scriptErrors?.[preamble.id]}
 						disabled={operationLocked}
 						reorderDisabled={Boolean(normalizedQuery)}
 						onEdit={() => openEdit(preamble)}
+						onOpenStorage={() => (storageTarget = preamble)}
 						onRemove={() => openRemove(preamble)}
 						onMoveUp={() => void move(preamble, 'up')}
 						onMoveDown={() => void move(preamble, 'down')}
@@ -331,6 +368,19 @@
 			{/each}
 		</div>
 	{/if}
+	<div class="border-t border-border pt-3">
+		<Button
+			variant="outline"
+			disabled={operationLocked || !preambles.snapshot?.restorablePreambles?.length}
+			title={preambles.snapshot?.restorablePreambles?.length ? undefined : m.preambles_restore_none()}
+			onclick={openRestore}
+		>
+			{m.preambles_restore_built_in()}
+		</Button>
+		{#if !preambles.snapshot?.restorablePreambles?.length}
+			<p class="mt-2 text-xs text-muted-foreground">{m.preambles_restore_none()}</p>
+		{/if}
+	</div>
 </div>
 
 {#if form.kind !== 'closed'}
@@ -340,7 +390,15 @@
 		isStale={formIsStale}
 		disabled={operationLocked}
 		onSave={save}
+		onOpenChat={openChat}
 		onClose={closeForm}
+	/>
+{/if}
+{#if storageTarget}
+	<PreambleStorageDialog
+		preamble={storageTarget}
+		onOpenChat={openChat}
+		onClose={() => (storageTarget = null)}
 	/>
 {/if}
 {#if removeTarget}
@@ -357,5 +415,14 @@
 		error={removeError}
 		onConfirm={() => void confirmRemove()}
 		onCancel={closeRemove}
+	/>
+{/if}
+{#if restoreTarget}
+	<RestoreBuiltInPreamblesDialog
+		preambles={restoreTarget.entries}
+		pending={catalogMutationBusy}
+		error={restoreError}
+		onRestore={(ids) => void restoreBuiltIns(ids)}
+		onClose={() => (restoreTarget = null)}
 	/>
 {/if}

@@ -7,6 +7,8 @@ import {
 	type ScriptPreset,
 	type ScriptRules,
 } from '$shared/script-permissions';
+import { COMPOSER_SETTING_TONES } from '$lib/chat/composer/composer-controls';
+import * as m from '$lib/paraglide/messages.js';
 import { scriptLimitRules } from '$lib/permissions/script-limit';
 import { clampScriptRules } from '$lib/permissions/script-rule-narrowing';
 
@@ -16,6 +18,34 @@ export {
 } from '$lib/permissions/script-rule-narrowing';
 
 export type ChatScriptPickerChoice = 'executor' | ScriptPreset | 'custom';
+
+export interface ChatScriptPickerLimits {
+	ceiling?: EffectiveScriptPolicy;
+	limitsLoading?: boolean;
+	presetsRequireLimits?: boolean;
+	error?: string | null;
+	onRetryLimits?: () => void;
+}
+
+export function chatScriptPickerStatus({
+	ceiling, limitsLoading, presetsRequireLimits = true, error, onRetryLimits,
+}: ChatScriptPickerLimits) {
+	const limitsAvailable = !!ceiling && !limitsLoading;
+	const offNotice = ceiling && !ceiling.enabled ? m.script_permissions_ceiling_off_notice() : undefined;
+	let limitsNotice: string | undefined;
+	if (!ceiling && !error) {
+		limitsNotice = limitsLoading ? m.chat_script_picker_limits_loading() : m.chat_script_picker_limits_unavailable();
+	}
+	return {
+		offNotice,
+		limitsNotice,
+		retry: error || (!ceiling && !limitsLoading) ? onRetryLimits : undefined,
+		canSelect(choice: ChatScriptPickerChoice) {
+			if (limitsAvailable || choice === 'executor' || choice === 'off') return true;
+			return choice !== 'custom' && !presetsRequireLimits;
+		},
+	};
+}
 
 export function customScriptDraft(
 	value: ScriptPermissions,
@@ -64,10 +94,10 @@ export function sameEffectiveScriptPolicy(
 }
 
 export const chatScriptTone: Record<ChatScriptPickerChoice, string> = {
-	executor: 'bg-muted text-muted-foreground',
-	off: 'bg-status-error/10 text-status-error-foreground',
-	'read-only': 'bg-status-info/10 text-status-info-foreground',
-	standard: 'bg-status-success/10 text-status-success-foreground',
-	privileged: 'bg-status-warning/15 text-status-warning-foreground',
-	custom: 'bg-secondary text-secondary-foreground',
+	executor: COMPOSER_SETTING_TONES.agent,
+	off: 'bg-status-error text-status-error-foreground border-status-error-border hover:bg-status-error/90',
+	'read-only': COMPOSER_SETTING_TONES.info,
+	standard: COMPOSER_SETTING_TONES.success,
+	privileged: COMPOSER_SETTING_TONES.warning,
+	custom: 'bg-tag-indigo text-tag-indigo-foreground border-tag-indigo-border hover:bg-tag-indigo/80',
 };

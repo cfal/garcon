@@ -21,7 +21,7 @@ test('presets are complete, Privileged asks before answering requests and Standa
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(15);
+	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(16);
 	expect(Object.keys(scriptPreset('privileged'))).toEqual([...SCRIPT_PERMISSION_KEYS]);
 	expect(Object.values(scriptPreset('off')).every((choice) => choice === 'deny')).toBe(true);
 	expect(scriptPreset('privileged').answer_requests).toBe('ask');
@@ -203,7 +203,7 @@ test('refuses malformed policies and approval scopes rather than exposing a part
 		{ ...snapshot, approval: { ...snapshot.approval, expiresAt: 'later' } },
 		{ ...snapshot, approval: { ...snapshot.approval, expiresAt: '1' } },
 		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, privateSource: 'synthetic' } } },
-		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: ['x'.repeat(72 * 1024)] } } },
+		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: ['x'.repeat(6 * 72 * 1024)] } } },
 		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: Array(33).fill('fixture') } } },
 		{ ...snapshot, sessionGrants: [...snapshot.sessionGrants, ...snapshot.sessionGrants] },
 		{ ...snapshot, sessionGrants: Array.from({ length: 17 }, (_, index) => ({ grantId: `grant-${index}`, operation })) },
@@ -263,4 +263,12 @@ test('approval cards accept the full message and recipient budget', () => {
 	const details = ['x'.repeat(60 * 1024), 'y'.repeat(12 * 1024 - operation.summary.length)];
 	const approval = { ...snapshot.approval, operation: { ...operation, details } };
 	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval })?.approval).toEqual(approval);
+});
+
+test('one-shot approval cards fit two fully escaped preamble values', () => {
+	const escaped = '\\u007F'.repeat(32766);
+	const details = ['Key: "field"', 'Old value: "' + escaped + '"', 'New value: "' + escaped + '"'];
+	const approval = { ...snapshot.approval, operation: { summary: 'Change data', details } };
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval })?.approval).toEqual(approval);
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, allowsSession: true } })).toBeNull();
 });

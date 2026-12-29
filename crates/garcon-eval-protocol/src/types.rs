@@ -3,6 +3,7 @@ pub use garcon_contract::script_library::{
     MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary, is_script_builtin, is_script_method,
     valid_group, valid_library_id,
 };
+pub use garcon_contract::script_result::MAX_SCRIPT_DIAGNOSTIC_BYTES;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -39,7 +40,7 @@ pub enum DiagnosticCode {
     DataLimit,
     InvalidArgument,
     InvalidResult,
-    InvalidPersist,
+    InvalidChatData,
     MemoryLimit,
     DeadlineExceeded,
 }
@@ -73,10 +74,11 @@ pub enum Event {
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum PassInput {
     Interactive {
+        answered: usize,
         source: String,
         libraries: Vec<ScriptLibrary>,
         args: Value,
-        persist: Option<Value>,
+        chat_data: Option<Value>,
     },
     EmitOnly {
         source: String,
@@ -110,7 +112,7 @@ pub enum PassOutput {
     Interactive {
         silent: bool,
         value: Value,
-        persist: Option<Value>,
+        chat_data: Option<Value>,
     },
     EmitOnly {},
     Inspect {},
@@ -143,11 +145,20 @@ pub struct ProposedCall {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum Method {
-    Script { name: String },
+    Script {
+        name: String,
+        chat_data: Option<Value>,
+    },
     Emit {},
-    Declaration { name: String },
-    Operation { name: String },
-    Group { name: String },
+    Declaration {
+        name: String,
+    },
+    Operation {
+        name: String,
+    },
+    Group {
+        name: String,
+    },
     Delivery {},
     BranchDone {},
 }

@@ -1123,6 +1123,9 @@ private submission and presentation fields never cross the ledger boundary.
 
 ### 3.3.2 Garcon Script rows
 
+Script results report changes to the chat dictionary in `chatDataStatus`.
+The result reader also accepts the previous field name in saved transcripts.
+
 A committed assistant script frame becomes one ledger-private `script-request`
 notice in the same batch, with surrounding prose retained on the cleaned
 assistant row. The controller allocates a UUID `invocationId` once at

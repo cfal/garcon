@@ -89,10 +89,11 @@ impl Worker {
     fn start(&mut self, source: &str) -> Event {
         self.send(Command::Begin {
             input: Box::new(PassInput::Interactive {
+                answered: 0,
                 libraries: vec![],
                 source: source.into(),
                 args: json!({}),
-                persist: Some(json!({})),
+                chat_data: Some(json!({})),
             }),
         })
     }
@@ -132,7 +133,7 @@ fn returns() {
                 output: Box::new(PassOutput::Interactive {
                     silent,
                     value,
-                    persist: Some(json!({}))
+                    chat_data: Some(json!({}))
                 })
             },
             "{source}"
@@ -143,7 +144,7 @@ fn returns() {
 fn rejects() {
     for source in [
         "import asyncio",
-        "persist = {}",
+        "chat_data = {}",
         "return _g_export(1)",
         "len = 1",
         "return 2**80",
@@ -322,6 +323,14 @@ fn syntax_replacements_execute() {
 }
 
 #[test]
+fn workflows_can_define_fail() {
+    let source = "def fail(): return 1\nasync def run(wf, inputs):\n    return fail()\nworkflow(name='w',run=run)";
+    let (worker, event) = workflow_pass(Profile::Inspect, source);
+    assert!(matches!(event, Event::Call { .. }), "{event:?}");
+    worker.end();
+}
+
+#[test]
 fn workflow_still_refuses_tuple_results() {
     let (mut worker, event) = workflow_pass(
         Profile::Workflow,
@@ -445,31 +454,32 @@ fn refused_values_name_their_type_and_line() {
         );
     }
     for (source, detail) in [
-        ("persist['x'] = None", value_type("NoneType", false)),
-        ("persist['x'] = range(3)", value_type("range", false)),
+        ("chat_data['x']=chat_data", None),
+        ("chat_data['x'] = None", value_type("NoneType", false)),
+        ("chat_data['x'] = range(3)", value_type("range", false)),
         (
-            "for i in range(2):\n    persist[str(i)] = 2**80",
+            "for i in range(2):\n    chat_data[str(i)] = 2**80",
             Some(ScriptFailureDetail::IntegerRange),
         ),
         (
-            "x = persist\nx['a'] = len\nreturn 1",
+            "x = chat_data\nx['a'] = len\nreturn 1",
             value_type("builtin_function_or_method", false),
         ),
-        ("persist['x'] = 'a' * 70000", None),
+        ("chat_data['x'] = 'a' * 70000", None),
         (
-            "persist['x'] = 1e999",
+            "chat_data['x'] = 1e999",
             Some(ScriptFailureDetail::NonFiniteNumber),
         ),
         (
-            "if True:\n    persist['x'] = None",
+            "if True:\n    chat_data['x'] = None",
             value_type("NoneType", false),
         ),
         (
-            "if False:\n    persist['x'] = 1\nelse:\n    persist['x'] = None",
+            "if False:\n    chat_data['x'] = 1\nelse:\n    chat_data['x'] = None",
             value_type("NoneType", false),
         ),
         (
-            "def save():\n    persist['x'] = None\nsave()",
+            "def save():\n    chat_data['x'] = None\nsave()",
             value_type("NoneType", false),
         ),
     ] {
@@ -479,7 +489,7 @@ fn refused_values_name_their_type_and_line() {
                 &event,
                 Event::Failed {
                     diagnostic: EvalDiagnostic {
-                        code: DiagnosticCode::InvalidPersist,
+                        code: DiagnosticCode::InvalidChatData,
                         line: 0,
                         column: 0,
                         detail: found_detail,
@@ -567,9 +577,28 @@ fn conversion_failures_carry_their_type_and_location() {
 }
 
 #[test]
+fn replayed_changes_do_not_validate_or_send_the_dictionary() {
+    let mut w = Worker::new(Profile::Interactive);
+    let e = w.send(Command::Begin {
+        input: Box::new(PassInput::Interactive {
+            answered: 1,
+            libraries: vec![],
+            source: "chat_data['temporary']=None\nadd_row(body='example')".into(),
+            args: json!({}),
+            chat_data: Some(json!({})),
+        }),
+    });
+    assert!(
+        matches!(&e, Event::Call{request} if matches!(request.method, Method::Script{chat_data:None,..})),
+        "{e:?}"
+    );
+    w.end();
+}
+
+#[test]
 fn script() {
     let mut w = Worker::new(Profile::Interactive);
-    let e = w.start("persist['seen']=True\nreturn list_chats(limit=2)");
+    let e = w.start("chat_data['seen']=True\nreturn list_chats(limit=2)");
     assert!(
         matches!(&e,Event::Call{request} if request.line==2&&request.args==[Argument::Data{value:json!({"limit":2})}]),
         "{e:?}"
@@ -583,7 +612,7 @@ fn script() {
             output: Box::new(PassOutput::Interactive {
                 silent: false,
                 value: json!([]),
-                persist: Some(json!({"seen":true}))
+                chat_data: Some(json!({"seen":true}))
             })
         }
     );
@@ -642,16 +671,7 @@ fn workflow() {
     w.end()
 }
 #[test]
-fn persisted_root_and_ticket_clear() {
-    assert!(matches!(
-        run("prior=persist; persist={}; persist=prior"),
-        Event::Failed {
-            diagnostic: EvalDiagnostic {
-                code: DiagnosticCode::InvalidPersist,
-                ..
-            }
-        }
-    ));
+fn ticket_clear() {
     let mut w = Worker::new(Profile::Interactive);
     let event = w.start(
         "patch = {'assignee': tickets.clear, 'parent_id': tickets.clear}\ntickets.update('T1', 1, patch=patch)\nreturn patch['assignee'] is tickets.clear and patch['parent_id'] is tickets.clear",
@@ -1180,19 +1200,7 @@ fn call_limit_errors_are_profile_specific() {
     }
 }
 #[test]
-fn preflight_errors_are_not_host_calls() {
-    for source in [
-        "persist['x']=None",
-        "persist['x']='a'*70000",
-        "persist['x']=persist",
-        "persist['x']=2**80",
-    ] {
-        let e = run(source);
-        assert!(
-            matches!(&e,Event::Failed{diagnostic} if diagnostic.code==DiagnosticCode::InvalidPersist),
-            "{e:?}"
-        );
-    }
+fn oversized_return_fails_after_sixteen_calls() {
     let mut w = Worker::new(Profile::Interactive);
     let mut event = w.start("for i in range(16): chat_id()\nreturn 'a'*70000");
     for call in 1..=16 {
@@ -1274,29 +1282,6 @@ fn helpers_disallow_cycles_and_raw_string_conversion() {
             ),
             "{e:?}"
         );
-    }
-}
-#[test]
-fn invalid_initial_persistence_precedes_host_calls() {
-    for persist in [
-        json!([]),
-        json!({"invalid":[null]}),
-        json!({"large":"a".repeat(70000)}),
-    ] {
-        let mut w = Worker::new(Profile::Interactive);
-        let event = w.send(Command::Begin {
-            input: Box::new(PassInput::Interactive {
-                libraries: vec![],
-                source: "chat_id()".into(),
-                args: json!({}),
-                persist: Some(persist),
-            }),
-        });
-        assert!(
-            matches!(&event,Event::Failed{diagnostic} if diagnostic.code==DiagnosticCode::InvalidPersist),
-            "{event:?}"
-        );
-        w.end()
     }
 }
 #[test]
@@ -1555,6 +1540,8 @@ fn check_failure_column(event: Event, number: u32, line: &str) {
 
 fn library(id: &str, source: &str, export: &str) -> ScriptLibrary {
     ScriptLibrary {
+        data_unavailable: false,
+        data: None,
         id: id.into(),
         group: "member".into(),
         source: source.into(),
@@ -1565,14 +1552,15 @@ fn library(id: &str, source: &str, export: &str) -> ScriptLibrary {
 fn with_libraries(
     source: &str,
     libraries: Vec<ScriptLibrary>,
-    persist: Option<serde_json::Value>,
+    chat_data: Option<serde_json::Value>,
 ) -> Event {
     let mut worker = Worker::new(Profile::Interactive);
     let event = worker.send(Command::Begin {
         input: Box::new(PassInput::Interactive {
+            answered: 0,
             source: source.into(),
             args: json!({}),
-            persist,
+            chat_data,
             libraries,
         }),
     });
@@ -1710,7 +1698,7 @@ fn library_helpers_are_private_and_bound_to_their_own_file() {
             output: Box::new(PassOutput::Interactive {
                 silent: false,
                 value: json!([1, 2, 3]),
-                persist: None
+                chat_data: None
             })
         }
     );
@@ -1722,13 +1710,17 @@ fn library_helpers_are_private_and_bound_to_their_own_file() {
 }
 
 #[test]
-fn library_access_to_persist_is_checked_before_host_calls() {
-    let lib = library("parent", "\n\ndef save():\n    persist['key'] = 1", "save");
+fn library_access_to_chat_data_is_checked_before_host_calls() {
+    let lib = library(
+        "parent",
+        "\n\ndef save():\n    chat_data['key'] = 1",
+        "save",
+    );
     assert!(
         matches!(with_libraries("return chat_id()",vec![lib.clone()],None),Event::Failed{diagnostic:EvalDiagnostic{line:4,file,..}} if file=="parent.py")
     );
     assert!(
-        matches!(with_libraries("save()\nreturn 1",vec![lib],Some(json!({}))),Event::Finished{output} if matches!(*output,PassOutput::Interactive{persist:Some(ref p),..} if p==&json!({"key":1})))
+        matches!(with_libraries("save()\nreturn 1",vec![lib],Some(json!({}))),Event::Finished{output} if matches!(*output,PassOutput::Interactive{chat_data:Some(ref p),..} if p==&json!({"key":1})))
     );
 }
 
@@ -1843,9 +1835,10 @@ fn snippet_locations_resume_after_a_library_host_call() {
     let mut worker = Worker::new(Profile::Interactive);
     let event = worker.send(Command::Begin {
         input: Box::new(PassInput::Interactive {
+            answered: 0,
             source: "identify()\nreturn 1 / 0".into(),
             args: json!({}),
-            persist: None,
+            chat_data: None,
             libraries: vec![library(
                 "role",
                 "\ndef identify():\n    return chat_id()",

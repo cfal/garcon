@@ -35,6 +35,7 @@ fn for_chat<'a>(agent_id: &'a str, tags: &'a [String]) -> NewChatPreambleContext
 
 fn snapshot(entries: impl Into<Vec<Preamble>>) -> PreamblesSnapshot {
     PreamblesSnapshot {
+        restorable_preambles: Default::default(),
         revision: 2,
         preambles: entries.into(),
     }
@@ -143,6 +144,7 @@ fn keeps_project_scope_authoritative_for_manual_only_entries() {
 #[test]
 fn projects_eligible_titles_and_unavailable_reasons_for_the_ui() {
     let catalog = PreamblesSnapshot {
+        restorable_preambles: Default::default(),
         revision: 2,
         preambles: vec![preamble(A, "Eligible", "eligible body", Value::Null)],
     };
@@ -191,6 +193,7 @@ fn includes_a_disabled_preamble_in_an_explicit_new_chat_selection() {
 #[test]
 fn defaults_new_chats_to_enabled_matching_entries_in_catalog_order() {
     let catalog = PreamblesSnapshot {
+        restorable_preambles: Default::default(),
         revision: 4,
         preambles: vec![
             preamble(C, "First", "first", Value::Null),
@@ -218,6 +221,7 @@ fn defaults_new_chats_to_enabled_matching_entries_in_catalog_order() {
 #[test]
 fn uses_agent_and_any_all_tag_filters_only_for_automatic_new_chat_defaults() {
     let catalog = PreamblesSnapshot {
+        restorable_preambles: Default::default(),
         revision: 4,
         preambles: vec![
             preamble(A, "All agents", "first", Value::Null),
@@ -277,6 +281,7 @@ fn rejects_oversized_compositions_made_entirely_of_manual_only_preambles() {
     let ids = [A.to_string(), B.to_string(), C.to_string()];
     let long_body = "x".repeat(24_000);
     let catalog = PreamblesSnapshot {
+        restorable_preambles: Default::default(),
         revision: 4,
         preambles: ids
             .iter()
@@ -297,6 +302,7 @@ fn rejects_oversized_compositions_made_entirely_of_manual_only_preambles() {
 #[test]
 fn rejects_an_unsafe_explicit_creation_composition_before_persistence() {
     let catalog = PreamblesSnapshot {
+        restorable_preambles: Default::default(),
         revision: 3,
         preambles: vec![
             preamble(
@@ -382,7 +388,20 @@ fn rejects_a_reordered_pair_that_reconstructs_the_reserved_separator() {
 }
 
 fn recorded_catalog(value: &Value) -> PreamblesSnapshot {
-    garcon_contract::preambles::normalize_preambles_snapshot(value).expect("valid recorded catalog")
+    PreamblesSnapshot {
+        restorable_preambles: Vec::new(),
+        revision: garcon_contract::strict_json::decode::<garcon_contract::js_safe_u64::JsSafeU64>(
+            &value["revision"],
+        )
+        .unwrap()
+        .get(),
+        preambles: value["preambles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| garcon_contract::preambles::normalize_stored_preamble(row).unwrap())
+            .collect(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -617,7 +636,7 @@ fn bounds_selected_source_independently_of_guidance() {
 #[test]
 fn strict_requirements_include_guidance_only_roles_and_only_selected_persistence() {
     let source = r#"def remember(body):
-    persist["note"] = body
+    chat_data["note"] = body
 
 preamble(name="Notes", groups={
     "default": {"exports": [remember]},
@@ -634,13 +653,13 @@ preamble(name="Notes", groups={
     assert_eq!(
         requirements(&[&format!("{A}:reader"), C]).unwrap(),
         Some(ScriptRequirements {
-            requires_persist: false
+            requires_chat_data: false
         })
     );
     assert_eq!(
         requirements(&[A, B]).unwrap(),
         Some(ScriptRequirements {
-            requires_persist: true
+            requires_chat_data: true
         })
     );
     assert!(requirements(&[A, MISSING]).is_err());

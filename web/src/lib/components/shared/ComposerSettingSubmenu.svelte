@@ -7,6 +7,7 @@
 		DropdownMenuSubTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import { getOptionalTransientLayers } from '$lib/context';
+	import ComposerMenuHeading from './ComposerMenuHeading.svelte';
 	import MenuValueLabel from './MenuValueLabel.svelte';
 
 	let {
@@ -52,6 +53,16 @@
 		trigger?.focus({ preventScroll: true });
 	}
 
+	export function focus(): void {
+		if (open) content?.focus({ preventScroll: true });
+	}
+
+	export function dismiss(): void {
+		if (!open) return;
+		if (content?.contains(document.activeElement)) restoreFocus();
+		closeLevel();
+	}
+
 	$effect(() => {
 		if (!open || !content || !layers) return;
 		return layers.register({
@@ -80,6 +91,7 @@
 	</DropdownMenuSubTrigger>
 	<DropdownMenuSubContent
 		bind:ref={content}
+		aria-label={label}
 		{onOpenAutoFocus}
 		side={narrowViewport.current ? side : 'right'}
 		{align}
@@ -92,6 +104,7 @@
 		}}
 		class="max-h-(--bits-menu-content-available-height) overflow-y-auto {contentClass}"
 	>
+		<ComposerMenuHeading {label} />
 		{@render children()}
 	</DropdownMenuSubContent>
 </DropdownMenuSub>

@@ -72,6 +72,7 @@ impl InputPreambleSelection for Preambles {
         assert_eq!(session.preamble_selection.ordered_preamble_ids, [PREAMBLE]);
         vec![Preamble {
             id: PREAMBLE.into(),
+            built_in: false,
             definition: PreambleDefinition {
                 text_error: None,
                 script: None,

@@ -164,7 +164,7 @@ describe('NewChatForm composer actions', () => {
 		await constrainComposerActions(container);
 		await fireEvent.click(screen.getByRole('button', { name: 'More model settings' }));
 		await fireEvent.click(screen.getByRole('menuitem', { name: /Script permissions/ }));
-		await fireEvent.click(await screen.findByRole('button', { name: /^Off\b/ }));
+		await fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Off\b/ }));
 		const start = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
 		await waitFor(() => expect(start.disabled).toBe(false));
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });

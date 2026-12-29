@@ -100,9 +100,12 @@ describe('ChatScriptPicker', () => {
 		trigger.focus();
 		expect(document.activeElement).toBe(trigger);
 		await fireEvent.click(trigger);
+		expect(await screen.findByRole('heading', { name: 'Script permissions' })).toBeTruthy();
+		expect(screen.queryByText('Script permissions: Use executor settings')).toBeNull();
 
 		for (const choice of ['executor', 'off', 'read-only', 'standard', 'privileged', 'custom']) {
-			expect(document.querySelector(`[data-script-permission-choice="${choice}"]`)).toBeTruthy();
+			const button = document.querySelector(`[data-script-permission-choice="${choice}"]`);
+			expect(button?.firstElementChild?.localName).toBe('svg');
 		}
 		await fireEvent.click(screen.getByRole('button', { name: /^Read-only / }));
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('read-only');
@@ -144,7 +147,7 @@ describe('ChatScriptPicker', () => {
 		}
 		expect(
 			screen.getByText(
-				'Allow works in every turn, Ask needs you and is refused when nobody can answer, Deny never works.',
+				'Ask requires someone to answer. Deny blocks the operation. Allow skips approval for preamble changes only when the agent runs tools in Bypass Permissions.',
 			),
 		).toBeTruthy();
 

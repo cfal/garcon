@@ -53,7 +53,7 @@ impl Fixture {
     async fn save(
         &self,
         snapshot: &ScriptStateSnapshot,
-    ) -> Result<ScriptPersistStatus, ScriptStateError> {
+    ) -> Result<ScriptStateSnapshot, ScriptStateError> {
         self.store
             .commit(&self.key, &self.view, snapshot, data(), Rc::new(|| true))
             .await
@@ -88,12 +88,12 @@ async fn state_is_private_exact_and_scoped_to_the_active_view() {
                 .await;
             assert_eq!(denied, Err(ScriptStateError::Cancelled));
             assert!(!f.path.exists());
-            assert_eq!(f.save(&initial).await, Ok(ScriptPersistStatus::Committed));
+            assert_eq!(f.save(&initial).await.unwrap().revision, 1);
             assert_eq!(f.save(&initial).await, Err(ScriptStateError::Conflict));
             let loaded = f.load().await.unwrap();
             assert_eq!(loaded.revision, 1);
             assert_eq!(loaded.data, data());
-            assert_eq!(f.save(&loaded).await, Ok(ScriptPersistStatus::Unchanged));
+            assert_eq!(f.save(&loaded).await, Ok(loaded.clone()));
             assert_eq!(f.load().await.unwrap(), loaded);
             #[cfg(unix)]
             {

@@ -14,16 +14,15 @@ use garcon_contract::{
     script::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
-        ScriptErrorCode, ScriptFailureDetail, ScriptObject, ScriptOutcome, ScriptProfile,
-        ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptSyntaxConstruct, ScriptValue,
-        object_depth_is_valid, script_encoded_len, script_fits_encoded,
+        ScriptErrorCode, ScriptFailureDetail, ScriptFunction, ScriptObject, ScriptOutcome,
+        ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptSyntaxConstruct,
+        ScriptValue, script_encoded_len, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
     script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
     script_result::{
-        MAX_SCRIPT_DIAGNOSTIC_BYTES, SCRIPT_EFFECT_BYTES, ScriptEffect, ScriptEffectStatus,
-        ScriptErrorPhase, ScriptPersistStatus, ScriptResultEnvelope, ScriptResultError,
-        script_tool_id,
+        SCRIPT_EFFECT_BYTES, ScriptChatDataStatus, ScriptEffect, ScriptEffectStatus,
+        ScriptErrorPhase, ScriptResultEnvelope, ScriptResultError, script_tool_id,
     },
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
@@ -33,11 +32,11 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     agent_command_usage::{
-        ScriptFollowUpSuppression, ScriptQueueOutcome, ScriptStateFailure, ScriptUsage,
+        ScriptChatDataFailure, ScriptFollowUpSuppression, ScriptQueueOutcome, ScriptUsage,
         ScriptUsageKind,
     },
     script_activities::{ScriptActivityStore, ScriptActivityUpdate},
-    script_state::{ScriptStateError, ScriptStateStore},
+    script_state::{ScriptStateError, ScriptStateSnapshot, ScriptStateStore},
 };
 
 const MAX_CHAT_REQUESTS: usize = 8;
@@ -178,7 +177,129 @@ impl ReplacedOwners {
     }
 }
 
+struct ChatData<'a> {
+    scripts: &'a ScriptInvocations,
+    store: &'a Rc<ScriptStateStore>,
+    origin: &'a ScriptInvocationOrigin,
+    signal: &'a CancellationToken,
+    budget: &'a ScriptBudget,
+    saved: RefCell<ScriptStateSnapshot>,
+    status: Cell<ScriptChatDataStatus>,
+}
+
+impl ChatData<'_> {
+    async fn save(
+        &self,
+        data: ScriptObject,
+        disclosed: ScriptDisclosureGuard,
+    ) -> Result<(), ScriptResultError> {
+        if !disclosed() {
+            return Err(disclosure_revoked());
+        }
+        if self.saved.borrow().data == data {
+            return Ok(());
+        }
+        let deadline = self.budget.deadline();
+        if Instant::now() >= deadline {
+            return Err(deadline_error());
+        }
+        let guard = Rc::new({
+            let signal = self.signal.clone();
+            let ports = self.scripts.ports.clone();
+            let origin = self.origin.clone();
+            move || {
+                !signal.is_cancelled()
+                    && !origin.lifetime.is_cancelled()
+                    && Instant::now() < deadline
+                    && ports.is_current(&origin)
+                    && ports.allows_chat_data(&origin)
+                    && disclosed()
+            }
+        });
+        let snapshot = self.saved.borrow().clone();
+        match self
+            .store
+            .commit(
+                &self.origin.ledger_key,
+                &self.origin.view_id,
+                &snapshot,
+                data,
+                guard,
+            )
+            .await
+        {
+            Ok(saved) => {
+                self.saved.replace(saved);
+                self.status.set(ScriptChatDataStatus::Committed);
+                Ok(())
+            }
+            Err(error) => {
+                let kind = match error {
+                    ScriptStateError::Conflict => ScriptChatDataFailure::CommitConflict,
+                    ScriptStateError::Unknown => ScriptChatDataFailure::CommitUnknown,
+                    _ => ScriptChatDataFailure::CommitRefused,
+                };
+                self.scripts.usage.chat_data_failure(kind);
+                if error == ScriptStateError::Unknown
+                    || self.status.get() != ScriptChatDataStatus::Committed
+                {
+                    self.status.set(error.chat_data_status());
+                }
+                Err(diagnostic(
+                    ScriptErrorPhase::ChatData,
+                    error.code(),
+                    &error.to_string(),
+                ))
+            }
+        }
+    }
+}
+
+pub struct PendingChatData<'a> {
+    state: &'a ChatData<'a>,
+    data: ScriptObject,
+}
+
+impl ScriptHostRequest<'_> {
+    pub async fn save_chat_data(&self) -> Result<(), ScriptResultError> {
+        if let Some(pending) = &self.pending_chat_data {
+            pending
+                .state
+                .save(pending.data.clone(), self.prior_disclosure.clone())
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+pub struct PreambleSnapshot {
+    pub access: garcon_stores::preambles::store::data::DataAccess,
+    pub current_values: ScriptObject,
+}
+
+type PreambleSnapshots = HashMap<String, Result<PreambleSnapshot, ScriptResultError>>;
+type PreambleWrite<'a> = (&'a mut PreambleSnapshot, String, Option<ScriptValue>);
+
+fn preamble_write<'a>(
+    snapshots: &'a mut PreambleSnapshots,
+    call: &ScriptCall,
+) -> Result<Option<PreambleWrite<'a>>, ScriptResultError> {
+    let (id, key, value) = match call {
+        ScriptCall::SetPreambleData { id, key, value } => (id, key, Some(value.clone())),
+        ScriptCall::DeletePreambleData { id, key } => (id, key, None),
+        _ => return Ok(None),
+    };
+    let snapshot = snapshots
+        .get_mut(id)
+        .and_then(|entry| entry.as_mut().ok())
+        .filter(|snapshot| snapshot.access.functions.contains(&call.function()))
+        .ok_or_else(invalid_reply)?;
+    Ok(Some((snapshot, key.clone(), value)))
+}
+
 pub struct ScriptHostRequest<'a> {
+    pub preamble: Option<&'a PreambleSnapshot>,
+    pub pending_chat_data: Option<PendingChatData<'a>>,
     pub invocation: &'a ScriptInvocation,
     pub call: ScriptCall,
     pub index: u32,
@@ -267,7 +388,21 @@ pub trait ScriptInvocationPorts {
     fn chat_id_denial_cause(&self, _origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
         None
     }
-    fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool;
+    fn preamble_change(
+        &self,
+        _library: &garcon_contract::script_library::ScriptLibrary,
+    ) -> Option<String> {
+        None
+    }
+
+    async fn preamble_snapshot(
+        &self,
+        _library: &garcon_contract::script_library::ScriptLibrary,
+    ) -> std::result::Result<Option<PreambleSnapshot>, String> {
+        Ok(None)
+    }
+
+    fn allows_chat_data(&self, origin: &ScriptInvocationOrigin) -> bool;
 
     async fn call(&self, _request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         ScriptHostOutcome::disabled()
@@ -356,34 +491,34 @@ pub struct ScriptInvocations {
     closed: Cell<bool>,
     tasks: TaskTracker,
     ports: Rc<dyn ScriptInvocationPorts>,
-    persist: Option<Rc<ScriptStateStore>>,
+    chat_data: Option<Rc<ScriptStateStore>>,
     usage: Rc<ScriptUsage>,
     activities: Rc<ScriptActivityStore>,
 }
 
 impl ScriptInvocations {
     pub fn new(ports: Rc<dyn ScriptInvocationPorts>) -> Rc<Self> {
-        Self::with_persist(ports, None)
+        Self::with_chat_data(ports, None)
     }
 
-    pub fn with_persist(
+    pub fn with_chat_data(
         ports: Rc<dyn ScriptInvocationPorts>,
-        persist: Option<Rc<ScriptStateStore>>,
+        chat_data: Option<Rc<ScriptStateStore>>,
     ) -> Rc<Self> {
-        Self::with_usage(ports, persist, Rc::default())
+        Self::with_usage(ports, chat_data, Rc::default())
     }
 
     pub fn with_usage(
         ports: Rc<dyn ScriptInvocationPorts>,
-        persist: Option<Rc<ScriptStateStore>>,
+        chat_data: Option<Rc<ScriptStateStore>>,
         usage: Rc<ScriptUsage>,
     ) -> Rc<Self> {
-        Self::with_usage_and_activities(ports, persist, usage, ScriptActivityStore::no_notify())
+        Self::with_usage_and_activities(ports, chat_data, usage, ScriptActivityStore::no_notify())
     }
 
     pub fn with_usage_and_activities(
         ports: Rc<dyn ScriptInvocationPorts>,
-        persist: Option<Rc<ScriptStateStore>>,
+        chat_data: Option<Rc<ScriptStateStore>>,
         usage: Rc<ScriptUsage>,
         activities: Rc<ScriptActivityStore>,
     ) -> Rc<Self> {
@@ -393,7 +528,7 @@ impl ScriptInvocations {
             closed: Cell::default(),
             tasks: TaskTracker::new(),
             ports,
-            persist,
+            chat_data,
             usage,
             activities,
         })
@@ -637,15 +772,15 @@ impl ScriptInvocations {
         }
         self.activities.clear_all();
         self.tasks.close();
-        if let Some(persist) = &self.persist {
-            persist.shutdown();
+        if let Some(chat_data) = &self.chat_data {
+            chat_data.shutdown();
         }
     }
 
     pub async fn drain(&self) {
         self.tasks.wait().await;
-        if let Some(persist) = &self.persist {
-            persist.drain().await;
+        if let Some(chat_data) = &self.chat_data {
+            chat_data.drain().await;
         }
     }
 
@@ -748,7 +883,7 @@ impl ScriptInvocations {
                             COMMAND_LIMIT_ERROR_CODE,
                             &command_limit_message(),
                         ),
-                        ScriptPersistStatus::Unchanged,
+                        ScriptChatDataStatus::Unchanged,
                     );
                     return self
                         .ports
@@ -759,9 +894,9 @@ impl ScriptInvocations {
             }
         };
         let mut evidence = HostEvidence::default();
-        let (mut result, persist) = match source.as_deref() {
+        let (mut result, chat_data) = match source.as_deref() {
             Ok(source) => {
-                self.evaluate_with_persist(&invocation, source, signal, deadline, &mut evidence)
+                self.evaluate_with_chat_data(&invocation, source, signal, deadline, &mut evidence)
                     .await
             }
             Err(error) => (
@@ -770,7 +905,7 @@ impl ScriptInvocations {
                     error.code(),
                     error.message(),
                 )),
-                ScriptPersistStatus::Unchanged,
+                ScriptChatDataStatus::Unchanged,
             ),
         };
         if !current() {
@@ -790,15 +925,15 @@ impl ScriptInvocations {
             _ => None,
         };
         let result = match result {
-            Ok(value) => ScriptResultEnvelope::success(view, ordinal, value, persist),
+            Ok(value) => ScriptResultEnvelope::success(view, ordinal, value, chat_data),
             Err(error) => ScriptResultEnvelope::failure(
                 view,
                 ordinal,
                 error,
-                if persist == ScriptPersistStatus::Committed {
-                    ScriptPersistStatus::Unknown
+                if chat_data == ScriptChatDataStatus::Committed {
+                    ScriptChatDataStatus::PartlySaved
                 } else {
-                    persist
+                    chat_data
                 },
             ),
         }
@@ -829,103 +964,116 @@ impl ScriptInvocations {
         );
     }
 
-    async fn evaluate_with_persist(
+    async fn evaluate_with_chat_data(
         &self,
         invocation: &ScriptInvocation,
         source: &str,
         signal: &CancellationToken,
         deadline: Instant,
         evidence: &mut HostEvidence,
-    ) -> (Result<ScriptReturn, ScriptResultError>, ScriptPersistStatus) {
+    ) -> (
+        Result<ScriptReturn, ScriptResultError>,
+        ScriptChatDataStatus,
+    ) {
         let origin = &invocation.origin;
         let budget = ScriptBudget::new(deadline);
-        let Some(store) = self
-            .persist
+        let state = if let Some(store) = self
+            .chat_data
             .as_ref()
-            .filter(|_| self.ports.allows_persist(origin))
-        else {
-            let evaluated = self
-                .evaluate(invocation, source, signal, &budget, None, evidence)
-                .await;
-            return (
-                evaluated.map(|(result, _)| result),
-                ScriptPersistStatus::Unchanged,
-            );
-        };
-        let state_error = |error: crate::script_state::ScriptStateError| {
-            (
-                Err(diagnostic(
-                    ScriptErrorPhase::Persist,
-                    error.code(),
-                    &error.to_string(),
-                )),
-                error.persist_status(),
-            )
-        };
-        if Instant::now() >= deadline {
-            return (Err(deadline_error()), ScriptPersistStatus::Unchanged);
-        }
-        let snapshot = match store.load(&origin.ledger_key, &origin.view_id).await {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                self.usage.state_failure(ScriptStateFailure::Load);
-                return state_error(error);
+            .filter(|_| self.ports.allows_chat_data(origin))
+        {
+            if Instant::now() >= deadline {
+                return (Err(deadline_error()), ScriptChatDataStatus::Unchanged);
             }
+            let snapshot = match store.load(&origin.ledger_key, &origin.view_id).await {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    self.usage.chat_data_failure(ScriptChatDataFailure::Load);
+                    return (
+                        Err(diagnostic(
+                            ScriptErrorPhase::ChatData,
+                            error.code(),
+                            &error.to_string(),
+                        )),
+                        error.chat_data_status(),
+                    );
+                }
+            };
+            Some(ChatData {
+                scripts: self,
+                store,
+                origin,
+                signal,
+                budget: &budget,
+                saved: RefCell::new(snapshot),
+                status: Cell::new(ScriptChatDataStatus::Unchanged),
+            })
+        } else {
+            None
         };
-        let (value, Some(data)) = (match self
+        let result = self
             .evaluate(
                 invocation,
                 source,
                 signal,
                 &budget,
-                Some(snapshot.data.clone()),
+                state.as_ref(),
                 evidence,
             )
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => return (Err(error), ScriptPersistStatus::Discarded),
-        }) else {
-            return (Err(invalid_reply()), ScriptPersistStatus::Discarded);
+            .await;
+        let status = match state.map(|state| state.status.get()) {
+            Some(ScriptChatDataStatus::Unchanged) if result.is_err() => {
+                ScriptChatDataStatus::Discarded
+            }
+            Some(status) => status,
+            None => ScriptChatDataStatus::Unchanged,
         };
-        if !evidence.disclosed() {
-            return (Err(disclosure_revoked()), ScriptPersistStatus::Discarded);
+        (result, status)
+    }
+
+    async fn preamble_snapshots(
+        &self,
+        libraries: &mut [garcon_contract::script_library::ScriptLibrary],
+    ) -> PreambleSnapshots {
+        let mut snapshots = HashMap::new();
+        let mut remaining = garcon_contract::script::PREAMBLE_DATA_MAX_BYTES;
+        for library in libraries {
+            let snapshot = match self.ports.preamble_snapshot(library).await {
+                Ok(None) => continue,
+                Ok(Some(snapshot))
+                    if !snapshot
+                        .access
+                        .functions
+                        .contains(&ScriptFunction::GetPreambleData) =>
+                {
+                    Ok(snapshot)
+                }
+                Ok(Some(snapshot)) => {
+                    if let Some(size) = script_encoded_len(&snapshot.current_values, remaining) {
+                        remaining -= size;
+                        library.data = Some(snapshot.current_values.clone());
+                        Ok(snapshot)
+                    } else {
+                        Err(diagnostic(
+                            ScriptErrorPhase::Limit,
+                            "PREAMBLE_DATA_LIMIT",
+                            &format!(
+                                "Data for preamble {:?} exceeds the remaining share of 128 KiB.",
+                                snapshot.access.title
+                            ),
+                        ))
+                    }
+                }
+                Err(message) => Err(diagnostic(
+                    ScriptErrorPhase::Runtime,
+                    "PREAMBLE_DATA_UNAVAILABLE",
+                    &message,
+                )),
+            };
+            library.data_unavailable = snapshot.is_err();
+            snapshots.insert(library.id.clone(), snapshot);
         }
-        if data == snapshot.data {
-            return (Ok(value), ScriptPersistStatus::Unchanged);
-        }
-        let deadline = budget.deadline();
-        if Instant::now() >= deadline {
-            return (Err(deadline_error()), ScriptPersistStatus::Discarded);
-        }
-        let guard = Rc::new({
-            let signal = signal.clone();
-            let ports = self.ports.clone();
-            let origin = origin.clone();
-            let disclosures = evidence.disclosures.clone();
-            move || {
-                !signal.is_cancelled()
-                    && !origin.lifetime.is_cancelled()
-                    && Instant::now() < deadline
-                    && ports.is_current(&origin)
-                    && disclosures.iter().all(|guard| guard())
-            }
-        });
-        match store
-            .commit(&origin.ledger_key, &origin.view_id, &snapshot, data, guard)
-            .await
-        {
-            Ok(status) => (Ok(value), status),
-            Err(error) => {
-                let kind = match error {
-                    ScriptStateError::Conflict => ScriptStateFailure::CommitConflict,
-                    ScriptStateError::Unknown => ScriptStateFailure::CommitUnknown,
-                    _ => ScriptStateFailure::CommitRefused,
-                };
-                self.usage.state_failure(kind);
-                state_error(error)
-            }
-        }
+        snapshots
     }
 
     async fn evaluate(
@@ -934,11 +1082,11 @@ impl ScriptInvocations {
         source: &str,
         signal: &CancellationToken,
         budget: &ScriptBudget,
-        persist: Option<ScriptObject>,
+        state: Option<&ChatData<'_>>,
         evidence: &mut HostEvidence,
-    ) -> Result<(ScriptReturn, Option<ScriptObject>), ScriptResultError> {
+    ) -> Result<ScriptReturn, ScriptResultError> {
         let origin = &invocation.origin;
-        let persist_enabled = persist.is_some();
+        let chat_data = state.map(|state| state.saved.borrow().data.clone());
         let mut request = ScriptStepRequest {
             libraries: origin.libraries.as_deref().ok_or_else(|| diagnostic(
                 ScriptErrorPhase::Compile,
@@ -948,11 +1096,12 @@ impl ScriptInvocations {
             version: SCRIPT_VERSION,
             source: source.to_owned(),
             profile: ScriptProfile::Interactive {
-                persist,
+                chat_data,
                 args: None,
             },
             answers: Vec::new(),
         };
+        let mut snapshots = self.preamble_snapshots(&mut request.libraries).await;
         loop {
             let deadline = budget.deadline();
             if signal.is_cancelled()
@@ -980,6 +1129,18 @@ impl ScriptInvocations {
             };
             if !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES) {
                 return Err(too_large());
+            }
+            for library in &mut request.libraries {
+                if let Some(snapshot @ Ok(_)) = snapshots.get_mut(&library.id)
+                    && let Some(message) = self.ports.preamble_change(library)
+                {
+                    library.data_unavailable = true;
+                    *snapshot = Err(diagnostic(
+                        ScriptErrorPhase::Runtime,
+                        "PREAMBLE_DATA_CHANGED",
+                        &message,
+                    ));
+                }
             }
             let request_bytes =
                 script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).ok_or_else(too_large)?;
@@ -1031,14 +1192,15 @@ impl ScriptInvocations {
             if !evidence.disclosed() {
                 return Err(disclosure_revoked());
             }
+            if !request.accepts(&reply) {
+                return Err(invalid_reply());
+            }
             match reply {
-                ScriptStepReply::Need { index, call } => {
-                    if index as usize != request.answers.len()
-                        || (index as usize) >= SCRIPT_MAX_CALLS
-                        || !call.is_valid()
-                    {
-                        return Err(invalid_reply());
-                    }
+                ScriptStepReply::Need {
+                    index,
+                    call,
+                    chat_data,
+                } => {
                     let digest = call.digest().map_err(|_| invalid_reply())?;
                     let answer = match call {
                         ScriptCall::ChatId if self.ports.allows_chat_id(origin) => {
@@ -1088,10 +1250,15 @@ impl ScriptInvocations {
                                 let disclosures = evidence.disclosures.clone();
                                 move || disclosures.iter().all(|guard| guard())
                             });
+                            let change = preamble_write(&mut snapshots, &other)?;
                             let denial = RefCell::new(None);
                             let outcome = self
                                 .ports
                                 .call(ScriptHostRequest {
+                                    preamble: change.as_ref().map(|(snapshot, _, _)| &**snapshot),
+                                    pending_chat_data: state
+                                        .zip(chat_data)
+                                        .map(|(state, data)| PendingChatData { state, data }),
                                     invocation,
                                     call: other,
                                     index,
@@ -1124,7 +1291,15 @@ impl ScriptInvocations {
                             if let Some(notify) = outcome.after_result {
                                 evidence.after_result.push(notify);
                             }
-                            outcome.answer?
+                            let answer = outcome.answer?;
+                            if let Some((snapshot, key, value)) = change {
+                                if let Some(value) = value {
+                                    snapshot.current_values.insert(key, value);
+                                } else {
+                                    snapshot.current_values.remove(&key);
+                                }
+                            }
+                            answer
                         }
                     };
                     request.answers.push(ScriptAnswer {
@@ -1142,37 +1317,29 @@ impl ScriptInvocations {
                         ));
                     }
                 }
-                ScriptStepReply::Done { result, persist } => {
-                    if persist.is_some() != persist_enabled
-                        || persist.as_ref().is_some_and(|data| {
-                            !object_depth_is_valid(data)
-                                || !script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
-                        })
-                    {
-                        return Err(invalid_reply());
+                ScriptStepReply::Done { result, chat_data } => {
+                    if let Some((state, data)) = state.zip(chat_data) {
+                        let disclosures = evidence.disclosures.clone();
+                        state
+                            .save(
+                                data,
+                                Rc::new(move || disclosures.iter().all(|guard| guard())),
+                            )
+                            .await?;
                     }
-                    if let ScriptReturn::Value(value) = &result
-                        && (matches!(value, ScriptValue::Null)
-                            || !value.depth_is_valid(0)
-                            || !script_fits_encoded(value, SCRIPT_MAX_VALUE_BYTES))
-                    {
-                        return Err(invalid_reply());
-                    }
-                    return Ok((result, persist));
+                    return Ok(result);
                 }
                 ScriptStepReply::Failed {
                     code,
                     library_id,
                     line,
-                    message,
                     detail,
+                    ..
                 } => {
-                    if !request.accepts_diagnostic_location(library_id.as_deref(), line)
-                        || message.is_empty()
-                        || message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES
-                        || detail.as_ref().is_some_and(|detail| !detail.is_valid())
-                    {
-                        return Err(invalid_reply());
+                    if detail == Some(ScriptFailureDetail::UnavailablePreambleData) {
+                        return Err(library_id
+                            .and_then(|id| snapshots.remove(&id)?.err())
+                            .unwrap_or_else(invalid_reply));
                     }
                     return Err(step_failure(
                         code,
@@ -1299,6 +1466,12 @@ fn syntax_name<'a>(
 
 fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> String {
     use ScriptSyntaxConstruct as Construct;
+    if matches!(
+        name,
+        Some("get_preamble_data" | "set_preamble_data" | "delete_preamble_data")
+    ) {
+        return "Preamble data functions work only inside a script preamble.".into();
+    }
     const UNAVAILABLE: &str = "Use the functions and methods in your instructions instead.";
     const TYPES: &str =
         "Call results have the documented types. Compare their values directly instead.";
@@ -1314,8 +1487,7 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
                 Some("async") => "Scripts run synchronously. Call the function directly.",
                 Some("match") => "Use `if` and `elif` instead.",
                 Some("class") => "Use a dictionary or a function instead.",
-                Some("raise") => "Return text that describes the problem instead.",
-                Some("assert") => "Use `if` and return text that describes the problem instead.",
+                Some("raise" | "assert") => r#"Use `fail("message")` instead."#,
                 Some("global" | "nonlocal") => "Return the value from the function instead.",
                 Some("yield") => "Return a list instead.",
                 _ => UNAVAILABLE,
@@ -1347,7 +1519,7 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
             let replacement = match name {
                 Some("print") => "Return the text instead.",
                 Some("type" | "isinstance") => TYPES,
-                Some("persist") => "`persist` is turned off for this chat.",
+                Some("chat_data") => "`chat_data` is turned off for this chat.",
                 Some(name) if name.starts_with('_') => {
                     "Names that begin with an underscore belong to Garcon. Choose another name."
                 }
@@ -1417,8 +1589,8 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
         ),
         Construct::Assign => {
             let replacement = match name {
-                Some("persist") => {
-                    "`persist` keeps its entries. Change them instead of replacing it."
+                Some("chat_data") => {
+                    "`chat_data` keeps its entries. Change them instead of replacing it."
                 }
                 _ => "Choose a name that is not reserved by Garcon.",
             };
@@ -1463,6 +1635,8 @@ fn step_failure(
             "SYNTAX",
             "The script uses syntax that Garcon cannot run. Check the marked line for a typo or an unsupported construct.",
         ),
+        (ScriptErrorCode::Runtime, Some(ScriptFailureDetail::ScriptFailed { message })) => diagnostic(Phase::Runtime, "SCRIPT_FAILED", &message),
+        (ScriptErrorCode::InvalidArgument, Some(Arguments { function })) if function == "fail" => invalid("Pass one nonblank string to `fail(message)`.".into()),
         (ScriptErrorCode::Runtime, _) => diagnostic(
             Phase::Runtime,
             "RUNTIME",
@@ -1553,6 +1727,9 @@ fn step_failure(
                 .filter(|index| (*index as usize) < SCRIPT_MAX_CALLS);
             error
         }
+        (ScriptErrorCode::InvalidArgument, Some(ScriptFailureDetail::MissingPreambleKey { key })) => diagnostic(
+            Phase::Runtime, "PREAMBLE_DATA_MISSING", &format!("Preamble key {key:?} is missing. Supply a default."),
+        ),
         (ScriptErrorCode::InvalidArgument, _) => invalid(
             "A call has an invalid argument. Check the names, order and types of the arguments in your instructions.".into(),
         ),
@@ -1590,12 +1767,12 @@ fn step_failure(
             "RESULT_TOO_LARGE",
             "A value is too large or nested too deeply. Keep each argument and the return value within 64 KiB and 32 levels, and return fewer or shorter fields.",
         ),
-        (ScriptErrorCode::InvalidPersist, Some(Syntax { .. })) => diagnostic(
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` cannot be deleted or replaced. Change its entries instead.",
+        (ScriptErrorCode::InvalidChatData, Some(Syntax { .. })) => diagnostic(
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` cannot be deleted or replaced. Change its entries instead.",
         ),
-        (ScriptErrorCode::InvalidPersist, Some(ValueType { name, key })) => {
+        (ScriptErrorCode::InvalidChatData, Some(ValueType { name, key })) => {
             let what = match (python_type_name(&name, source), key) {
                 (Some(name), true) => format!("a dictionary key of type `{name}`"),
                 (Some(name), false) => format!("a `{name}`"),
@@ -1603,25 +1780,25 @@ fn step_failure(
                 (None, false) => "an unsupported Python type".into(),
             };
             diagnostic(
-                Phase::Persist,
-                "INVALID_PERSIST",
-                &format!("`persist` cannot store {what}. Store {data}."),
+                Phase::ChatData,
+                "INVALID_CHAT_DATA",
+                &format!("`chat_data` cannot store {what}. Store {data}."),
             )
         }
-        (ScriptErrorCode::InvalidPersist, Some(NonFiniteNumber)) => diagnostic(
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` cannot store a non-finite float. Store a finite number or a string.",
+        (ScriptErrorCode::InvalidChatData, Some(NonFiniteNumber)) => diagnostic(
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` cannot store a non-finite float. Store a finite number or a string.",
         ),
-        (ScriptErrorCode::InvalidPersist, Some(IntegerRange)) => diagnostic(
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` cannot store an integer outside the signed 64-bit range.",
+        (ScriptErrorCode::InvalidChatData, Some(IntegerRange)) => diagnostic(
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` cannot store an integer outside the signed 64-bit range.",
         ),
-        (ScriptErrorCode::InvalidPersist, _) => diagnostic(
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` is too large or nested too deeply. Keep it within 64 KiB and 32 levels.",
+        (ScriptErrorCode::InvalidChatData, _) => diagnostic(
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` is too large or nested too deeply. Keep it within 64 KiB and 32 levels.",
         ),
         (ScriptErrorCode::MemoryLimit, _) => diagnostic(
             Phase::Limit,

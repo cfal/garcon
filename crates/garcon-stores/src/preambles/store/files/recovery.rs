@@ -3,6 +3,7 @@ use crate::preambles::catalog_budget::Violation;
 use garcon_contract::preambles::ScriptSource;
 
 struct Record {
+    built_in: bool,
     script: bool,
     digest: String,
 }
@@ -18,9 +19,10 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             return Err("Unexpected body in preambles.json".into());
         }
         let fields = row.as_object_mut().ok_or("Invalid preamble")?;
-        let script = match fields.remove("kind").as_ref().and_then(Value::as_str) {
-            Some("text") => false,
-            Some("script") if !fields.contains_key("snippetShortName") => true,
+        let (script, built_in) = match fields.remove("kind").as_ref().and_then(Value::as_str) {
+            Some("text") => (false, false),
+            Some("script") if !fields.contains_key("snippetShortName") => (true, false),
+            Some("built-in") => (false, true),
             _ => return Err("Invalid preamble kind or snippet name".into()),
         };
         let digest = fields
@@ -28,7 +30,11 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             .and_then(|v| v.as_str().map(String::from))
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or("Invalid preamble hash")?;
-        records.push(Record { script, digest });
+        records.push(Record {
+            script,
+            built_in,
+            digest,
+        });
     }
     Ok(records)
 }
@@ -123,8 +129,23 @@ pub(in crate::preambles::store) async fn restore(
     let mut changed = false;
     let mut discard = Vec::new();
     for (index, record) in records.iter_mut().enumerate() {
-        let id = &file.preambles[index].id;
-        let result = resolve(path, id, record, file.read_only.is_none())
+        let id = file.preambles[index].id.clone();
+        if record.built_in {
+            if crate::preambles::bundled::mark_built_in(&mut file.preambles[index]) {
+                if file.read_only.is_none() {
+                    remove_files(path, &id, body_file)
+                        .await
+                        .unwrap_or_else(warn);
+                }
+            } else {
+                file.preambles[index].built_in = true;
+                file.preambles[index].definition.text_error =
+                    Some("This built-in preamble is not part of this version of Garcon.".into());
+                file.broken.insert(id.clone(), record.digest.clone());
+            }
+            continue;
+        }
+        let result = resolve(path, &id, record, file.read_only.is_none())
             .await
             .and_then(|(loaded, pending)| {
                 if loaded.digest != record.digest {
@@ -174,7 +195,9 @@ fn check_composition(file: &mut PreamblesFile, records: &[Record]) {
                 "The combined preamble text contains a reserved separator. Edit this preamble to remove it.".into(),
             Err(error) => error.to_string(),
         };
-        disable(file, index, record, reason);
+        let entry = &mut file.preambles[index];
+        entry.definition.text_error = Some(reason);
+        file.broken.insert(entry.id.clone(), record.digest.clone());
     }
 }
 
@@ -186,15 +209,14 @@ async fn save_edits(
     if file.revision == crate::revisioned_catalog::MAX_REVISION {
         return Err(PreamblePolicy::revision_exhausted_error());
     }
-    let mut edited = file.clone();
-    edited.revision += 1;
-    let bytes = edited.byte_payload()?;
+    let revision = file.revision + 1;
+    let bytes = encode(file, revision)?;
     if bytes.len() > PREAMBLES_FILE_MAX_BYTES {
         return Err("Edited preambles.json would exceed the maximum file size".into());
     }
     let result = writer.write_bytes(path, &bytes).await;
     if result.is_ok() || result.as_ref().is_err_and(|failure| failure.renamed) {
-        file.revision = edited.revision;
+        file.revision = revision;
     }
     result.map_err(map_catalog_write_error::<PreamblePolicy>)
 }
@@ -211,12 +233,8 @@ pub(in crate::preambles::store) async fn inspect(
     let Ok(mut entries) = fs::read_dir(root).await else {
         return occupied;
     };
-    let retired: HashSet<_> = file
-        .retired_preamble_ids
-        .iter()
-        .skip(file.legacy_retired_count.unwrap_or_default())
-        .map(String::as_str)
-        .collect();
+    let (_, retired) = file.retired_ids();
+    let retired: HashSet<_> = retired.iter().map(String::as_str).collect();
     while let Ok(Some(item)) = entries.next_entry().await {
         let name = item.file_name();
         let id = name.to_string_lossy();
@@ -246,7 +264,7 @@ pub(super) async fn abandoned_writes(path: &Path) -> io::Result<Option<Vec<PathB
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !owned_file(&name)
+        if !owned_file(garcon_base::json_file_store::temporary_file_base(&name).unwrap_or(&name))
             || !(name.ends_with(".tmp") || name.ends_with(".new"))
             || !regular(&entry.path()).await?
         {

@@ -22,7 +22,7 @@ pub fn is_script_builtin(name: &str) -> bool {
 }
 
 fn pure(name: &str) -> bool {
-    name == "str" || is_script_builtin(name)
+    matches!(name, "str" | "fail") || is_script_builtin(name)
 }
 
 pub(super) fn reserved(name: &str) -> bool {
@@ -31,7 +31,7 @@ pub(super) fn reserved(name: &str) -> bool {
         || ScriptFunction::from_qualified_name(name).is_some()
         || pure(name)
         || has(
-            "preamble persist tickets args emit_signal agent shell user_decision workflow bundled_text type eval exec hash id repr print format open getattr setattr globals locals asyncio object super vars dir input bytes set frozenset",
+            "preamble chat_data tickets args emit_signal agent shell user_decision workflow bundled_text type eval exec hash id repr print format open getattr setattr globals locals asyncio object super vars dir input bytes set frozenset",
             name,
         )
 }
@@ -251,8 +251,18 @@ impl Analysis<'_> {
     fn call(&mut self, c: &ruff_python_ast::ExprCall) {
         let target = &self.source[span(c.func.as_ref())];
         if let Some(function) = ScriptFunction::from_qualified_name(target) {
+            if function.preamble_only() {
+                self.scope.definition.data_functions.push(function);
+            }
             if !accepts_host_call(function, &c.arguments) {
                 self.scope.error = Some(format!("Invalid arguments to {target}"));
+            }
+        } else if target == "fail" {
+            let args = &c.arguments;
+            if !matches!((&*args.args, &*args.keywords), ([arg], []) if !matches!(arg, Expr::Starred(_)))
+                && !matches!((&*args.args, &*args.keywords), ([], [kw]) if kw.arg.as_deref() == Some("message"))
+            {
+                self.scope.error = Some("Pass one argument to fail(message).".into());
             }
         } else if pure(target) {
             if !c.arguments.keywords.is_empty() {
@@ -303,6 +313,11 @@ impl<'a> Visitor<'a> for Analysis<'_> {
                 self.visit_body(&w.orelse);
                 return;
             }
+            Stmt::Raise(_) | Stmt::Assert(_) => {
+                self.scope.error =
+                    Some(r#"Use fail("message") instead of raise or assert."#.into());
+                return;
+            }
             Stmt::Break(_) | Stmt::Continue(_) if self.scope.loops > 0 => {}
             Stmt::AugAssign(a) if a.op != Operator::Mod => {}
             Stmt::Assign(_) | Stmt::Return(_) | Stmt::Expr(_) | Stmt::If(_) | Stmt::Pass(_) => {}
@@ -329,8 +344,8 @@ impl<'a> Visitor<'a> for Analysis<'_> {
                     self.bind(name)
                 } else if matches!(self.symbols.get(name), Some(Stmt::Assign(_))) {
                     self.scope.definition.dependencies.insert(name.into());
-                } else if name == "persist" {
-                    self.scope.definition.requires_persist = true;
+                } else if name == "chat_data" {
+                    self.scope.definition.requires_chat_data = true;
                 } else if name != "args"
                     && !self
                         .scope

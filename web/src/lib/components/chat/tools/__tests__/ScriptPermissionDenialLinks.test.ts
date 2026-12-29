@@ -174,7 +174,7 @@ describe('script permission denial links', () => {
 		expect(
 			container.querySelector('[data-script-denial-guidance="turn-profile"]')?.textContent,
 		).toBe(
-			'Nobody can answer approval requests in this turn. Set the rule to Allow to run it without approval.',
+			'Nobody can answer approval requests in this turn. Choose Allow or retry when someone can answer. Changing preamble data without approval also requires an agent that runs tools in Bypass Permissions.',
 		);
 		expect(container.querySelector('[data-script-denial-action]')).toBeNull();
 		expect(openSettings).not.toHaveBeenCalled();

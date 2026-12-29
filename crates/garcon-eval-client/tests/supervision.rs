@@ -362,10 +362,11 @@ fn driver() {
     assert_eq!(
         pass.advance(Command::Begin {
             input: Box::new(PassInput::Interactive {
+                answered: 0,
                 libraries: vec![],
                 source: "a".repeat(2 << 20),
                 args: Default::default(),
-                persist: None
+                chat_data: None
             })
         }),
         Err(PassFailure::DeadlineExceeded)

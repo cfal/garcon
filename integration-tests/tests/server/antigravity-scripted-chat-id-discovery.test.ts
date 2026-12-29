@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
-import { antigravityPermissionRaceEnvironment, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
+import { antigravitySteerProbeOptions } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
@@ -92,14 +91,9 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity chat ID discovery', (
         expect(userContents(messages)).toEqual([prompt]);
         expect((await client.getExecutionControl(chatId)).queue.entries).toEqual([]);
         model.assertSettled();
-      }, beforePermission ? {
-        serverEnvironment: { ...serverEnvironment, ...antigravityPermissionRaceEnvironment(ANTIGRAVITY_BINARY, toolCallId) },
-        resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
-        async prepareWorkspace(dirs) {
-          await prepareWorkspace(dirs);
-          await writeAntigravitySteerProbe(dirs.home);
-        },
-      } : { prepareWorkspace, serverEnvironment }).finally(() => model.reset());
+      }, beforePermission
+        ? antigravitySteerProbeOptions(environment, { permissionTool: toolCallId })
+        : { prepareWorkspace, serverEnvironment }).finally(() => model.reset());
     }, 120_000,
   );
 

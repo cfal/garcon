@@ -8,7 +8,7 @@ Garcon Script lets a live assistant call Garcon functions from a chat. The origi
 ## Try a read-only request
 
 1. Open **Settings > Server > Executors** and choose **Permissions** beside the executor that runs the chat. Local starts with **Privileged** rules. Any preset except Off allows `chat_id()`.
-2. Open a saved chat on that executor. When you want guidance tailored to this chat, select the optional `Garcon: Script (overlap)` preamble. It lists the functions that the current rules allow.
+2. Open a saved chat on that executor. When you want guidance tailored to this chat, select the optional `Script: all calls` preamble through **More actions > Configure preambles**. It lists the functions that the current rules allow. The other shipped `Script:` preambles provide focused guidance for Captain, agents, tasks, messages, schedules, tickets, Amp, Manager and workflows.
 3. Confirm that the executor is ready.
 4. Ask the assistant to return its own chat ID using Garcon Script. Its response should contain a single block like this.
 
@@ -99,7 +99,7 @@ A workflow sends its starting chat a report when it finishes. It also sends one 
 
 Use synchronous Python with bounded loops and direct function calls. A leading `chat_id` can be positional. Pass other optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_child_chats()` to check existing work before requesting another child.
 
-For reusable functions and role-specific instructions, [import a Python preamble](/preambles/#built-in-command-preambles). See the [function reference](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) for signatures and limits.
+For reusable functions and role-specific instructions, [import a Python preamble](/preambles/#shipped-preambles). See the [function reference](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) for signatures and limits.
 
 ## Respond to another chat
 

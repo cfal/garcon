@@ -2,7 +2,7 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 58 interactive functions accept required arguments by position or name.
+Interactive functions accept required arguments by position or name.
 For example, `start_child_chat("Review this")` and
 `start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
@@ -11,7 +11,7 @@ require other keywords, as described under each function.
 
 Omit unused arguments. Passing `None`, a positional options dictionary (even
 `{}`), an unknown keyword or the same argument twice fails. To forward
-computed keywords to an interactive function, unpack a string-keyed dictionary
+computed keywords to an interactive function other than `fail`, unpack a string-keyed dictionary
 with `**`. The same argument rules apply. A ticket `patch` is a dictionary.
 `script_permissions` accepts a preset name or a dictionary.
 
@@ -23,13 +23,15 @@ the next page. Check for optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
 and installed exports are separate from the interactive functions.
+Only preamble code can use [shared settings](garcon-script-preambles.md#share-settings-across-chats)
+through `get_preamble_data`, `set_preamble_data` and `delete_preamble_data`.
 
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
-`persist: dict[str, Value]`. Values can be strings,
+`chat_data: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
 dictionaries of these values. A returned value may also contain `None` and
 tuples at any depth: `None` becomes JSON `null` and a tuple becomes a list.
-Arguments and `persist` accept neither, so leave an optional argument out
+Arguments and `chat_data` accept neither, so leave an optional argument out
 instead of passing `None`.
 
 An assistant message carries one complete block on its own lines outside
@@ -77,6 +79,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 
 ## Find and manage chats
 
+- `fail(message)` immediately stops a chat script with runtime error `SCRIPT_FAILED`. Pass one nonblank string by position or as `message=`, without `**`. Garcon reports the calling block line and up to 1,024 bytes of text, cutting at a character boundary after skipping leading whitespace in oversized messages. Inside a `sorted` key callback the interpreter reports a generic error instead. It uses no permission or call slot. Earlier effects and saved chat_data remain. Unsaved changes are discarded.
 - `chat_id()` returns the emitting chat ID.
 - `list_child_chats(*, limit?, offset?)` lists direct children of this chat and
   needs no rule. It includes archived children.
@@ -346,6 +349,8 @@ cannot exceed the caller's, even when inherited or chosen by default.
 Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
 `started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
 `reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
+A `permission_mode` supplied with either resume call applies to that turn only,
+unless the call switches agents. In that case Garcon saves the mode for later turns.
 Use `allow_steer=True` without settings to steer a running turn. The receiver
 sees the sender's chat ID. Without steering, both resume calls return
 `BUSY` if the chat is working or has waiting input. Nothing is queued.
@@ -404,7 +409,13 @@ pass a start or resume receipt, a watch entry or a child list item with a
   takes 1–16 distinct direct-child turn receipts and returns `{watch_id}`.
   The receipt confirms registration only. Collection runs outside the block.
   End the turn when independent work runs out and never sleep or poll to
-  wait. Omit `ref` if unused. An empty string is invalid. The later
+  wait for an ordinary completion notice. A watch stays silent while a helper
+  waits for a permission or an answer. If any helper can ask, sleep with your
+  own shell tool, then call `chat_status` for the running helpers in one block:
+  first after about 30 seconds, then after 2, 5 and 10 minutes, and then every
+  10 minutes. Do not check without sleeping first; each check uses a script
+  block. Without a shell tool, or when no helper can ask, end your turn and
+  wait for the notice. Omit `ref` if unused. An empty string is invalid. The later
   aggregate contains `{watch_id, turns}` plus `ref` only when supplied. Each
   entry follows the `get_child_turn` shape in request order and adds `title`, the
   child's chat name when it has one, clipped to 120 characters. It carries
@@ -451,7 +462,7 @@ saved = get_saved_workflow(workflow_id)
 return update_saved_workflow(workflow_id, new_source, expected_revision=saved["revision"])
 ```
 
-`create_saved_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_saved_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. If validation fails, `get_saved_workflow` returns the source and an `error` so you can repair it. `delete_saved_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
+`create_saved_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_saved_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. A save rejected by validation leaves the catalog unchanged. If a previously saved workflow no longer validates, `get_saved_workflow` returns its source and an `error` so you can repair it. `delete_saved_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
 
 The `workflows` rule controls all three writes. Ask shows the source, changes or deletion for a single decision. Scheduled runs retain the approved version. Saving never starts a run.
 
@@ -598,8 +609,8 @@ Keep source and individual encoded values within 64 KiB, nesting within
 Each step sends all prior answers to the executor again. Sixteen near-64 KiB
 answers can transfer about 8.5 MiB before escaping. A slow connection may
 exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
-Store small checkpoints in `persist` only after checking the returned data.
-The private dictionary commits on success. Prior effects survive later errors.
+Store small checkpoints in `chat_data` only after checking the returned data.
+Prior effects survive later errors.
 
 Between new input a chat can run 25 script blocks, including reading calls.
 One script block counts as one command regardless of how many host calls it
@@ -615,11 +626,13 @@ old XML command, only the notice appears. Turning Script off, stopping the
 chat or revoking its rights suppresses the answer.
 
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
-`unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
+`unknown`), `chatDataStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
+A `chatDataStatus` of `partlySaved` means an earlier save succeeded before
+the failure. Inspect the saved values and effects before retrying.
 The message says what is wrong and what to do instead. When a value cannot be
 passed, returned or saved, it names the Python type. For calls and returns,
-`line` points at the call or `return`; persist and encoded-size failures omit
+`line` points at the call or `return`; chat_data and encoded-size failures omit
 `line` because no reliable source location is available. When the
 arguments of a call are refused, `function` and `callIndex` name that call.
 A failed host call stops evaluation. Workspace mutations record
@@ -631,7 +644,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. |
 | `SYNTAX`, `INVALID_ARGUMENT`, `RUNTIME` | Check block placement, argument order, keyword names and types. |
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
-| `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_PERSIST` | Reduce the page or return fewer fields. Keep state representable. |
+| `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
 | `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |

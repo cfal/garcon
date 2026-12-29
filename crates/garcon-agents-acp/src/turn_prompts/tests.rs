@@ -81,6 +81,9 @@ struct Sender {
 struct Script {
     failure: RefCell<Option<String>>,
     succeeded: RefCell<Vec<bool>>,
+    provisional: Cell<usize>,
+    superseded: Cell<usize>,
+    refused_after_predecessor: Cell<usize>,
     events: RefCell<Vec<Value>>,
     senders: RefCell<Vec<Sender>>,
     boundary_error: RefCell<Option<String>>,
@@ -112,11 +115,28 @@ impl Script {
             on_boundary: Rc::new({
                 let script = Rc::clone(self);
                 move |boundary| {
-                    script.succeeded.borrow_mut().push(boundary.succeeded);
+                    let (succeeded, failure) = match boundary {
+                        AcpPromptBoundary::Terminal { succeeded, failure } => (succeeded, failure),
+                        AcpPromptBoundary::Provisional => {
+                            script.provisional.set(script.provisional.get() + 1);
+                            (false, None)
+                        }
+                        AcpPromptBoundary::Superseded => {
+                            script.superseded.set(script.superseded.get() + 1);
+                            return Ok(());
+                        }
+                        AcpPromptBoundary::RefusedAfterPredecessor => {
+                            script
+                                .refused_after_predecessor
+                                .set(script.refused_after_predecessor.get() + 1);
+                            return Ok(());
+                        }
+                    };
+                    script.succeeded.borrow_mut().push(succeeded);
                     script
                         .events
                         .borrow_mut()
-                        .push(json!({"event": "boundary", "failure": boundary.failure}));
+                        .push(json!({"event": "boundary", "failure": failure}));
                     match script.boundary_error.borrow_mut().take() {
                         Some(error) => Err(plain_error(error)),
                         None => Ok(()),
@@ -260,6 +280,7 @@ async fn a_completed_predecessor_keeps_its_boundary_and_requires_a_successful_st
                 }
                 script.reply(0, Ok(json!({"stopReason":"end_turn", "usage":{}})));
                 assert_eq!(script.succeeded.take(), [false]);
+                assert_eq!(script.provisional.get(), 1);
                 if !written_first {
                     drain_tasks().await;
                     assert!(futures::poll!(&mut decision).is_pending());
@@ -293,6 +314,7 @@ async fn a_refusal_before_write_confirmation_still_rejects_a_steer_after_its_pre
             ));
             drained.await.unwrap();
             assert_eq!(script.succeeded.take(), [false]);
+            assert_eq!(script.refused_after_predecessor.get(), 1);
         })
         .await;
 }
@@ -314,6 +336,7 @@ async fn fork_positions_require_all_steers_to_have_reached_the_provider() {
                 decision.await.unwrap(),
                 AgentSteerResult::Rejected { .. }
             ));
+            assert_eq!(script.refused_after_predecessor.get(), 0);
             script.reply(0, Ok(json!({"stopReason":"end_turn"})));
             drained.await.unwrap();
             assert_eq!(script.succeeded.take(), [false]);
@@ -333,6 +356,7 @@ async fn fork_positions_require_all_steers_to_have_reached_the_provider() {
             second.await.unwrap();
             drained.await.unwrap();
             assert_eq!(script.succeeded.take(), [false, true]);
+            assert_eq!(script.superseded.get(), 1);
 
             let script = Rc::new(Script::default());
             let turn = script.turn();

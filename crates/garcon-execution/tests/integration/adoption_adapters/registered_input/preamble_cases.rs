@@ -34,6 +34,7 @@ impl InputPreambleSelection for Catalog {
         resolve_preamble_selection(
             &session.preamble_selection,
             &PreamblesSnapshot {
+                restorable_preambles: Default::default(),
                 revision: 1,
                 preambles: self.entries.borrow().clone(),
             },
@@ -55,6 +56,7 @@ impl InputPreambleSelection for Catalog {
 fn preamble(id: &str, body: &str, enabled: bool) -> Preamble {
     Preamble {
         id: id.into(),
+        built_in: false,
         definition: PreambleDefinition {
             text_error: None,
             script: None,

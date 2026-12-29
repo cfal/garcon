@@ -32,6 +32,15 @@ vi.mock('$lib/context', async (original) => ({
 afterEach(cleanup);
 
 describe('BottomTabBar', () => {
+	it('fills the home indicator area without stacking safe-area padding', () => {
+		render(BottomTabBar, { activeItem: 'chat', extras: [], onTabChange: vi.fn(), onMenuClick: vi.fn() });
+		const nav = screen.getByRole('navigation');
+		expect(nav.classList).toContain('bg-card');
+		expect(nav.classList).not.toContain('pb-safe');
+		expect(nav.firstElementChild?.classList).toContain('pt-1');
+		expect(nav.firstElementChild?.classList).toContain('pb-[max(var(--spacing),calc(env(safe-area-inset-bottom,0px)*0.35))]');
+	});
+
 	it('opens agent tabs and creates browser tabs on the chosen executor', async () => {
 		render(BottomTabBar, {
 			activeItem: 'chat',

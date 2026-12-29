@@ -21,7 +21,8 @@ type ScriptChoice = 'executor' | 'off' | 'read-only' | 'standard' | 'privileged'
 
 const scriptChoice = (page: Page, name: ScriptChoice) => page.locator(`[data-script-permission-choice="${name}"]`);
 const pickerSurface = (page: Page) =>
-  page.locator('[data-slot="chat-script-picker-popover"], [data-slot="chat-script-picker-dialog"]');
+  page.locator('[data-slot="chat-script-picker-popover"], [data-slot="chat-script-picker-dialog"]')
+    .or(page.getByRole('menu', { name: 'Script permissions', exact: true }));
 const pickerTrigger = (page: Page) => page.locator('[data-composer]:visible button[data-chat-script-picker]');
 const settingsOverflow = (page: Page) => page.locator('[data-composer]:visible [data-composer-overflow="settings"]');
 const overflowEntry = (page: Page) => page.locator('[role="menuitem"][data-composer-control="script-permission"]');
@@ -80,7 +81,7 @@ async function expectPickerSelection(page: Page, selection: string) {
   await settingsOverflow(page).click();
   const entry = overflowEntry(page);
   await expect(entry).toBeEnabled();
-  await expect(entry).toHaveAttribute('title', `Script permissions: ${selection}`);
+  await expect(entry).toHaveAccessibleName(`Script permissions: ${selection}`);
   await page.keyboard.press('Escape');
 }
 
@@ -476,11 +477,14 @@ test('the composer Script picker saves from the keyboard and follows the overflo
     const entry = overflowEntry(page);
     await expect(entry).toBeEnabled();
     await expect(entry).toContainText('Off');
-    await entry.focus();
-    await page.keyboard.press('Enter');
-    const surface = pickerSurface(page);
+    await entry.hover();
+    const surface = page.getByRole('menu', { name: 'Script permissions', exact: true });
     await expect(surface).toBeVisible();
-    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(scriptChoice(page, 'off')).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await expect(entry).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(surface).toBeVisible();
     const narrowed = await chatPolicy(integration, chatId);
     writes.length = 0;
     await scriptChoice(page, 'standard').focus();
@@ -543,7 +547,7 @@ test('the Custom Script editor applies rules within the limits and cancelling ke
     await expect(startChild).toHaveValue('deny');
     await expect(editor.locator('[data-script-limit="run_child_chats"]')).toHaveText('Limit: Ask');
     await expect(editor.locator('[data-script-limit="delete_child_chat"]')).toHaveText('Limit: Deny');
-    await expect(editor.getByText('Allow works in every turn, Ask needs you and is refused when nobody can answer, Deny never works.', { exact: true })).toBeVisible();
+    await expect(editor.getByText('Ask requires someone to answer. Deny blocks the operation. Allow skips approval for preamble changes only when the agent runs tools in Bypass Permissions.', { exact: true })).toBeVisible();
     await expect(editor.getByText("Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.", { exact: true })).toBeVisible();
     await expect(editor.getByText('Unattended turns may have stricter limits.', { exact: false })).toHaveCount(0);
     for (const option of ['allow', 'ask', 'deny']) {

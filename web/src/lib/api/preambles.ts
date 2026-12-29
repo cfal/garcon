@@ -8,6 +8,7 @@ import {
 	type PreamblesMutationResponse,
 	type PreamblesSnapshot,
 	type RemovePreambleRequest,
+	type RestorePreamblesRequest,
 	type ReorderPreamblesRequest,
 	type UpdatePreambleRequest,
 } from '$shared/preambles';
@@ -44,6 +45,12 @@ export async function removePreamble(
 	request: RemovePreambleRequest,
 ): Promise<PreamblesMutationResponse> {
 	return mutation(await apiDelete('/api/v1/preambles', request));
+}
+
+export async function restorePreambles(
+	request: RestorePreamblesRequest,
+): Promise<PreamblesMutationResponse> {
+	return mutation(await apiPost('/api/v1/preambles/restore', request));
 }
 
 export async function reorderPreambles(

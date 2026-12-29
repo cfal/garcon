@@ -122,7 +122,7 @@ export async function completeScript(fixture: IntegrationFixture, chatId: string
 }
 
 export async function runAfterScript(
-  client: Pick<IntegrationFixture['client'], 'markEvents' | 'runChat' | 'waitForProcessing'>,
+  client: IntegrationFixture['client'],
   request: Parameters<typeof client.runChat>[0],
 ) {
   const cursor = client.markEvents();
@@ -137,14 +137,16 @@ export async function runAfterScript(
   }
 }
 
-export function directScriptRunner(fixture: IntegrationFixture, chatId: string, label: string) {
+export function directScriptRunner(fixture: IntegrationFixture, chatId: string, label: string, orderedPreambleIds?: string[]) {
   const { client, fakeProviders: { openAi } } = fixture;
   let sequence = 0;
   return async (source: string, pending?: () => Promise<void>) => {
     const content = `Synthetic ${label} ${++sequence}`;
-    const request = openAi.holdNext({ lastUserText: content });
+    const request = openAi.holdNext({ matchesLastUserText: text => text.endsWith(content) });
     const input = { chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi };
-    const turn = sequence === 1 ? await client.startDirectChat(input) : await runAfterScript(client, client.directRunRequest(input));
+    const turn = sequence === 1
+      ? await client.startDirectChat({ ...input, orderedPreambleIds })
+      : await runAfterScript(client, client.directRunRequest(input));
     await withTimeout(request.received, 15_000, () => `Missing request for ${content}`);
     return completeScript(fixture, chatId, turn.turnId, request, source, pending);
   };
