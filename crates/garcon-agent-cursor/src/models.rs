@@ -205,18 +205,10 @@ impl CursorModelCatalogService {
             let config = run_config.clone();
             async move { run_cursor_models(&config).await }.boxed_local()
         });
-        Self::with_optional_shutdown(clock, logger, run, config.shutdown.clone())
+        Self::with_runner(clock, logger, run, config.shutdown.clone())
     }
 
     fn with_runner(
-        clock: Rc<dyn Clock>,
-        logger: Rc<dyn AgentLogger>,
-        run: Rc<RunCursorModels>,
-    ) -> Self {
-        Self::with_optional_shutdown(clock, logger, run, None)
-    }
-
-    fn with_optional_shutdown(
         clock: Rc<dyn Clock>,
         logger: Rc<dyn AgentLogger>,
         run: Rc<RunCursorModels>,

@@ -16,6 +16,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::*;
+#[cfg(unix)]
 use crate::status::FxProbes;
 
 #[cfg(unix)]
@@ -37,7 +38,7 @@ struct Gated<T> {
     hold: Rc<Cell<bool>>,
     values: Rc<RefCell<VecDeque<T>>>,
     runners: Rc<RefCell<VecDeque<oneshot::Receiver<T>>>>,
-    releases: RefCell<VecDeque<(oneshot::Sender<T>, T)>>,
+    releases: Rc<RefCell<VecDeque<(oneshot::Sender<T>, T)>>>,
 }
 
 #[cfg(unix)]
@@ -56,13 +57,13 @@ impl<T> Gated<T> {
     fn release_next(&self) {
         let (release, value) = self.releases.borrow_mut().pop_front().unwrap();
         self.hold.set(false);
-        release.send(value).unwrap();
+        release.send(value).ok().expect("gated receiver dropped");
     }
 
     fn release(&self, index: usize) {
         let (release, value) = self.releases.borrow_mut().remove(index).unwrap();
         self.hold.set(false);
-        release.send(value).unwrap();
+        release.send(value).ok().expect("gated receiver dropped");
     }
 }
 
@@ -100,7 +101,7 @@ fn gated<T: 'static>(
                 .then(|| runners.borrow_mut().pop_front().unwrap());
             async move {
                 if let Some(release) = release {
-                    release.await?
+                    Ok(release.await?)
                 } else {
                     Ok(value)
                 }

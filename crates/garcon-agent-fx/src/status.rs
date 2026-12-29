@@ -523,7 +523,6 @@ mod tests {
                 let held_second = Rc::new(RefCell::new(Some(held_second)));
                 let attempts = calls.clone();
                 let runner: Rc<RunFxStatus> = Rc::new({
-                    let calls = calls.clone();
                     let auth = auth.clone();
                     let attempts = attempts.clone();
                     move |_| {

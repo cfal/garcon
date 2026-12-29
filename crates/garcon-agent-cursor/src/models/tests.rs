@@ -38,7 +38,7 @@ fn scripted_service(
     let clock = Rc::new(ManualClock::new(0));
     let logger = Rc::new(RecordingLogger::default());
     (
-        CursorModelCatalogService::with_runner(clock.clone(), logger.clone(), run),
+        CursorModelCatalogService::with_runner(clock.clone(), logger.clone(), run, None),
         clock,
         calls,
         logger,
@@ -366,6 +366,7 @@ async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache(
                 Rc::new(ManualClock::new(0)),
                 Rc::new(RecordingLogger::default()),
                 run,
+                None,
             );
             let caller = CancellationToken::new();
             let pending = service.get_models_with_policy(false, false, Some(&caller));
@@ -495,7 +496,7 @@ async fn shutdown_cancels_discovery_without_cooldown_or_a_reopened_run() {
                 }
             });
             let shutdown = AcpShutdown::default();
-            let service = CursorModelCatalogService::with_optional_shutdown(
+            let service = CursorModelCatalogService::with_runner(
                 Rc::new(ManualClock::new(0)),
                 Rc::new(RecordingLogger::default()),
                 run,

@@ -7,8 +7,6 @@ use std::{
 use futures::FutureExt;
 use garcon_interface::diagnostics::error_metadata;
 use garcon_js::ManualClock;
-#[cfg(target_os = "linux")]
-use std::time::Duration;
 use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 

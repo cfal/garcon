@@ -1,7 +1,7 @@
 use std::{os::unix::process::ExitStatusExt, process::Stdio, time::Duration};
 
 use nix::unistd::Pid;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::test_support::{GrandchildTerm, OwnedGrandchild};
