@@ -43,6 +43,8 @@ fn too_large() -> Box<dyn std::error::Error> {
     ))
 }
 
+const DEFAULT_PAGE: u32 = 25;
+
 fn page<T: serde::Serialize>(
     values: impl Iterator<Item = T>,
     limit: Option<u32>,
@@ -58,7 +60,7 @@ fn page<T: serde::Serialize>(
         let next = offset
             .checked_add(items.len() as u32)
             .ok_or_else(too_large)?;
-        if items.len() >= limit.unwrap_or(25) as usize {
+        if items.len() >= limit.unwrap_or(DEFAULT_PAGE) as usize {
             return Ok((items, Some(next)));
         }
         let Some(bytes) =
@@ -320,7 +322,7 @@ impl Operations {
                 Rc::new(move || executors.is_ready(&id)),
                 move |_| async move {
                     let agents = self.directory.list(Some(&executor_id))?;
-                    let agents = agents
+                    let mut agents = agents
                         .iter()
                         .map(|integration| ScriptAgentItem {
                             agent_id: integration.descriptor.id.clone(),
@@ -339,10 +341,14 @@ impl Operations {
                         })
                         .collect::<Vec<_>>();
                     let total = agents.len();
-                    let (mut items, next_offset) =
-                        page(agents.into_iter(), input.limit, input.offset, &executor_id)?;
+                    let skip = input.offset.unwrap_or_default() as usize;
+                    let take = input.limit.unwrap_or(DEFAULT_PAGE) as usize;
                     let models = agent_defaults(
-                        items.iter().map(|item| item.agent_id.as_str()),
+                        agents
+                            .iter()
+                            .skip(skip)
+                            .take(take)
+                            .map(|agent| agent.agent_id.as_str()),
                         request.signal,
                         async |id| {
                             let query = AgentModelQuery {
@@ -370,9 +376,11 @@ impl Operations {
                         },
                     )
                     .await?;
-                    for (item, default_model) in items.iter_mut().zip(models) {
-                        item.default_model = default_model;
+                    for (agent, default_model) in agents.iter_mut().skip(skip).zip(models) {
+                        agent.default_model = default_model;
                     }
+                    let (items, next_offset) =
+                        page(agents.into_iter(), input.limit, input.offset, &executor_id)?;
                     Ok(ScriptCallResult::ListAgents(ScriptListAgentsResult {
                         executor_id,
                         items,
