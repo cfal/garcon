@@ -8,20 +8,7 @@ import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import { PREAMBLE_ERROR_CODES, type Preamble, type PreamblesSnapshot } from '$shared/preambles';
 import { DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID } from '$shared/agents';
 import PreamblesSectionTestHost from './PreamblesSectionTestHost.svelte';
-
-function globalPreamble(id: string, title: string, content: string): Preamble {
-	return {
-		id,
-		enabled: true,
-		title,
-		content,
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-		createdAt: '2029-01-01T00:00:00.000Z',
-		updatedAt: '2029-01-01T00:00:00.000Z',
-	};
-}
+import { globalPreamble } from './preamble-fixtures.js';
 
 function projectPreamble(id: string, title: string, content: string): Preamble {
 	return {

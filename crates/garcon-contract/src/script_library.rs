@@ -5,6 +5,8 @@ use ruff_python_ast::{Expr, Stmt, token::TokenKind};
 use ruff_text_size::Ranged;
 use serde::{Deserialize, Serialize};
 
+use crate::script::ScriptFunction;
+
 mod body;
 pub use body::{is_script_builtin, is_script_method};
 mod declaration;
@@ -31,6 +33,10 @@ impl GroupBudget {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScriptLibrary {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub data_unavailable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<crate::script::ScriptObject>,
     pub id: String,
     pub group: String,
     pub source: String,
@@ -47,7 +53,8 @@ pub struct Library {
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct LibraryGroup {
-    pub requires_persist: bool,
+    pub requires_chat_data: bool,
+    pub data_functions: Vec<ScriptFunction>,
     pub guidance: String,
     pub signatures: Vec<String>,
     pub exports: Vec<String>,
@@ -77,6 +84,8 @@ impl Library {
         let mut source = String::new();
         self.expand(id, group, |part| source.push_str(part))?;
         Ok(ScriptLibrary {
+            data_unavailable: false,
+            data: None,
             id: id.into(),
             group: group.into(),
             source,
@@ -203,7 +212,8 @@ fn located(source: &str, offset: usize, error: impl std::fmt::Display) -> String
 
 #[derive(Default)]
 struct Definition {
-    requires_persist: bool,
+    requires_chat_data: bool,
+    data_functions: Vec<ScriptFunction>,
     dependencies: BTreeSet<String>,
     references: BTreeMap<usize, (usize, String)>,
     signature: Option<String>,
@@ -325,7 +335,12 @@ impl LibraryGroup {
         }
         let mut cursor = 0;
         for (start, (end, definition)) in selected {
-            self.requires_persist |= definition.requires_persist;
+            self.requires_chat_data |= definition.requires_chat_data;
+            for &function in &definition.data_functions {
+                if !self.data_functions.contains(&function) {
+                    self.data_functions.push(function);
+                }
+            }
             self.source
                 .extend(source[cursor..start].chars().filter(|c| *c == '\n'));
             let offset = self.source.len();

@@ -629,7 +629,7 @@ fn bounds_selected_source_independently_of_guidance() {
 #[test]
 fn strict_requirements_include_guidance_only_roles_and_only_selected_persistence() {
     let source = r#"def remember(body):
-    persist["note"] = body
+    chat_data["note"] = body
 
 preamble(name="Notes", groups={
     "default": {"exports": [remember]},
@@ -646,13 +646,13 @@ preamble(name="Notes", groups={
     assert_eq!(
         requirements(&[&format!("{A}:reader"), C]).unwrap(),
         Some(ScriptRequirements {
-            requires_persist: false
+            requires_chat_data: false
         })
     );
     assert_eq!(
         requirements(&[A, B]).unwrap(),
         Some(ScriptRequirements {
-            requires_persist: true
+            requires_chat_data: true
         })
     );
     assert!(requirements(&[A, MISSING]).is_err());

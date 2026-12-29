@@ -77,6 +77,7 @@ pub(super) struct Operations {
 mod archive_child;
 mod delegation;
 mod messaging;
+mod preamble_data;
 mod watches;
 mod workflows;
 mod workspace;
@@ -226,11 +227,11 @@ impl Operations {
         source: &ScriptOrigin,
         operation: &ScriptOperation,
     ) -> Result<ScriptAuthorization, ScriptResultError> {
-        self.ask_with_mode(request, source, operation, ScriptApprovalMode::Policy)
+        self.authorize_and_save_chat_data(request, source, operation, ScriptApprovalMode::Policy)
             .await
     }
 
-    async fn ask_with_mode(
+    async fn authorize_and_save_chat_data(
         &self,
         request: &ScriptHostRequest<'_>,
         source: &ScriptOrigin,
@@ -265,6 +266,7 @@ impl Operations {
             failure
         })?;
         request.budget.exclude_approval_wait(permit.approval_wait());
+        request.save_chat_data().await?;
         Ok(permit)
     }
 
@@ -368,6 +370,8 @@ impl Operations {
             ScriptCall::ExportChat(input) => input.chat_id.as_ref().is_none_or(allowed),
             ScriptCall::ExportHandoff(input) => input.chat_id.as_ref().is_none_or(allowed),
             ScriptCall::ChatId
+            | ScriptCall::SetPreambleData { .. }
+            | ScriptCall::DeletePreambleData { .. }
             | ScriptCall::AddRow(_)
             | ScriptCall::ListChats(_)
             | ScriptCall::GetSavedWorkflow(_)
@@ -416,6 +420,13 @@ impl Operations {
             Some(error) => Err(error),
             None => match &request.call {
                 _ if !self.within_scope(&request) => Err(Self::scope_denial(&request)),
+                ScriptCall::SetPreambleData { id, key, value } => {
+                    self.change_preamble_data(&request, id, key, Some(value))
+                        .await
+                }
+                ScriptCall::DeletePreambleData { id, key } => {
+                    self.change_preamble_data(&request, id, key, None).await
+                }
                 ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
                 ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
                     self.watch_turns(&request, input).await
@@ -672,7 +683,7 @@ impl Operations {
             })
         };
         let permit = self
-            .ask_with_mode(request, &source, &operation, mode)
+            .authorize_and_save_chat_data(request, &source, &operation, mode)
             .await?;
         if !(request.prior_disclosure)()
             || !sender_current(&self.scope, &targets)

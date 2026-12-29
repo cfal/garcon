@@ -7,7 +7,7 @@ use garcon_contract::{
         ScriptRowStyle, ScriptValue, ScriptWatchTurns, script_fits_encoded,
     },
     script_result::{
-        ScriptPersistStatus, ScriptResultEnvelope, ScriptUpdateKind, script_watch_aggregate_status,
+        ScriptChatDataStatus, ScriptResultEnvelope, ScriptUpdateKind, script_watch_aggregate_status,
     },
 };
 use std::future::Future;
@@ -238,7 +238,7 @@ fn watch_reply(
             view.clone(),
             ordinal,
             ScriptReturn::Value(value(id, reference, &visible, &texts)),
-            ScriptPersistStatus::Unchanged,
+            ScriptChatDataStatus::Unchanged,
         );
         let update = UpdateFacts {
             kind: ScriptUpdateKind::Watch,

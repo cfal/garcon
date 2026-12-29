@@ -445,6 +445,7 @@ pub struct PreambleErrorCode(&'static str);
 
 impl PreambleErrorCode {
     pub const VALIDATION_FAILED: Self = Self("PREAMBLE_VALIDATION_FAILED");
+    pub const DATA_CHANGED: Self = Self("PREAMBLE_DATA_CHANGED");
     pub const NOT_FOUND: Self = Self("PREAMBLE_NOT_FOUND");
     pub const REVISION_CONFLICT: Self = Self("PREAMBLE_REVISION_CONFLICT");
     pub const REVISION_EXHAUSTED: Self = Self("PREAMBLE_REVISION_EXHAUSTED");

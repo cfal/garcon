@@ -9,7 +9,7 @@ mod storage;
 
 pub(crate) fn watch_control(view: &str, ordinal: u64, members: &[(&str, Option<&str>)]) -> String {
     use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-    use garcon_contract::script_result::{ScriptPersistStatus, ScriptResultEnvelope};
+    use garcon_contract::script_result::{ScriptChatDataStatus, ScriptResultEnvelope};
     let turns = members
         .iter()
         .enumerate()
@@ -50,7 +50,7 @@ pub(crate) fn watch_control(view: &str, ordinal: u64, members: &[(&str, Option<&
         view.into(),
         ordinal,
         ScriptReturn::Value(ScriptValue::Object(object)),
-        ScriptPersistStatus::Unchanged,
+        ScriptChatDataStatus::Unchanged,
     )
     .to_control_input()
     .unwrap()

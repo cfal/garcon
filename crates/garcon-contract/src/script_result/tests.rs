@@ -7,7 +7,7 @@ use crate::{
 const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
 fn success(value: ScriptReturn) -> ScriptResultEnvelope {
-    ScriptResultEnvelope::success(VIEW.into(), 72, value, ScriptPersistStatus::Unchanged)
+    ScriptResultEnvelope::success(VIEW.into(), 72, value, ScriptChatDataStatus::Unchanged)
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
             call_index: Some(1),
             function: Some("send_message".into()),
         },
-        ScriptPersistStatus::Discarded,
+        ScriptChatDataStatus::Discarded,
     )
     .with_effects(vec![
         ScriptEffect::StartChildChat {
@@ -171,12 +171,17 @@ fn failure_summary_exposes_only_bounded_code_and_line() {
             call_index: None,
             function: None,
         },
-        ScriptPersistStatus::Discarded,
+        ScriptChatDataStatus::Discarded,
     );
     let text = result.to_control_input().unwrap();
     let control = parse_script_result_control(&text).unwrap();
     assert_eq!(control.status, ScriptResultStatus::Error);
     assert_eq!(control.code.as_deref(), Some("SYNTAX"));
+    let previous = text
+        .replace("chatDataStatus", "persistStatus")
+        .replace(r#""phase":"compile""#, r#""phase":"persist""#);
+    assert!(parse_script_result_control(&previous).is_none());
+    assert_eq!(history::imported_result(&previous), Some(control.clone()));
     assert_eq!(control.line, Some(2));
     assert!(parse_script_result_control(&text.replace("\"line\":2", "\"line\":null")).is_none());
 }
@@ -229,7 +234,7 @@ fn result_content_validates_source_anchor_and_error_fields() {
             call_index: Some(1),
             function: Some("read_chat".into()),
         },
-        ScriptPersistStatus::Unchanged,
+        ScriptChatDataStatus::Unchanged,
     );
     let content = result
         .result_content(Some(DenialCause::ExecutorLimit), Some("executor-1"))
@@ -355,50 +360,20 @@ fn stored_script_rows_decode_legacy_and_current_shapes() {
 
 #[test]
 fn stored_watch_reads_legacy_names_while_current_watch_uses_incomplete() {
-    use crate::script::ScriptObject;
-    let with_flag = |legacy: bool| {
-        let mut fields = ScriptObject::from([
-            (
-                "chat_id".into(),
-                ScriptValue::String("1796000000000001".into()),
-            ),
-            ("turn_id".into(), ScriptValue::String("turn-1".into())),
-            ("status".into(), ScriptValue::String("completed".into())),
-            (
-                if legacy { "best_effort" } else { "incomplete" }.into(),
-                ScriptValue::Bool(false),
-            ),
-        ]);
-        if legacy {
-            fields.insert(
-                "archive_status".into(),
-                ScriptValue::String("archived".into()),
-            );
-        }
-        let object = ScriptObject::from([
-            (
-                "watch_id".into(),
-                ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
-            ),
-            (
-                "turns".into(),
-                ScriptValue::Array(vec![ScriptValue::Object(fields)]),
-            ),
-        ]);
-        success(ScriptReturn::Value(ScriptValue::Object(object)))
-            .to_control_input()
-            .unwrap()
-    };
-    let current = with_flag(false);
+    let current = r#"<garcon-script-result>
+{"requestViewId":"41a9eae5-d032-4acd-97d9-411408afc8ae","requestOrdinal":72,"status":"ok","effects":[],"chatDataStatus":"unchanged","value":{"watch_id":"33333333-3333-4333-8333-333333333333","turns":[{"chat_id":"1796000000000001","turn_id":"turn-1","status":"completed","incomplete":false}]}}
+</garcon-script-result>"#;
     assert_eq!(
-        parse_script_watch_control(&current).map(|control| (control.status, control.count)),
+        parse_script_watch_control(current).map(|control| (control.status, control.count)),
         Some((ScriptResultStatus::Ok, 1))
     );
-    assert!(history::stored_watch(&current).is_some());
-    let legacy = with_flag(true);
-    assert!(parse_script_watch_control(&legacy).is_none());
+    assert!(history::stored_watch(current).is_some());
+    let legacy = r#"<garcon-script-result>
+{"requestViewId":"41a9eae5-d032-4acd-97d9-411408afc8ae","requestOrdinal":72,"status":"ok","effects":[],"persistStatus":"unchanged","value":{"watch_id":"33333333-3333-4333-8333-333333333333","turns":[{"chat_id":"1796000000000001","turn_id":"turn-1","status":"completed","best_effort":false,"archive_status":"archived"}]}}
+</garcon-script-result>"#;
+    assert!(parse_script_watch_control(legacy).is_none());
     assert_eq!(
-        history::stored_watch(&legacy).map(|control| (control.status, control.count)),
+        history::stored_watch(legacy).map(|control| (control.status, control.count)),
         Some((ScriptResultStatus::Ok, 1))
     );
 }
@@ -416,7 +391,7 @@ fn history_import_maps_retired_workflow_operations_but_live_parser_refuses_them(
             "requestViewId": VIEW,
             "requestOrdinal": 72,
             "status": "ok",
-            "persistStatus": "unchanged",
+            "chatDataStatus": "unchanged",
             "value": {"kept": "synthetic-value"},
             "effects": [
                 {"kind": "workspace", "callIndex": 0, "status": "accepted", "operation": old},

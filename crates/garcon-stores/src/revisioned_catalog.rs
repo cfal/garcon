@@ -123,6 +123,10 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
         }))
     }
 
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.0.path
+    }
+
     pub(crate) fn persistence(&self) -> Persistence {
         self.0.persistence.clone()
     }

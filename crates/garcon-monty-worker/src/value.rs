@@ -1,26 +1,6 @@
 use super::*;
 use monty_types::ObjectRef;
 use serde_json::Value as J;
-pub(crate) fn initial_persist(value: J) -> Result<V, Code> {
-    fn valid(value: &J, depth: u32) -> bool {
-        if depth > 32 {
-            return false;
-        }
-        match value {
-            J::Null => false,
-            J::Object(fields) => fields.values().all(|v| valid(v, depth + 1)),
-            J::Array(items) => items.iter().all(|v| valid(v, depth + 1)),
-            _ => true,
-        }
-    }
-    if !value.is_object()
-        || encode(&value, limit(Profile::Interactive)).is_err()
-        || !valid(&value, 0)
-    {
-        return Err(Code::InvalidPersist);
-    }
-    input(value).map_err(|_| Code::InvalidPersist)
-}
 pub(crate) fn input(x: J) -> Result<V, Code> {
     Ok(match x {
         J::Null => V::none(),
@@ -117,6 +97,15 @@ fn data(v: ObjectRef<'_>, limit: usize, tuples: bool) -> Result<J, Failure> {
     encode(&x, limit).map_err(|_| Code::DataLimit)?;
     Ok(x)
 }
+
+fn decode_chat_data(saved: ObjectRef<'_>) -> Result<Option<J>, Failure> {
+    let value = data(saved, limit(Profile::Interactive), false).map_err(|failure| Failure {
+        code: Code::InvalidChatData,
+        detail: failure.detail,
+    })?;
+    Ok((!value.is_null()).then_some(value))
+}
+
 pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
     if p == Profile::Inspect {
         return Ok(PassOutput::Inspect {});
@@ -139,17 +128,11 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
         }
     })?;
     Ok(match p {
-        Profile::Interactive => {
-            let x = data(*saved, limit(p), false).map_err(|failure| Failure {
-                code: Code::InvalidPersist,
-                detail: failure.detail,
-            })?;
-            PassOutput::Interactive {
-                silent,
-                value,
-                persist: (!x.is_null()).then_some(x),
-            }
-        }
+        Profile::Interactive => PassOutput::Interactive {
+            silent,
+            value,
+            chat_data: decode_chat_data(*saved)?,
+        },
         Profile::EmitOnly if silent => PassOutput::EmitOnly {},
         Profile::Workflow => PassOutput::Workflow { value },
         _ => return Err(Code::InvalidArgument.into()),
@@ -166,7 +149,7 @@ pub(crate) fn request(
     let a = &c.args;
     let string = |i| a.arg(i).and_then(|v| v.as_str()).ok_or(bad);
     if c.object_id.is_some()
-        || a.args().len() != 6
+        || a.args().len() != if p == Profile::Interactive { 7 } else { 6 }
         || a.kwargs().len() != 0
         || !matches!(c.function_name.as_str(), "_g_export" | "_g_wait")
     {
@@ -175,7 +158,10 @@ pub(crate) fn request(
     let name = string(1)?.to_owned();
     let receiver = string(2).ok().map(str::to_owned);
     let method = match (p, string(0)?) {
-        (Profile::Interactive, "script") => Method::Script { name },
+        (Profile::Interactive, "script") => Method::Script {
+            name,
+            chat_data: decode_chat_data(a.arg(4).ok_or(bad)?)?,
+        },
         (Profile::EmitOnly, "emit") => Method::Emit {},
         (Profile::Workflow | Profile::Inspect, "declaration") => Method::Declaration { name },
         (Profile::Workflow, "operation") => Method::Operation { name },
@@ -233,7 +219,7 @@ pub(crate) fn request(
 fn valid_call(method: &Method, has_receiver: bool, args: &[Argument]) -> bool {
     let arity = args.len();
     match method {
-        Method::Script { name } => {
+        Method::Script { name, .. } => {
             let fields = match args {
                 [
                     Argument::Data {

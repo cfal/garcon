@@ -84,7 +84,7 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
     Ok(true)
 }
 
-async fn folder(path: &Path, id: &str, create: bool) -> io::Result<Option<PathBuf>> {
+pub(super) async fn folder(path: &Path, id: &str, create: bool) -> io::Result<Option<PathBuf>> {
     let root = path.with_file_name("preambles");
     let dir = root.join(id);
     Ok((directory(&root, create).await? && directory(&dir, create).await?).then_some(dir))
@@ -107,6 +107,7 @@ fn owned_file(name: &str) -> bool {
         "script.py",
         "content.txt.new",
         "script.py.new",
+        "data.json",
     ];
     if names.contains(&name) {
         return true;

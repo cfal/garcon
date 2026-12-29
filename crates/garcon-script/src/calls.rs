@@ -27,12 +27,23 @@ mod stub;
 pub(crate) fn parse_call(
     function: ScriptFunction,
     mut fields: Map<String, Json>,
+    owner: Option<&str>,
 ) -> Option<ScriptCall> {
     use ScriptFunction as Function;
     if !function.accepts_fields(&fields) {
         return None;
     }
     let call = match function {
+        Function::GetPreambleData => return None,
+        Function::SetPreambleData => ScriptCall::SetPreambleData {
+            id: owner?.into(),
+            key: fields.get("key")?.as_str()?.into(),
+            value: serde_json::from_value(fields.remove("value")?).ok()?,
+        },
+        Function::DeletePreambleData => ScriptCall::DeletePreambleData {
+            id: owner?.into(),
+            key: fields.get("key")?.as_str()?.into(),
+        },
         Function::ChatId => ScriptCall::ChatId,
         Function::ReplyParent => ScriptCall::ReplyParent(options(fields)?),
         Function::ArchiveChildChat => ScriptCall::ArchiveChildChat(options(fields)?),

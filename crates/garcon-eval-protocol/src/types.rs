@@ -39,7 +39,7 @@ pub enum DiagnosticCode {
     DataLimit,
     InvalidArgument,
     InvalidResult,
-    InvalidPersist,
+    InvalidChatData,
     MemoryLimit,
     DeadlineExceeded,
 }
@@ -73,10 +73,11 @@ pub enum Event {
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum PassInput {
     Interactive {
+        answered: usize,
         source: String,
         libraries: Vec<ScriptLibrary>,
         args: Value,
-        persist: Option<Value>,
+        chat_data: Option<Value>,
     },
     EmitOnly {
         source: String,
@@ -110,7 +111,7 @@ pub enum PassOutput {
     Interactive {
         silent: bool,
         value: Value,
-        persist: Option<Value>,
+        chat_data: Option<Value>,
     },
     EmitOnly {},
     Inspect {},
@@ -143,11 +144,20 @@ pub struct ProposedCall {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum Method {
-    Script { name: String },
+    Script {
+        name: String,
+        chat_data: Option<Value>,
+    },
     Emit {},
-    Declaration { name: String },
-    Operation { name: String },
-    Group { name: String },
+    Declaration {
+        name: String,
+    },
+    Operation {
+        name: String,
+    },
+    Group {
+        name: String,
+    },
     Delivery {},
     BranchDone {},
 }

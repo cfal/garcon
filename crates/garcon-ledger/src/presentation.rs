@@ -1006,7 +1006,7 @@ mod tests {
             watch_control(view, 2, &[]),
             {
                 use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-                use garcon_contract::script_result::{ScriptPersistStatus, ScriptResultEnvelope};
+                use garcon_contract::script_result::{ScriptChatDataStatus, ScriptResultEnvelope};
                 let no_turns = ScriptObject::from([(
                     "watch_id".into(),
                     ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
@@ -1015,14 +1015,14 @@ mod tests {
                     view.into(),
                     2,
                     ScriptReturn::Value(ScriptValue::Object(no_turns)),
-                    ScriptPersistStatus::Unchanged,
+                    ScriptChatDataStatus::Unchanged,
                 )
                 .to_control_input()
                 .unwrap()
             },
             {
                 use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-                use garcon_contract::script_result::{ScriptPersistStatus, ScriptResultEnvelope};
+                use garcon_contract::script_result::{ScriptChatDataStatus, ScriptResultEnvelope};
                 let mut turns = watch_control_member_object();
                 turns.remove("best_effort");
                 let object = ScriptObject::from([
@@ -1039,7 +1039,7 @@ mod tests {
                     view.into(),
                     2,
                     ScriptReturn::Value(ScriptValue::Object(object)),
-                    ScriptPersistStatus::Unchanged,
+                    ScriptChatDataStatus::Unchanged,
                 )
                 .to_control_input()
                 .unwrap()

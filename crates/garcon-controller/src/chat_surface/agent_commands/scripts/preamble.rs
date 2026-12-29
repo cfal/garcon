@@ -104,7 +104,7 @@ mod tests {
         for marker in [
             "return add_row(",
             "return chat_id()",
-            "persist['checked']",
+            "chat_data['checked']",
             "return send_message",
             "return list_child_chats",
             "return start_child_chat",

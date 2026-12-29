@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { Buffer } from 'node:buffer';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CDPSession, Locator, Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import type { CompleteChatHistoryResponse } from '../../../contract/chat-view.js';
 import type {
   PreambleDefinitionInput,
@@ -10,15 +10,9 @@ import type {
   PreamblesSnapshot,
 } from '../../../contract/preambles.js';
 import { type ChromiumFixture, withChromiumFixture } from '../../support/chromium-fixture.js';
+import { openPreambles, setViewport, waitForDialogAnimations, type ViewportScenario } from '../../support/preamble-dialog.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-
-interface ViewportScenario {
-  name: string;
-  width: number;
-  height: number;
-  touch: boolean;
-}
 
 type PreambleBrowserScope = typeof globalThis & {
   __preambleComposer?: HTMLTextAreaElement;
@@ -46,51 +40,6 @@ const preambles = [
     content: 'SYNTHETIC_CHROMIUM_PREAMBLE_BODY_THREE',
   },
 ] as const;
-
-async function setViewport(page: Page, cdp: CDPSession, scenario: ViewportScenario): Promise<void> {
-  if (scenario.touch) {
-    await cdp.send('Emulation.setTouchEmulationEnabled', {
-      enabled: true,
-      maxTouchPoints: 1,
-    });
-  }
-  await page.setViewportSize({
-    width: scenario.width,
-    height: scenario.height,
-  });
-  expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(!scenario.touch);
-}
-
-async function waitForDialogAnimations(dialog: Locator): Promise<void> {
-  await dialog.evaluate(async (element) => {
-    await Promise.all(
-      element
-        .getAnimations({ subtree: true })
-        .map((animation) => animation.finished.catch(() => undefined)),
-    );
-  });
-}
-
-async function openPreambles(
-  page: Page,
-  baseUrl: string,
-): Promise<{
-  trigger: Locator;
-  dialog: Locator;
-}> {
-  const response = await page.goto(baseUrl);
-  if (!response?.ok()) throw new Error(`SPA navigation failed with ${String(response?.status())}.`);
-  const trigger = page.getByRole('button', { name: 'More actions' }).first();
-  if (await page.evaluate(() => matchMedia('(max-width: 768px)').matches)) {
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  }
-  await trigger.click();
-  await page.getByRole('menuitem', { name: 'Preambles', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Preambles', exact: true });
-  await dialog.waitFor();
-  await waitForDialogAnimations(dialog);
-  return { trigger, dialog };
-}
 
 async function dialogLayout(dialog: Locator, fieldNames: readonly string[] = []) {
   return dialog.evaluate((element, names) => {

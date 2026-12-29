@@ -2,12 +2,19 @@ use std::{collections::BTreeMap, error::Error, rc::Rc};
 
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
+    preamble_data::{ClearPreambleDataRequest, ReadPreambleDataRequest, SetPreambleDataRequest},
     preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
     request_json::RequestJson,
     script_library::{Library, MAX_LIBRARY_BYTES},
 };
 use garcon_stores::preambles::{
-    errors::preamble_refusal, preview_library, service::PreambleService, store::PreambleStore,
+    errors::preamble_refusal,
+    preview_library,
+    service::PreambleService,
+    store::{
+        PreambleStore,
+        data::{DataChange, changed, parse_value, write_uncertain},
+    },
 };
 use http::{Method, StatusCode};
 use http_body_util::{LengthLimitError, Limited};
@@ -120,6 +127,32 @@ async fn preview(request: HttpRequest) -> RouteResult {
     )?)
 }
 
+fn data_route<T: serde::de::DeserializeOwned + 'static>(
+    service: &PreambleService,
+    action: fn(T) -> garcon_stores::error::StoreResult<(String, DataChange)>,
+) -> Route {
+    let store = service.store.clone();
+    Route::new(Default::default(), move |request, _, _| {
+        let store = store.clone();
+        async move {
+            let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
+            let input = read_json_request(request, code).await?;
+            let (id, change) = match action(input) {
+                Ok(request) => request,
+                Err(error) => return route_failure(error.into()).into_response(),
+            };
+            match store.preamble_data(id, change).await {
+                Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
+                Err(error) if write_uncertain(&error) => {
+                    route_failure(changed("The data may have been saved. Read it again.").into())
+                        .into_response()
+                }
+                Err(error) => route_failure(error.into()).into_response(),
+            }
+        }
+    })
+}
+
 pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
     let route = |mutation| {
         let preambles = preambles.clone();
@@ -135,6 +168,43 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
         .workspace_mutation()
     };
     RouteMap::from([
+        (
+            "/api/v1/preambles/data".into(),
+            [
+                (
+                    Method::POST,
+                    data_route(preambles, |input: ReadPreambleDataRequest| {
+                        Ok((input.id.into_string(), DataChange::Read))
+                    }),
+                ),
+                (
+                    Method::PUT,
+                    data_route(preambles, |input: SetPreambleDataRequest| {
+                        Ok((
+                            input.id.into_string(),
+                            DataChange::Write {
+                                key: input.key,
+                                expected: input.expected.map(parse_value).transpose()?,
+                                value: input.value.map(parse_value).transpose()?,
+                                chat_id: None,
+                            },
+                        ))
+                    })
+                    .workspace_mutation(),
+                ),
+                (
+                    Method::DELETE,
+                    data_route(preambles, |input: ClearPreambleDataRequest| {
+                        Ok((
+                            input.id.into_string(),
+                            DataChange::Clear(input.expected_revision),
+                        ))
+                    })
+                    .workspace_mutation(),
+                ),
+            ]
+            .into(),
+        ),
         (
             "/api/v1/preambles".into(),
             [

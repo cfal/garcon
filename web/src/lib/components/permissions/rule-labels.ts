@@ -1,6 +1,5 @@
 import * as m from '$lib/paraglide/messages.js';
 import {
-	SCRIPT_PERMISSION_KEYS,
 	type CliPermissionKey,
 	type CliPreset,
 	type ScriptPermissionKey,
@@ -29,6 +28,7 @@ export const presetLabels = {
 } satisfies Record<ScriptPreset | CliPreset | 'custom', () => string>;
 
 export const scriptRuleLabels: Record<ScriptPermissionKey, () => string> = {
+	preamble_data: m.script_permissions_rule_preamble_data,
 	run_child_chats: m.script_permissions_rule_run_child_chats,
 	archive_child_chat: m.script_permissions_rule_archive_child_chat,
 	delete_child_chat: m.script_permissions_rule_delete_child_chat,
@@ -46,40 +46,24 @@ export const scriptRuleLabels: Record<ScriptPermissionKey, () => string> = {
 	write_tickets: m.permission_rule_write_tickets,
 };
 
-const childChatKeys = [
-	'run_child_chats',
-	'archive_child_chat',
-	'delete_child_chat',
-] as const satisfies readonly ScriptPermissionKey[];
-const thisChatKeys = [
-	'reply_parent',
-	'schedules',
-] as const satisfies readonly ScriptPermissionKey[];
-const ticketKeys = [
-	'read_tickets',
-	'write_tickets',
-] as const satisfies readonly ScriptPermissionKey[];
-const outsideAnyChat = new Set<ScriptPermissionKey>([
-	...childChatKeys,
-	...thisChatKeys,
-	...ticketKeys,
-	'workflows',
-]);
-
 export const scriptGroups: readonly {
 	id: string;
 	label: () => string;
 	keys: readonly ScriptPermissionKey[];
 }[] = [
-	{ id: 'child-chats', label: m.script_permissions_group_child_chats, keys: childChatKeys },
+	{ id: 'child-chats', label: m.script_permissions_group_child_chats, keys: ['run_child_chats', 'archive_child_chat', 'delete_child_chat'] },
 	{
 		id: 'any-chat',
 		label: m.script_permissions_group_any_chat,
-		keys: SCRIPT_PERMISSION_KEYS.filter((key) => !outsideAnyChat.has(key)),
+		keys: [
+			'run_chats', 'read_chats', 'send_message', 'manage_chats',
+			'archive_chat', 'fork_chat', 'answer_requests',
+		],
 	},
-	{ id: 'this-chat', label: m.script_permissions_group_this_chat, keys: thisChatKeys },
+	{ id: 'this-chat', label: m.script_permissions_group_this_chat, keys: ['reply_parent', 'schedules'] },
+	{ id: 'preambles', label: m.preambles_title, keys: ['preamble_data'] },
 	{ id: 'workflows', label: m.workflow_sidebar_title, keys: ['workflows'] },
-	{ id: 'tickets', label: m.permission_group_tickets, keys: ticketKeys },
+	{ id: 'tickets', label: m.permission_group_tickets, keys: ['read_tickets', 'write_tickets'] },
 ];
 
 export const cliGroups = [

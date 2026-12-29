@@ -14,13 +14,22 @@ fn step(request: &ScriptStepRequest, interrupt: &Interrupt) -> ScriptStepReply {
     garcon_script::step(request, interrupt).expect("script evaluator")
 }
 
+fn empty_chat_data_request(source: &str) -> ScriptStepRequest {
+    let mut script = request(source);
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        chat_data: Some(Default::default()),
+    };
+    script
+}
+
 fn request(source: &str) -> ScriptStepRequest {
     ScriptStepRequest {
         libraries: vec![],
         version: SCRIPT_VERSION,
         source: source.to_owned(),
         profile: ScriptProfile::Interactive {
-            persist: None,
+            chat_data: None,
             args: None,
         },
         answers: Vec::new(),
@@ -42,6 +51,7 @@ fn chat_id_returns_need_and_then_done_from_the_recorded_answer() {
     assert_eq!(
         step(&request, &interrupt),
         ScriptStepReply::Need {
+            chat_data: None,
             index: 0,
             call: ScriptCall::ChatId
         }
@@ -55,7 +65,7 @@ fn chat_id_returns_need_and_then_done_from_the_recorded_answer() {
         step(&request, &interrupt),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::String("synthetic-origin".into())),
-            persist: None,
+            chat_data: None,
         }
     );
     request.answers[0].call_digest = "f".repeat(64);
@@ -100,7 +110,7 @@ fn returning_nothing_is_not_returning_none_or_false() {
             step(&request(source), &Interrupt::new()),
             ScriptStepReply::Done {
                 result,
-                persist: None
+                chat_data: None
             },
             "{source}"
         );
@@ -181,15 +191,11 @@ fn refused_values_carry_their_type_while_arguments_and_state_stay_strict() {
             "{source}: {reply:?}"
         );
     }
-    let mut script = request("persist['x'] = None\nreturn 1");
-    script.profile = ScriptProfile::Interactive {
-        persist: Some(Default::default()),
-        args: None,
-    };
+    let script = empty_chat_data_request("chat_data['x'] = None\nreturn 1");
     assert_eq!(
         step(&script, &Interrupt::new()),
         ScriptStepReply::Failed {
-            code: ScriptErrorCode::InvalidPersist,
+            code: ScriptErrorCode::InvalidChatData,
             library_id: None,
             line: None,
             message: "Python evaluation failed in main.py.".into(),
@@ -252,11 +258,11 @@ fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
         assert!(from_str::<ScriptCall>(source).is_err(), "{source}");
     }
     for source in [
-        r#"{"kind":"emitOnly","persist":{"x":true}}"#,
+        r#"{"kind":"emitOnly","chat_data":{"x":true}}"#,
         r#"{"kind":"emitOnly","args":{}}"#,
-        r#"{"kind":"interactive","persist":null}"#,
-        r#"{"kind":"interactive","persist":{"x":null}}"#,
-        r#"{"kind":"interactive","persist":{"x":[null]}}"#,
+        r#"{"kind":"interactive","chat_data":null}"#,
+        r#"{"kind":"interactive","chat_data":{"x":null}}"#,
+        r#"{"kind":"interactive","chat_data":{"x":[null]}}"#,
         r#"{"kind":"interactive","args":{"x":{"nested":null}}}"#,
         r#"{"kind":"interactive","origin":"forged"}"#,
     ] {
@@ -370,7 +376,7 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
         step(&script, &Interrupt::new()),
         ScriptStepReply::Done {
             result: ScriptReturn::Silent,
-            persist: None
+            chat_data: None
         }
     );
     script.answers.push(ScriptAnswer {
@@ -447,16 +453,21 @@ fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
     use garcon_contract::script::ScriptObject;
     use serde_json::json;
     let mut script = request(
-        "persist['n']=persist.get('n',0)+1; chat_id(); return {'n':persist['n'], 'empty':persist['empty'], 'array':[]}",
+        "chat_data['n']=chat_data.get('n',0)+1; chat_id(); return {'n':chat_data['n'], 'empty':chat_data['empty'], 'array':[]}",
     );
     script.profile = ScriptProfile::Interactive {
-        persist: Some(serde_json::from_value::<ScriptObject>(json!({"empty":{}})).unwrap()),
+        chat_data: Some(serde_json::from_value::<ScriptObject>(json!({"empty":{}})).unwrap()),
         args: None,
     };
-    assert!(matches!(
-        step(&script, &Interrupt::new()),
-        ScriptStepReply::Need { index: 0, .. }
-    ));
+    let need = step(&script, &Interrupt::new());
+    assert_eq!(
+        need,
+        ScriptStepReply::Need {
+            index: 0,
+            call: ScriptCall::ChatId,
+            chat_data: None,
+        }
+    );
     script
         .answers
         .push(answer(ScriptOutcome::Success(ScriptCallResult::ChatId {
@@ -466,26 +477,22 @@ fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
         result: ScriptReturn::Value(
             serde_json::from_value(json!({"n":1,"empty":{},"array":[]})).unwrap(),
         ),
-        persist: Some(serde_json::from_value(json!({"n":1,"empty":{}})).unwrap()),
+        chat_data: Some(serde_json::from_value(json!({"n":1,"empty":{}})).unwrap()),
     };
     assert_eq!(step(&script, &Interrupt::new()), expected);
     assert_eq!(step(&script, &Interrupt::new()), expected);
     script.answers.clear();
-    script.source = "prior = persist; persist={}; persist=prior; return True".into();
-    assert_failed(&script, ScriptErrorCode::InvalidPersist);
+    script.source = "prior = chat_data; chat_data={}; chat_data=prior; return True".into();
+    assert_failed(&script, ScriptErrorCode::InvalidChatData);
 }
 
 #[test]
-fn invalid_or_oversized_persist_is_rejected_even_after_the_last_call() {
+fn invalid_or_oversized_chat_data_is_rejected_even_after_the_last_call() {
     for count in [0, 16] {
         for value in ["None", "'x' * 65537"] {
-            let mut script = request(&format!(
-                "for i in range({count}): chat_id()\npersist['saved'] = {value}"
+            let mut script = empty_chat_data_request(&format!(
+                "for i in range({count}): chat_id()\nchat_data['saved'] = {value}"
             ));
-            script.profile = ScriptProfile::Interactive {
-                args: None,
-                persist: Some(Default::default()),
-            };
             script.answers = (0..count)
                 .map(|index| ScriptAnswer {
                     index,
@@ -499,7 +506,7 @@ fn invalid_or_oversized_persist_is_rejected_even_after_the_last_call() {
                 matches!(
                     reply,
                     ScriptStepReply::Failed {
-                        code: ScriptErrorCode::InvalidPersist,
+                        code: ScriptErrorCode::InvalidChatData,
                         line: None | Some(1..=2),
                         ..
                     }
@@ -524,7 +531,7 @@ fn emit_only_has_no_host_operations_and_enforces_batch_size() {
         "start_child_chat('hello')",
         "delete_child_chat('1700000000000001')",
         "tickets.list(limit=1)",
-        "persist['x'] = True",
+        "chat_data['x'] = True",
         "emit_signal(signal='s', key='k', data={})",
         "emit_signal(**{'signal': 's'})",
     ] {
@@ -577,7 +584,7 @@ fn recursion_and_memory_are_bounded() {
         ),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::Number((24i64 << 20).into())),
-            persist: None,
+            chat_data: None,
         }
     );
     assert_failed(
@@ -624,6 +631,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     );
     let interrupt = Interrupt::new();
     let ScriptStepReply::Need {
+        chat_data: _,
         index: 0,
         call: start @ ScriptCall::StartChildChat(_),
     } = step(&script, &interrupt)
@@ -641,6 +649,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
         })),
     });
     let ScriptStepReply::Need {
+        chat_data: _,
         index: 1,
         call: send @ ScriptCall::SendMessage(_),
     } = step(&script, &interrupt)
@@ -667,7 +676,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
             ]))
             .unwrap(),
         ),
-        persist: None,
+        chat_data: None,
     };
     assert_eq!(step(&script, &interrupt), result);
     script.source =
@@ -744,5 +753,52 @@ fn retired_call_names_fail_as_unknown_script_calls() {
             ),
             "expected unknown-call syntax failure for {source}, got {reply:?}"
         );
+    }
+}
+
+#[test]
+fn non_finite_chat_data_reports_the_reason_at_each_save() {
+    for end in ["export_chat(to_file=True)", "return 1"] {
+        let script = empty_chat_data_request(&format!("chat_data['value'] = 1e308 * 1e308; {end}"));
+        let reply = step(&script, &Interrupt::new());
+        assert!(
+            matches!(
+                reply,
+                ScriptStepReply::Failed {
+                    code: ScriptErrorCode::InvalidChatData,
+                    detail: Some(ScriptFailureDetail::NonFiniteNumber),
+                    ..
+                }
+            ),
+            "{reply:?}"
+        );
+    }
+}
+
+#[test]
+fn reads_and_inline_exports_ignore_temporary_chat_data() {
+    for call in ["chat_id()", "export_chat()", "export_handoff()"] {
+        let script = empty_chat_data_request(&format!(
+            "chat_data['temp'] = None; {call}; chat_data['temp'] = 1"
+        ));
+        let reply = step(&script, &Interrupt::new());
+        assert!(
+            matches!(
+                reply,
+                ScriptStepReply::Need {
+                    chat_data: None,
+                    ..
+                }
+            ),
+            "{reply:?}"
+        );
+    }
+    for call in ["export_chat(to_file=1)", "export_handoff(to_file='yes')"] {
+        let script = empty_chat_data_request(&format!("chat_data['temp'] = None; {call}"));
+        assert_failed(&script, ScriptErrorCode::InvalidArgument);
+    }
+    for call in ["export_chat(to_file=True)", "export_handoff(to_file=True)"] {
+        let script = empty_chat_data_request(&format!("chat_data['temp'] = None; {call}"));
+        assert_failed(&script, ScriptErrorCode::InvalidChatData);
     }
 }

@@ -4,8 +4,8 @@ use crate::{
 };
 
 use super::{
-    CLOSE, MAX_ENVELOPE_BYTES, OPEN, ScriptPersistStatus, ScriptResultEnvelope, ScriptResultStatus,
-    ScriptReturnKind, decode_frame,
+    CLOSE, MAX_ENVELOPE_BYTES, OPEN, ScriptChatDataStatus, ScriptResultEnvelope,
+    ScriptResultStatus, ScriptReturnKind, decode_frame,
 };
 
 pub const SCRIPT_WATCH_MAX_MEMBERS: usize = MAX_TURNS;
@@ -69,7 +69,7 @@ pub fn parse_script_watch_control(text: &str) -> Option<ScriptWatchControl> {
 pub(super) fn watch_control(result: ScriptResultEnvelope) -> Option<ScriptWatchControl> {
     if !result.is_valid()
         || result.status != ScriptResultStatus::Ok
-        || result.persist_status != ScriptPersistStatus::Unchanged
+        || result.chat_data_status != ScriptChatDataStatus::Unchanged
     {
         return None;
     }
@@ -208,7 +208,7 @@ mod tests {
             VIEW.into(),
             72,
             ScriptReturn::Value(ScriptValue::Object(object)),
-            ScriptPersistStatus::Unchanged,
+            ScriptChatDataStatus::Unchanged,
         )
         .to_control_input()
         .unwrap()
@@ -274,7 +274,7 @@ mod tests {
                 VIEW.into(),
                 72,
                 ScriptReturn::Value(ScriptValue::Object(object)),
-                ScriptPersistStatus::Unchanged,
+                ScriptChatDataStatus::Unchanged,
             )
             .to_control_input()
             .unwrap();
@@ -288,7 +288,7 @@ mod tests {
             VIEW.into(),
             72,
             ScriptReturn::Value(ScriptValue::Object(no_turns)),
-            ScriptPersistStatus::Unchanged,
+            ScriptChatDataStatus::Unchanged,
         )
         .to_control_input()
         .unwrap();
