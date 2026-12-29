@@ -225,9 +225,9 @@ async fn long_idle_refresh_failure_and_cooldown_both_return_last_known_models() 
             let expected = catalog.get_models(None).await.unwrap();
             clock.set(15 * 60 * 1000);
             assert_eq!(catalog.get_models(None).await.unwrap(), expected);
-            let attempts_after_failure = attempts.get();
+            assert_eq!(attempts.get(), 4);
             assert_eq!(catalog.get_models(None).await.unwrap(), expected);
-            assert_eq!(attempts.get(), attempts_after_failure);
+            assert_eq!(attempts.get(), 4);
         })
         .await;
 }

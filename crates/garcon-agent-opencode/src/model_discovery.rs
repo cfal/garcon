@@ -62,12 +62,7 @@ struct OpenCodeModelCache {
     fetched_at: Option<i64>,
 }
 
-#[derive(Clone, Default)]
-struct DiscoveryResult {
-    models: Vec<OpenCodeModelOption>,
-}
-
-type PendingModels = Shared<LocalBoxFuture<'static, DiscoveryResult>>;
+type PendingModels = Shared<LocalBoxFuture<'static, Vec<OpenCodeModelOption>>>;
 
 pub struct OpenCodeModelDiscovery {
     options: OpenCodeModelDiscoveryOptions,
@@ -98,27 +93,15 @@ impl OpenCodeModelDiscovery {
     }
 
     pub async fn get_models(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
-        self.get_models_with_signal(None).await.unwrap_or_default()
+        self.get_models_for_catalog(true, None)
+            .await
+            .unwrap_or_default()
     }
 
-    pub async fn get_models_with_signal(
+    pub(crate) async fn get_models_for_catalog(
         self: &Rc<Self>,
-        signal: Option<&CancellationToken>,
-    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
-        self.get_models_with_stale_policy(signal, true).await
-    }
-
-    pub(crate) async fn get_models_fresh_with_signal(
-        self: &Rc<Self>,
-        signal: Option<&CancellationToken>,
-    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
-        self.get_models_with_stale_policy(signal, false).await
-    }
-
-    async fn get_models_with_stale_policy(
-        self: &Rc<Self>,
-        signal: Option<&CancellationToken>,
         allow_stale: bool,
+        signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
         check_signal(signal)?;
         let available = wait_unless_aborted(
@@ -134,28 +117,24 @@ impl OpenCodeModelDiscovery {
         if !available {
             return Ok(Vec::new());
         }
-        if self.cache_is_fresh() {
-            return Ok(self.models());
-        }
-        if self
-            .host()
-            .is_some_and(|host| host.is_temporarily_unavailable())
+        if self.cache_is_fresh()
+            || self
+                .host()
+                .is_some_and(|host| host.is_temporarily_unavailable())
         {
             return Ok(self.models());
         }
-        check_signal(signal)?;
         let has_warm_catalog = allow_stale && self.cache_can_revalidate();
         let pending = self.start_refresh();
         if has_warm_catalog {
             drop(pending);
             return Ok(self.models());
         }
-        let result = wait_unless_aborted(
+        wait_unless_aborted(
             async move { Ok::<_, Box<dyn std::error::Error>>(pending.await) },
             signal,
         )
-        .await?;
-        Ok(result.models)
+        .await
     }
 
     fn start_refresh(self: &Rc<Self>) -> PendingModels {
@@ -193,7 +172,7 @@ impl OpenCodeModelDiscovery {
         if cached.is_some() || self.cache_is_fresh() {
             return cached;
         }
-        self.get_models_fresh_with_signal(None)
+        self.get_models_for_catalog(false, None)
             .await
             .unwrap_or_default();
         self.cached_modes(model)
@@ -268,7 +247,7 @@ impl OpenCodeModelDiscovery {
                 .is_some_and(|cache| !cache.models.is_empty())
     }
 
-    async fn load(self: &Rc<Self>) -> DiscoveryResult {
+    async fn load(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
         let generation = Cell::new(None);
         let result = self
             .options
@@ -292,7 +271,7 @@ impl OpenCodeModelDiscovery {
                 if let Some((host, generation)) = self.host().zip(generation) {
                     host.mark_available(generation);
                 }
-                DiscoveryResult { models }
+                models
             }
             Err(failure) => {
                 let reason = failure.to_string();
@@ -308,9 +287,7 @@ impl OpenCodeModelDiscovery {
                         Some(&log_fields([("reason", json!(reason))])),
                     );
                 }
-                DiscoveryResult {
-                    models: self.models(),
-                }
+                self.models()
             }
         }
     }

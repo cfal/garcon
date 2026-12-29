@@ -1,0 +1,448 @@
+#[cfg(unix)]
+use std::{cell::Cell, collections::VecDeque};
+#[cfg(unix)]
+use std::{cell::RefCell, rc::Rc};
+
+#[cfg(unix)]
+use futures::FutureExt;
+#[cfg(unix)]
+use garcon_js::ManualClock;
+#[cfg(unix)]
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::LocalSet,
+};
+#[cfg(unix)]
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+use crate::status::FxProbes;
+
+#[cfg(unix)]
+fn test_status(auth: &str) -> FxStatus {
+    FxStatus {
+        auth: auth.to_owned(),
+        auth_help: None,
+        build_revision: None,
+        model_source: None,
+        provider_endpoint: None,
+        team: None,
+    }
+}
+
+#[cfg(unix)]
+struct Gated<T> {
+    calls: Rc<Cell<usize>>,
+    started: RefCell<Option<mpsc::UnboundedReceiver<usize>>>,
+    hold: Rc<Cell<bool>>,
+    values: Rc<RefCell<VecDeque<T>>>,
+    runners: Rc<RefCell<VecDeque<oneshot::Receiver<T>>>>,
+    releases: RefCell<VecDeque<(oneshot::Sender<T>, T)>>,
+}
+
+#[cfg(unix)]
+impl<T> Gated<T> {
+    fn hold_next(&self) {
+        self.hold.set(true);
+    }
+
+    async fn started(&self) -> usize {
+        let mut receiver = self.started.borrow_mut().take().unwrap();
+        let started = receiver.recv().await.unwrap();
+        self.started.replace(Some(receiver));
+        started
+    }
+
+    fn release_next(&self) {
+        let (release, value) = self.releases.borrow_mut().pop_front().unwrap();
+        self.hold.set(false);
+        release.send(value).unwrap();
+    }
+
+    fn release(&self, index: usize) {
+        let (release, value) = self.releases.borrow_mut().remove(index).unwrap();
+        self.hold.set(false);
+        release.send(value).unwrap();
+    }
+}
+
+#[cfg(unix)]
+fn gated<T: 'static>(
+    values: Vec<T>,
+) -> (
+    Rc<dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<T>>>,
+    Rc<Gated<T>>,
+) {
+    let (started, receive) = mpsc::unbounded_channel();
+    let calls = Rc::new(Cell::new(0));
+    let mut runners = VecDeque::new();
+    let mut releases = VecDeque::new();
+    for value in values {
+        let (release, held) = oneshot::channel();
+        runners.push_back(held);
+        releases.push_back((release, value));
+    }
+    let runners = Rc::new(RefCell::new(runners));
+    let releases = Rc::new(RefCell::new(releases));
+    let values = Rc::new(RefCell::new(values.into_iter().collect::<VecDeque<_>>()));
+    let hold = Rc::new(Cell::new(false));
+    let runner = Rc::new({
+        let calls = calls.clone();
+        let runners = runners.clone();
+        let values = values.clone();
+        let hold = hold.clone();
+        move |_| {
+            let attempt = calls.replace(calls.get() + 1);
+            started.send(attempt).unwrap();
+            let value = values.borrow_mut().pop_front().unwrap();
+            let release = hold
+                .get()
+                .then(|| runners.borrow_mut().pop_front().unwrap());
+            async move {
+                if let Some(release) = release {
+                    release.await?
+                } else {
+                    Ok(value)
+                }
+            }
+            .boxed_local()
+        }
+    });
+    (
+        runner,
+        Rc::new(Gated {
+            calls,
+            started: RefCell::new(Some(receive)),
+            hold,
+            values,
+            runners,
+            releases,
+        }),
+    )
+}
+
+#[cfg(unix)]
+fn config(directory: &tempfile::TempDir) -> crate::config::FxConfig {
+    use garcon_test_doubles::TestEnvironment;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let binary = directory.path().join("fx");
+    fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::config::FxConfig::new(Rc::new(TestEnvironment::new([(
+        crate::config::FX_BINARY_VARIABLE,
+        binary.to_string_lossy().into_owned(),
+    )])))
+}
+
+#[cfg(unix)]
+fn fixture(
+    statuses: Vec<FxStatus>,
+    models: Vec<Vec<AgentModelOption>>,
+) -> (
+    ModelListings,
+    Rc<Gated<FxStatus>>,
+    Rc<Gated<Vec<AgentModelOption>>>,
+    Rc<ManualClock>,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = Rc::new(ManualClock::new(0));
+    let (status_runner, status_gate) = gated(statuses);
+    let probes = Rc::new(FxProbes::with_status_runner_and_clock(
+        config(&directory),
+        status_runner,
+        clock.clone(),
+    ));
+    let (model_runner, model_gate) = gated(models);
+    (
+        ModelListings::with_models_and_clock(probes, model_runner, clock.clone()),
+        status_gate,
+        model_gate,
+        clock,
+    )
+}
+
+fn cached(value: &str, observed: u64) -> Listing {
+    Listing {
+        result: Ok(vec![model(value, value, None)]),
+        listed_at: 0,
+        observed,
+    }
+}
+
+#[test]
+fn cache_orders_keys_and_late_publications_by_observed_generation() {
+    let mut cache = ListingCache::default();
+    assert!(matches!(
+        cache.select("a", 1, ListingRead::Ordinary),
+        SelectOutcome::Selected(None)
+    ));
+    cache.publish("a", 1, Some(cached("a", 1)));
+    assert!(matches!(
+        cache.select("b", 2, ListingRead::Strict),
+        SelectOutcome::Selected(None)
+    ));
+    cache.publish("b", 2, Some(cached("b", 2)));
+    assert!(matches!(
+        cache.select("a", 1, ListingRead::Strict),
+        SelectOutcome::Superseded
+    ));
+    cache.publish("a", 1, Some(cached("late-a", 1)));
+    let SelectOutcome::Selected(Some(current)) = cache.select("b", 2, ListingRead::Strict) else {
+        panic!("newer key B must remain selected");
+    };
+    assert_eq!(current.result.unwrap()[0].value, "b");
+    cache.publish("b", 1, Some(cached("older-b", 1)));
+    let SelectOutcome::Selected(Some(current)) = cache.select("b", 2, ListingRead::Strict) else {
+        panic!("older publication must not replace B");
+    };
+    assert_eq!(current.result.unwrap()[0].value, "b");
+    cache.select("b", 3, ListingRead::NativeConfirmation);
+    cache.publish("b", 2, Some(cached("pre-confirmation", 2)));
+    let SelectOutcome::Selected(Some(current)) = cache.select("b", 3, ListingRead::Strict) else {
+        panic!("pre-confirmation publication must be fenced");
+    };
+    assert_eq!(current.result.unwrap()[0].value, "b");
+    cache.publish("b", 3, Some(cached("confirmed", 3)));
+    let SelectOutcome::Selected(Some(current)) = cache.select("b", 3, ListingRead::Strict) else {
+        panic!("confirmed publication must be accepted");
+    };
+    assert_eq!(current.result.unwrap()[0].value, "confirmed");
+}
+
+#[test]
+fn freshness_uses_the_injected_clock_without_timestamp_arithmetic() {
+    let listing = cached("model", 1);
+    assert!(listing.recent(MODEL_LISTING_REUSE.as_millis() as i64 - 1));
+    assert!(!listing.recent(MODEL_LISTING_REUSE.as_millis() as i64));
+    assert!(listing.can_revalidate(MODEL_LISTING_MAX_STALE.as_millis() as i64 - 1));
+    assert!(!listing.can_revalidate(MODEL_LISTING_MAX_STALE.as_millis() as i64));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn strict_read_does_not_join_an_expired_background_listing() {
+    LocalSet::new()
+        .run_until(async {
+            let (listings, _status, models, clock) = fixture(
+                vec![
+                    test_status("same"),
+                    test_status("same"),
+                    test_status("same"),
+                ],
+                vec![
+                    vec![model("old", "Old", None)],
+                    vec![model("old-swr", "Old SWR", None)],
+                    vec![model("fresh", "Fresh", None)],
+                ],
+            );
+            assert_eq!(
+                listings.list(&CancellationToken::new()).await.unwrap()[0].value,
+                "old"
+            );
+            clock.advance(MODEL_LISTING_REUSE.as_millis() as i64);
+            models.hold_next();
+            assert_eq!(
+                listings.list(&CancellationToken::new()).await.unwrap()[0].value,
+                "old"
+            );
+            models.started().await;
+            assert_eq!(
+                listings
+                    .list_strict(&CancellationToken::new(), false)
+                    .await
+                    .unwrap()[0]
+                    .value,
+                "fresh"
+            );
+            models.release_next();
+            assert_eq!(
+                listings.list(&CancellationToken::new()).await.unwrap()[0].value,
+                "fresh"
+            );
+            assert_eq!(models.calls.get(), 3);
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn converging_strict_readers_share_one_model_probe() {
+    LocalSet::new()
+        .run_until(async {
+            let (listings, _status, models, _clock) = fixture(
+                vec![test_status("same"), test_status("same")],
+                vec![vec![model("b", "B", None)]],
+            );
+            let listings = Rc::new(listings);
+            models.hold_next();
+            let first = tokio::task::spawn_local({
+                let listings = listings.clone();
+                async move { listings.list_strict(&CancellationToken::new(), false).await }
+            });
+            let second = tokio::task::spawn_local({
+                let listings = listings.clone();
+                async move { listings.list_strict(&CancellationToken::new(), false).await }
+            });
+            models.started().await;
+            models.release_next();
+            assert_eq!(first.await.unwrap().unwrap()[0].value, "b");
+            assert_eq!(second.await.unwrap().unwrap()[0].value, "b");
+            assert_eq!(models.calls.get(), 1);
+            assert_eq!(
+                listings
+                    .list_strict(&CancellationToken::new(), false)
+                    .await
+                    .unwrap()[0]
+                    .value,
+                "b"
+            );
+            assert_eq!(models.calls.get(), 1);
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_confirmation_forces_fresh_models_and_fences_older_runs() {
+    LocalSet::new()
+        .run_until(async {
+            let (listings, _status, models, clock) = fixture(
+                vec![
+                    test_status("same"),
+                    test_status("same"),
+                    test_status("same"),
+                ],
+                vec![
+                    vec![model("old", "Old", None)],
+                    vec![model("old-swr", "Old SWR", None)],
+                    vec![model("confirmed", "Confirmed", None)],
+                ],
+            );
+            assert_eq!(
+                listings.list(&CancellationToken::new()).await.unwrap()[0].value,
+                "old"
+            );
+            clock.advance(MODEL_LISTING_REUSE.as_millis() as i64);
+            models.hold_next();
+            assert_eq!(
+                listings.list(&CancellationToken::new()).await.unwrap()[0].value,
+                "old"
+            );
+            models.started().await;
+            assert_eq!(
+                listings
+                    .list_strict(&CancellationToken::new(), true)
+                    .await
+                    .unwrap()[0]
+                    .value,
+                "confirmed"
+            );
+            models.release_next();
+            assert_eq!(
+                listings.list(&CancellationToken::new()).await.unwrap()[0].value,
+                "confirmed"
+            );
+            assert_eq!(models.calls.get(), 3);
+        })
+        .await;
+}
+
+#[cfg(unix)]
+async fn old_status_cannot_evict_newer_key(strict: bool) {
+    let (listings, status, models, _clock) = fixture(
+        vec![test_status("old"), test_status("new")],
+        vec![vec![model("b", "B", None)], vec![model("a", "A", None)]],
+    );
+    let listings = Rc::new(listings);
+    let signal = CancellationToken::new();
+    status.hold_next();
+    let older = tokio::task::spawn_local({
+        let listings = listings.clone();
+        let signal = signal.clone();
+        async move {
+            if strict {
+                listings.list_strict(&signal, false).await
+            } else {
+                listings.list(&signal).await
+            }
+        }
+    });
+    status.started().await;
+    let newer = tokio::task::spawn_local({
+        let listings = listings.clone();
+        let signal = signal.clone();
+        async move {
+            if strict {
+                listings.list_strict(&signal, false).await
+            } else {
+                listings.list(&signal).await
+            }
+        }
+    });
+    status.started().await;
+    status.release(1);
+    let newer = newer.await.unwrap().unwrap();
+    assert_eq!(newer[0].value, "b");
+    status.release(0);
+    let older = older.await.unwrap().unwrap();
+    assert_eq!(older[0].value, "a");
+    let key_b = listing_key("fx", &test_status("new")).unwrap();
+    assert_eq!(listings.cached.borrow().key, key_b);
+    assert_eq!(models.calls.get(), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn old_status_cannot_evict_newer_key_on_ordinary_reads() {
+    LocalSet::new()
+        .run_until(old_status_cannot_evict_newer_key(false))
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn old_status_cannot_evict_newer_key_on_strict_reads() {
+    LocalSet::new()
+        .run_until(old_status_cannot_evict_newer_key(true))
+        .await;
+}
+
+const CATALOG: &str = concat!(
+    "{\"kind\":\"models\",\"count\":2,\"shown_count\":2,\"more_count\":0,\"private_models_hidden\":true,",
+    "\"ids\":[\"synthetic/ladder\",\"synthetic/plain\"],",
+    "\"models\":[",
+    "{\"id\":\"synthetic/ladder\",\"name\":\"Synthetic Ladder\",\"efforts\":[\"low\",\"high\",\"instant\"],\"fast\":true},",
+    "{\"id\":\"synthetic/plain\",\"name\":\"\",\"efforts\":[],\"fast\":false}]}"
+);
+
+#[test]
+fn parses_models_and_only_mapped_efforts() {
+    let options = parse_fx_models(CATALOG).unwrap();
+    assert_eq!(options.len(), 2);
+    assert_eq!(options[0].value, "synthetic/ladder");
+    assert_eq!(options[0].label, "Synthetic Ladder");
+    assert_eq!(
+        options[0].thinking_modes,
+        Some(vec![
+            ThinkingMode::None,
+            ThinkingMode::Low,
+            ThinkingMode::High
+        ])
+    );
+    assert_eq!(options[1].label, "synthetic/plain");
+    assert_eq!(options[1].thinking_modes, Some(vec![ThinkingMode::None]));
+}
+
+#[test]
+fn refuses_incomplete_or_malformed_catalogs() {
+    for output in [
+        "",
+        "not json",
+        "{\"kind\":\"status\",\"ids\":[]}",
+        "{\"kind\":\"models\",\"ids\":[\" \"]}",
+        "{\"kind\":\"models\",\"more_count\":1,\"ids\":[\"synthetic/a\"]}",
+    ] {
+        assert!(parse_fx_models(output).is_err(), "{output}");
+    }
+}

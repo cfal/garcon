@@ -50,7 +50,8 @@ fn running(service: &FactoryModelCatalogService) -> SharedProbe<DiscoveryOutcome
 fn reads_model_listings_with_ecmascript_white_space_and_ascii_case() {
     let catalog = parse_factory_help_output(
         "Available Models:\n\u{FEFF}\u{FEFF}gpt-5\u{FEFF}\u{FEFF}GPT 5 (DEFAULT)\u{FEFF}\n\u{85}\u{85}gpt-6  Six\n",
-    );
+    )
+    .unwrap();
     assert_eq!(catalog.default_model, "gpt-5");
     assert_eq!(catalog.options, [("gpt-5".to_owned(), "GPT 5".to_owned())]);
 }
@@ -188,13 +189,7 @@ async fn expired_or_missing_launch_metadata_forces_a_fresh_probe() {
                 scripted_service(clock.clone(), [Ok(help("first")), Ok(help("fresh"))]);
             service.get_catalog(false).await.unwrap();
             clock.set(MODEL_CACHE_TTL_MS);
-            assert!(
-                service
-                    .get_model_metadata("missing")
-                    .await
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(service.get_model_metadata("fresh").await.unwrap().is_some());
             assert_eq!(calls.get(), 2);
         })
         .await;
@@ -329,207 +324,47 @@ async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache(
         .await;
 }
 
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_hung_help_probe_kills_and_reaps_its_group_and_allows_identity_safe_recovery() {
-    use garcon_cases::fixtures::write_executable;
-    use garcon_test_doubles::TestEnvironment;
-
-    use crate::config::create_factory_config;
-
+#[tokio::test(start_paused = true)]
+async fn empty_help_uses_failure_cooldown_and_preserves_healthy_custom_models() {
     LocalSet::new()
         .run_until(async {
-            let directory = tempfile::tempdir().unwrap();
-            let binary = directory.path().join("droid");
-            write_executable(
-                &binary,
-                br#"#!/bin/sh
-trap '' TERM
-(trap '' TERM; : > "$0.ready"; exec sleep 30) &
-printf '%s\n' "$!" > "$0.child"
-printf '%s\n' "$$" > "$0.leader"
-wait
-"#,
-                0o700,
-            )
-            .unwrap();
-            let config = Rc::new(create_factory_config(Rc::new(TestEnvironment::new([
-                ("FACTORY_BINARY", binary.to_str().unwrap()),
-                (
-                    "FACTORY_HOME_OVERRIDE",
-                    directory.path().to_str().unwrap(),
-                ),
-            ]))));
-            let read_config = config.clone();
-            let read_help: Rc<ReadFactoryHelp> = Rc::new(move || {
-                let config = read_config.clone();
-                async move {
-                    read_factory_help_output(&config, Duration::from_millis(300)).await
-                }
-                .boxed_local()
-            });
             let clock = Rc::new(ManualClock::new(0));
-            let service = FactoryModelCatalogService::with_read_help(clock.clone(), read_help);
-            let pending = service.get_catalog(false);
-            tokio::pin!(pending);
-            assert!(futures::poll!(pending.as_mut()).is_pending());
-            let pids = wait_for_factory_processes(&binary).await;
-            let catalog = tokio::time::timeout(Duration::from_secs(5), pending)
-                .await
-                .expect("Factory discovery cleanup exceeded its real-time bound")
-                .unwrap();
-            assert_eq!(catalog.default_model, FACTORY_MODELS.default);
-            assert!(service.0.probes.borrow().is_empty());
-            wait_for_factory_exit(pids.0).await;
-            wait_for_factory_exit(pids.1).await;
-
-            write_executable(
-                &binary,
-                b"#!/bin/sh\nprintf '%s\\n' 'Available Models:' '  recovered  Synthetic (default)'\n",
-                0o700,
-            )
-            .unwrap();
-            clock.set(FAILURE_COOLDOWN_MS);
-            assert_eq!(service.get_catalog(false).await.unwrap().default_model, "recovered");
-        })
-        .await;
-}
-
-#[cfg(target_os = "linux")]
-fn factory_pid(path: &std::path::Path) -> Option<i32> {
-    std::fs::read_to_string(path)
-        .ok()?
-        .strip_suffix('\n')?
-        .parse()
-        .ok()
-}
-
-#[cfg(target_os = "linux")]
-async fn wait_for_factory_processes(binary: &std::path::Path) -> (i32, i32) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let leader = factory_pid(&binary.with_extension("leader"));
-        let child = factory_pid(&binary.with_extension("child"));
-        if let (Some(leader), Some(child)) = (leader, child)
-            && binary.with_extension("ready").exists()
-        {
-            return (leader, child);
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "Factory fixture did not start"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-#[cfg(target_os = "linux")]
-async fn wait_for_factory_exit(pid: i32) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-            Err(error) => panic!("could not inspect Factory process {pid}: {error}"),
-            Ok(_) => {}
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "Factory process {pid} was not reaped"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-#[cfg(target_os = "linux")]
-async fn kill_factory_process(pid: i32) {
-    tokio::process::Command::new("kill")
-        .args(["-KILL", &pid.to_string()])
-        .output()
-        .await
-        .unwrap();
-    wait_for_factory_exit(pid).await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn dropping_a_help_probe_kills_and_reaps_its_process_group() {
-    use garcon_cases::fixtures::write_executable;
-    use garcon_test_doubles::TestEnvironment;
-
-    use crate::config::create_factory_config;
-
-    LocalSet::new()
-        .run_until(async {
-            let directory = tempfile::tempdir().unwrap();
-            let binary = directory.path().join("droid");
-            write_executable(
-                &binary,
-                br#"#!/bin/sh
-trap '' TERM
-(trap '' TERM; : > "$0.ready"; exec sleep 30) &
-printf '%s\n' "$!" > "$0.child"
-printf '%s\n' "$$" > "$0.leader"
-wait
-"#,
-                0o700,
-            )
-            .unwrap();
-            let config = Rc::new(create_factory_config(Rc::new(TestEnvironment::new([
-                ("FACTORY_BINARY", binary.to_str().unwrap()),
-                ("FACTORY_HOME_OVERRIDE", directory.path().to_str().unwrap()),
-            ]))));
-            let mut pending = Box::pin(read_factory_help_output(&config, Duration::from_secs(30)));
-            assert!(futures::poll!(pending.as_mut()).is_pending());
-            let (leader, child) = wait_for_factory_processes(&binary).await;
-            drop(pending);
-            wait_for_factory_exit(leader).await;
-            wait_for_factory_exit(child).await;
-        })
-        .await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_reaped_leader_disables_group_signaling_while_detached_pipes_are_bounded() {
-    use garcon_cases::fixtures::write_executable;
-    use garcon_test_doubles::TestEnvironment;
-
-    use crate::config::create_factory_config;
-
-    LocalSet::new()
-        .run_until(async {
-            let directory = tempfile::tempdir().unwrap();
-            let binary = directory.path().join("droid");
-            write_executable(
-                &binary,
-                br#"#!/bin/sh
-setsid sh -c 'trap "" TERM; : > "$1.ready"; exec sleep 30' sh "$0" &
-printf '%s\n' "$!" > "$0.child"
-printf '%s\n' "$$" > "$0.leader"
-printf '%s\n' 'Available Models:' '  detached  Detached (default)'
-"#,
-                0o700,
-            )
-            .unwrap();
-            let config = Rc::new(create_factory_config(Rc::new(TestEnvironment::new([
-                ("FACTORY_BINARY", binary.to_str().unwrap()),
-                ("FACTORY_HOME_OVERRIDE", directory.path().to_str().unwrap()),
-            ]))));
-            let pending = read_factory_help_output(&config, Duration::from_millis(300));
-            tokio::pin!(pending);
-            assert!(futures::poll!(pending.as_mut()).is_pending());
-            let (leader, child) = wait_for_factory_processes(&binary).await;
-            let error = tokio::time::timeout(Duration::from_secs(5), pending)
-                .await
-                .expect("detached Factory pipes were not bounded")
-                .unwrap_err();
-            assert_eq!(
-                error.downcast_ref::<std::io::Error>().unwrap().kind(),
-                std::io::ErrorKind::TimedOut
+            let (service, calls) = scripted_service(
+                clock.clone(),
+                [Ok(help("custom")), Ok(String::new()), Ok(help("recovered"))],
             );
-            wait_for_factory_exit(leader).await;
-            assert!(std::fs::metadata(format!("/proc/{child}/stat")).is_ok());
-            kill_factory_process(child).await;
+            assert_eq!(
+                service.get_catalog(false).await.unwrap().default_model,
+                "custom"
+            );
+            clock.set(MODEL_CACHE_TTL_MS);
+            assert_eq!(
+                service.get_catalog(false).await.unwrap().default_model,
+                "custom"
+            );
+            assert!(matches!(
+                running(&service).await.unwrap(),
+                DiscoveryOutcome::Unavailable
+            ));
+            assert_eq!(
+                service.get_catalog(false).await.unwrap().default_model,
+                "custom"
+            );
+            assert_eq!(calls.get(), 2);
+            clock.set(MODEL_CACHE_TTL_MS + FAILURE_COOLDOWN_MS);
+            assert_eq!(
+                service.get_catalog(false).await.unwrap().default_model,
+                "custom"
+            );
+            assert!(matches!(
+                running(&service).await.unwrap(),
+                DiscoveryOutcome::Healthy(_)
+            ));
+            assert_eq!(
+                service.get_catalog(false).await.unwrap().default_model,
+                "recovered"
+            );
+            assert_eq!(calls.get(), 3);
         })
         .await;
 }

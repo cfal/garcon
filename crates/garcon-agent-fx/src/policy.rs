@@ -321,7 +321,7 @@ pub(crate) fn create_fx_acp_policy(probes: Rc<FxProbes>) -> AcpAgentPolicy {
     policy.proxy = Rc::clone(&probes.config.proxy);
     policy.command = Rc::new(move || {
         let probes = Rc::clone(&probes);
-        Box::pin(async move { probes.status(None).await.map(|(binary, _, _)| binary) })
+        Box::pin(async move { probes.status(None).await.map(|snapshot| snapshot.binary) })
     });
     policy.args = Some(acp_args());
     policy.resume_strategy = AcpResumeStrategy::AfterChildExit;

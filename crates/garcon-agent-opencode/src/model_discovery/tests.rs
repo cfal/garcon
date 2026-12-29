@@ -20,6 +20,7 @@ struct CatalogClient {
     requests: RefCell<Vec<OpenCodeRequest>>,
     replies: RefCell<VecDeque<Option<Value>>>,
     release: RefCell<Option<oneshot::Receiver<Value>>>,
+    started: RefCell<Option<oneshot::Sender<()>>>,
 }
 
 #[async_trait(?Send)]
@@ -31,6 +32,10 @@ impl OpenCodeClient for CatalogClient {
         signal: &AbortSignal,
     ) -> ExecutorResult<OpenCodeSdkResult> {
         self.requests.borrow_mut().push(request);
+        let started = self.started.borrow_mut().take();
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
         let release = self.release.borrow_mut().take();
         if let Some(release) = release {
             return Ok(OpenCodeSdkResult::success(release.await?, 200));
@@ -100,6 +105,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
         requests: RefCell::default(),
         replies: RefCell::new(replies.into_iter().collect()),
         release: RefCell::default(),
+        started: RefCell::default(),
     });
     let instance = Rc::new(OpenCodeInstance {
         applied_proxy: Default::default(),
@@ -213,7 +219,9 @@ async fn held_warm_refresh_is_deduplicated_and_publishes_distinct_models() {
             } = fixture(true, [Some(catalog())]);
             let expected = discovery.get_models().await;
             let (release, hold) = oneshot::channel();
+            let (started, request_started) = oneshot::channel();
             client.release.replace(Some(hold));
+            client.started.replace(Some(started));
             clock.advance(21);
             let mut first = Box::pin(discovery.get_models());
             let std::task::Poll::Ready(first) = futures::poll!(first.as_mut()) else {
@@ -226,7 +234,7 @@ async fn held_warm_refresh_is_deduplicated_and_publishes_distinct_models() {
             };
             assert_eq!(second, expected);
             assert!(discovery.pending.borrow().is_some());
-            tokio::task::yield_now().await;
+            request_started.await.unwrap();
             assert_eq!(client.requests.borrow().len(), 2);
             release
                 .send(json!({"providers":[{"id":"fixture","models":{"b":{}}}]}))
@@ -253,7 +261,7 @@ async fn long_idle_failure_and_cooldown_reads_return_last_known_models() {
             assert_eq!(discovery.get_models().await, expected);
             assert_eq!(discovery.get_models().await, expected);
             assert_eq!(
-                discovery.get_models_fresh_with_signal(None).await.unwrap(),
+                discovery.get_models_for_catalog(false, None).await.unwrap(),
                 expected
             );
             assert!(!host.cooldown.borrow().is_empty());
@@ -332,7 +340,7 @@ async fn strict_and_long_idle_reads_wait_for_fresh_models() {
             );
             discovery.get_models().await;
             clock.advance(21);
-            let fresh = discovery.get_models_fresh_with_signal(None).await.unwrap();
+            let fresh = discovery.get_models_for_catalog(false, None).await.unwrap();
             assert_eq!(fresh[0].value, "fixture/b");
 
             let Fixture {
@@ -391,7 +399,7 @@ async fn cancellation_during_availability_never_starts_refresh_work() {
             let (_release, availability) = oneshot::channel();
             host.availability.replace(Some(availability));
             let caller = CancellationToken::new();
-            let pending = discovery.get_models_with_signal(Some(&caller));
+            let pending = discovery.get_models_for_catalog(true, Some(&caller));
             tokio::pin!(pending);
             assert!(futures::poll!(pending.as_mut()).is_pending());
             caller.cancel();
@@ -420,7 +428,7 @@ async fn cold_waiter_cancellation_does_not_cancel_discovery_or_warm_the_server_a
             tokio::task::yield_now().await;
             assert!(client.requests.borrow().is_empty());
             let caller = CancellationToken::new();
-            let pending = discovery.get_models_with_signal(Some(&caller));
+            let pending = discovery.get_models_for_catalog(true, Some(&caller));
             tokio::pin!(pending);
             assert!(futures::poll!(pending.as_mut()).is_pending());
             caller.cancel();

@@ -360,9 +360,7 @@ impl PiModelCatalogService {
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
-        if let Some(signal) = signal {
-            check_signal(Some(signal))?;
-        }
+        check_signal(signal)?;
         let lifetime = self.0.lifetime.borrow().clone();
         check_signal(Some(&lifetime))?;
         let now = self.0.clock.now_ms();
@@ -388,9 +386,7 @@ impl PiModelCatalogService {
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
-        if let Some(signal) = signal {
-            check_signal(Some(signal))?;
-        }
+        check_signal(signal)?;
         let lifetime = self.0.lifetime.borrow().clone();
         check_signal(Some(&lifetime))?;
         let now = self.0.clock.now_ms();
@@ -453,7 +449,6 @@ impl State {
         self.cache
             .borrow()
             .as_ref()
-            .filter(|(_, models)| !models.is_empty())
             .map_or_else(Vec::new, |(_, models)| models.clone())
     }
 

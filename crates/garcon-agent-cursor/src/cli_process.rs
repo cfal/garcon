@@ -1,13 +1,13 @@
 use std::{io, process::Stdio, time::Duration};
 
 use garcon_agents_common::{
-    lifecycle::process_control::probe_executable_async, shared::shared_probe::wait_unless_aborted,
-    spawn_failure::spawn_failure_async,
+    execution::admission::check_signal, lifecycle::process_control::probe_executable_async,
+    shared::shared_probe::wait_unless_aborted, spawn_failure::spawn_failure_async,
 };
 
 use garcon_agents_acp::{shutdown::AcpShutdown, transport::AcpCommand};
 use garcon_interface::resources::ExecutorResult;
-use tokio::{io::AsyncReadExt, process::Command, time::sleep};
+use tokio::{io::AsyncReadExt, process::Command};
 
 use crate::config::CursorConfig;
 
@@ -18,16 +18,7 @@ const REAP_TIMEOUT: Duration = Duration::from_secs(1);
 pub(crate) struct Output {
     pub stdout: String,
     pub stderr: String,
-    pub exit: io::Result<i32>,
-}
-
-pub(crate) async fn ensure_binary(config: &CursorConfig) -> ExecutorResult<()> {
-    let binary = config.binary()?;
-    let path = std::env::var_os("PATH");
-    if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
-        return Err(spawn_failure_async(&binary, error).await.into());
-    }
-    Ok(())
+    pub exit: i32,
 }
 
 pub(crate) async fn output(
@@ -38,6 +29,30 @@ pub(crate) async fn output(
     let binary = config.binary()?;
     let shutdown = config.shutdown.as_ref();
     let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
+    let stopping = shutdown.map(AcpShutdown::signal);
+    let path = std::env::var_os("PATH");
+    wait_unless_aborted(
+        async {
+            tokio::time::timeout(timeout, async {
+                if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
+                    return Err(spawn_failure_async(&binary, error).await.into());
+                }
+                Ok::<(), Box<dyn std::error::Error>>(())
+            })
+            .await
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "Cursor binary validation timed out after {} ms",
+                        timeout.as_millis()
+                    ),
+                )
+            })?
+        },
+        stopping.as_ref(),
+    )
+    .await?;
     let mut command = Command::new(&binary);
     command
         .args(arguments)
@@ -50,7 +65,15 @@ pub(crate) async fn output(
         Ok(child) => child,
         Err(error) => {
             return Err(match error.downcast::<io::Error>() {
-                Ok(error) => spawn_failure_async(&binary, *error).await.into(),
+                Ok(error) => tokio::time::timeout(timeout, spawn_failure_async(&binary, *error))
+                    .await
+                    .map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
+                        )
+                    })?
+                    .into(),
                 Err(error) => error,
             });
         }
@@ -59,7 +82,6 @@ pub(crate) async fn output(
     let mut stderr = child.take_stderr().expect("stderr pipe");
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let stopping = shutdown.map(AcpShutdown::signal);
     let completion = async {
         tokio::try_join!(
             async {
@@ -74,35 +96,41 @@ pub(crate) async fn output(
         .map(|(exit, _, _)| (exit, out, err))
     };
     tokio::pin!(completion);
-    let (exit, out, err) = wait_unless_aborted(
-        async {
-            tokio::select! {
-                biased;
-                result = &mut completion => result,
-                _ = sleep(timeout) => {
-                    child.terminate();
-                    tokio::select! {
-                        biased;
-                        _ = &mut completion => {}
-                        _ = sleep(TERMINATION_GRACE) => {
-                            child.kill();
-                            let _ = tokio::time::timeout(REAP_TIMEOUT, &mut completion).await;
-                        }
-                    }
-                    Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
-                    ))
-                }
-            }
-        },
+    let completed = wait_unless_aborted(
+        async { tokio::time::timeout(timeout, &mut completion).await },
         stopping.as_ref(),
     )
-    .await?;
+    .await;
+    let (exit, out, err) = match completed {
+        Ok(result) => result?,
+        Err(_) => {
+            check_signal(stopping.as_ref())?;
+            child.terminate();
+            let graceful = wait_unless_aborted(
+                async { tokio::time::timeout(TERMINATION_GRACE, &mut completion).await },
+                stopping.as_ref(),
+            )
+            .await;
+            if graceful.is_err() {
+                child.kill();
+                let _ = wait_unless_aborted(
+                    async { tokio::time::timeout(REAP_TIMEOUT, &mut completion).await },
+                    stopping.as_ref(),
+                )
+                .await;
+            }
+            check_signal(stopping.as_ref())?;
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
+            )
+            .into());
+        }
+    };
     Ok(Output {
         stdout: decode(&out),
         stderr: decode(&err),
-        exit: Ok(exit),
+        exit,
     })
 }
 

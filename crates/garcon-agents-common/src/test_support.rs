@@ -1,8 +1,8 @@
 use std::{
-    cell::RefCell,
+    collections::HashMap,
     ffi::{OsStr, OsString},
     future::Future,
-    sync::mpsc,
+    sync::{LazyLock, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -12,12 +12,35 @@ mod owned_grandchild;
 #[cfg(unix)]
 pub use owned_grandchild::{GrandchildTerm, OwnedGrandchild};
 
-tokio::task_local! {
-    static CLI_PROBES: RefCell<Vec<(OsString, bool)>>;
+static CLI_PROBES: LazyLock<Mutex<HashMap<OsString, Vec<bool>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct CliProbeRegistration(OsString);
+
+impl CliProbeRegistration {
+    fn new(binary: &OsStr, count: usize) -> Self {
+        let mut probes = CLI_PROBES.lock().unwrap();
+        assert!(
+            !probes.contains_key(binary),
+            "duplicate concurrent CLI probe registration for {binary:?}"
+        );
+        probes.insert(binary.to_owned(), vec![false; count]);
+        Self(binary.to_owned())
+    }
+}
+
+impl Drop for CliProbeRegistration {
+    fn drop(&mut self) {
+        CLI_PROBES.lock().unwrap().remove(&self.0);
+    }
 }
 
 pub(crate) fn record_cli_probe(binary: &OsStr, attempted: bool) {
-    let _ = CLI_PROBES.try_with(|probes| probes.borrow_mut().push((binary.to_owned(), attempted)));
+    if let Ok(mut probes) = CLI_PROBES.try_lock()
+        && let Some(attempts) = probes.get_mut(binary)
+    {
+        attempts.push(attempted);
+    }
 }
 
 pub async fn assert_cli_probe_skipped<T>(
@@ -25,15 +48,14 @@ pub async fn assert_cli_probe_skipped<T>(
     count: usize,
     probe: impl Future<Output = T>,
 ) -> T {
-    CLI_PROBES
-        .scope(RefCell::default(), async {
-            let outcome = probe.await;
-            CLI_PROBES.with(|probes| {
-                assert_eq!(*probes.borrow(), vec![(binary.to_owned(), false); count])
-            });
-            outcome
-        })
-        .await
+    let registration = CliProbeRegistration::new(binary, count);
+    let outcome = probe.await;
+    assert_eq!(
+        CLI_PROBES.lock().unwrap().get(binary),
+        Some(&vec![false; count])
+    );
+    drop(registration);
+    outcome
 }
 
 pub struct TimerGapControl {

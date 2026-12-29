@@ -7,13 +7,15 @@ use std::{
 };
 
 use futures::{FutureExt, future::LocalBoxFuture};
+use garcon_agents_acp::shutdown::AcpShutdown;
 use garcon_agents_common::{
     execution::admission::check_signal,
+    lifecycle::command_runner::check_exit,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
 use garcon_base::log::AgentLogger;
 use garcon_contract::agents::AgentModelOption;
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::is_abort_error, resources::ExecutorResult};
 use garcon_js::{Clock, trim};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -98,25 +100,16 @@ pub fn parse_cursor_models_output(output: &str) -> Vec<AgentModelOption> {
 
 async fn run_cursor_models(config: &CursorConfig) -> ExecutorResult<String> {
     let output = cli_process::output(config, &["models"], DISCOVERY_TIMEOUT).await?;
-    let code = output.exit?;
-    if code != 0 {
-        let detail = trim(if output.stderr.is_empty() {
-            &output.stdout
-        } else {
-            &output.stderr
-        });
-        let detail = if detail.is_empty() {
-            String::new()
-        } else {
-            format!(": {detail}")
-        };
-        return Err(format!("Cursor model discovery failed with code {code}{detail}").into());
-    }
+    check_exit(
+        output.exit,
+        &output.stdout,
+        &output.stderr,
+        "Cursor model discovery",
+    )?;
     Ok(output.stdout)
 }
 
 type RunCursorModels = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>;
-type EnsureCursorBinary = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>;
 
 #[derive(Clone)]
 struct CachedModels {
@@ -124,21 +117,10 @@ struct CachedModels {
     fetched_at: i64,
 }
 
-#[derive(Clone, Debug)]
-struct CursorDiscoveryError(String);
-
-impl std::fmt::Display for CursorDiscoveryError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for CursorDiscoveryError {}
-
 #[derive(Clone)]
 enum DiscoveryOutcome {
     Healthy(Vec<AgentModelOption>),
-    Unavailable(CursorDiscoveryError),
+    Unavailable(String),
 }
 
 fn discovery_failure(message: String, logger: &dyn AgentLogger) -> DiscoveryOutcome {
@@ -149,7 +131,7 @@ fn discovery_failure(message: String, logger: &dyn AgentLogger) -> DiscoveryOutc
             json!(message.clone()).into(),
         )])),
     );
-    DiscoveryOutcome::Unavailable(CursorDiscoveryError(message))
+    DiscoveryOutcome::Unavailable(message)
 }
 
 fn discover_models(result: ExecutorResult<String>, logger: &dyn AgentLogger) -> DiscoveryOutcome {
@@ -170,13 +152,12 @@ fn discover_models(result: ExecutorResult<String>, logger: &dyn AgentLogger) -> 
 }
 
 struct State {
-    ensure: Rc<EnsureCursorBinary>,
-    validation_timeout: Cell<Duration>,
+    shutdown: Option<AcpShutdown>,
     clock: Rc<dyn Clock>,
     run: Rc<RunCursorModels>,
     logger: Rc<dyn AgentLogger>,
     cached: RefCell<Option<CachedModels>>,
-    failure_retry_at: RefCell<Option<i64>>,
+    failure_retry_at: Cell<Option<i64>>,
     probes: InFlightProbes<DiscoveryOutcome>,
 }
 
@@ -187,12 +168,31 @@ impl State {
                 models: models.clone(),
                 fetched_at: self.clock.now_ms(),
             }));
-            self.failure_retry_at.replace(None);
+            self.failure_retry_at.set(None);
         } else {
-            self.failure_retry_at.replace(Some(
+            self.failure_retry_at.set(Some(
                 self.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
             ));
         }
+    }
+    fn cached_within(&self, max_age_ms: i64) -> Option<CachedModels> {
+        let now = self.clock.now_ms();
+        self.cached
+            .borrow()
+            .as_ref()
+            .filter(|cached| now.saturating_sub(cached.fetched_at) < max_age_ms)
+            .cloned()
+    }
+
+    fn cooling_down(&self) -> bool {
+        self.failure_retry_at
+            .get()
+            .is_some_and(|retry_at| self.clock.now_ms() < retry_at)
+    }
+
+    fn fallback_models(&self) -> Vec<AgentModelOption> {
+        self.cached_within(MAX_STALE_AGE_MS)
+            .map_or_else(Vec::new, |cached| cached.models)
     }
 }
 
@@ -205,28 +205,30 @@ impl CursorModelCatalogService {
             let config = run_config.clone();
             async move { run_cursor_models(&config).await }.boxed_local()
         });
-        let ensure_config = config.clone();
-        let ensure = Rc::new(move || {
-            let config = ensure_config.clone();
-            async move { cli_process::ensure_binary(&config).await }.boxed_local()
-        });
-        Self::with_runner_and_ensure(clock, logger, run, ensure)
+        Self::with_optional_shutdown(clock, logger, run, config.shutdown.clone())
     }
 
-    fn with_runner_and_ensure(
+    fn with_runner(
         clock: Rc<dyn Clock>,
         logger: Rc<dyn AgentLogger>,
         run: Rc<RunCursorModels>,
-        ensure: Rc<EnsureCursorBinary>,
+    ) -> Self {
+        Self::with_optional_shutdown(clock, logger, run, None)
+    }
+
+    fn with_optional_shutdown(
+        clock: Rc<dyn Clock>,
+        logger: Rc<dyn AgentLogger>,
+        run: Rc<RunCursorModels>,
+        shutdown: Option<AcpShutdown>,
     ) -> Self {
         Self(Rc::new(State {
-            ensure,
-            validation_timeout: Cell::new(DISCOVERY_TIMEOUT),
+            shutdown,
             clock,
             run,
             logger,
             cached: RefCell::default(),
-            failure_retry_at: RefCell::default(),
+            failure_retry_at: Cell::default(),
             probes: Rc::default(),
         }))
     }
@@ -235,64 +237,23 @@ impl CursorModelCatalogService {
         let state = self.0.clone();
         shared_probe(&self.0.probes, DISCOVERY, || {
             async move {
-                let outcome = discover_models((state.run)().await, state.logger.as_ref());
-                state.store_outcome(&outcome);
-                Ok(outcome)
-            }
-            .boxed_local()
-        })
-    }
-
-    fn refresh_with_binary_check(&self) -> SharedProbe<DiscoveryOutcome> {
-        let state = self.0.clone();
-        shared_probe(&self.0.probes, DISCOVERY, || {
-            async move {
-                let validated =
-                    tokio::time::timeout(state.validation_timeout.get(), (state.ensure)()).await;
-                let outcome = match validated {
-                    Ok(Ok(())) => discover_models((state.run)().await, state.logger.as_ref()),
-                    Ok(Err(error)) => discover_models(Err(error), state.logger.as_ref()),
-                    Err(_) => discovery_failure(
-                        format!(
-                            "Cursor binary validation timed out after {} ms",
-                            state.validation_timeout.get().as_millis()
-                        ),
-                        state.logger.as_ref(),
-                    ),
+                let result = (state.run)().await;
+                if state
+                    .shutdown
+                    .as_ref()
+                    .is_some_and(|shutdown| shutdown.signal().is_cancelled())
+                {
+                    return Err("ACP integration is shutting down.".into());
+                }
+                let outcome = match result {
+                    Err(error) if is_abort_error(error.as_ref()) => return Err(error),
+                    result => discover_models(result, state.logger.as_ref()),
                 };
                 state.store_outcome(&outcome);
                 Ok(outcome)
             }
             .boxed_local()
         })
-    }
-
-    async fn ensure_binary(&self, signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-        wait_unless_aborted((self.0.ensure)(), signal).await
-    }
-
-    fn available_models(&self, outcome: DiscoveryOutcome) -> Vec<AgentModelOption> {
-        match outcome {
-            DiscoveryOutcome::Healthy(models) => models,
-            DiscoveryOutcome::Unavailable(_) => self
-                .0
-                .cached
-                .borrow()
-                .as_ref()
-                .filter(|cached| {
-                    self.0.clock.now_ms().saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS
-                })
-                .map_or_else(Vec::new, |cached| cached.models.clone()),
-        }
-    }
-
-    pub async fn get_models_with_signal(
-        &self,
-        force_refresh: bool,
-        signal: Option<&CancellationToken>,
-    ) -> ExecutorResult<Vec<AgentModelOption>> {
-        self.get_models_with_policy(force_refresh, force_refresh, signal)
-            .await
     }
 
     pub async fn get_models_with_policy(
@@ -303,52 +264,27 @@ impl CursorModelCatalogService {
     ) -> ExecutorResult<Vec<AgentModelOption>> {
         check_signal(signal)?;
         let allow_stale = !strict && !require_native_discovery;
-        let now = self.0.clock.now_ms();
-        let cached = self.0.cached.borrow().clone();
         if allow_stale {
-            if let Some(cached) = cached
-                .as_ref()
-                .filter(|cached| now.saturating_sub(cached.fetched_at) < MODEL_CACHE_TTL_MS)
-            {
-                return Ok(cached.models.clone());
-            }
-            let cooling_down = self
-                .0
-                .failure_retry_at
-                .borrow()
-                .as_ref()
-                .is_some_and(|retry_at| now < *retry_at);
-            if cooling_down {
-                return Ok(cached
-                    .filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
-                    .map_or_else(Vec::new, |cached| cached.models));
-            }
-            if let Some(cached) = cached.filter(|cached| {
-                now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS
-                    && !cached.models.is_empty()
-            }) {
-                drop(self.refresh_with_binary_check());
+            if let Some(cached) = self.0.cached_within(MODEL_CACHE_TTL_MS) {
                 return Ok(cached.models);
             }
-        }
-        if let Err(error) = self.ensure_binary(signal).await {
-            check_signal(signal)?;
-            let outcome = discover_models(Err(error), self.0.logger.as_ref());
-            self.0.store_outcome(&outcome);
-            return match outcome {
-                DiscoveryOutcome::Healthy(models) => Ok(models),
-                DiscoveryOutcome::Unavailable(error) if require_native_discovery => {
-                    Err(error.into())
-                }
-                DiscoveryOutcome::Unavailable(_) if strict => Ok(Vec::new()),
-                outcome => Ok(self.available_models(outcome)),
-            };
+            if self.0.cooling_down() {
+                return Ok(self.0.fallback_models());
+            }
+            if let Some(cached) = self
+                .0
+                .cached_within(MAX_STALE_AGE_MS)
+                .filter(|cached| !cached.models.is_empty())
+            {
+                drop(self.refresh());
+                return Ok(cached.models);
+            }
         }
         match wait_unless_aborted(self.refresh(), signal).await? {
             DiscoveryOutcome::Healthy(models) => Ok(models),
             DiscoveryOutcome::Unavailable(error) if require_native_discovery => Err(error.into()),
             DiscoveryOutcome::Unavailable(_) if strict => Ok(Vec::new()),
-            outcome => Ok(self.available_models(outcome)),
+            _ => Ok(self.0.fallback_models()),
         }
     }
 }

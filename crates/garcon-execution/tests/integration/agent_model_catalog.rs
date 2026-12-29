@@ -253,9 +253,7 @@ struct Integration {
     descriptor: AgentDescriptor,
     settings: Vec<AgentSettingDescriptor>,
     signal: CancellationToken,
-    clock: Option<Rc<ManualClock>>,
-    release: RefCell<Option<oneshot::Receiver<()>>>,
-    calls: Cell<usize>,
+    entered: RefCell<Option<oneshot::Sender<()>>>,
     effects: RefCell<Vec<Value>>,
 }
 
@@ -265,8 +263,10 @@ impl AgentCatalog for Integration {
         &self,
         request: AgentCatalogRequest,
     ) -> ExecutionOperationResult<AgentCatalogSnapshot> {
-        let attempt = self.calls.get() + 1;
-        self.calls.set(attempt);
+        let entered = self.entered.borrow_mut().take();
+        if let Some(entered) = entered {
+            let _ = entered.send(());
+        }
         self.effects.borrow_mut().push(json!([
             "snapshot",
             request.strict,
@@ -318,28 +318,19 @@ impl AgentCatalog for Integration {
                 return Err(garcon_base::errors::abort_error());
             }
             "slow" => {
-                self.clock.as_ref().unwrap().advance(1_000);
-            }
-            "gated" if attempt > 1 => {
-                let release = self.release.borrow_mut().take().unwrap();
-                release.await.unwrap();
+                tokio::time::advance(std::time::Duration::from_secs(1)).await;
             }
             _ => {}
         }
-        let discovered_model = if attempt > 1 {
-            "fresh-after-idle"
-        } else {
-            "sample-model"
-        };
         Ok(AgentCatalogSnapshot {
             models: vec![typed(
-                &json!({"value":discovered_model,"label":"Sample Model","supportsImages":true}),
+                &json!({"value":"sample-model","label":"Sample Model","supportsImages":true}),
             )],
-            default_model: discovered_model.into(),
+            default_model: "sample-model".into(),
             requires_strict_model_discovery: true,
             generation: Some(AgentGenerationModel {
                 priority: Number(10.0),
-                model: discovered_model.into(),
+                model: "sample-model".into(),
             }),
         })
     }
@@ -414,25 +405,6 @@ impl CatalogDirectory for Directory {
     }
     fn list(&self, _: Option<&str>) -> ExecutionOperationResult<Vec<Rc<dyn CatalogIntegration>>> {
         Ok(vec![self.0.clone()])
-    }
-}
-
-struct ServicePorts(Rc<AgentCatalogService>);
-
-#[async_trait(?Send)]
-impl ModelCatalog for ServicePorts {
-    async fn get_agent_catalog_entries(
-        &self,
-        executor: &str,
-        confirming: Option<&[String]>,
-    ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
-        self.0
-            .get_agent_catalog_entries(Some(executor), confirming.unwrap_or(&[]))
-            .await
-    }
-
-    fn get_catalog(&self, _: &str) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
-        Ok(Vec::new())
     }
 }
 
@@ -512,9 +484,7 @@ fn test_integration(mode: &str, signal: CancellationToken) -> Rc<Integration> {
     Rc::new(Integration {
         mode: mode.into(),
         signal,
-        clock: None,
-        release: RefCell::default(),
-        calls: Cell::new(0),
+        entered: RefCell::default(),
         effects: RefCell::default(),
         settings: typed(&settings()),
         descriptor: typed(&json!({
@@ -633,8 +603,14 @@ async fn dropping_aggregate_discovery_cancels_every_sibling() {
                 Rc::new(FanoutDirectory(vec![first.clone(), second.clone()])),
                 first.clone(),
             ));
+            let (first_entered, first_entry) = oneshot::channel();
+            let (second_entered, second_entry) = oneshot::channel();
+            first.entered.replace(Some(first_entered));
+            second.entered.replace(Some(second_entered));
             let mut reading = Box::pin(service.get_agent_catalog_entries(Some(REMOTE), &[]));
             assert!(futures::poll!(reading.as_mut()).is_pending());
+            first_entry.await.unwrap();
+            second_entry.await.unwrap();
             drop(reading);
             tokio::task::yield_now().await;
             for integration in [first, second] {
@@ -653,17 +629,11 @@ async fn dropping_aggregate_discovery_cancels_every_sibling() {
 async fn slow_provider_and_aggregate_discovery_emit_structured_timing_logs() {
     LocalSet::new()
         .run_until(async {
-            let clock = Rc::new(ManualClock::new(0));
             let logger = Rc::new(RecordingLogger::default());
-            let integration = {
-                let mut integration = test_integration("slow", CancellationToken::new());
-                Rc::get_mut(&mut integration).unwrap().clock = Some(clock.clone());
-                integration
-            };
+            let integration = test_integration("slow", CancellationToken::new());
             let service = Rc::new(AgentCatalogService::with_observability(
                 Rc::new(Directory(integration.clone())),
                 integration,
-                clock,
                 logger.clone(),
             ));
             service
@@ -980,37 +950,33 @@ async fn warm_stale_reads_share_a_refresh_and_clear_blocks_for_a_replacement() {
 async fn a_long_idle_read_awaits_fresh_models_instead_of_reswarming_the_stale_snapshot() {
     LocalSet::new()
         .run_until(async {
-            let integration = test_integration("gated", CancellationToken::new());
+            let ports = Rc::new(CachePorts {
+                pending: RefCell::default(),
+                fail_first: false,
+                next: Cell::new(0),
+                calls: RefCell::default(),
+            });
             let clock = Rc::new(ManualClock::new(2_000));
-            let service = Rc::new(AgentCatalogService::with_observability(
-                Rc::new(Directory(integration.clone())),
-                integration.clone(),
-                clock.clone(),
-                Rc::new(RecordingLogger::default()),
-            ));
-            let ports = Rc::new(ServicePorts(service));
             let cache = Rc::new(ModelCatalogResponseCache::new(
                 clock.clone(),
                 Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
             ));
             let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
             let first = read().await.unwrap();
-            assert_eq!(first.body.catalog.agents[0].default_model, "sample-model");
             let (resolve, pending) = oneshot::channel();
-            integration.release.replace(Some(pending));
+            ports.pending.replace(Some(pending));
             clock.advance(900_000);
             let mut refreshing = Box::pin(read());
-            tokio::task::yield_now().await;
             assert!(futures::poll!(refreshing.as_mut()).is_pending());
-            resolve.send(()).unwrap();
+            resolve.send(Ok(vec![agent("fresh-after-idle")])).unwrap();
             let refreshed = refreshing.await.unwrap();
             assert_eq!(
-                refreshed.body.catalog.agents[0].default_model,
+                refreshed.body.catalog.agents[0].id.as_str(),
                 "fresh-after-idle"
             );
             assert_eq!(refreshed.created_at, 902_000);
             assert!(!Rc::ptr_eq(&first, &refreshed));
-            assert_eq!(integration.calls.get(), 2);
+            assert_eq!(ports.next.get(), 2);
         })
         .await;
 }

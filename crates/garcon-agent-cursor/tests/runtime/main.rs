@@ -614,7 +614,7 @@ async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
                 warnings.clone(),
                 Rc::new(garcon_js::SystemClock),
             )
-            .get_models_with_signal(false, None)
+            .get_models_with_policy(false, false, None)
             .await
             .unwrap();
             let actual = json!({"auth":auth,"models":models,"warnings":warning_errors(&warnings)});

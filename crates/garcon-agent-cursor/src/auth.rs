@@ -64,14 +64,13 @@ pub async fn get_cursor_auth_status(config: &CursorConfig) -> ExecutorResult<Age
         });
     }
     let result = async {
-        cli_process::ensure_binary(config).await?;
         let result = cli_process::output(
             config,
             &["status", "--format", "json"],
             Duration::from_secs(5),
         )
         .await?;
-        parse_cursor_status(&result.stdout, &result.stderr, result.exit.ok())
+        parse_cursor_status(&result.stdout, &result.stderr, Some(result.exit))
     }
     .await;
     Ok(result.unwrap_or_else(|error| AgentAuthStatus {

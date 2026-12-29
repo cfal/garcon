@@ -35,7 +35,7 @@ async fn port(binary: &str) -> Value {
     let warnings = Rc::new(RecordingLogger::default());
     let auth = get_cursor_auth_status(&config).await.unwrap();
     let models = CursorModelCatalogService::new(config, warnings.clone(), Rc::new(SystemClock))
-        .get_models_with_signal(false, None)
+        .get_models_with_policy(false, false, None)
         .await
         .unwrap();
     json!({ "auth": auth, "models": models, "warnings": warnings.warnings().into_iter().map(|(message, fields)| {
