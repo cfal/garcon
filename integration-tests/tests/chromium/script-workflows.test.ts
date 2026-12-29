@@ -3,6 +3,7 @@ import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { directScriptRunner, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { dismissWorkflowSetup, openWorkflowLibrary } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
@@ -11,6 +12,7 @@ test('a workflow approval starts a nested run and returns its report to the chat
     const chatId = integration.newChatId();
     const run = directScriptRunner(integration, chatId, 'review');
     await run('return list_child_workflows()');
+    await page.addInitScript(seedLocalSettings, { collapseDelegatedChatsByDefault: false });
     await page.setViewportSize({ width: 1680, height: 980 });
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     const feed = page.locator('[data-chat-feed-content]');

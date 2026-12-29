@@ -273,6 +273,7 @@ test('hidden inactive delegates do not add a redundant activity header', async (
     await page.route('**/api/v1/chats', route => route.fulfill({ json: response }));
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true, sidebarSortMode: 'manual', sidebarHideIdleDelegatedChats: true,
+      collapseDelegatedChatsByDefault: false,
       sidebarIdleDelegateVisibility: 'unread', sidebarGroupingFields: [{ field: 'activity', enabled: true }],
     });
     await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
@@ -305,7 +306,7 @@ test('sidebar setup keeps its size across tabs and focus when Position disappear
     await page.evaluate(() => document.fonts.ready);
     const height = () => dialog.evaluate(element => element.getBoundingClientRect().height);
     const initialHeight = await height();
-    await dialog.getByRole('switch', { name: 'Collapse delegated chat trees by default' }).check();
+    await dialog.getByRole('switch', { name: 'Collapse delegated chat trees by default' }).uncheck();
     await dialog.getByRole('switch', { name: 'Separate archived delegated chats' }).uncheck();
     expect(await height()).toBe(initialHeight);
     await dialog.getByRole('tab', { name: 'Grouping' }).click();
@@ -491,6 +492,7 @@ test('More actions keeps manual reordering accessible on narrow screens', async 
 test('the nested sidebar keeps a failed delegate until it is read and deselected', async () => {
   await withChromiumFixture('sidebar-failed-delegate', async ({ page, integration, assertNoBrowserErrors }) => {
     const { a, a1 } = await createSidebarDelegationFixture(integration);
+    await page.addInitScript(seedLocalSettings, { collapseDelegatedChatsByDefault: false });
     await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
     const root = page.locator(`[data-sidebar-virtual-row="${a}"]`);
     const child = page.locator(`[data-sidebar-virtual-row="${a1}"]`);
@@ -524,6 +526,7 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     const { a, a1, a2 } = await createSidebarDelegationFixture(integration);
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true, sidebarHideIdleDelegatedChats: true,
+      collapseDelegatedChatsByDefault: false,
     });
     await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
     const child = page.locator(`[data-sidebar-virtual-row="${a1}"]`);
@@ -563,7 +566,9 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
         await integration.client.updateSessionName(chatId, title);
         chatIds.push(chatId);
       }
-      await page.addInitScript(seedLocalSettings, { sidebarHideIdleDelegatedChats: false });
+      await page.addInitScript(seedLocalSettings, {
+        sidebarHideIdleDelegatedChats: false, collapseDelegatedChatsByDefault: false,
+      });
       await page.goto(`${integration.garcon.baseUrl}/chat/${chatIds[0]}`);
       await openSidebar(page);
       const row = page.locator(`[data-sidebar-virtual-row="${chatIds[0]}"]`);

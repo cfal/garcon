@@ -144,6 +144,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await browserExpect(visibility).toHaveValue('unread-errors');
           const collapse = wizard.getByRole('switch', { name: 'Collapse delegated chat trees by default' });
           await browserExpect(collapse).toBeEnabled();
+          await browserExpect(collapse).toBeChecked();
           for (const select of [layout, visibility]) {
             expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           }
@@ -174,6 +175,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await browserExpect(layout).toBeVisible();
         }
         if (title === 'Chat display') {
+          await browserExpect(wizard.getByRole('switch', { name: 'Show thinking' })).not.toBeChecked();
           await wizard.getByRole('switch', { name: 'Combine tool use messages', exact: true }).uncheck();
           await browserExpect(page.getByRole('dialog', { name: 'Refresh required', exact: true })).toHaveCount(0);
           await browserExpect(wizard.getByRole('heading', { name: title })).toBeVisible();

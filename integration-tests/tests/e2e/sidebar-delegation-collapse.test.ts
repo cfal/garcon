@@ -42,10 +42,6 @@ test('Sidebar configuration changes the delegation collapse default without over
 
     await page.waitForSelector(row(expandedParent));
     await page.waitForSelector(row(otherParent));
-    await page.waitForSelector(row(expandedChild));
-    await page.waitForSelector(row(otherChild));
-
-    await changeDefault(true);
     await page.waitForSelector(row(expandedChild), { hidden: true });
     await page.waitForSelector(row(otherChild), { hidden: true });
 
