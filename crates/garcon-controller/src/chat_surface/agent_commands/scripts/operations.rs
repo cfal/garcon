@@ -187,8 +187,8 @@ impl Operations {
             return Err(error(
                 request.index,
                 function,
-                "DEADLINE_EXCEEDED",
-                "The script operation exceeded its deadline.",
+                DEADLINE_EXCEEDED.0,
+                DEADLINE_EXCEEDED.1,
             ));
         }
         if request.signal.is_cancelled()
@@ -1012,9 +1012,15 @@ fn selection_error(
     error(index, function, code, message)
 }
 
+const DEADLINE_EXCEEDED: (&str, &str) = (
+    "DEADLINE_EXCEEDED",
+    "The script operation exceeded its deadline.",
+);
+
 pub(super) fn map_read_deadline_error(error: &mut ScriptResultError, deadline: Instant) {
     if error.code == "WORKSPACE_READ_REFUSED" && Instant::now() >= deadline {
-        error.code = "DEADLINE_EXCEEDED".into();
+        error.code = DEADLINE_EXCEEDED.0.into();
+        error.message = DEADLINE_EXCEEDED.1.into();
     }
 }
 

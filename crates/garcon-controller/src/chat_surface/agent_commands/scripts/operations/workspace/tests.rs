@@ -518,7 +518,7 @@ fn workspace_read_reports_an_expired_script_deadline() {
     let mut expired = read_error(0);
     map_read_deadline_error(&mut expired, Instant::now());
     assert_eq!(expired.code, "DEADLINE_EXCEEDED");
-    assert_eq!(expired.message, read_error(0).message);
+    assert!(expired.message.contains("deadline"));
     let mut in_time = read_error(0);
     map_read_deadline_error(&mut in_time, Instant::now() + Duration::from_secs(60));
     assert_eq!(in_time.code, "WORKSPACE_READ_REFUSED");
