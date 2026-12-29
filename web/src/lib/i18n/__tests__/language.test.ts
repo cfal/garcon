@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages.js';
 import { getLocale, overwriteGetLocale } from '$lib/paraglide/runtime.js';
 import { formatLocale, setFormatLocale } from '$lib/utils/format-locale';
-import { BROWSER_LOGOUT_CLEANUP_KEY } from '$lib/utils/browser-data-lifetime';
+import { blockBrowserStorage } from '../../../test/block-browser-storage';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import {
 	appliedLanguage,
@@ -119,10 +119,7 @@ describe('language preference', () => {
 	it('does not reload when removing the choice fails', () => {
 		localStorage.setItem(LOCAL_STORAGE_KEYS.language, 'vi');
 		startLanguage();
-		localStorage.setItem(
-			BROWSER_LOGOUT_CLEANUP_KEY,
-			JSON.stringify({ epoch: 'blocked', deadline: Date.now() + 5_000 }),
-		);
+		blockBrowserStorage();
 		expect(changeLanguage('auto')).toBe(false);
 		expect(savedLanguage()).toBe('vi');
 		expect(reload).not.toHaveBeenCalled();

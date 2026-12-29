@@ -2,6 +2,7 @@
 	import LaptopIcon from '@lucide/svelte/icons/laptop';
 	import CloudIcon from '@lucide/svelte/icons/cloud';
 	import MonitorIcon from '@lucide/svelte/icons/monitor';
+	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import * as m from '$lib/paraglide/messages.js';
 </script>
 
@@ -13,6 +14,8 @@
 		<span class="h-px w-8 bg-border"></span>
 		<MonitorIcon class="size-6" />
 	</div>
-	<p id="onboarding-description">{m.onboarding_welcome_executors()}</p>
+	<Dialog.Description class="leading-relaxed text-foreground">
+		{m.onboarding_welcome_executors()}
+	</Dialog.Description>
 	<p class="text-muted-foreground">{m.onboarding_welcome_search()}</p>
 </div>

@@ -31,7 +31,7 @@
 		type DisplayDensityPreference,
 	} from '$lib/theme/display-scale.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import LanguageSelect from '$lib/components/shared/LanguageSelect.svelte';
+	import LanguageSelect from './LanguageSelect.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
 	import TypographySettings from './TypographySettings.svelte';

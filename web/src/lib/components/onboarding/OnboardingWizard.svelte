@@ -89,7 +89,6 @@
 	<Dialog.Content
 		bind:ref={dialogElement}
 		class="flex max-h-[calc(var(--app-height,100dvh)*0.9)] flex-col gap-0 overflow-hidden p-0 max-sm:w-[calc(var(--app-width,100%)-1rem)] max-sm:max-w-[calc(var(--app-width,100%)-1rem)] sm:max-w-xl [@media(max-height:30rem)]:block [@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:[scrollbar-gutter:stable]"
-		aria-describedby="onboarding-description"
 		onOpenAutoFocus={handleOpenAutoFocus}
 	>
 		<Dialog.Header class="shrink-0 px-4 pt-5 pb-3 text-left sm:px-6 sm:pt-6 sm:pb-4">
@@ -105,10 +104,7 @@
 				class="text-xl font-semibold outline-none">{pageText[wizard.pageId].title()}</Dialog.Title
 			>
 			{#if pageDescription}
-				<Dialog.Description
-					id="onboarding-description"
-					class={wizard.pageId === 'chat-layout' ? 'sr-only' : undefined}
-				>
+				<Dialog.Description class={wizard.pageId === 'chat-layout' ? 'sr-only' : undefined}>
 					{pageDescription()}
 				</Dialog.Description>
 			{/if}

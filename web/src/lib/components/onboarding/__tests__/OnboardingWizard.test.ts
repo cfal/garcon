@@ -95,7 +95,9 @@ describe('OnboardingWizard', () => {
 		await waitFor(() => expect(document.activeElement).toBe(layoutHeading));
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-		await screen.findByRole('heading', { name: 'Choose your theme' });
+		await screen.findByRole('dialog', { description: /light and dark mode/ });
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+		await screen.findByRole('dialog', { description: /PC in your mom's basement/ });
 	});
 
 	it('writes theme and display selections to local settings', async () => {

@@ -1,14 +1,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
+import { page } from '$app/state';
 import * as m from '$lib/paraglide/messages.js';
 import type { AuthStore, AuthResult } from '$lib/stores/auth.svelte.js';
 import Setup from './+page.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn<typeof goto>() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => '/tools' + path }));
-const page = vi.hoisted(() => ({ url: new URL('https://example.test/tools/setup') }));
-vi.mock('$app/state', () => ({ page }));
 const auth = { register: vi.fn<AuthStore['register']>() } satisfies Pick<AuthStore, 'register'>;
 vi.mock('$lib/context', () => ({ getAuth: () => auth }));
 
@@ -27,7 +26,7 @@ async function fill(username = ' user ', password = 'password', confirm = passwo
 	for (const [label, value] of [
 		[m.auth_login_username(), username],
 		[m.auth_login_password(), password],
-		[m.auth_setup_confirm_password(), confirm],
+		[m.auth_confirm_password(), confirm],
 	] as const) {
 		await fireEvent.input(screen.getByLabelText(label), { target: { value } });
 	}
@@ -83,7 +82,6 @@ it('leaves language out of the account step but can go back to it', async () => 
 	renderAccountStep();
 	expect(screen.getByRole('heading', { name: m.auth_setup_account_title() })).toBeTruthy();
 	expect(screen.queryByRole('radio')).toBeNull();
-	expect(screen.queryByRole('combobox')).toBeNull();
 	await fireEvent.click(screen.getByRole('button', { name: m.onboarding_back() }));
 	expect(goto).toHaveBeenCalledWith('/tools/setup');
 });

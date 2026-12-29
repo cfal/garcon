@@ -16,18 +16,17 @@
 		savedLanguage,
 	} from '$lib/i18n/language';
 	import * as m from '$lib/paraglide/messages.js';
-	import { cn } from '$lib/utils/cn.js';
 
 	let { class: className, onSave }: { class?: string; onSave: (saved: boolean) => void } = $props();
 </script>
 
 <DropdownMenu>
 	<DropdownMenuTrigger
-		class={cn(
-			buttonVariants({ variant: 'ghost', size: 'icon' }),
-			'text-muted-foreground data-[state=open]:bg-accent',
-			className,
-		)}
+		class={buttonVariants({
+			variant: 'ghost',
+			size: 'icon',
+			class: ['text-muted-foreground data-[state=open]:bg-accent', className],
+		})}
 		aria-label={m.settings_language()}
 		title={m.settings_language()}
 	>

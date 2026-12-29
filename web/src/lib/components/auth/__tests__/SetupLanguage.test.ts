@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
-import { startLanguage } from '$lib/i18n/language';
+import { LANGUAGE_NAMES, startLanguage } from '$lib/i18n/language';
 import * as m from '$lib/paraglide/messages.js';
-import { BROWSER_LOGOUT_CLEANUP_KEY } from '$lib/utils/browser-data-lifetime';
+import { blockBrowserStorage } from '../../../../test/block-browser-storage';
 import { LOCAL_STORAGE_KEYS, getLocalStorageItem } from '$lib/utils/local-persistence';
 import SetupLanguage from '../SetupLanguage.svelte';
 
@@ -32,12 +32,7 @@ it('lists Automatic with the detected language, then every language by its own n
 	const rows = screen.getAllByRole('radio').map((radio) => radio.closest('label')?.textContent);
 	expect(rows.map((text) => text?.trim().replace(/\s+/g, ' '))).toEqual([
 		'Automatic English',
-		'English',
-		'简体中文',
-		'繁體中文',
-		'日本語',
-		'Tiếng Việt',
-		'Español',
+		...Object.values(LANGUAGE_NAMES),
 	]);
 	expect(choice('Automatic English').checked).toBe(true);
 });
@@ -74,10 +69,7 @@ it('saves a new language and loads the next step in it', async () => {
 });
 
 it('stays on the page when the choice cannot be saved', async () => {
-	localStorage.setItem(
-		BROWSER_LOGOUT_CLEANUP_KEY,
-		JSON.stringify({ epoch: 'blocked', deadline: Date.now() + 5_000 }),
-	);
+	blockBrowserStorage();
 	await fireEvent.click(choice('Español'));
 	await fireEvent.click(
 		screen.getByRole('button', { name: m.onboarding_continue({}, { locale: 'es' }) }),

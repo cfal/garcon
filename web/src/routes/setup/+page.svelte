@@ -2,13 +2,12 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import PasswordInput from '$lib/components/auth/PasswordInput.svelte';
 	import SetupLanguage from '$lib/components/auth/SetupLanguage.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { getAuth } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
-	import Eye from '@lucide/svelte/icons/eye';
-	import EyeOff from '@lucide/svelte/icons/eye-off';
 
 	const auth = getAuth();
 	const accountStep = `${resolve('/setup')}?step=account`;
@@ -19,8 +18,6 @@
 	let confirmPassword = $state('');
 	let isSubmitting = $state(false);
 	let error = $state('');
-	let showPassword = $state(false);
-	let showConfirmPassword = $state(false);
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
@@ -78,114 +75,76 @@
 					<p class="mt-1 text-sm text-muted-foreground">{m.auth_setup_account_description()}</p>
 				</div>
 
-				<div class="px-6 py-5">
-					<form onsubmit={handleSubmit} class="space-y-4">
-						<div>
-							<label for="username" class="mb-1 block text-sm font-medium text-foreground">
-								{m.auth_login_username()}
-							</label>
-							<Input
-								type="text"
-								id="username"
-								bind:value={username}
-								placeholder={m.auth_login_placeholders_username()}
-								autocomplete="username"
-								autocapitalize="none"
-								spellcheck="false"
-								required
-								disabled={isSubmitting}
-							/>
-						</div>
+				<form onsubmit={handleSubmit} class="space-y-4 px-6 py-5">
+					<div>
+						<label for="username" class="mb-1 block text-sm font-medium text-foreground">
+							{m.auth_login_username()}
+						</label>
+						<Input
+							type="text"
+							id="username"
+							bind:value={username}
+							placeholder={m.auth_login_username()}
+							autocomplete="username"
+							autocapitalize="none"
+							spellcheck="false"
+							required
+							disabled={isSubmitting}
+						/>
+					</div>
 
-						<div>
-							<label for="password" class="mb-1 block text-sm font-medium text-foreground">
-								{m.auth_login_password()}
-							</label>
-							<div class="relative">
-								<Input
-									type={showPassword ? 'text' : 'password'}
-									id="password"
-									bind:value={password}
-									placeholder={m.auth_login_placeholders_password()}
-									autocomplete="new-password"
-									aria-describedby="password-hint"
-									required
-									disabled={isSubmitting}
-									class="pr-10"
-								/>
-								<Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									class="absolute right-0 top-0 h-full px-3 text-muted-foreground hover:text-foreground"
-									onclick={() => (showPassword = !showPassword)}
-									aria-label={showPassword ? m.auth_password_hide() : m.auth_password_show()}
-								>
-									{#if showPassword}
-										<EyeOff class="size-4" />
-									{:else}
-										<Eye class="size-4" />
-									{/if}
-								</Button>
-							</div>
-							<p id="password-hint" class="mt-1 text-xs text-muted-foreground">
-								{m.auth_setup_password_hint()}
-							</p>
-						</div>
+					<div>
+						<label for="password" class="mb-1 block text-sm font-medium text-foreground">
+							{m.auth_login_password()}
+						</label>
+						<PasswordInput
+							id="password"
+							bind:value={password}
+							placeholder={m.auth_login_password()}
+							autocomplete="new-password"
+							aria-describedby="password-hint"
+							required
+							disabled={isSubmitting}
+						/>
+						<p id="password-hint" class="mt-1 text-xs text-muted-foreground">
+							{m.auth_setup_password_hint()}
+						</p>
+					</div>
 
-						<div>
-							<label for="confirmPassword" class="mb-1 block text-sm font-medium text-foreground">
-								{m.auth_setup_confirm_password()}
-							</label>
-							<div class="relative">
-								<Input
-									type={showConfirmPassword ? 'text' : 'password'}
-									id="confirmPassword"
-									bind:value={confirmPassword}
-									placeholder={m.auth_setup_confirm_password_placeholder()}
-									autocomplete="new-password"
-									required
-									disabled={isSubmitting}
-									class="pr-10"
-								/>
-								<Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									class="absolute right-0 top-0 h-full px-3 text-muted-foreground hover:text-foreground"
-									onclick={() => (showConfirmPassword = !showConfirmPassword)}
-									aria-label={showConfirmPassword ? m.auth_password_hide() : m.auth_password_show()}
-								>
-									{#if showConfirmPassword}
-										<EyeOff class="size-4" />
-									{:else}
-										<Eye class="size-4" />
-									{/if}
-								</Button>
-							</div>
-						</div>
+					<div>
+						<label for="confirmPassword" class="mb-1 block text-sm font-medium text-foreground">
+							{m.auth_confirm_password()}
+						</label>
+						<PasswordInput
+							id="confirmPassword"
+							bind:value={confirmPassword}
+							placeholder={m.auth_setup_confirm_password_placeholder()}
+							autocomplete="new-password"
+							required
+							disabled={isSubmitting}
+						/>
+					</div>
 
-						{#if error}
-							<div class="rounded-md border border-status-error-border bg-status-error p-3">
-								<p class="text-sm text-status-error-foreground">{error}</p>
-							</div>
-						{/if}
-
-						<div class="flex gap-3 pt-2">
-							<Button
-								type="button"
-								variant="ghost"
-								disabled={isSubmitting}
-								onclick={() => goto(resolve('/setup'))}
-							>
-								{m.onboarding_back()}
-							</Button>
-							<Button type="submit" class="min-w-0 flex-1" disabled={isSubmitting}>
-								{isSubmitting ? m.auth_setup_setting_up() : m.auth_setup_create_account()}
-							</Button>
+					{#if error}
+						<div class="rounded-md border border-status-error-border bg-status-error p-3">
+							<p class="text-sm text-status-error-foreground">{error}</p>
 						</div>
-					</form>
-				</div>
+					{/if}
+
+					<div class="flex gap-3 pt-2">
+						<Button
+							type="button"
+							variant="ghost"
+							disabled={isSubmitting}
+							onclick={() => goto(resolve('/setup'))}
+						>
+							{m.onboarding_back()}
+						</Button>
+						<Button type="submit" class="min-w-0 flex-1" disabled={isSubmitting}>
+							{isSubmitting ? m.auth_setup_setting_up() : m.auth_setup_create_account()}
+						</Button>
+					</div>
+				</form>
 			{:else}
 				<SetupLanguage next={accountStep} />
 			{/if}

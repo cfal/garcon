@@ -1,18 +1,12 @@
 import { test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import type { AuthStatusResponse } from '../../../contract/auth.js';
+import es from '../../../web/messages/es.json';
+import ja from '../../../web/messages/ja.json';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-
-type Catalog = Readonly<Record<string, string>>;
-
-async function catalog(locale: string): Promise<Catalog> {
-  return await Bun.file(new URL(`../../../web/messages/${locale}.json`, import.meta.url)).json() as Catalog;
-}
 
 test('browser language, sign-in selection, reload and logout restore Automatic', async () => {
   await withChromiumFixture('language-selection', async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }) => {
-    const ja = await catalog('ja');
-    const es = await catalog('es');
     const context = await browser.newContext({ locale: 'ja-JP', serviceWorkers: 'block' });
     watchBrowserErrors(context);
     const page = await context.newPage();
@@ -82,8 +76,6 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
 
 test('first-run setup asks for the language before the account', async () => {
   await withChromiumFixture('setup-language', async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }) => {
-    const ja = await catalog('ja');
-    const es = await catalog('es');
     const context = await browser.newContext({ locale: 'ja-JP', serviceWorkers: 'block' });
     watchBrowserErrors(context);
     await context.route('**/api/v1/auth/status', (route) => route.fulfill({
