@@ -19,7 +19,8 @@ export function missingFrom(expected: readonly string[], actual: readonly string
 
 export function manualPageProblems(english: ManualPageContent, translated: ManualPageContent): string[] {
   const problems: string[] = [];
-  if (english.title === translated.title && english.description === translated.description) {
+  const summary = ({ title, description }: ManualPageContent) => collapseWhitespace(`${title}\n${description}`);
+  if (summary(english) === summary(translated)) {
     problems.push('title and description match English');
   }
   const longParagraphs = new Set(

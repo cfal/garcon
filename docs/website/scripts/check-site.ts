@@ -34,7 +34,7 @@ function readArticle(html: string) {
   const article = {
     ids: attributes('.sl-markdown-content [id]', 'id'),
     blocks: texts('pre'),
-    inline: texts(':not(pre) > code'),
+    inline: collectText(rewriter, '.sl-markdown-content > code, .sl-markdown-content :not(pre) > code'),
     links: attributes('.sl-markdown-content a[href]', 'href'),
     images: attributes('.sl-markdown-content img[src]', 'src'),
     paragraphs: texts('p'),

@@ -1,4 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { parseNameStatus, translationReview, type FileChange } from '../translation-review-gate.ts';
 
 const settings = 'web/project.inlang/settings.json';
@@ -96,6 +100,34 @@ describe('translation review gate', () => {
     expect(review(start, [{ ...first, reason: 'Wording only' }, { files: { [english]: { first: 'Other', second: 'Second' } } }]))
       .toEqual([`${spanish}: first`]);
     expect(review(start, [{ ...first, reason: 'Wording only' }], false)).toEqual([`${spanish}: first`]);
+  });
+
+  test('reads the trailer that git finds in each commit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'garcon-translation-gate-'));
+    const git = (...args: string[]) => execFileSync(
+      'git',
+      ['-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+      { cwd: dir, stdio: 'pipe' },
+    );
+    const passes = (body: string) => {
+      writeFileSync(join(dir, english), JSON.stringify({ save: body }));
+      git('commit', '-qam', `Edit\n\n${body}`);
+      return Bun.spawnSync([process.execPath, resolve(import.meta.dir, '../translation-review-gate.ts'), 'HEAD~1'], { cwd: dir }).exitCode === 0;
+    };
+    try {
+      for (const path of ['web/project.inlang', 'web/messages']) mkdirSync(join(dir, path), { recursive: true });
+      writeFileSync(join(dir, settings), JSON.stringify({ baseLocale: 'en', locales: ['en', 'es'] }));
+      for (const path of [english, spanish]) writeFileSync(join(dir, path), JSON.stringify({ save: 'Save' }));
+      git('init', '-q');
+      git('add', '.');
+      git('commit', '-qm', 'Start');
+      const trailer = 'Translations-Unchanged: English spelling only';
+      expect(passes(`${trailer}\nSigned-off-by: Example <example@example.invalid>`)).toBe(true);
+      expect(passes('Signed-off-by: Example <example@example.invalid>')).toBe(false);
+      expect(passes(`${trailer}\n\nMore text`)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('parses git name-status records including renames', () => {

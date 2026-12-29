@@ -8,7 +8,7 @@ describe('manual site checks', () => {
       description: 'Review diffs and history and manage worktrees.',
       paragraphs: ['This paragraph is long enough\n to be checked as prose text.', 'Short paragraph.'],
     };
-    expect(manualPageProblems(english, english)).toEqual([
+    expect(manualPageProblems(english, { ...english, description: `${english.description} `.replace(' ', '  ') })).toEqual([
       'title and description match English',
       'paragraph matches English: This paragraph is long enough to be checked as prose text.',
     ]);

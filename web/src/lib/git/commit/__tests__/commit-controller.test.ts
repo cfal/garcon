@@ -880,6 +880,7 @@ describe('CommitController', () => {
 		expect(controller.projectPath).toBe('/repo/worktree');
 		expect(controller.fileNodes.map((node) => node.path)).toEqual(['worktree.ts']);
 		expect(controller.message).toBe('');
+		expect(controller.retainedDraftCount).toBe(1);
 		controller.message = 'Worktree draft';
 
 		await controller.target.selectTarget(project);

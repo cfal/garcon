@@ -19,9 +19,9 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
     page.setDefaultNavigationTimeout(20_000);
     await page.addInitScript(() => {
       new MutationObserver((_records, observer) => {
-        const { dataset, lang } = document.documentElement;
         const heading = document.querySelector('h1')?.textContent?.trim();
         if (!heading) return;
+        const { dataset, lang } = document.documentElement;
         dataset.firstHeading = `${lang}: ${heading}`;
         observer.disconnect();
       }).observe(document, { childList: true, subtree: true, characterData: true });

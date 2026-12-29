@@ -58,8 +58,20 @@ describe('translation catalogs', () => {
     expect(problems(plural({ one: 'a', many: 'b', other: 'c' }))).toEqual([]);
     expect(problems(plural({ '*': 'a' }))).toEqual([]);
     expect(problems(commands)).toEqual(['run: plural must cover many']);
-    for (const empty of [[], plural({}), [{ ...commands[0]!, match: { 'other=one': 'a', 'other=many': 'b', 'other=other': 'c' } }]]) {
+    for (const empty of [[], plural({})]) {
       expect(problems(empty)).toEqual(['run: plural must cover one, many, other']);
+    }
+  });
+
+  test('requires one plural definition that selects by one declared input', () => {
+    const [definition] = plural({ one: 'a', many: 'b', other: 'c' });
+    const total = { declarations: [...definition!.declarations, 'input total', 'local totalPlural = total: plural'] };
+    for (const message of [
+      [{ ...definition!, match: { 'other=one': 'a', 'other=many': 'b', 'other=other': 'c' } }],
+      [{ ...total, match: { 'totalPlural=one': 'a', 'countPlural=*': 'b' } }],
+      [...plural({ one: 'a', many: 'b' }), ...plural({ '*': 'c' })],
+    ]) {
+      expect(pluralProblems({ run: message }, 'es')).toEqual(['run: plural must be one definition with one declared selector']);
     }
   });
 });
