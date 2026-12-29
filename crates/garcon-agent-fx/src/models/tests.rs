@@ -699,6 +699,96 @@ mod unix_tests {
                 tokio::task::yield_now().await;
                 assert_eq!(fenced.value(ListingRead::Ordinary).await, "a-strict");
                 assert_eq!(fenced.models.calls.get(), 2);
+
+                let staggered = Fixture::new(
+                    vec![
+                        test_status("a"),
+                        test_status("a"),
+                        test_status("b"),
+                        test_status("a"),
+                    ],
+                    vec![
+                        one_model("a-old"),
+                        one_model("b-live"),
+                        one_model("a-fresh"),
+                    ],
+                );
+                assert_eq!(staggered.value(ListingRead::Ordinary).await, "a-old");
+                staggered.clock.advance(4 * 60 * 1000);
+                assert_eq!(staggered.value(ListingRead::Strict).await, "a-old");
+                staggered.clock.advance(60 * 1000);
+                staggered.status.hold_next();
+                staggered.models.hold_next();
+                assert_eq!(staggered.value(ListingRead::Ordinary).await, "a-old");
+                staggered.status.started().await;
+                assert_eq!(staggered.models.calls.get(), 1);
+                staggered.status.release_next();
+                staggered.models.started().await;
+                let probe_b = staggered.in_flight();
+                staggered.models.release_next();
+                assert_eq!(probe_b.await.unwrap()[0].value, "b-live");
+                assert_eq!(staggered.value(ListingRead::Ordinary).await, "b-live");
+                assert_eq!(staggered.value(ListingRead::Strict).await, "a-fresh");
+                assert_eq!(staggered.models.calls.get(), 3);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn superseded_status_for_another_key_keeps_the_current_key_cached_and_unfenced() {
+        LocalSet::new()
+            .run_until(async {
+                let fx = Fixture::new(
+                    vec![test_status("b"), test_status("a"), test_status("b")],
+                    vec![one_model("b-cached"), one_model("a-late")],
+                );
+                assert_eq!(fx.value(ListingRead::Ordinary).await, "b-cached");
+                fx.status.hold_next();
+                let older = tokio::task::spawn_local({
+                    let listings = fx.listings.clone();
+                    async move {
+                        listings
+                            .list(ListingRead::Strict, &CancellationToken::new())
+                            .await
+                    }
+                });
+                fx.status.started().await;
+                assert_eq!(fx.value(ListingRead::Strict).await, "b-cached");
+                fx.status.release_next();
+                assert_eq!(older.await.unwrap().unwrap()[0].value, "a-late");
+                assert_eq!(fx.value(ListingRead::Ordinary).await, "b-cached");
+                assert_eq!(fx.models.calls.get(), 2);
+
+                let confirming = Fixture::new(
+                    vec![test_status("a"), test_status("b")],
+                    vec![one_model("b-confirmed"), one_model("a-late")],
+                );
+                confirming.status.hold_next();
+                let older = tokio::task::spawn_local({
+                    let listings = confirming.listings.clone();
+                    async move {
+                        listings
+                            .list(ListingRead::Strict, &CancellationToken::new())
+                            .await
+                    }
+                });
+                confirming.status.started().await;
+                confirming.models.hold_next();
+                let newer = tokio::task::spawn_local({
+                    let listings = confirming.listings.clone();
+                    async move {
+                        listings
+                            .list(ListingRead::NativeConfirmation, &CancellationToken::new())
+                            .await
+                    }
+                });
+                confirming.models.started().await;
+                confirming.status.release_next();
+                assert_eq!(older.await.unwrap().unwrap()[0].value, "a-late");
+                confirming.models.release_next();
+                assert_eq!(newer.await.unwrap().unwrap()[0].value, "b-confirmed");
+                assert_eq!(confirming.value(ListingRead::Ordinary).await, "b-confirmed");
+                assert_eq!(confirming.models.calls.get(), 2);
             })
             .await;
     }

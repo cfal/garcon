@@ -154,7 +154,9 @@ impl CachedStatus {
 pub(crate) struct FxStatusSnapshot {
     pub binary: String,
     pub status: FxStatus,
-    pub refresh: Option<(u64, SharedProbe<FxStatus>)>,
+    pub generation: u64,
+    pub cached: bool,
+    pub refresh: Option<SharedProbe<FxStatus>>,
 }
 
 pub(crate) type RunFxStatus = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<FxStatus>>;
@@ -262,6 +264,10 @@ impl FxProbes {
         generation
     }
 
+    pub(crate) fn revalidate_status(&self, binary: &str, generation: u64) -> SharedProbe<FxStatus> {
+        self.refresh_status(binary, generation)
+    }
+
     pub(crate) async fn status(
         &self,
         signal: Option<&CancellationToken>,
@@ -272,6 +278,8 @@ impl FxProbes {
         Ok(FxStatusSnapshot {
             binary,
             status: wait_unless_aborted(probe, signal).await?,
+            generation,
+            cached: false,
             refresh: None,
         })
     }
@@ -282,6 +290,7 @@ impl FxProbes {
     ) -> ExecutorResult<FxStatusSnapshot> {
         let binary = self.version_checked_binary(signal).await?;
         let now = self.clock.now_ms();
+        let generation = self.status_generation.get();
         let cached = self
             .status_cache
             .borrow()
@@ -293,23 +302,28 @@ impl FxProbes {
                 return Ok(FxStatusSnapshot {
                     binary,
                     status: cached.status,
+                    generation,
+                    cached: true,
                     refresh: None,
                 });
             }
             if cached.can_revalidate(now) {
-                let generation = self.status_generation.get();
                 let refresh = self.refresh_status(&binary, generation);
                 return Ok(FxStatusSnapshot {
                     binary,
                     status: cached.status,
-                    refresh: Some((generation, refresh)),
+                    generation,
+                    cached: true,
+                    refresh: Some(refresh),
                 });
             }
         }
-        let refreshing = self.refresh_status(&binary, self.status_generation.get());
+        let refreshing = self.refresh_status(&binary, generation);
         Ok(FxStatusSnapshot {
             binary,
             status: wait_unless_aborted(refreshing, signal).await?,
+            generation,
+            cached: false,
             refresh: None,
         })
     }

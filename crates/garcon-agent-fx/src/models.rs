@@ -179,6 +179,10 @@ struct ListingCache {
 }
 
 impl ListingCache {
+    fn has_other_key(&self, key: &str) -> bool {
+        !self.key.is_empty() && self.key != key
+    }
+
     fn plan(&mut self, key: &str, read: ListingRead, now: i64) -> ListingPlan {
         if self.key != key {
             self.key.clear();
@@ -282,6 +286,13 @@ impl ModelListings {
             return self.run_uncached(signal).await;
         }
         let key = listing_key(&snapshot.binary, &snapshot.status)?;
+        if !self
+            .probes
+            .is_current_status(&snapshot.binary, snapshot.generation)
+            && (read == ListingRead::NativeConfirmation || self.cached.borrow().has_other_key(&key))
+        {
+            return self.run_uncached(signal).await;
+        }
         let plan = self
             .cached
             .borrow_mut()
@@ -289,17 +300,32 @@ impl ModelListings {
         match plan {
             ListingPlan::Cached(result) => result,
             ListingPlan::Revalidate { result, epoch } => {
-                if let Some((generation, status_refresh)) = snapshot.refresh {
-                    self.revalidate_after_status(snapshot.binary, generation, status_refresh);
+                if snapshot.cached {
+                    let status_refresh = snapshot.refresh.unwrap_or_else(|| {
+                        self.probes
+                            .revalidate_status(&snapshot.binary, snapshot.generation)
+                    });
+                    self.revalidate_after_status(
+                        snapshot.binary,
+                        snapshot.generation,
+                        status_refresh,
+                    );
                 } else {
                     drop(self.refresh(snapshot.binary, epoch));
                 }
                 result
             }
             ListingPlan::Refresh(epoch) => {
-                let epoch = if let Some((generation, status_refresh)) = snapshot.refresh {
+                let epoch = if snapshot.cached {
+                    let status_refresh = snapshot.refresh.unwrap_or_else(|| {
+                        self.probes
+                            .revalidate_status(&snapshot.binary, snapshot.generation)
+                    });
                     let fresh = wait_unless_aborted(status_refresh, Some(signal)).await?;
-                    if !self.probes.is_current_status(&snapshot.binary, generation) {
+                    if !self
+                        .probes
+                        .is_current_status(&snapshot.binary, snapshot.generation)
+                    {
                         return self.run_uncached(signal).await;
                     }
                     let fresh_key = listing_key(&snapshot.binary, &fresh)?;
