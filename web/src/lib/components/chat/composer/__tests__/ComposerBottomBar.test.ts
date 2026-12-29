@@ -372,6 +372,7 @@ describe('ComposerBottomBar', () => {
 
 	it('refreshes before inline opening and retries a failed policy read', async () => {
 		const onRefresh = vi.fn();
+		const onRetryLimits = vi.fn();
 		const onChange = vi.fn();
 		const { container, rerender } = render(ComposerBottomBar, {
 			...controls(),
@@ -399,13 +400,15 @@ describe('ComposerBottomBar', () => {
 				error: 'Synthetic policy read failure',
 				resetKey: 'chat-1:view-1:epoch-1',
 				onRefresh,
+				onRetryLimits,
 				onChange,
 			},
 		});
 		const retry = screen.getByRole('button', { name: /Synthetic policy read failure.*Retry/ });
 		expect(retry).toHaveProperty('disabled', false);
 		await fireEvent.click(retry);
-		expect(onRefresh).toHaveBeenCalledTimes(2);
+		expect(onRefresh).toHaveBeenCalledOnce();
+		expect(onRetryLimits).toHaveBeenCalledOnce();
 		expect(screen.queryByRole('dialog', { name: 'Script permissions' })).toBeNull();
 		expect(onChange).not.toHaveBeenCalled();
 	});

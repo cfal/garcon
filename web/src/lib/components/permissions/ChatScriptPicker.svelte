@@ -12,10 +12,12 @@
 	import ChatScriptRetryNotice from './ChatScriptRetryNotice.svelte';
 	import {
 		chatScriptPickerChoice,
+		chatScriptPickerStatus,
 		chatScriptTone,
 		sameChatScriptPermissions,
 		sameEffectiveScriptPolicy,
 		type ChatScriptPickerChoice,
+		type ChatScriptPickerLimits,
 	} from './chat-script-picker';
 	import { chatScriptChoiceLabel } from './chat-script-picker-labels';
 
@@ -40,10 +42,9 @@
 		onRetryLimits,
 		error = null,
 		onOpen,
-		presetsRequireLimits = true,
-	}: {
+		presetsRequireLimits,
+	}: ChatScriptPickerLimits & {
 		value: ScriptPermissions;
-		ceiling?: EffectiveScriptPolicy;
 		disabled?: boolean;
 		onChange: (value: ScriptPermissions) => void;
 		variant?: 'icon' | 'menu';
@@ -53,15 +54,14 @@
 		align?: 'start' | 'center' | 'end';
 		side?: 'top' | 'right' | 'bottom' | 'left';
 		resetKey?: string | number;
-		limitsLoading?: boolean;
-		onRetryLimits?: () => void;
-		error?: string | null;
 		onOpen?: () => void;
-		presetsRequireLimits?: boolean;
 	} = $props();
 
 	const narrowViewport = new MediaQuery('(max-width: 640px)');
 	const choice = $derived(chatScriptPickerChoice(value));
+	const status = $derived(
+		chatScriptPickerStatus({ ceiling, limitsLoading, presetsRequireLimits, error, onRetryLimits }),
+	);
 	const selectionLabel = $derived(chatScriptChoiceLabel(choice));
 	const currentLabel = $derived(m.chat_script_picker_current({ selection: selectionLabel }));
 	const contentId = $props.id();
@@ -111,13 +111,10 @@
 	}
 
 	function select(next: ChatScriptPickerChoice): void {
-		if (disabled) return;
+		if (disabled || !status.canSelect(next)) return;
 		if (next === 'custom') return openCustom();
-		if (presetsRequireLimits && next !== 'executor' && next !== 'off' && (!ceiling || limitsLoading)) {
-			return;
-		}
 		pendingChange = {
-			commit: () => onChange(next === 'executor' ? 'executor' : next),
+			commit: () => onChange(next),
 			custom: false,
 		};
 		updateOpen(false);
@@ -172,25 +169,23 @@
 {#snippet heading()}
 	<div class="border-b px-3 py-2.5">
 		<h2 class="text-sm font-semibold">{m.chat_script_picker_label()}</h2>
-		{#if ceiling && !ceiling.enabled}
+		{#if status.offNotice}
 			<p role="status" class="mt-1 text-xs wrap-anywhere text-status-warning-muted-foreground">
-				{m.script_permissions_ceiling_off_notice()}
+				{status.offNotice}
 			</p>
 		{/if}
 		{#if error}
-			<ChatScriptRetryNotice {error} retrying={limitsLoading} onRetry={onRetryLimits} />
-		{:else if !ceiling}
+			<ChatScriptRetryNotice {error} retrying={limitsLoading} onRetry={status.retry} />
+		{:else if status.limitsNotice}
 			<div class="mt-2 flex flex-wrap items-center gap-2" role="status">
 				<span class="min-w-0 flex-1 text-xs wrap-anywhere text-status-warning-muted-foreground">
-					{limitsLoading
-						? m.chat_script_picker_limits_loading()
-						: m.chat_script_picker_limits_unavailable()}
+					{status.limitsNotice}
 				</span>
-				{#if !limitsLoading && onRetryLimits}
+				{#if status.retry}
 					<button
 						type="button"
 						class="min-h-8 shrink-0 rounded px-2 text-xs font-medium text-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						onclick={onRetryLimits}
+						onclick={status.retry}
 					>
 						{m.common_retry()}
 					</button>
@@ -198,6 +193,10 @@
 			</div>
 		{/if}
 	</div>
+{/snippet}
+
+{#snippet choices()}
+	<ChatScriptPickerChoices selected={choice} {disabled} canSelect={status.canSelect} onSelect={select} />
 {/snippet}
 
 {#if variant === 'icon'}
@@ -231,13 +230,7 @@
 			<Dialog.Description class="sr-only">{currentLabel}</Dialog.Description>
 			{@render heading()}
 			<div class="max-h-[min(34rem,calc(var(--app-height)-6rem))] overflow-y-auto p-2">
-				<ChatScriptPickerChoices
-					selected={choice}
-					{disabled}
-					limitsAvailable={!!ceiling && !limitsLoading}
-					{presetsRequireLimits}
-					onSelect={select}
-				/>
+				{@render choices()}
 			</div>
 		</Dialog.Content>
 	</Dialog.Root>
@@ -258,13 +251,7 @@
 		>
 			{@render heading()}
 			<div class="p-2">
-				<ChatScriptPickerChoices
-					selected={choice}
-					{disabled}
-					limitsAvailable={!!ceiling && !limitsLoading}
-					{presetsRequireLimits}
-					onSelect={select}
-				/>
+				{@render choices()}
 			</div>
 		</Popover.Content>
 	</Popover.Root>

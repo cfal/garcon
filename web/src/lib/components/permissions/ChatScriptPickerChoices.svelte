@@ -10,15 +10,13 @@
 		selected,
 		menu = false,
 		disabled = false,
-		limitsAvailable = true,
-		presetsRequireLimits = true,
+		canSelect,
 		onSelect,
 	}: {
 		selected: ChatScriptPickerChoice;
 		menu?: boolean;
 		disabled?: boolean;
-		limitsAvailable?: boolean;
-		presetsRequireLimits?: boolean;
+		canSelect: (choice: ChatScriptPickerChoice) => boolean;
 		onSelect: (choice: ChatScriptPickerChoice) => void;
 	} = $props();
 
@@ -45,14 +43,12 @@
 {#snippet items()}
 	{#each choices as choice (choice)}
 		{@const active = selected === choice}
-		{@const requiresLimits = presetsRequireLimits ? choice !== 'executor' && choice !== 'off' : choice === 'custom'}
-		{@const unavailable = disabled || (requiresLimits && !limitsAvailable)}
 		{#if menu}
 			<DropdownMenuRadioItem
 				value={choice}
 				class="items-start"
 				data-script-permission-choice={choice}
-				disabled={unavailable}
+				disabled={disabled || !canSelect(choice)}
 				onSelect={() => onSelect(choice)}
 			>
 				{@render option(choice)}
@@ -65,7 +61,7 @@
 					: ''}"
 				aria-pressed={active}
 				data-script-permission-choice={choice}
-				disabled={unavailable}
+				disabled={disabled || !canSelect(choice)}
 				onclick={() => onSelect(choice)}
 			>
 				{@render option(choice)}

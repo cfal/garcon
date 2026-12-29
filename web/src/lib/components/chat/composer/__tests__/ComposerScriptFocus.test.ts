@@ -38,6 +38,13 @@ async function openFoldedPicker(overrides: Partial<ComposerScriptPermissionSelec
 	return { settings, rerender, more, entry, custom };
 }
 
+async function expectKeyboardNavigation() {
+	const first = screen.getByRole('menuitemradio', { name: /^Use executor settings/ });
+	await waitFor(() => expect(document.activeElement).toBe(first));
+	await fireEvent.keyDown(first, { key: 'ArrowDown' });
+	expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: /^Off / }));
+}
+
 let originalMatchMedia: typeof window.matchMedia | undefined;
 
 function installMatchMedia(): void {
@@ -105,6 +112,7 @@ describe('Composer Script save focus', () => {
 		const onRetryLimits = vi.fn();
 		const { settings, rerender, custom, more } = await openFoldedPicker({
 			ceiling: undefined,
+			presetsRequireLimits: false,
 			onRetryLimits,
 		});
 		const retry = screen.getByRole('menuitem', { name: /limits are unavailable/ });
@@ -113,15 +121,15 @@ describe('Composer Script save focus', () => {
 		expect(onRetryLimits).toHaveBeenCalledOnce();
 		expect(more.getAttribute('aria-expanded')).toBe('true');
 		await rerender({ scriptPermission: { ...settings, limitsLoading: true } });
+		expect(screen.getByText('Loading Script limits…')).toBeTruthy();
+		expect(screen.getByRole('menuitemradio', { name: /^Standard / }).getAttribute('aria-disabled')).not.toBe('true');
 		expect(custom.isConnected).toBe(true);
 		expect(custom.getAttribute('aria-disabled')).toBe('true');
 		const ceiling = scriptPolicyFixture('deny', { enabled: false });
 		await rerender({ scriptPermission: { ...settings, ceiling } });
 		expect(screen.getByText(/Script is Off for this executor/)).toBeTruthy();
 		expect(custom.getAttribute('aria-disabled')).not.toBe('true');
-		const selected = screen.getByRole('menuitemradio', { checked: true });
-		expect(selected.getAttribute('aria-disabled')).not.toBe('true');
-		await waitFor(() => expect(document.activeElement).toBe(selected));
+		await expectKeyboardNavigation();
 	});
 
 	it.each([{ resetKey: 'policy-2' }, { targetKey: 'chat-2' }])('closes only the submenu on %o', async (change) => {
@@ -134,6 +142,7 @@ describe('Composer Script save focus', () => {
 
 	it('offers keyboard retry before loading the first policy and keeps the submenu open', async () => {
 		const onRefresh = vi.fn();
+		const onRetryLimits = vi.fn();
 		const { settings, rerender, custom } = await openFoldedPicker({
 			targetKey: 'chat-1',
 			resetKey: 'loading',
@@ -141,25 +150,26 @@ describe('Composer Script save focus', () => {
 			error: 'Policy failed',
 			disabled: true,
 			onRefresh,
+			onRetryLimits,
 		});
 		const retry = screen.getByRole('menuitem', { name: 'Policy failed Retry' });
 		await waitFor(() => expect(document.activeElement).toBe(retry));
 		expect(onRefresh).not.toHaveBeenCalled();
 		await fireEvent.keyDown(retry, { key: 'Enter' });
-		expect(onRefresh).toHaveBeenCalledOnce();
+		expect(onRetryLimits).toHaveBeenCalledOnce();
 		await rerender({ scriptPermission: { ...settings, busy: true } });
 		expect(document.activeElement).toBe(retry);
 		await rerender({ scriptPermission: settings });
 		expect(document.activeElement).toBe(retry);
 		await fireEvent.keyDown(retry, { key: 'Enter' });
-		await rerender({
-			scriptPermission: {
-				...settings, error: null, disabled: false, resetKey: 'policy-1', ceiling: scriptPolicyFixture(),
-			},
-		});
-		const selected = await screen.findByRole('menuitemradio', { checked: true });
-		await waitFor(() => expect(document.activeElement).toBe(selected));
+		const loaded = {
+			...settings, error: null, disabled: false, resetKey: 'policy-1', ceiling: scriptPolicyFixture(),
+		};
+		await rerender({ scriptPermission: loaded });
+		await expectKeyboardNavigation();
 		expect(custom.isConnected).toBe(true);
+		await rerender({ scriptPermission: { ...loaded, resetKey: 'policy-2' } });
+		await waitFor(() => expect(custom.isConnected).toBe(false));
 	});
 
 	it('recovers focus when a background refresh removes a focused notice', async () => {
@@ -169,13 +179,26 @@ describe('Composer Script save focus', () => {
 		const retry = screen.getByRole('menuitem', { name: /limits are unavailable/ });
 		retry.focus();
 		await rerender({ scriptPermission: { ...settings, ceiling: scriptPolicyFixture() } });
-		const selected = screen.getByRole('menuitemradio', { checked: true });
-		await waitFor(() => expect(document.activeElement).toBe(selected));
+		await expectKeyboardNavigation();
+		expect(screen.getByRole('menuitemradio', { checked: true }).textContent).toContain('Standard');
+	});
+
+	it('returns focus to the trigger when Retry loads a new policy revision', async () => {
+		const { settings, entry, rerender } = await openFoldedPicker({
+			targetKey: 'chat-1', error: 'Policy failed', disabled: true, onRetryLimits: vi.fn(),
+		});
+		const retry = screen.getByRole('menuitem', { name: 'Policy failed Retry' });
+		await waitFor(() => expect(document.activeElement).toBe(retry));
+		await fireEvent.keyDown(retry, { key: 'Enter' });
+		await rerender({ scriptPermission: { ...settings, error: null, disabled: false, resetKey: 'policy-2' } });
+		await waitFor(() => expect(document.activeElement).toBe(entry));
+		expect(entry.getAttribute('aria-expanded')).toBe('false');
 	});
 
 	it('returns focus to overflow if Script is removed during the Custom handoff', async () => {
 		const { custom, rerender, more } = await openFoldedPicker();
 		custom.focus();
+		await tick();
 		await Promise.all([fireEvent.click(custom), rerender({ scriptPermission: undefined })]);
 		await waitFor(() => expect(document.activeElement).toBe(more));
 		expect(screen.queryByRole('dialog')).toBeNull();
@@ -195,13 +218,15 @@ describe('Composer Script save focus', () => {
 
 	it('keeps failed refreshes retryable and blocks changes while busy', async () => {
 		const onRefresh = vi.fn();
-		const { settings, rerender, custom } = await openFoldedPicker({ onRefresh });
+		const onRetryLimits = vi.fn();
+		const { settings, rerender, custom } = await openFoldedPicker({ onRefresh, onRetryLimits });
 		custom.focus();
 		await rerender({ scriptPermission: { ...settings, disabled: true, error: 'Policy failed' } });
 		expect(document.activeElement).toBe(custom);
 		expect(custom.getAttribute('aria-disabled')).toBe('true');
 		await fireEvent.click(screen.getByRole('menuitem', { name: 'Policy failed Retry' }));
-		expect(onRefresh).toHaveBeenCalledTimes(2);
+		expect(onRefresh).toHaveBeenCalledOnce();
+		expect(onRetryLimits).toHaveBeenCalledOnce();
 		await rerender({ scriptPermission: { ...settings, busy: true } });
 		await fireEvent.click(screen.getByRole('menuitemradio', { name: /^Off / }));
 		expect(settings.onChange).not.toHaveBeenCalled();

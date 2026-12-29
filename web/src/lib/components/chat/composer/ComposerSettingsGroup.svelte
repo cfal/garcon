@@ -153,7 +153,7 @@
 		/>
 	{:else if id === 'script-permission' && scriptPermission}
 		{@const settings = scriptPermission}
-		{@const retryError = settings.onRefresh ? settings.error : null}
+		{@const retryError = settings.onRetryLimits ? settings.error : null}
 		{@const retryLabel = retryError
 			? m.chat_composer_script_policy_retry({
 					label: m.chat_script_picker_label(),
@@ -197,7 +197,7 @@
 				onclick={() => {
 					if (disabled || settings.busy) return;
 					if (retryError) {
-						settings.onRefresh?.();
+						settings.onRetryLimits?.();
 						return;
 					}
 					if (settings.disabled) return;

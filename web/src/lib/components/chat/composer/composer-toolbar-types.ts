@@ -3,22 +3,18 @@ import type { AgentSettingDescriptor, AgentSettingsEnvelope } from '$shared/agen
 import type { JsonValue } from '$shared/json';
 import type { ComposerModeOption } from '$lib/chat/composer/composer-controls';
 import type ComposerModelSelector from '$lib/components/model-selector/ComposerModelSelector.svelte';
+import type { ChatScriptPickerLimits } from '$lib/components/permissions/chat-script-picker';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
-import type { EffectiveScriptPolicy, ScriptPermissions } from '$shared/script-permissions';
+import type { ScriptPermissions } from '$shared/script-permissions';
 
-export interface ComposerScriptPermissionSelection {
+export interface ComposerScriptPermissionSelection extends ChatScriptPickerLimits {
 	value: ScriptPermissions;
-	ceiling?: EffectiveScriptPolicy;
 	disabled?: boolean;
 	busy?: boolean;
-	error?: string | null;
 	targetKey?: string;
 	resetKey: string | number;
 	onRefresh?: () => void;
-	limitsLoading?: boolean;
-	onRetryLimits?: () => void;
-	presetsRequireLimits?: boolean;
 	onChange: (value: ScriptPermissions) => void;
 }
 

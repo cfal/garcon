@@ -8,6 +8,7 @@ import {
 	type ScriptRules,
 } from '$shared/script-permissions';
 import { COMPOSER_SETTING_TONES } from '$lib/chat/composer/composer-controls';
+import * as m from '$lib/paraglide/messages.js';
 import { scriptLimitRules } from '$lib/permissions/script-limit';
 import { clampScriptRules } from '$lib/permissions/script-rule-narrowing';
 
@@ -17,6 +18,34 @@ export {
 } from '$lib/permissions/script-rule-narrowing';
 
 export type ChatScriptPickerChoice = 'executor' | ScriptPreset | 'custom';
+
+export interface ChatScriptPickerLimits {
+	ceiling?: EffectiveScriptPolicy;
+	limitsLoading?: boolean;
+	presetsRequireLimits?: boolean;
+	error?: string | null;
+	onRetryLimits?: () => void;
+}
+
+export function chatScriptPickerStatus({
+	ceiling, limitsLoading, presetsRequireLimits = true, error, onRetryLimits,
+}: ChatScriptPickerLimits) {
+	const limitsAvailable = !!ceiling && !limitsLoading;
+	const offNotice = ceiling && !ceiling.enabled ? m.script_permissions_ceiling_off_notice() : undefined;
+	let limitsNotice: string | undefined;
+	if (!ceiling && !error) {
+		limitsNotice = limitsLoading ? m.chat_script_picker_limits_loading() : m.chat_script_picker_limits_unavailable();
+	}
+	return {
+		offNotice,
+		limitsNotice,
+		retry: error || (!ceiling && !limitsLoading) ? onRetryLimits : undefined,
+		canSelect(choice: ChatScriptPickerChoice) {
+			if (limitsAvailable || choice === 'executor' || choice === 'off') return true;
+			return choice !== 'custom' && !presetsRequireLimits;
+		},
+	};
+}
 
 export function customScriptDraft(
 	value: ScriptPermissions,
