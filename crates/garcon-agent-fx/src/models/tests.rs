@@ -32,11 +32,17 @@ fn test_status(auth: &str) -> FxStatus {
 }
 
 #[cfg(unix)]
+type HeldRelease<T> = (oneshot::Sender<T>, T);
+
+#[cfg(unix)]
+type GatedRunner<T> = Rc<dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<T>>>;
+
+#[cfg(unix)]
 struct Gated<T> {
     calls: Rc<Cell<usize>>,
     started: RefCell<Option<mpsc::UnboundedReceiver<usize>>>,
     hold: Rc<Cell<usize>>,
-    releases: Rc<RefCell<VecDeque<(oneshot::Sender<T>, T)>>>,
+    releases: Rc<RefCell<VecDeque<HeldRelease<T>>>>,
 }
 
 #[cfg(unix)]
@@ -64,12 +70,7 @@ impl<T> Gated<T> {
 }
 
 #[cfg(unix)]
-fn gated<T: 'static>(
-    values: Vec<T>,
-) -> (
-    Rc<dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<T>>>,
-    Rc<Gated<T>>,
-) {
+fn gated<T: 'static>(values: Vec<T>) -> (GatedRunner<T>, Rc<Gated<T>>) {
     let (started, receive) = mpsc::unbounded_channel();
     let calls = Rc::new(Cell::new(0));
     let releases = Rc::new(RefCell::new(VecDeque::new()));
