@@ -93,3 +93,53 @@ it('skips stale fallback after a rejected async write', async () => {
 	expect(await copyToClipboard(text, undefined, () => false)).toBe(false);
 	expect(exec).not.toHaveBeenCalled();
 });
+
+it('reports an event write even when the command returns false', async () => {
+	override(navigator, 'clipboard', undefined);
+	const data = { clearData: vi.fn(), setData: vi.fn() };
+	override(document, 'execCommand', () => {
+		document.activeElement!.dispatchEvent(copyEvent(data));
+		return false;
+	});
+	expect(await copyToClipboard(text)).toBe(true);
+	expect(data.setData).toHaveBeenCalledWith('text/plain', text);
+});
+
+it('restores a selected substring for repeated legacy copies', async () => {
+	override(navigator, 'clipboard', undefined);
+	const surface = document.createElement('pre');
+	surface.textContent = 'first second';
+	document.body.append(surface);
+	const selection = window.getSelection()!;
+	cleanups.push(() => {
+		selection.removeAllRanges();
+		surface.remove();
+	});
+	const range = document.createRange();
+	range.setStart(surface.firstChild!, 6);
+	range.setEnd(surface.firstChild!, 12);
+	selection.removeAllRanges();
+	selection.addRange(range);
+	override(document, 'execCommand', () => {
+		selection.removeAllRanges();
+		return true;
+	});
+	for (let i = 0; i < 2; i++) {
+		expect(await copyToClipboard(selection.toString())).toBe(true);
+		expect(selection.toString()).toBe('second');
+	}
+});
+
+it.each(['input', 'textarea'] as const)('restores focused %s without changing its selection', async (tag) => {
+	override(navigator, 'clipboard', undefined);
+	override(document, 'execCommand', () => true);
+	const control = document.createElement(tag);
+	document.body.append(control);
+	cleanups.push(() => control.remove());
+	control.value = 'abcdef';
+	control.focus();
+	control.setSelectionRange(1, 4);
+	expect(await copyToClipboard(text)).toBe(true);
+	expect(document.activeElement).toBe(control);
+	expect([control.selectionStart, control.selectionEnd]).toEqual([1, 4]);
+});
