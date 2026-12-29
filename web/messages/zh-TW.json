@@ -278,7 +278,6 @@
 	"chat_composer_attach_image_files": "附加此代理程式支援的圖片或檔案。",
 	"chat_composer_cancel_pending_agent_switch": "取消切換代理程式",
 	"chat_composer_catalog_failed": "無法載入模型清單",
-	"chat_composer_catalog_loading_detail": "正在等待此執行器提供可用模型。",
 	"chat_composer_drop_images": "將檔案拖放到這裡",
 	"chat_composer_executor_removed_detail": "此聊天使用的執行器已從設定中移除。",
 	"chat_composer_executor_unavailable": "執行器無法使用",

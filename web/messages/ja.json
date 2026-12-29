@@ -278,7 +278,6 @@
 	"chat_composer_attach_image_files": "このエージェントが対応している画像やファイルを添付します。",
 	"chat_composer_cancel_pending_agent_switch": "エージェントの切り替えをキャンセル",
 	"chat_composer_catalog_failed": "モデルカタログの読み込みに失敗しました",
-	"chat_composer_catalog_loading_detail": "この実行環境から利用可能なモデルの一覧が届くのを待っています。",
 	"chat_composer_drop_images": "ここにファイルをドロップ",
 	"chat_composer_executor_removed_detail": "このチャットの実行環境はすでに設定から削除されています。",
 	"chat_composer_executor_unavailable": "実行環境を利用できません",

@@ -278,7 +278,6 @@
 	"chat_composer_attach_image_files": "Đính kèm ảnh hoặc tệp mà tác nhân này hỗ trợ.",
 	"chat_composer_cancel_pending_agent_switch": "Hủy chuyển tác nhân",
 	"chat_composer_catalog_failed": "Không tải được danh mục mô hình",
-	"chat_composer_catalog_loading_detail": "Đang chờ trình thực thi này cung cấp danh sách mô hình khả dụng.",
 	"chat_composer_drop_images": "Thả tệp vào đây",
 	"chat_composer_executor_removed_detail": "Trình thực thi của cuộc trò chuyện này không còn trong cấu hình.",
 	"chat_composer_executor_unavailable": "Trình thực thi không khả dụng",

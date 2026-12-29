@@ -278,7 +278,6 @@
 	"chat_composer_attach_image_files": "附加此智能体支持的图片或文件。",
 	"chat_composer_cancel_pending_agent_switch": "取消切换智能体",
 	"chat_composer_catalog_failed": "加载模型目录失败",
-	"chat_composer_catalog_loading_detail": "正在等待此执行器提供可用模型。",
 	"chat_composer_drop_images": "将文件拖放到此处",
 	"chat_composer_executor_removed_detail": "此聊天使用的执行器已从配置中移除。",
 	"chat_composer_executor_unavailable": "执行器不可用",

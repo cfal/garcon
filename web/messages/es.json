@@ -293,7 +293,6 @@
 	"chat_composer_attach_image_files": "Adjunta imágenes o archivos compatibles con este agente.",
 	"chat_composer_cancel_pending_agent_switch": "Cancelar cambio de agente",
 	"chat_composer_catalog_failed": "No se pudo cargar el catálogo de modelos",
-	"chat_composer_catalog_loading_detail": "Esperando la lista de modelos disponibles en este ejecutor.",
 	"chat_composer_drop_images": "Suelta los archivos aquí",
 	"chat_composer_executor_removed_detail": "El ejecutor de este chat ya no está configurado.",
 	"chat_composer_executor_unavailable": "Ejecutor no disponible",
