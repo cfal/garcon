@@ -275,7 +275,6 @@ export class ConversationSnapshotLoadCoordinator {
 					&& (retriedAfterRemoval || this.host.isPanelActive(loader))) {
 					throw attempt.error;
 				}
-				const refreshRequired = operation.refreshRequired || operation.controller.signal.aborted;
 				if (refreshRequired) {
 					recoveringContinuity = true;
 					if (!operation.controller.signal.aborted) this.host.markChatStale(chatId);
