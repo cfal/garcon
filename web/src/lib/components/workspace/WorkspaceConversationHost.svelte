@@ -13,8 +13,6 @@
 		visible,
 		style,
 		topPx,
-		leftSeparator,
-		rightSeparator,
 		children,
 	}: {
 		surfaceId?: string;
@@ -23,8 +21,6 @@
 		visible: boolean;
 		style: string;
 		topPx?: number;
-		leftSeparator: boolean;
-		rightSeparator: boolean;
 		children: Snippet;
 	} = $props();
 	const workspace = getWorkspaceCoordinator();
@@ -52,15 +48,11 @@
 		class={cn(
 			'pointer-events-none absolute overflow-visible',
 			topPx === undefined ? 'inset-0' : 'inset-x-0 bottom-0',
-			leftSeparator && 'any-pointer-coarse:ml-3',
-			rightSeparator && 'any-pointer-coarse:mr-3',
 		)}
 		style:top={topPx === undefined ? undefined : `${topPx}px`}
 		data-workspace-live-chat-body
 		data-workspace-live-chat-body-top-px={topPx}
 		data-workspace-surface-id={surfaceId}
-		data-workspace-left-separator={leftSeparator ? 'true' : undefined}
-		data-workspace-right-separator={rightSeparator ? 'true' : undefined}
 		onpointerdowncapture={noteFocus}
 		onfocusincapture={noteFocus}
 		{@attach attachFrame}

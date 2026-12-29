@@ -289,6 +289,11 @@
 	display: none;
 }
 
+:root[data-native-ios='true'] {
+	--app-shell-height: 100%;
+	--app-viewport-center-y: 50%;
+}
+
 @media (display-mode: standalone), (display-mode: fullscreen) {
 	:root {
 		--app-shell-height: 100%;
@@ -363,26 +368,6 @@
 }
 
 @media (any-pointer: coarse) {
-	[data-workspace-right-separator='true']
-		:is(
-			[data-composer-shell],
-			[data-conversation-panel-status-dock],
-			[data-conversation-panel-notice],
-			[data-conversation-panel-queue]
-		)[data-chat-max-width='none'] {
-		padding-right: 0;
-	}
-
-	[data-workspace-left-separator='true']
-		:is(
-			[data-composer-shell],
-			[data-conversation-panel-status-dock],
-			[data-conversation-panel-notice],
-			[data-conversation-panel-queue]
-		)[data-chat-max-width='none'] {
-		padding-left: 0;
-	}
-
 	[data-workspace-window-titlebar],
 	[data-workspace-chat-list] {
 		-webkit-touch-callout: none;
