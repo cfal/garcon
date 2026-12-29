@@ -4,7 +4,13 @@
 	import { Button } from '$lib/components/ui/button';
 	import { getAppShell, getExecutors, getModelCatalog, getWorkspaceWindowDnd } from '$lib/context';
 	import SidebarChatStateBadge from './SidebarChatStateBadge.svelte';
-	import { menuTriggerClass, mobileMenuTriggerClass, menuAnchorClass } from './sidebar-row-menu';
+	import {
+		chatRowStatusOverlayClass,
+		menuTriggerClass,
+		mobileMenuTriggerClass,
+		openMenuAnchorClass,
+		menuAnchorClass,
+	} from './sidebar-row-menu';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import {
 		DropdownMenu,
@@ -309,7 +315,7 @@
 			executorLabel={executorGrouped ? undefined : executorLabel}
 			chatItemLayout={displayOptions.chatItemLayout}
 			titleBadge={stateBadge}
-			hasDesktopOverlayMenu={!isMobile && !isMultiSelectMode}
+			desktopOverlayStatusClass={!isMobile && !isMultiSelectMode ? chatRowStatusOverlayClass : undefined}
 			onTagClick={isMultiSelectMode ? undefined : onTagClick}
 			onManageTags={isMultiSelectMode || !onManageTags ? undefined : () => onManageTags(session)}
 		>
@@ -406,7 +412,8 @@
 			class={cn(
 				'absolute z-20',
 				!isAtCursor && menuAnchorClass,
-				!isAtCursor && hasAdditionalLines && 'top-1',
+				!isAtCursor && menuOpen && openMenuAnchorClass,
+				!isAtCursor && hasAdditionalLines && 'top-0.5',
 				!isAtCursor && !hasAdditionalLines && 'top-1/2 -translate-y-1/2',
 			)}
 			style={isAtCursor ? `left:${rightClickPos!.x}px;top:${rightClickPos!.y}px` : ''}
@@ -423,8 +430,11 @@
 			>
 				<DropdownMenuTrigger
 					bind:ref={menuTrigger}
+					oncontextmenu={handleRightClick}
 					data-sidebar-touch-drag-ignore
-					class={isAtCursor ? 'block w-px h-px opacity-0 pointer-events-none' : menuTriggerClass}
+					class={isAtCursor
+						? 'block w-px h-px opacity-0 pointer-events-none'
+						: menuTriggerClass(!isMultiSelectMode && (isSelected || containsSelectedChat))}
 					aria-label={m.sidebar_chat_more_actions()}
 					tabindex={isAtCursor ? -1 : 0}
 				>
