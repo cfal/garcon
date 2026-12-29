@@ -342,13 +342,13 @@ impl ProcessGroupChild {
             Err(_) => {
                 #[cfg(unix)]
                 {
-                    if let Some(pid) = pid.get().and_then(|pid| i32::try_from(pid).ok()) {
+                    if let Some(pid) = pid.get() {
                         let _ = signal_unreaped_group(pid, TerminationSignal::Sigterm);
                     }
                     if tokio::time::timeout(term_grace, &mut completion)
                         .await
                         .is_err()
-                        && let Some(pid) = pid.get().and_then(|pid| i32::try_from(pid).ok())
+                        && let Some(pid) = pid.get()
                     {
                         let _ = signal_unreaped_group(pid, TerminationSignal::Sigkill);
                         let _ = tokio::time::timeout(reap_timeout, &mut completion).await;
