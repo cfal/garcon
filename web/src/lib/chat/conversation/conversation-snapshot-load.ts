@@ -123,7 +123,7 @@ export class SnapshotLoad {
 	}
 
 	#terminalOperation(): SnapshotLoad {
-		let current = this;
+		let current: SnapshotLoad = this;
 		const visited = new Set<SnapshotLoad>();
 		while (current.#handoffTarget && !visited.has(current)) {
 			visited.add(current);

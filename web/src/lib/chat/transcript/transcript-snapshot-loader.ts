@@ -284,7 +284,7 @@ export class TranscriptSnapshotLoader {
 
 	#applySnapshotDemand(
 		chatId: string,
-		demand: Awaited<ReturnType<typeof loadTranscriptPageDemand>>,
+		demand: Exclude<Awaited<ReturnType<typeof loadTranscriptPageDemand>>, { kind: 'invalidated' | 'cursor-ahead' }>,
 		epoch: number,
 		cachedViewAtStart: string | undefined,
 		isCurrent: () => boolean,
