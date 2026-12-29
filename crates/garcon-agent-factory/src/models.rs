@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    io,
     process::Stdio,
     rc::Rc,
     sync::LazyLock,
@@ -21,7 +22,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, trim};
 use indexmap::IndexMap;
 use regex::Regex;
-use tokio::process::Command;
+use tokio::{process::Command, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -109,10 +110,18 @@ async fn read_factory_help_output(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let output = ProcessGroupChild::spawn(command)
-        .await?
+    let deadline = Instant::now() + timeout;
+    let child = tokio::time::timeout_at(deadline, ProcessGroupChild::spawn(command))
+        .await
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Factory help timed out after {} ms", timeout.as_millis()),
+            )
+        })??;
+    let output = child
         .wait_with_output_timeout(
-            timeout,
+            deadline.saturating_duration_since(Instant::now()),
             FACTORY_HELP_TERM_GRACE,
             FACTORY_HELP_REAP_TIMEOUT,
             warn_sweep_failure,
@@ -332,27 +341,22 @@ impl FactoryModelCatalogService {
         let state = self.0.clone();
         shared_probe(&self.0.probes, DISCOVERY, || {
             async move {
-                let loaded = (state.read_help)().await;
+                let loaded = (state.read_help)()
+                    .await
+                    .ok()
+                    .and_then(|output| parse_factory_help_output(&output));
                 microtask_hop().await;
                 let outcome = match loaded {
-                    Ok(output) => match parse_factory_help_output(&output) {
-                        Some(help) => {
-                            let catalog = merge_factory_models(help);
-                            state.cached.replace(Some(CachedCatalog {
-                                catalog: catalog.clone(),
-                                fetched_at: state.clock.now_ms(),
-                            }));
-                            state.failure_retry_at.set(None);
-                            DiscoveryOutcome::Healthy(catalog)
-                        }
-                        None => {
-                            state.failure_retry_at.set(Some(
-                                state.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
-                            ));
-                            DiscoveryOutcome::Unavailable
-                        }
-                    },
-                    Err(_) => {
+                    Some(help) => {
+                        let catalog = merge_factory_models(help);
+                        state.cached.replace(Some(CachedCatalog {
+                            catalog: catalog.clone(),
+                            fetched_at: state.clock.now_ms(),
+                        }));
+                        state.failure_retry_at.set(None);
+                        DiscoveryOutcome::Healthy(catalog)
+                    }
+                    None => {
                         state.failure_retry_at.set(Some(
                             state.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
                         ));
@@ -365,19 +369,10 @@ impl FactoryModelCatalogService {
         })
     }
 
-    fn available_catalog(&self, outcome: DiscoveryOutcome) -> FactoryModelCatalog {
-        match outcome {
-            DiscoveryOutcome::Healthy(catalog) => catalog,
-            DiscoveryOutcome::Unavailable => self
-                .0
-                .cached
-                .borrow()
-                .as_ref()
-                .filter(|cached| {
-                    self.0.clock.now_ms().saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS
-                })
-                .map_or_else(build_fallback_catalog, |cached| cached.catalog.clone()),
-        }
+    fn available_catalog(&self) -> FactoryModelCatalog {
+        self.0
+            .cached_within(MAX_STALE_AGE_MS)
+            .map_or_else(build_fallback_catalog, |cached| cached.catalog)
     }
 
     pub async fn get_catalog(&self, force_refresh: bool) -> ExecutorResult<FactoryModelCatalog> {
@@ -395,7 +390,7 @@ impl FactoryModelCatalogService {
                 return Ok(cached.catalog);
             }
             if self.0.cooling_down() {
-                return Ok(self.available_catalog(DiscoveryOutcome::Unavailable));
+                return Ok(self.available_catalog());
             }
             if policy == LoadPolicy::Ordinary
                 && let Some(cached) = self.0.cached_within(MAX_STALE_AGE_MS)
@@ -409,9 +404,7 @@ impl FactoryModelCatalogService {
             DiscoveryOutcome::Unavailable if policy == LoadPolicy::Forced => {
                 Ok(build_fallback_catalog())
             }
-            DiscoveryOutcome::Unavailable => {
-                Ok(self.available_catalog(DiscoveryOutcome::Unavailable))
-            }
+            DiscoveryOutcome::Unavailable => Ok(self.available_catalog()),
         }
     }
 

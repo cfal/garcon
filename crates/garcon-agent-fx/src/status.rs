@@ -208,7 +208,7 @@ impl FxProbes {
         }
     }
 
-    async fn version_checked_binary(
+    pub(crate) async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<String> {
@@ -514,7 +514,6 @@ mod tests {
                 let auth = Rc::new(RefCell::new("AI_GATEWAY_API_KEY".to_owned()));
                 fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
                 fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-                *auth.borrow_mut() = "AI_GATEWAY_API_KEY".to_owned();
                 let environment = TestEnvironment::new([(
                     FX_BINARY_VARIABLE,
                     binary.to_string_lossy().into_owned(),

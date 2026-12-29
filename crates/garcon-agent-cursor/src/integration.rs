@@ -184,8 +184,11 @@ impl CursorAgentIntegration {
             })),
             stop: Some(Box::new(move || {
                 let runtime = runtime.clone();
+                let models = models.clone();
                 Box::pin(async move {
-                    runtime.shutdown().await?;
+                    let stopped = runtime.shutdown().await;
+                    models.drain_pending().await;
+                    stopped?;
                     Ok(())
                 })
             })),

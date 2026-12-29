@@ -1,6 +1,12 @@
 use std::{os::unix::process::ExitStatusExt, process::Stdio, time::Duration};
 
+#[cfg(target_os = "linux")]
+use garcon_cases::fixtures::write_executable;
 use nix::unistd::Pid;
+#[cfg(target_os = "linux")]
+use nix::{errno::Errno, sys::signal::kill};
+#[cfg(target_os = "linux")]
+use tokio::time::Instant;
 use tokio::time::{sleep, timeout};
 
 use super::*;
@@ -119,23 +125,41 @@ async fn cancelling_output_collection_kills_the_group() {
     grandchild.assert_gone().await;
 }
 
-use tokio::time::Instant;
-
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn output_timeout_kills_and_reaps_the_process_group() {
     let grandchild = OwnedGrandchild::default();
-    let child = leader(&grandchild, GrandchildTerm::Ignore, "exec sleep 30").await;
-    let error = child
-        .wait_with_output_timeout(
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("trap-term");
+    let script = format!(
+        "#!/bin/sh\ntrap 'printf trapped > \"$0.trapped\"' TERM\n{}",
+        grandchild.script(GrandchildTerm::Ignore, "while :; do sleep 30 & wait; done")
+    );
+    write_executable(&binary, script.as_bytes(), 0o700).unwrap();
+    let mut command = Command::new(&binary);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = ProcessGroupChild::spawn(command).await.unwrap();
+    grandchild.assert_running().await;
+    let leader_pid = child.pid() as i32;
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        child.wait_with_output_timeout(
             Duration::from_millis(100),
             Duration::from_millis(50),
             Duration::from_secs(1),
             warn_sweep_failure,
-        )
-        .await
-        .unwrap_err();
+        ),
+    )
+    .await
+    .expect("output timeout did not reap the process group")
+    .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(binary.with_extension("trapped").exists());
+    assert_process_gone(leader_pid).await;
     grandchild.assert_gone().await;
 }
 
@@ -197,11 +221,36 @@ async fn assert_process_gone(pid: i32) {
 }
 
 #[cfg(target_os = "linux")]
+fn process_exited(pid: i32) -> bool {
+    if kill(Pid::from_raw(pid), None) == Err(Errno::ESRCH) {
+        return true;
+    }
+    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(error) => panic!("could not inspect detached process {pid}: {error}"),
+    };
+    stat.split_whitespace().nth(2) == Some("Z")
+}
+
+#[cfg(target_os = "linux")]
+async fn assert_detached_exit(pid: i32) {
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    while !process_exited(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "detached process {pid} did not exit"
+        );
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn reaped_leader_disables_group_signaling_while_detached_pipes_are_bounded() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("detached-output");
-    std::fs::write(
+    write_executable(
         &binary,
         br#"#!/bin/sh
 setsid sh -c 'trap "" TERM; : > "$1.ready"; exec sleep 30' sh "$0" &
@@ -210,10 +259,9 @@ printf '%s\n' "$$" > "$0.leader"
 while [ ! -f "$0.ready" ]; do sleep 0.01; done
 printf '%s\n' 'detached output'
 "#,
+        0o700,
     )
     .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut command = Command::new(&binary);
     command
         .stdin(Stdio::null())
@@ -231,6 +279,7 @@ printf '%s\n' 'detached output'
     let leader_pid = detached_pid(&binary.with_extension("leader")).await;
     let detached = detached_pid(&binary.with_extension("child")).await;
     let cleanup = KillDetachedOnDrop(Some(detached));
+    assert!(std::path::Path::new(&format!("/proc/{detached}/stat")).exists());
     let error = tokio::time::timeout(Duration::from_secs(5), output)
         .await
         .expect("detached output pipes were not bounded")
@@ -238,5 +287,5 @@ printf '%s\n' 'detached output'
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     assert_process_gone(leader_pid).await;
     drop(cleanup);
-    assert_process_gone(detached).await;
+    assert_detached_exit(detached).await;
 }

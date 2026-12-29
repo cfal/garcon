@@ -7,7 +7,7 @@ use garcon_agents_common::{
 
 use garcon_agents_acp::{shutdown::AcpShutdown, transport::AcpCommand};
 use garcon_interface::resources::ExecutorResult;
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::{io::AsyncReadExt, process::Command, time::Instant};
 
 use crate::config::CursorConfig;
 
@@ -27,13 +27,14 @@ pub(crate) async fn output(
     timeout: Duration,
 ) -> ExecutorResult<Output> {
     let binary = config.binary()?;
+    let deadline = Instant::now() + timeout;
     let shutdown = config.shutdown.as_ref();
     let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
     let stopping = shutdown.map(AcpShutdown::signal);
     let path = std::env::var_os("PATH");
     wait_unless_aborted(
         async {
-            tokio::time::timeout(timeout, async {
+            tokio::time::timeout_at(deadline, async {
                 if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
                     return Err(spawn_failure_async(&binary, error).await.into());
                 }
@@ -61,21 +62,32 @@ pub(crate) async fn output(
         .stderr(Stdio::piped());
     #[cfg(unix)]
     command.kill_on_drop(true);
-    let child = match AcpCommand::spawn(command, shutdown, Into::into).await {
-        Ok(child) => child,
-        Err(error) => {
+    let spawned =
+        tokio::time::timeout_at(deadline, AcpCommand::spawn(command, shutdown, Into::into)).await;
+    let child = match spawned {
+        Ok(Ok(child)) => child,
+        Ok(Err(error)) => {
             return Err(match error.downcast::<io::Error>() {
-                Ok(error) => tokio::time::timeout(timeout, spawn_failure_async(&binary, *error))
-                    .await
-                    .map_err(|_| {
-                        io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
-                        )
-                    })?
-                    .into(),
+                Ok(error) => {
+                    tokio::time::timeout_at(deadline, spawn_failure_async(&binary, *error))
+                        .await
+                        .map_err(|_| {
+                            io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
+                            )
+                        })?
+                        .into()
+                }
                 Err(error) => error,
             });
+        }
+        Err(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
+            )
+            .into());
         }
     };
     let mut stdout = child.take_stdout().expect("stdout pipe");
@@ -97,7 +109,7 @@ pub(crate) async fn output(
     };
     tokio::pin!(completion);
     let completed = wait_unless_aborted(
-        async { tokio::time::timeout(timeout, &mut completion).await },
+        async { tokio::time::timeout_at(deadline, &mut completion).await },
         stopping.as_ref(),
     )
     .await;

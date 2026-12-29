@@ -155,7 +155,7 @@ impl AcpShutdown {
         self.0.pending.close();
     }
 
-    pub(crate) fn restart(&self) {
+    pub fn restart(&self) {
         if self.0.pending.is_closed()
             && self.0.pending.is_empty()
             && self.0.live.borrow().is_empty()

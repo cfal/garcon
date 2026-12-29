@@ -476,30 +476,26 @@ async fn warm_stale_reads_do_not_wait_for_the_shared_background_model_run() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn shutdown_cancels_discovery_without_cooldown_or_a_reopened_run() {
+async fn shutdown_stop_and_drain_allow_restart_without_cooldown() {
     LocalSet::new()
         .run_until(async {
-            let (release, hold) = oneshot::channel();
-            let hold = Rc::new(RefCell::new(Some(hold)));
             let calls = Rc::new(Cell::new(0));
             let run: Rc<RunCursorModels> = Rc::new({
                 let calls = calls.clone();
                 move || {
-                    calls.set(calls.get() + 1);
-                    let hold = hold.borrow_mut().take();
-                    async move {
-                        if let Some(hold) = hold {
-                            hold.await?;
-                        }
-                        Ok("unused\n".to_owned())
+                    let attempt = calls.replace(calls.get() + 1);
+                    if attempt == 0 {
+                        std::future::pending::<ExecutorResult<String>>().boxed_local()
+                    } else {
+                        async move { Ok("fresh\n".to_owned()) }.boxed_local()
                     }
-                    .boxed_local()
                 }
             });
             let shutdown = AcpShutdown::default();
+            let logger = Rc::new(RecordingLogger::default());
             let service = CursorModelCatalogService::with_runner(
                 Rc::new(ManualClock::new(0)),
-                Rc::new(RecordingLogger::default()),
+                logger.clone(),
                 run,
                 Some(shutdown.clone()),
             );
@@ -507,17 +503,22 @@ async fn shutdown_cancels_discovery_without_cooldown_or_a_reopened_run() {
             tokio::pin!(pending);
             assert!(futures::poll!(pending.as_mut()).is_pending());
             let stopping = shutdown.stop();
-            release.send(()).unwrap();
-            assert!(pending.await.is_err());
+            service.drain_pending().await;
             stopping.await.unwrap();
+            assert!(pending.await.is_err());
             assert!(service.0.failure_retry_at.get().is_none());
-            assert!(
-                service
-                    .get_models_with_policy(false, false, None)
-                    .await
-                    .is_err()
+            assert!(logger.warnings().is_empty());
+            shutdown.restart();
+            assert_eq!(
+                values(
+                    &service
+                        .get_models_with_policy(true, false, None)
+                        .await
+                        .unwrap()
+                ),
+                ["fresh"]
             );
-            assert_eq!(calls.get(), 1);
+            assert_eq!(calls.get(), 2);
         })
         .await;
 }

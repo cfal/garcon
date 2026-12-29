@@ -252,6 +252,13 @@ impl CursorModelCatalogService {
         })
     }
 
+    pub(crate) async fn drain_pending(&self) {
+        let pending = self.0.probes.borrow().get(DISCOVERY).cloned();
+        if let Some(pending) = pending {
+            let _ = pending.await;
+        }
+    }
+
     pub async fn get_models_with_policy(
         &self,
         strict: bool,
@@ -267,11 +274,7 @@ impl CursorModelCatalogService {
             if self.0.cooling_down() {
                 return Ok(self.0.fallback_models());
             }
-            if let Some(cached) = self
-                .0
-                .cached_within(MAX_STALE_AGE_MS)
-                .filter(|cached| !cached.models.is_empty())
-            {
+            if let Some(cached) = self.0.cached_within(MAX_STALE_AGE_MS) {
                 drop(self.refresh());
                 return Ok(cached.models);
             }

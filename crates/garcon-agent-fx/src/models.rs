@@ -122,15 +122,10 @@ enum ListingRead {
 struct Listing {
     result: Result<Vec<AgentModelOption>, AgentIntegrationError>,
     listed_at: i64,
-    observed: u64,
 }
 
 impl Listing {
-    fn from_refresh(
-        observed: u64,
-        result: &ExecutorResult<Vec<AgentModelOption>>,
-        now: i64,
-    ) -> Option<Self> {
+    fn from_refresh(result: &ExecutorResult<Vec<AgentModelOption>>, now: i64) -> Option<Self> {
         let result = match result {
             Ok(models) => Ok(models.clone()),
             Err(error) => Err(error.downcast_ref::<AgentIntegrationError>()?.clone()),
@@ -138,7 +133,6 @@ impl Listing {
         Some(Self {
             result,
             listed_at: now,
-            observed,
         })
     }
 
@@ -168,55 +162,79 @@ fn listing_key(binary: &str, status: &FxStatus) -> ExecutorResult<String> {
     ))?)
 }
 
+fn probe_key(incarnation: u64, key: &str) -> String {
+    format!("{incarnation}:{key}")
+}
+
 #[derive(Default)]
 struct ListingCache {
     key: String,
-    min_observed: u64,
+    latest_observed: u64,
+    incarnation: u64,
+    strict_incarnation: u64,
     listing: Option<Listing>,
 }
 
 enum SelectOutcome {
-    Selected(Option<Listing>),
+    Selected {
+        cached: Option<Listing>,
+        incarnation: u64,
+    },
     Superseded,
 }
 
 impl ListingCache {
-    fn select(&mut self, key: &str, observed: u64, read: ListingRead) -> SelectOutcome {
+    fn select(
+        &mut self,
+        key: &str,
+        observed: u64,
+        read: ListingRead,
+        now: i64,
+        has_in_flight: impl FnOnce(u64) -> bool,
+    ) -> SelectOutcome {
         if self.key != key {
-            if observed < self.min_observed {
+            if observed < self.latest_observed {
                 return SelectOutcome::Superseded;
             }
             self.key = key.to_owned();
-            self.min_observed = observed;
+            self.latest_observed = observed;
+            self.incarnation += 1;
+            self.strict_incarnation = if read == ListingRead::Strict {
+                self.incarnation
+            } else {
+                0
+            };
             self.listing = None;
-        } else if read == ListingRead::NativeConfirmation {
-            self.min_observed = self.min_observed.max(observed);
+        } else {
+            self.latest_observed = self.latest_observed.max(observed);
+            if read == ListingRead::NativeConfirmation {
+                self.incarnation += 1;
+                self.strict_incarnation = 0;
+            } else if read == ListingRead::Strict
+                && !self
+                    .listing
+                    .as_ref()
+                    .is_some_and(|listing| listing.recent(now))
+                && !(self.strict_incarnation == self.incarnation && has_in_flight(self.incarnation))
+            {
+                self.incarnation += 1;
+                self.strict_incarnation = self.incarnation;
+            }
         }
-        SelectOutcome::Selected(self.listing.clone())
+        SelectOutcome::Selected {
+            cached: self.listing.clone(),
+            incarnation: self.incarnation,
+        }
     }
 
-    fn publish(&mut self, key: &str, observed: u64, listing: Option<Listing>) {
-        if self.key == key
-            && observed >= self.min_observed
-            && self
-                .listing
-                .as_ref()
-                .is_none_or(|current| current.observed <= observed)
-        {
+    fn publish(&mut self, key: &str, incarnation: u64, listing: Option<Listing>) {
+        if self.key == key && self.incarnation == incarnation {
             self.listing = listing;
         }
     }
 }
 
 type RunModels = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<Vec<AgentModelOption>>>;
-
-#[derive(Clone, Copy)]
-enum ProbeScope {
-    Background,
-    Ordinary,
-    Strict,
-    NativeConfirmation,
-}
 
 struct ModelListings {
     probes: Rc<FxProbes>,
@@ -251,44 +269,7 @@ impl ModelListings {
     }
 
     async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
-        let snapshot = self.probes.cached_status(Some(signal)).await?;
-        let key = listing_key(&snapshot.binary, &snapshot.status)?;
-        let selected =
-            self.cached
-                .borrow_mut()
-                .select(&key, snapshot.generation, ListingRead::Ordinary);
-        match selected {
-            SelectOutcome::Superseded => {
-                wait_unless_aborted((self.run_models)(snapshot.binary), Some(signal)).await
-            }
-            SelectOutcome::Selected(cached) => {
-                let now = self.clock.now_ms();
-                if let Some(cached) = cached {
-                    if cached.recent(now) {
-                        return cached.result.map_err(Into::into);
-                    }
-                    if cached.can_revalidate(now) {
-                        drop(self.refresh(
-                            snapshot.binary,
-                            &key,
-                            snapshot.generation,
-                            ProbeScope::Background,
-                        ));
-                        return cached.result.map_err(Into::into);
-                    }
-                }
-                wait_unless_aborted(
-                    self.refresh(
-                        snapshot.binary,
-                        &key,
-                        snapshot.generation,
-                        ProbeScope::Ordinary,
-                    ),
-                    Some(signal),
-                )
-                .await
-            }
-        }
+        self.list_models(ListingRead::Ordinary, signal).await
     }
 
     async fn list_strict(
@@ -296,34 +277,56 @@ impl ModelListings {
         signal: &CancellationToken,
         force_models: bool,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
-        let snapshot = self.probes.status(Some(signal)).await?;
         let read = if force_models {
             ListingRead::NativeConfirmation
         } else {
             ListingRead::Strict
         };
+        self.list_models(read, signal).await
+    }
+
+    async fn list_models(
+        &self,
+        read: ListingRead,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
+        let snapshot = if read == ListingRead::Ordinary {
+            self.probes.cached_status(Some(signal)).await?
+        } else {
+            self.probes.status(Some(signal)).await?
+        };
         let key = listing_key(&snapshot.binary, &snapshot.status)?;
-        let selected = self
-            .cached
-            .borrow_mut()
-            .select(&key, snapshot.generation, read);
+        let now = self.clock.now_ms();
+        let selected =
+            self.cached
+                .borrow_mut()
+                .select(&key, snapshot.generation, read, now, |incarnation| {
+                    self.in_flight
+                        .borrow()
+                        .contains_key(&probe_key(incarnation, &key))
+                });
         match selected {
             SelectOutcome::Superseded => {
-                wait_unless_aborted((self.run_models)(snapshot.binary), Some(signal)).await
+                let binary = self.probes.version_checked_binary(Some(signal)).await?;
+                wait_unless_aborted((self.run_models)(binary), Some(signal)).await
             }
-            SelectOutcome::Selected(cached) => {
-                if !force_models
-                    && let Some(cached) = cached.filter(|cached| cached.recent(self.clock.now_ms()))
+            SelectOutcome::Selected {
+                cached,
+                incarnation,
+            } => {
+                if read != ListingRead::NativeConfirmation
+                    && let Some(cached) = cached.as_ref().filter(|listing| listing.recent(now))
                 {
+                    return cached.result.clone().map_err(Into::into);
+                }
+                if read == ListingRead::Ordinary
+                    && let Some(cached) = cached.filter(|listing| listing.can_revalidate(now))
+                {
+                    drop(self.refresh(snapshot.binary, &key, incarnation));
                     return cached.result.map_err(Into::into);
                 }
-                let scope = if force_models {
-                    ProbeScope::NativeConfirmation
-                } else {
-                    ProbeScope::Strict
-                };
                 wait_unless_aborted(
-                    self.refresh(snapshot.binary, &key, snapshot.generation, scope),
+                    self.refresh(snapshot.binary, &key, incarnation),
                     Some(signal),
                 )
                 .await
@@ -335,26 +338,20 @@ impl ModelListings {
         &self,
         binary: String,
         key: &str,
-        observed: u64,
-        scope: ProbeScope,
+        incarnation: u64,
     ) -> SharedProbe<Vec<AgentModelOption>> {
-        let scope = match scope {
-            ProbeScope::Background => format!("background:{key}"),
-            ProbeScope::Ordinary => format!("ordinary:{key}"),
-            ProbeScope::Strict => format!("strict:{key}"),
-            ProbeScope::NativeConfirmation => format!("forced:{observed}:{key}"),
-        };
+        let probe_key = probe_key(incarnation, key);
         let cached = self.cached.clone();
         let key = key.to_owned();
         let run_models = self.run_models.clone();
         let clock = self.clock.clone();
-        shared_probe(&self.in_flight, &scope, || {
+        shared_probe(&self.in_flight, &probe_key, || {
             Box::pin(async move {
                 let result = run_models(binary).await;
                 cached.borrow_mut().publish(
                     &key,
-                    observed,
-                    Listing::from_refresh(observed, &result, clock.now_ms()),
+                    incarnation,
+                    Listing::from_refresh(&result, clock.now_ms()),
                 );
                 result
             })
