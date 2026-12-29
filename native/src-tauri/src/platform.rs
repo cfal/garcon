@@ -28,6 +28,29 @@ pub(crate) enum SingleWebviewNavigation {
     Deny,
 }
 
+#[cfg(any(target_os = "ios", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BridgeScriptPlan {
+    Current,
+    Replace(usize),
+    Missing,
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn plan_bridge_script_refresh<S: AsRef<str>>(
+    sources: &[S],
+    expected: &str,
+    stale: &str,
+) -> BridgeScriptPlan {
+    if sources.iter().any(|source| source.as_ref() == expected) {
+        return BridgeScriptPlan::Current;
+    }
+    match sources.iter().position(|source| source.as_ref() == stale) {
+        Some(index) => BridgeScriptPlan::Replace(index),
+        None => BridgeScriptPlan::Missing,
+    }
+}
+
 pub(crate) fn connection_mode(target_os: &str) -> ConnectionMode {
     match target_os {
         "ios" => ConnectionMode::SingleWebview,
@@ -110,6 +133,48 @@ fn launcher_url_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bridge(hardware: bool) -> String {
+        format!(
+            "{}(false, true, null, true, {hardware});",
+            include_str!("../bridge.js")
+        )
+    }
+
+    #[test]
+    fn refresh_targets_only_the_exact_stale_bridge_in_both_directions() {
+        let reader = "window.__GARCON_NATIVE__?.keyboard.environment();";
+        for hardware in [true, false] {
+            let expected = bridge(hardware);
+            let stale = bridge(!hardware);
+            let mut sources = [reader, stale.as_str(), "after()"];
+            let plan = plan_bridge_script_refresh(&sources, &expected, &stale);
+            assert_eq!(plan, BridgeScriptPlan::Replace(1));
+            if let BridgeScriptPlan::Replace(index) = plan {
+                sources[index] = &expected;
+            }
+            assert_eq!(sources, [reader, expected.as_str(), "after()"]);
+        }
+    }
+
+    #[test]
+    fn current_bridge_takes_priority_over_an_earlier_stale_bridge() {
+        let expected = bridge(true);
+        let stale = bridge(false);
+        assert_eq!(
+            plan_bridge_script_refresh(&[&stale, &expected], &expected, &stale),
+            BridgeScriptPlan::Current
+        );
+    }
+
+    #[test]
+    fn bridge_reader_alone_does_not_trigger_replacement() {
+        let sources = ["window.__GARCON_NATIVE__?.keyboard.environment();"];
+        assert_eq!(
+            plan_bridge_script_refresh(&sources, &bridge(true), &bridge(false)),
+            BridgeScriptPlan::Missing
+        );
+    }
 
     #[test]
     fn preserves_ios_connections_without_enabling_android_or_mobile_switching() {

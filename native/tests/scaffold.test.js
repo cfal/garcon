@@ -149,10 +149,14 @@ test('iOS webview enhancements use public extension points without private API s
   expect(body('publish_environment')).toMatch(/bridge_script_hardware\.get\(\) != Some\(hardware\)\s*\{\s*refresh_bridge_script\(ctx, hardware\)/);
   const refresh = body('refresh_bridge_script');
   expect(refresh).toContain('controller.userScripts()');
-  expect(refresh).toContain('source.contains("__GARCON_NATIVE__")');
-  expect(refresh).toMatch(/source == expected[^}]*return;/);
+  expect(refresh).toContain('bridge_script_with_hardware(dev_url, can_close, hardware)');
+  expect(refresh).toContain('bridge_script_with_hardware(dev_url, can_close, !hardware)');
+  expect(refresh).toContain('plan_bridge_script_refresh(&sources, &expected, &stale)');
+  expect(refresh).not.toContain('__GARCON_NATIVE__');
+  expect(refresh).toContain('BridgeScriptPlan::Missing => return');
+  expect(refresh).toMatch(/BridgeScriptPlan::Replace\(index\) => \{\s*[^}]*kept\[index\] = unsafe/);
   expect(refresh).toMatch(/WKUserScriptInjectionTime::AtDocumentStart,\s*true/);
-  expect(refresh).toMatch(/if !replaced \{\s*return;\s*\}[\s\S]*controller\.removeAllUserScripts\(\);\s*for script in &kept \{\s*controller\.addUserScript\(script\)/);
+  expect(refresh).toMatch(/controller\.removeAllUserScripts\(\);\s*for script in &kept \{\s*controller\.addUserScript\(script\)/);
   expect(body('hardware_keyboard_connected')).toContain('coalescedKeyboard');
   expect(body('publish_environment')).toContain('hardware_keyboard_connected()');
   expect(body('install')).toMatch(/install_input_assistant_method\(&webview\);\s*clear_input_assistant\(&webview\)/);

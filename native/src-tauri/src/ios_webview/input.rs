@@ -254,44 +254,43 @@ pub(super) fn hardware_keyboard_connected() -> bool {
 }
 
 fn refresh_bridge_script(ctx: &IosWindowState, hardware: bool) {
-    let expected = bridge_script_with_hardware(ctx.dev_url(), supports_multiple_scenes(), hardware);
+    use crate::platform::BridgeScriptPlan;
+
+    let dev_url = ctx.dev_url();
+    let can_close = supports_multiple_scenes();
+    let expected = bridge_script_with_hardware(dev_url, can_close, hardware);
+    let stale = bridge_script_with_hardware(dev_url, can_close, !hardware);
     let controller = user_content_controller(&ctx.view);
-    // SAFETY: The live controller returns a retained snapshot on the main thread.
+    // SAFETY: The live controller returns its user scripts on the main thread.
     let existing = unsafe { controller.userScripts() };
     let mut kept = Vec::with_capacity(existing.count());
-    let mut replaced = false;
+    let mut sources = Vec::with_capacity(existing.count());
     for index in 0..existing.count() {
-        let mut script = existing.objectAtIndex(index);
+        let script = existing.objectAtIndex(index);
         // SAFETY: The retained user script exposes its source on the main thread.
-        let source = unsafe { script.source() }.to_string();
-        if source.contains("__GARCON_NATIVE__") {
-            if source == expected {
-                ctx.bridge_script_hardware.set(Some(hardware));
-                return;
-            }
-            if !replaced {
-                // SAFETY: The main-thread allocation and source are live throughout initialization.
-                script = unsafe {
-                    WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                        WKUserScript::alloc(ctx.view.mtm()),
-                        &NSString::from_str(&expected),
-                        WKUserScriptInjectionTime::AtDocumentStart,
-                        true,
-                    )
-                };
-                replaced = true;
-            }
-        }
+        sources.push(unsafe { script.source() }.to_string());
         kept.push(script);
     }
-    if !replaced {
-        return;
-    }
-    // SAFETY: All scripts remain retained while the main-thread controller restores their order.
-    unsafe {
-        controller.removeAllUserScripts();
-        for script in &kept {
-            controller.addUserScript(script);
+    match crate::platform::plan_bridge_script_refresh(&sources, &expected, &stale) {
+        BridgeScriptPlan::Current => {}
+        BridgeScriptPlan::Missing => return,
+        BridgeScriptPlan::Replace(index) => {
+            // SAFETY: The main-thread allocation and source are live throughout initialization.
+            kept[index] = unsafe {
+                WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(ctx.view.mtm()),
+                    &NSString::from_str(&expected),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                )
+            };
+            // SAFETY: All scripts remain retained while the main-thread controller restores their order.
+            unsafe {
+                controller.removeAllUserScripts();
+                for script in &kept {
+                    controller.addUserScript(script);
+                }
+            }
         }
     }
     ctx.bridge_script_hardware.set(Some(hardware));
