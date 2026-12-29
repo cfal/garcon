@@ -320,78 +320,42 @@ async fn stages_and_unstages_multiple_pathspecs_in_one_service_call() {
         .await;
 }
 
-fn unstage_request(repo: &GitFixture, paths: &[&str]) -> StagePathsOptions {
-    StagePathsOptions {
-        project_path: repo.path().to_str().unwrap().into(),
-        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+#[tokio::test]
+async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_edits() {
+    use tokio::fs;
+
+    let repo = staged_addition_with_unstaged_edits().await;
+    let root = repo.path();
+    repo.run(&["config", "status.renames", "copies"]).await;
+    repo.run(&["commit", "-m", "copy source"]).await;
+    repo.run(&["mv", "a.txt", "moved"]).await;
+    fs::write(root.join("moved"), "edited\n").await.unwrap();
+    fs::write(root.join("copy"), "staged\n").await.unwrap();
+    fs::create_dir(root.join("a.txt")).await.unwrap();
+    fs::write(root.join("a.txt/child"), "keep").await.unwrap();
+    repo.run(&["add", "added.txt", "copy", "a.txt/child"]).await;
+
+    let local = LocalSet::new();
+    let request = StagePathsOptions {
+        project_path: root.to_str().unwrap().into(),
+        paths: vec!["moved".into(), "copy".into()],
         mode: GitStageMode::Unstage,
-    }
-}
+    };
+    let before = repo.run(&["write-tree"]).await;
+    assert!(local.run_until(stage_paths(&request)).await.is_err());
+    assert_eq!(repo.run(&["write-tree"]).await, before);
 
-#[tokio::test]
-async fn unstaging_a_rename_and_copy_keeps_the_copy_source_and_worktree_edits() {
-    LocalSet::new()
-        .run_until(async {
-            let repo = GitFixture::with_commit().await;
-            let root = repo.path();
-            repo.run(&["config", "status.renames", "copies"]).await;
-            tokio::fs::write(root.join("other"), "original\n")
-                .await
-                .unwrap();
-            repo.run(&["add", "other"]).await;
-            repo.run(&["commit", "-m", "add source"]).await;
-            repo.run(&["mv", "a.txt", "moved.txt"]).await;
-            tokio::fs::write(root.join("moved.txt"), "edited\n")
-                .await
-                .unwrap();
-            tokio::fs::write(root.join("copy"), "original\n")
-                .await
-                .unwrap();
-            tokio::fs::write(root.join("other"), "keep\n")
-                .await
-                .unwrap();
-            repo.run(&["add", "copy", "other"]).await;
-            assert_eq!(
-                repo.run(&["status", "--porcelain", "-z"]).await,
-                "C  copy\0other\0RM moved.txt\0a.txt\0M  other\0"
-            );
-
-            stage_paths(&unstage_request(&repo, &["moved.txt", "copy"]))
-                .await
-                .unwrap();
-
-            assert_eq!(
-                repo.run(&["diff", "--cached", "--name-status"]).await,
-                "M\tother\n"
-            );
-            assert!(!root.join("a.txt").exists());
-            assert_eq!(
-                tokio::fs::read(root.join("moved.txt")).await.unwrap(),
-                b"edited\n"
-            );
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn unstaging_a_rename_preserves_staged_children_of_the_source() {
-    LocalSet::new()
-        .run_until(async {
-            let repo = GitFixture::with_commit().await;
-            let root = repo.path();
-            repo.run(&["mv", "a.txt", "moved.txt"]).await;
-            tokio::fs::create_dir(root.join("a.txt")).await.unwrap();
-            tokio::fs::write(root.join("a.txt/child"), "keep\n")
-                .await
-                .unwrap();
-            repo.run(&["add", "a.txt/child"]).await;
-            let before = repo.run(&["write-tree"]).await;
-
-            let result = stage_paths(&unstage_request(&repo, &["moved.txt"])).await;
-            assert!(result.is_err());
-            assert_eq!(repo.run(&["write-tree"]).await, before);
-        })
-        .await;
+    repo.run(&["rm", "-f", "a.txt/child"]).await;
+    let status = repo.run(&["status", "--porcelain", "-z"]).await;
+    assert_eq!(
+        status,
+        "M  added.txt\0C  copy\0added.txt\0RM moved\0a.txt\0"
+    );
+    local.run_until(stage_paths(&request)).await.unwrap();
+    let staged = repo.run(&["diff", "--cached", "--name-status"]).await;
+    assert_eq!(staged, "M\tadded.txt\n");
+    assert!(!root.join("a.txt").exists());
+    assert_eq!(fs::read(root.join("moved")).await.unwrap(), b"edited\n");
 }
 
 #[tokio::test]
