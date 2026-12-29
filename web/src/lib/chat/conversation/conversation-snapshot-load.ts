@@ -123,9 +123,10 @@ export class SnapshotLoad {
 	}
 
 	#terminalOperation(): SnapshotLoad {
-		let current: SnapshotLoad = this;
-		const visited = new Set<SnapshotLoad>();
-		while (current.#handoffTarget && !visited.has(current)) {
+		if (!this.#handoffTarget) return this;
+		let current = this.#handoffTarget;
+		const visited = new Set<SnapshotLoad>([this]);
+		while (current.#handoffTarget && !visited.has(current.#handoffTarget)) {
 			visited.add(current);
 			current = current.#handoffTarget;
 		}

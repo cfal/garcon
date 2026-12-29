@@ -1552,7 +1552,6 @@ describe('ConversationPanelRegistry', () => {
 
 	it('refreshes a stale sibling after replay satisfies the pending load', async () => {
 		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
-		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
 		const { registry } = fixture({ cache, loadTranscriptSnapshot });
 		const rows = Array.from({ length: 5 }, (_, index) => message(index + 1));
 		cache.replace('chat-1', 'view-1', rows, 5, null);
