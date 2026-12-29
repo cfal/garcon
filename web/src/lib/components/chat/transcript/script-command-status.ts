@@ -76,28 +76,20 @@ export function scriptRequestViewIdForRow(rowId: string): string | null {
 	return separator > 0 ? rowId.slice(0, separator) : null;
 }
 
-function matchingActivity(
-	state: ScriptActivityState,
-	member: ScriptCommandMember,
-): ScriptActivity | null {
-	if (state.status !== 'fresh' || member.requestViewId === null || member.requestOrdinal === undefined) {
-		return null;
-	}
-	return state.activities.find((activity) =>
-		activity.toolId === member.toolId &&
-		activity.requestViewId === member.requestViewId &&
-		activity.requestOrdinal === member.requestOrdinal,
-	) ?? null;
-}
-
 export function scriptCommandStatus(
 	state: ScriptActivityState,
 	member: ScriptCommandMember,
 	result: ScriptResultContent | null,
 ): ScriptCommandStatus {
 	if (result) return { kind: 'terminal', result };
-	const activity = matchingActivity(state, member);
-	if (activity) return { kind: 'active', phase: activity.phase };
+	if (state.status === 'fresh') {
+		const activity = state.activities.find((item) =>
+			item.toolId === member.toolId &&
+			item.requestViewId === member.requestViewId &&
+			item.requestOrdinal === member.requestOrdinal,
+		);
+		if (activity) return { kind: 'active', phase: activity.phase };
+	}
 	if (state.status === 'pending-refresh') return { kind: 'pending-refresh' };
 	return { kind: 'unavailable' };
 }
