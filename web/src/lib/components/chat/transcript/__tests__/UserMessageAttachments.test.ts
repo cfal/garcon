@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
+import ZoomViewerDialog from '../../../shared/ZoomViewerDialog.svelte';
 import UserMessageAttachments from '../UserMessageAttachments.svelte';
 import { readFileSync } from 'node:fs';
 
@@ -94,6 +95,8 @@ it('retains a reopened viewer separately and releases when the image disappears'
 	close();
 	trigger.click();
 	await waitFor(() => expect(first).toHaveBeenCalledOnce());
+	close();
+	await tick();
 	expect(second).not.toHaveBeenCalled();
 	expect(screen.getByRole('dialog')).toBeTruthy();
 	await view.rerender({ attachments: [other] });
@@ -116,4 +119,61 @@ it('releases on destroy and immediately fits a cached image', async () => {
 	expect(screen.getByText('25%')).toBeTruthy();
 	view.unmount();
 	expect(release).toHaveBeenCalledOnce();
+});
+
+function renderViewer() {
+	return render(ZoomViewerDialog, {
+		open: true,
+		source: portrait.data,
+		title: portrait.name,
+		description: 'Expanded portrait',
+		viewportLabel: 'Portrait viewport',
+		onOpenChange: vi.fn(),
+	});
+}
+
+it('fits a different cached source after manual zoom', async () => {
+	vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+	vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(548);
+	vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+	vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(460);
+	vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(1000);
+	const view = renderViewer();
+	await fireEvent.click(button('Zoom in (+)'));
+	expect(screen.getByText('75%')).toBeTruthy();
+	await view.rerender({ source: other.data });
+	expect(screen.getByText('50%')).toBeTruthy();
+});
+
+it('reports a decode failure and restores controls for a new image', async () => {
+	const view = renderViewer();
+	const dialog = screen.getByRole('dialog');
+	await fireEvent.error(dialog.querySelector('img')!);
+	expect(screen.getByRole('alert').textContent).toBe('Unable to load image');
+	const controls = ['Zoom in (+)', 'Zoom out (-)', 'Fit to window (0)'].map(button);
+	for (const control of controls) expect(control.hasAttribute('disabled')).toBe(true);
+	expect(button('Close (Escape)').hasAttribute('disabled')).toBe(false);
+	await fireEvent.keyDown(dialog, { key: '+' });
+	expect(screen.queryByText('125%')).toBeNull();
+	await view.rerender({ source: other.data });
+	await fireEvent.load(dialog.querySelector('img')!);
+	expect(screen.queryByRole('alert')).toBeNull();
+	expect(button('Zoom in (+)').hasAttribute('disabled')).toBe(false);
+});
+
+it('releases a removed duplicate without focusing its detached button', async () => {
+	const release = vi.fn();
+	const view = render(UserMessageAttachments, {
+		attachments: [portrait, { ...portrait, name: 'duplicate.png' }],
+		acquireTransientActivity: () => release,
+	});
+	const trigger = button('Open image duplicate.png');
+	await fireEvent.click(trigger);
+	expect(screen.getByRole('dialog', { name: 'duplicate.png' })).toBeTruthy();
+	const focus = vi.spyOn(trigger, 'focus');
+	await view.rerender({ attachments: [portrait] });
+	await waitFor(() => expect(release).toHaveBeenCalledOnce());
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(trigger.isConnected).toBe(false);
+	expect(focus).not.toHaveBeenCalled();
 });

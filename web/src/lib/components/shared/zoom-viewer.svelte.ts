@@ -89,8 +89,17 @@ export class ZoomViewer {
 	};
 
 	refreshGeometry = () => {
-		if (this.viewMode === 'fit') this.fitToWindow();
-		else this.updateGeometry();
+		this.syncGeometry(this.viewMode === 'fit');
+	};
+
+	private syncGeometry = (shouldFit: boolean) => {
+		if (shouldFit) {
+			this.fitToWindow();
+			return;
+		}
+		const anchor = this.pendingZoomAnchor ?? this.captureCurrentAnchor();
+		this.updateGeometry();
+		this.scheduleAnchorRestore(anchor);
 	};
 
 	private captureCurrentAnchor = (client?: ZoomPoint): ZoomAnchor | null => {
@@ -119,6 +128,7 @@ export class ZoomViewer {
 
 	private scheduleAnchorRestore = (anchor: ZoomAnchor | null) => {
 		if (!anchor) return;
+		if (!this.pendingZoomAnchor && this.zoomFrame !== null) this.cancelAnchorRestore();
 		this.pendingZoomAnchor = this.pendingZoomAnchor
 			? { client: anchor.client, focal: this.pendingZoomAnchor.focal }
 			: anchor;
@@ -326,11 +336,10 @@ export class ZoomViewer {
 			if (!this.options().open || !this.viewportElement || !this.stageElement) return;
 			void this.options().revision;
 			const nextSource = this.options().source;
-			const shouldFit =
-				this.displayedSource === null ||
-				this.displayedSource !== nextSource ||
-				untrack(() => this.viewMode === 'fit');
-			this.displayedSource = nextSource;
+			if (this.displayedSource !== nextSource) {
+				this.viewMode = 'fit';
+				this.displayedSource = nextSource;
+			}
 			const viewport = this.viewportElement;
 			const image = this.stageElement.querySelector<HTMLImageElement>(':scope > img');
 			const cached = image?.complete && image.naturalWidth > 0;
@@ -344,15 +353,7 @@ export class ZoomViewer {
 				});
 			});
 			observer.observe(viewport);
-			const frame = cached ? null : requestAnimationFrame(() => {
-				if (shouldFit) {
-					this.fitToWindow();
-					return;
-				}
-				const anchor = this.captureCurrentAnchor();
-				this.updateGeometry();
-				this.scheduleAnchorRestore(anchor);
-			});
+			const frame = cached ? null : requestAnimationFrame(this.refreshGeometry);
 			return () => {
 				observer.disconnect();
 				if (frame !== null) cancelAnimationFrame(frame);

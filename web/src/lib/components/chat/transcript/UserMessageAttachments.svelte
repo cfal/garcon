@@ -12,21 +12,30 @@
 		acquireTransientActivity?: (close: () => void) => () => void;
 	} = $props();
 
-	let viewer = $state.raw<{
+	interface ViewerEntry {
+		index: number;
+		name: string;
 		source: string;
 		title: string;
 		trigger: HTMLButtonElement;
 		release?: () => void;
-	} | null>(null);
+	}
 
-	function openViewer(attachment: ChatImage, title: string, trigger: HTMLButtonElement) {
+	let viewer = $state.raw<ViewerEntry | null>(null);
+
+	function openViewer(index: number, attachment: ChatImage, title: string, trigger: HTMLButtonElement) {
 		if (viewer) return;
-		viewer = {
+		const entry: ViewerEntry = {
+			index,
+			name: attachment.name,
 			source: attachment.data,
 			title,
 			trigger,
-			release: acquireTransientActivity?.(() => void closeViewer()),
 		};
+		viewer = entry;
+		entry.release = acquireTransientActivity?.(() => {
+			if (viewer === entry) void closeViewer();
+		});
 	}
 
 	async function closeViewer() {
@@ -34,15 +43,16 @@
 		if (!closing) return;
 		viewer = null;
 		await tick();
-		if (!viewer && document.activeElement === document.body) {
+		if (!viewer && closing.trigger.isConnected && document.activeElement === document.body) {
 			closing.trigger.focus({ preventScroll: true });
 		}
 		closing.release?.();
 	}
 
 	$effect(() => {
-		const source = viewer?.source;
-		if (source !== undefined && !attachments.some((item) => item.data === source && isImageAttachment(item))) {
+		if (!viewer) return;
+		const item = attachments[viewer.index];
+		if (!item || item.data !== viewer.source || item.name !== viewer.name || !isImageAttachment(item)) {
 			void closeViewer();
 		}
 	});
@@ -70,7 +80,7 @@
 					aria-haspopup="dialog"
 					onpointerdowncapture={stopPropagation}
 					oncontextmenu={stopPropagation}
-					onclick={(event) => openViewer(attachment, title, event.currentTarget)}
+					onclick={(event) => openViewer(index, attachment, title, event.currentTarget)}
 				>
 					<img
 						src={attachment.data}

@@ -126,3 +126,62 @@ test('queues a composer image behind a running turn, sends it with its own turn,
     assertNoBrowserErrors();
   });
 }, 120_000);
+
+test('fits a portrait attachment into a compact thumbnail and restores focus after zooming', async () => {
+  await withChromiumFixture('portrait-attachment', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const chatId = integration.newChatId();
+    const turn = await integration.client.startDirectChat({
+      chatId,
+      content: 'Synthetic portrait setup',
+      projectPath: integration.dirs.project,
+      agent: integration.directAgents.anthropic,
+    });
+    await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    await browserExpect(page.locator('html')).toHaveAttribute('data-inline-image-thumbnail-size', 'medium');
+
+    phase('sending a portrait PNG');
+    const data = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 460;
+      canvas.height = 1000;
+      canvas.getContext('2d')!.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/png');
+    });
+    const composer = page.locator('[data-composer]');
+    await composer.getByPlaceholder('Reply...', { exact: true }).fill('Synthetic portrait caption');
+    await composer.locator('input[type="file"]').setInputFiles({
+      name: 'portrait.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(data.split(',')[1], 'base64'),
+    });
+    await browserExpect(composer.getByRole('button', { name: 'Remove attachment portrait.png' })).toBeVisible();
+    await composer.getByRole('button', { name: 'Send message', exact: true }).click();
+
+    phase('checking the medium portrait thumbnail geometry');
+    const thumbnail = page.locator('[data-chat-scroll-viewport] button.inline-image-thumbnail');
+    const image = thumbnail.locator('img');
+    await browserExpect(image).toBeVisible();
+    await image.evaluate((element) => (element as HTMLImageElement).decode());
+    const [buttonBox, imgBox] = await Promise.all([thumbnail.boundingBox(), image.boundingBox()]);
+    if (!buttonBox || !imgBox) throw new Error('Missing portrait thumbnail geometry');
+    expect(imgBox.height).toBeLessThanOrEqual(322);
+    expect(imgBox.width).toBeLessThan(imgBox.height);
+    expect(Math.abs(buttonBox.width - imgBox.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(buttonBox.height - imgBox.height)).toBeLessThanOrEqual(2);
+
+    phase('zooming and closing the attachment viewer');
+    await thumbnail.click();
+    const dialog = page.getByRole('dialog', { name: 'portrait.png' });
+    const expanded = dialog.locator('img');
+    await browserExpect(expanded).toBeVisible();
+    await browserExpect.poll(() => expanded.evaluate((el) => el.clientHeight)).toBeGreaterThan(1);
+    const height = await expanded.evaluate((el) => el.clientHeight);
+    await dialog.getByRole('button', { name: 'Zoom in (+)' }).click();
+    await browserExpect.poll(() => expanded.evaluate((el) => el.clientHeight)).toBeGreaterThan(height);
+    await page.keyboard.press('Escape');
+    await browserExpect(dialog).toHaveCount(0);
+    await browserExpect(thumbnail).toBeFocused();
+    assertNoBrowserErrors();
+  });
+}, 120_000);

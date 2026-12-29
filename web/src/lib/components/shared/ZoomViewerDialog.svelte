@@ -18,13 +18,24 @@
 		classes?: { viewport: string; canvas: string; stage: string };
 	} = $props();
 	const viewer = new ZoomViewer(() => props);
+	let failedSource = $state<string | null>(null);
+	const failed = $derived(failedSource === props.source);
+
+	$effect(() => {
+		if (failedSource !== props.source) failedSource = null;
+	});
+
+	function handleLoad() {
+		failedSource = null;
+		viewer.refreshGeometry();
+	}
 </script>
 
 <Dialog.Root open={props.open} onOpenChange={viewer.handleOpenChange}>
 	<Dialog.Content
 		class="flex h-[calc(var(--app-height,100dvh)-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
 		showCloseButton={false}
-		onkeydown={viewer.handleKeydown}
+		onkeydown={failed ? undefined : viewer.handleKeydown}
 	>
 		<header
 			class="flex min-h-12 min-w-0 shrink-0 items-center gap-1 border-b border-border px-2 sm:gap-3 sm:px-4"
@@ -41,7 +52,7 @@
 					variant="ghost"
 					size="icon-sm"
 					onclick={viewer.zoomOut}
-					disabled={!viewer.canZoomOut}
+					disabled={failed || !viewer.canZoomOut}
 					title={m.image_zoom_out()}
 					aria-label={m.image_zoom_out()}
 				>
@@ -57,7 +68,7 @@
 					variant="ghost"
 					size="icon-sm"
 					onclick={viewer.zoomIn}
-					disabled={!viewer.canZoomIn}
+					disabled={failed || !viewer.canZoomIn}
 					title={m.image_zoom_in()}
 					aria-label={m.image_zoom_in()}
 				>
@@ -67,6 +78,7 @@
 					variant="ghost"
 					size="icon-sm"
 					onclick={viewer.fitToWindow}
+					disabled={failed}
 					title={m.image_fit_to_window()}
 					aria-label={m.image_fit_to_window()}
 				>
@@ -84,6 +96,7 @@
 			</div>
 		</header>
 
+		<!-- Overflow makes this region keyboard-scrollable. Follow-up: sveltejs/svelte#11885. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
 			bind:this={viewer.viewportElement}
@@ -93,14 +106,18 @@
 			role="region"
 			aria-label={props.viewportLabel}
 			tabindex="0"
-			onwheel={viewer.handleWheel}
-			onpointerdown={viewer.handlePointerDown}
+			onwheel={failed ? undefined : viewer.handleWheel}
+			onpointerdown={failed ? undefined : viewer.handlePointerDown}
 			onpointermove={viewer.handlePointerMove}
 			onpointerup={viewer.stopDragging}
 			onpointercancel={viewer.stopDragging}
 			onlostpointercapture={viewer.handleLostPointerCapture}
 		>
+			{#if failed}
+				<div role="alert" class="grid size-full place-items-center">{m.image_unable_to_load()}</div>
+			{/if}
 			<div
+				hidden={failed}
 				class={["zoom-viewer-canvas relative", props.classes?.canvas]}
 				style:width={`${viewer.canvasWidth}px`}
 				style:height={`${viewer.canvasHeight}px`}
@@ -121,7 +138,8 @@
 							alt={props.title}
 							class="block size-full max-w-none"
 							draggable="false"
-							onload={viewer.refreshGeometry}
+							onerror={() => (failedSource = props.source)}
+							onload={handleLoad}
 						/>
 					{/if}
 				</div>
@@ -129,3 +147,12 @@
 		</div>
 	</Dialog.Content>
 </Dialog.Root>
+
+<style>
+	.zoom-viewer-stage > :global(svg) {
+		display: block;
+		width: 100%;
+		max-width: none !important;
+		height: 100%;
+	}
+</style>
