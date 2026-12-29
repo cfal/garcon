@@ -82,7 +82,7 @@ fn gated<T: 'static>(
         let hold = hold.clone();
         move |_| {
             let attempt = calls.replace(calls.get() + 1);
-            started.send(attempt).unwrap();
+            let _ = started.send(attempt);
             let value = values.borrow_mut().pop_front().unwrap();
             if hold.get() > 0 {
                 hold.set(hold.get() - 1);
