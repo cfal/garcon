@@ -41,7 +41,7 @@ describe('OnboardingWizard', () => {
 	}
 
 	async function advanceToThemePage() {
-		await screen.findByRole('heading', { name: 'Welcome to Garcon' });
+		await screen.findByRole('heading', { name: 'One workspace for your agents' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		await screen.findByRole('heading', { name: 'Choose your theme' });
 	}
@@ -78,10 +78,12 @@ describe('OnboardingWizard', () => {
 	it('advances through the pages and moves focus to each page heading', async () => {
 		renderWizard();
 
-		const welcomeHeading = await screen.findByRole('heading', { name: 'Welcome to Garcon' });
+		const welcomeHeading = await screen.findByRole('heading', {
+			name: 'One workspace for your agents',
+		});
 		await waitForAnimationFrames(2);
 		await waitFor(() => expect(document.activeElement).toBe(welcomeHeading));
-		expect(screen.getByText(/PC in your mom's basement/)).toBeTruthy();
+		expect(screen.getByRole('dialog', { description: /PC in your mom's basement/ })).toBeTruthy();
 		expect(screen.getByText(/conversations from another computer/)).toBeTruthy();
 		expect(updateRemoteSettings).not.toHaveBeenCalled();
 		await advanceToThemePage();
@@ -211,7 +213,7 @@ describe('OnboardingWizard', () => {
 
 	it('dismisses automatic setup even when closing before making any selection', async () => {
 		const { appShell, localSettings } = renderWizard();
-		await screen.findByRole('heading', { name: 'Welcome to Garcon' });
+		await screen.findByRole('heading', { name: 'One workspace for your agents' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 		expect(appShell.showOnboardingWizard).toBe(false);
 		expect(localSettings.hadSavedSettingsOnLoad).toBe(false);
@@ -418,7 +420,7 @@ describe('OnboardingWizard', () => {
 
 	it('announces the current step position', async () => {
 		renderWizard();
-		await screen.findByRole('heading', { name: 'Welcome to Garcon' });
+		await screen.findByRole('heading', { name: 'One workspace for your agents' });
 		const stepStatus = screen.getByText('Step 1 of 7');
 		expect(stepStatus.getAttribute('aria-live')).toBe('polite');
 
@@ -434,7 +436,7 @@ describe('OnboardingWizard', () => {
 
 		appShell.openOnboardingWizard();
 
-		await screen.findByRole('heading', { name: 'Welcome to Garcon' });
+		await screen.findByRole('heading', { name: 'One workspace for your agents' });
 		expect(screen.queryByRole('heading', { name: "What's next" })).toBeNull();
 	});
 });

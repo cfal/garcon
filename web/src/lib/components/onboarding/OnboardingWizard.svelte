@@ -52,8 +52,8 @@
 		pageTitleElement?.focus();
 	});
 
-	const pageText: Record<OnboardingPageId, { title: () => string; description: () => string }> = {
-		welcome: { title: m.onboarding_welcome_title, description: m.onboarding_welcome_description },
+	const pageText: Record<OnboardingPageId, { title: () => string; description?: () => string }> = {
+		welcome: { title: m.onboarding_welcome_title },
 		theme: { title: m.onboarding_theme_title, description: m.onboarding_theme_description },
 		'chat-layout': {
 			title: m.onboarding_layout_title,
@@ -70,6 +70,8 @@
 		},
 		done: { title: m.onboarding_done_title, description: m.onboarding_done_description },
 	};
+
+	const pageDescription = $derived(pageText[wizard.pageId].description);
 
 	const chatMaxWidthOptions: Array<{
 		value: ChatMaxWidth;
@@ -102,12 +104,14 @@
 				tabindex={-1}
 				class="text-xl font-semibold outline-none">{pageText[wizard.pageId].title()}</Dialog.Title
 			>
-			<Dialog.Description
-				id="onboarding-description"
-				class={wizard.pageId === 'chat-layout' ? 'sr-only' : undefined}
-			>
-				{pageText[wizard.pageId].description()}
-			</Dialog.Description>
+			{#if pageDescription}
+				<Dialog.Description
+					id="onboarding-description"
+					class={wizard.pageId === 'chat-layout' ? 'sr-only' : undefined}
+				>
+					{pageDescription()}
+				</Dialog.Description>
+			{/if}
 		</Dialog.Header>
 
 		<div

@@ -13,6 +13,6 @@
 		<span class="h-px w-8 bg-border"></span>
 		<MonitorIcon class="size-6" />
 	</div>
-	<p>{m.onboarding_welcome_executors()}</p>
+	<p id="onboarding-description">{m.onboarding_welcome_executors()}</p>
 	<p class="text-muted-foreground">{m.onboarding_welcome_search()}</p>
 </div>
