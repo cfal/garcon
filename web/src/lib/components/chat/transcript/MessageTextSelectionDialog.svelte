@@ -17,6 +17,8 @@
 	let { open, text, onClose }: Props = $props();
 
 	let textSurfaceRef = $state<HTMLElement | null>(null);
+	let copyButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
+	let pendingSelectedText: string | null = null;
 	const clipboard = new ChatClipboardFeedback();
 
 	function handleOpenChange(nextOpen: boolean): void {
@@ -24,7 +26,10 @@
 	}
 
 	$effect(() => {
-		if (!open) clipboard.reset();
+		if (!open) {
+			pendingSelectedText = null;
+			clipboard.reset();
+		}
 	});
 
 	function selectAllDialogText(): void {
@@ -38,16 +43,49 @@
 		selection.addRange(range);
 	}
 
+	function selectedDialogText(): string | null {
+		const selection = window.getSelection();
+		if (!textSurfaceRef || !selection || selection.isCollapsed || !selection.rangeCount) return null;
+		for (let i = 0; i < selection.rangeCount; i++) {
+			const range = selection.getRangeAt(i);
+			if (!textSurfaceRef.contains(range.startContainer) || !textSurfaceRef.contains(range.endContainer)) {
+				return null;
+			}
+		}
+		const selected = selection.toString();
+		return selected.length ? selected : null;
+	}
+
+	function handleCopy(event: ClipboardEvent): void {
+		if (!event.clipboardData) return;
+		const selected = selectedDialogText();
+		if (selected === null) return;
+		event.preventDefault();
+		event.clipboardData.clearData();
+		event.clipboardData.setData('text/plain', selected);
+	}
+
+	function clearPendingSelection(): void {
+		pendingSelectedText = null;
+	}
+
 	function copyDialogText(event: MouseEvent): Promise<void> {
 		const container = (event.currentTarget as HTMLElement)?.closest('[role="dialog"]') ?? undefined;
-		return clipboard.copy(text, container);
+		const value = selectedDialogText() ?? pendingSelectedText ?? text;
+		pendingSelectedText = null;
+		return clipboard.copy(value, container);
 	}
 
 	onDestroy(() => clipboard.reset());
 </script>
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
-	<Dialog.Content class="flex max-h-[calc(var(--app-height,100dvh)*0.85)] flex-col overflow-hidden sm:max-w-2xl">
+	<Dialog.Content
+		onpointerdowncapture={(event) => {
+			if (!(event.target instanceof Node && copyButton?.contains(event.target))) clearPendingSelection();
+		}}
+		class="flex max-h-[calc(var(--app-height,100dvh)*0.85)] flex-col overflow-hidden sm:max-w-2xl"
+	>
 		<Dialog.Header class="shrink-0">
 			<Dialog.Title>{m.chat_message_select_text_dialog_title()}</Dialog.Title>
 			<Dialog.Description class="sr-only">
@@ -57,6 +95,7 @@
 
 		<pre
 			bind:this={textSurfaceRef}
+			oncopy={handleCopy}
 			role="region"
 			aria-label={m.chat_message_select_text_dialog_title()}
 			class="typography-chat-source min-h-0 flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-input bg-background p-3 font-mono text-sm leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</pre>
@@ -67,7 +106,14 @@
 				<TextSelect class="size-4" />
 				{m.chat_message_select_text_select_all()}
 			</Button>
-			<Button onclick={copyDialogText} variant={clipboard.copied ? 'outline' : 'default'}>
+			<Button
+				bind:ref={copyButton}
+				onpointerdown={() => { pendingSelectedText = selectedDialogText(); }}
+				onpointercancel={clearPendingSelection}
+				onkeydown={clearPendingSelection}
+				onclick={copyDialogText}
+				variant={clipboard.copied ? 'outline' : 'default'}
+			>
 				{#if clipboard.copied}
 					<Check class="size-4" />
 					{m.chat_message_select_text_copied()}

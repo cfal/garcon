@@ -11,11 +11,21 @@ function copyWithLegacyExecCommand(text: string, container: Element = document.b
 	textarea.focus();
 	textarea.select();
 	textarea.setSelectionRange(0, text.length);
+	function writePlainText(event: ClipboardEvent) {
+		if (!event.clipboardData) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		event.clipboardData.clearData();
+		event.clipboardData.setData('text/plain', text);
+	}
+
+	document.addEventListener('copy', writePlainText, true);
 	try {
 		return document.execCommand('copy');
 	} catch {
 		return false;
 	} finally {
+		document.removeEventListener('copy', writePlainText, true);
 		container.removeChild(textarea);
 		previouslyFocused?.focus?.();
 	}
