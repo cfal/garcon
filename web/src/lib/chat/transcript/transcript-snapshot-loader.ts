@@ -237,13 +237,13 @@ export class TranscriptSnapshotLoader {
 				if (demand.kind === 'cursor-ahead') {
 					await this.host.recoverTranscriptCursorAhead(chatId, demand.transcriptViewId ?? this.host.transcriptViewId);
 					options.signal?.throwIfAborted();
-					if (attempt < maxAttempts - 1) {
-						this.host.abortSnapshotLoad(epoch);
-						continue;
-					}
 					if (!isCurrent()) {
 						this.host.abortSnapshotLoad(epoch);
 						return this.host.chatMessages;
+					}
+					if (attempt < maxAttempts - 1) {
+						this.host.abortSnapshotLoad(epoch);
+						continue;
 					}
 					throw new Error('Chat generation changed while loading messages');
 				}
