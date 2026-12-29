@@ -147,13 +147,10 @@ mod tests {
         for hardware in [true, false] {
             let expected = bridge(hardware);
             let stale = bridge(!hardware);
-            let mut sources = [reader, stale.as_str(), "after()"];
-            let plan = plan_bridge_script_refresh(&sources, &expected, &stale);
-            assert_eq!(plan, BridgeScriptPlan::Replace(1));
-            if let BridgeScriptPlan::Replace(index) = plan {
-                sources[index] = &expected;
-            }
-            assert_eq!(sources, [reader, expected.as_str(), "after()"]);
+            assert_eq!(
+                plan_bridge_script_refresh(&[reader, &stale, "after()"], &expected, &stale),
+                BridgeScriptPlan::Replace(1)
+            );
         }
     }
 

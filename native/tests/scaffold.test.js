@@ -168,15 +168,15 @@ test('iOS webview enhancements use public extension points without private API s
   const getter = body('input_assistant_item');
   expect(getter).toContain('super(this, parent), inputAssistantItem');
   expect(getter).toContain('!CLEARING_INPUT_ASSISTANT.replace(true)');
-  expect(getter).toMatch(/retain\(raw\)[\s\S]*clear_input_assistant_item\(&item\);\s*}\s*}\s*raw\s*}$/);
+  expect(getter).toMatch(/retain\(raw\)[\s\S]*clear_input_assistant_item\(&item\)[\s\S]*\braw\s*}$/);
   const observers = body('install_keyboard_observers');
   expect(observers).toMatch(/WillShowOrChangeFrame => \{\s*clear_input_assistant[\s\S]*defer_main\(ctx, app, \|ctx, _\| clear_input_assistant/);
   expect(observers).toMatch(/if matches!\(kind, DidChange\) \{\s*clear_input_assistant/);
-  expect(observers).toMatch(/HardwareChange => \{\s*publish_environment\(ctx, None, false\);\s*\}/);
-  expect(observers).toMatch(/UIKeyboardWillShowNotification,\s*ObserverKind::WillShowOrChangeFrame/);
-  expect(observers).toMatch(/UIKeyboardWillChangeFrameNotification,\s*ObserverKind::WillShowOrChangeFrame/);
-  expect(observers).toMatch(/GCKeyboardDidConnectNotification,\s*ObserverKind::HardwareChange/);
-  expect(observers).toMatch(/GCKeyboardDidDisconnectNotification,\s*ObserverKind::HardwareChange/);
+  expect(observers).toMatch(/HardwareChange => publish_environment\(ctx, None, false\)/);
+  expect(observers).toContain('(UIKeyboardWillShowNotification, WillShowOrChangeFrame)');
+  expect(observers).toContain('(UIKeyboardWillChangeFrameNotification, WillShowOrChangeFrame)');
+  expect(observers).toContain('(GCKeyboardDidConnectNotification, HardwareChange)');
+  expect(observers).toContain('(GCKeyboardDidDisconnectNotification, HardwareChange)');
   expect(termination).not.toContain('clear_input_assistant');
   expect(body('handle_page_load')).not.toContain('clear_input_assistant');
   expect(ios).toContain('webview.inputAssistantItem()');
@@ -200,8 +200,6 @@ test('iOS webview enhancements use public extension points without private API s
   expect(body('navigate_to_active')).toContain('mark_reload_dispatched');
   expect(body('handle_navigation')).toContain('note_in_mount_navigation');
   expect(body('arm_reload_timeout')).toContain('stop_view_loading');
-  expect(ios).toContain('UIKeyboardWillShowNotification');
-  expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidHideNotification');
   expect(ios).not.toContain('UIKeyboardDidShowNotification');
@@ -218,8 +216,8 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).not.toContain('reloadInputViews');
   for (const api of ['UIKeyboardWillHideNotification', 'keyboardLayoutGuide()', 'setUsesBottomSafeArea(false)',
     'setFollowsUndockedKeyboard(false)', 'setBounces(true)', 'sendEvent:', 'buildMenuWithBuilder:',
-    'garconAppearance', 'garconPointerPolicy', 'setUnderPageBackgroundColor:', 'GCKeyboardDidConnectNotification',
-    'GCKeyboardDidDisconnectNotification', 'garcon-native-keyboard-env', 'garcon-native-contextmenu']) {
+    'garconAppearance', 'garconPointerPolicy', 'setUnderPageBackgroundColor:',
+    'garcon-native-keyboard-env', 'garcon-native-contextmenu']) {
     expect(ios).toContain(api);
   }
   expect(ios).toContain('addObserverForName_object_queue_usingBlock');

@@ -171,8 +171,7 @@ test('titlebar subscriptions report host state, failures and cleanup without opt
 });
 
 test.each([true, false])('iOS seeds hardwareConnected=%s before live changes', connected => {
-  const options = { singleWebview: true, hardwareKeyboardConnected: connected };
-  const { window, messages } = fixture(false, false, options);
+  const { window, messages } = fixture(false, false, { singleWebview: true, hardwareKeyboardConnected: connected });
   const { keyboard } = window.__GARCON_NATIVE__;
   const initial = keyboard.environment();
   expect(initial).toEqual({ hardwareConnected: connected, softwareHeight: 0 });
@@ -181,7 +180,7 @@ test.each([true, false])('iOS seeds hardwareConnected=%s before live changes', c
   const unsubscribe = keyboard.subscribeEnvironment(snapshot => seen.push(snapshot));
   expect(seen).toEqual([initial]);
   expect(messages).toEqual(['environment']);
-  const detail = { hardwareConnected: !connected, softwareHeight: connected ? 280 : 0 };
+  const detail = { hardwareConnected: !connected, softwareHeight: 280 };
   window.dispatchEvent(Object.assign(new Event('garcon-native-keyboard-env'), { detail }));
   expect(seen).toEqual([initial, detail]);
   expect(keyboard.environment()).toBe(seen[1]);

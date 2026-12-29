@@ -550,9 +550,9 @@ Only iPad installs Tauri's input-accessory suppression. Although
 `WKWebView` itself overrides it and routes the `WKContentView` lookup through
 it. The iPad WebView subclass calls `[super inputAssistantItem]`, clears
 populated button groups in place and returns that exact same object.
-A guard prevents recursive clearing.
-The host also clears groups at setup, before keyboard presentation and frame
-changes, again on the next main-thread turn, and after frame changes.
+A guard prevents recursive clearing. The host also clears groups at setup,
+before keyboard presentation and frame changes, again on the next main-thread
+turn, and after frame changes.
 iPhone keeps its default accessory view and keyboard **Done** button.
 
 A public Control+Return `UIKeyCommand` is created once with priority over system

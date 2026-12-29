@@ -588,6 +588,7 @@ describe('NewChatForm', () => {
 	});
 
 	afterEach(() => {
+		delete window.__GARCON_NATIVE__;
 		localStorage.clear();
 		vi.unstubAllGlobals();
 		vi.mocked(filesApi.browseDirectory).mockReset().mockResolvedValue([]);
@@ -619,18 +620,14 @@ describe('NewChatForm', () => {
 				},
 			},
 		};
-		try {
-			await renderLoadedForm();
-			const input = screen.getByPlaceholderText('How can I help you today?');
-			const attributes = () =>
-				['autocorrect', 'autocapitalize', 'spellcheck', 'writingsuggestions'].map(key => input.getAttribute(key));
-			expect(attributes()).toEqual(['off', 'none', 'false', 'false']);
-			disconnect();
-			await tick();
-			expect(attributes()).toEqual([null, null, null, null]);
-		} finally {
-			delete window.__GARCON_NATIVE__;
-		}
+		await renderLoadedForm();
+		const input = screen.getByPlaceholderText('How can I help you today?');
+		const attributes = () =>
+			['autocorrect', 'autocapitalize', 'spellcheck', 'writingsuggestions'].map(key => input.getAttribute(key));
+		expect(attributes()).toEqual(['off', 'none', 'false', 'false']);
+		disconnect();
+		await tick();
+		expect(attributes()).toEqual([null, null, null, null]);
 	});
 
 	it('retains explicit helpers and submits literal slash source unchanged', async () => {

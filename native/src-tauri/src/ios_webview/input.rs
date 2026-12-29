@@ -322,6 +322,8 @@ enum ObserverKind {
     HardwareChange,
 }
 pub(super) fn install_keyboard_observers() {
+    use ObserverKind::*;
+
     KEYBOARD_OBSERVERS.with(|observers| {
         if !observers.borrow().is_empty() {
             return;
@@ -331,37 +333,16 @@ pub(super) fn install_keyboard_observers() {
         // SAFETY: UIKit and GameController export immutable notification names for the application lifetime.
         let names = unsafe {
             [
-                (
-                    UIKeyboardWillShowNotification,
-                    ObserverKind::WillShowOrChangeFrame,
-                ),
-                (
-                    UIKeyboardWillChangeFrameNotification,
-                    ObserverKind::WillShowOrChangeFrame,
-                ),
-                (
-                    UIKeyboardDidChangeFrameNotification,
-                    ObserverKind::DidChange,
-                ),
-                (UIKeyboardWillHideNotification, ObserverKind::Hide),
-                (UIKeyboardDidHideNotification, ObserverKind::Hide),
-                (UISceneDidActivateNotification, ObserverKind::ActivateScene),
-                (
-                    UIApplicationDidBecomeActiveNotification,
-                    ObserverKind::Active,
-                ),
-                (
-                    UIApplicationWillResignActiveNotification,
-                    ObserverKind::Resign,
-                ),
-                (
-                    GCKeyboardDidConnectNotification,
-                    ObserverKind::HardwareChange,
-                ),
-                (
-                    GCKeyboardDidDisconnectNotification,
-                    ObserverKind::HardwareChange,
-                ),
+                (UIKeyboardWillShowNotification, WillShowOrChangeFrame),
+                (UIKeyboardWillChangeFrameNotification, WillShowOrChangeFrame),
+                (UIKeyboardDidChangeFrameNotification, DidChange),
+                (UIKeyboardWillHideNotification, Hide),
+                (UIKeyboardDidHideNotification, Hide),
+                (UISceneDidActivateNotification, ActivateScene),
+                (UIApplicationDidBecomeActiveNotification, Active),
+                (UIApplicationWillResignActiveNotification, Resign),
+                (GCKeyboardDidConnectNotification, HardwareChange),
+                (GCKeyboardDidDisconnectNotification, HardwareChange),
             ]
         };
         for (name, kind) in names {
@@ -374,7 +355,6 @@ pub(super) fn install_keyboard_observers() {
                 for context in contexts() {
                     let ctx = &*context;
                     let app = &ctx.app;
-                    use ObserverKind::*;
                     match kind {
                         ActivateScene => defer_main(ctx, app, |ctx, app| {
                             if ctx.remote_document.get() {
@@ -411,9 +391,7 @@ pub(super) fn install_keyboard_observers() {
                             }
                             publish_environment(ctx, software_height(ctx, None), false);
                         }
-                        HardwareChange => {
-                            publish_environment(ctx, None, false);
-                        }
+                        HardwareChange => publish_environment(ctx, None, false),
                     }
                 }
             });
