@@ -371,8 +371,10 @@ describe('ModelSelectorPopover', () => {
 			value: { agentId: 'codex', model: 'codex-model-1' },
 		});
 		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-1$/));
+		await fireEvent.keyDown(input, { key: 'ArrowDown' });
+		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-2$/));
 		await fireEvent.keyDown(input, { key: 'Enter' });
-		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'codex', model: 'codex-model-1' }));
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'codex', model: 'codex-model-2' }));
 	});
 
 	it('keeps fixed composer height stable through cold-to-warm hydration', async () => {

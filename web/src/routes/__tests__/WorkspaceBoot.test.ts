@@ -481,6 +481,7 @@ it.each([
 	boot.ws.connectionStatus = {
 		...boot.ws.connectionStatus,
 		phase: 'connected',
+		lastConnectedAt: 2_000,
 		lastDisconnectedAt,
 	};
 	flushSync();
