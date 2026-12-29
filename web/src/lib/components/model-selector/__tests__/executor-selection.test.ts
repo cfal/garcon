@@ -169,35 +169,13 @@ describe('model selector executor selection', () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
-	it('preserves the active row across an unchanged warm executor refresh', async () => {
-		const { selector, remote, onChange } = fixture();
-		selector.openDraft();
-		remote.agentMetadata = { sample: metadata('sample') };
-		remote.agentModels = {
-			sample: [
-				{ value: 'same', label: 'Worker model 0' },
-				{ value: 'second', label: 'Worker model 1' },
-			],
-		};
-		remote.lastValidatedAt = Date.now();
-		const response = Promise.withResolvers<void>();
-		vi.mocked(remote.refreshIfStale).mockReturnValue(response.promise);
-		const pending = selector.selectExecutor(remoteExecutor.id);
-		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), 6);
-		expect(selector.activeModelIndex).toBe(1);
-		response.resolve();
-		await pending;
-		expect(selector.activeModelIndex).toBe(1);
-		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'Enter' }), 6);
-		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
-			executorId: remoteExecutor.id, agentId: 'sample', model: 'second',
-		}));
-	});
-
 	it.each([
-		{ name: 'shifts the highlighted model', initial: ['A', 'B', 'C'], replacement: ['B', 'C'], expected: 'B' },
-		{ name: 'shrinks the highlighted model list', initial: ['A', 'B'], replacement: ['B'], expected: 'B' },
-	])('remaps the active row by value when a warm refresh $name', async ({ initial, replacement, expected }) => {
+		{ name: 'keeps an unchanged list', initial: ['A', 'B'], replacement: ['A', 'B'], bumpVersion: false, expectedIndex: 1, expected: 'B' },
+		{ name: 'shifts the highlighted model earlier', initial: ['A', 'B', 'C'], replacement: ['B', 'C'], bumpVersion: true, expectedIndex: 0, expected: 'B' },
+		{ name: 'reorders the highlighted model later', initial: ['A', 'B', 'C'], replacement: ['A', 'C', 'B'], bumpVersion: true, expectedIndex: 2, expected: 'B' },
+		{ name: 'shrinks the highlighted model list', initial: ['A', 'B'], replacement: ['B'], bumpVersion: true, expectedIndex: 0, expected: 'B' },
+		{ name: 'removes the highlighted model', initial: ['A', 'B', 'C'], replacement: ['A', 'C'], bumpVersion: true, expectedIndex: 0, expected: 'A' },
+	])('maintains the active row when a warm executor refresh $name', async ({ initial, replacement, bumpVersion, expectedIndex, expected }) => {
 		const { selector, remote, onChange } = fixture();
 		selector.openDraft();
 		remote.agentMetadata = { sample: metadata('sample') };
@@ -210,11 +188,13 @@ describe('model selector executor selection', () => {
 		const pending = selector.selectExecutor(remoteExecutor.id);
 		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), 6);
 		expect(selector.activeModelIndex).toBe(1);
-		remote.agentModels = { sample: replacement.map(value => ({ value, label: value })) };
-		remote.version += 1;
+		if (bumpVersion) {
+			remote.agentModels = { sample: replacement.map(value => ({ value, label: value })) };
+			remote.version += 1;
+		}
 		response.resolve();
 		await pending;
-		expect(selector.activeModelIndex).toBe(0);
+		expect(selector.activeModelIndex).toBe(expectedIndex);
 		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'Enter' }), 6);
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
 			executorId: remoteExecutor.id, agentId: 'sample', model: expected,

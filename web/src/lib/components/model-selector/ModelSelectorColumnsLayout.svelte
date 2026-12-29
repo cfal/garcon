@@ -28,7 +28,6 @@
 		if (!selector.open) return;
 		if (selector.isRecentsPaneActive || isCatalogCold) return;
 		const frame = requestAnimationFrame(() => {
-			selector.resetActiveModelIndex();
 			if (inputRef?.ownerDocument.activeElement?.closest('[data-slot="model-selector-executors"]')) return;
 			inputRef?.focus({ preventScroll: true });
 		});
@@ -60,9 +59,7 @@
 		<div class="min-h-0 w-44 shrink-0 border-r border-border"><ModelSelectorExecutorPicker {selector} /></div>
 	{/if}
 	{#if isCatalogCold}
-		<div class="flex min-h-0 min-w-0 flex-1 items-center justify-center">
-			<ModelSelectorCatalogLoading />
-		</div>
+		<ModelSelectorCatalogLoading />
 	{:else}
 		{#if showAgent}
 			<section

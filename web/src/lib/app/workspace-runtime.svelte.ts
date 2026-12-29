@@ -373,7 +373,7 @@ export function createWorkspaceRuntime(
 			void scheduledPrompts.refreshIfLoaded();
 			void preambles.refreshIfLoaded();
 			void snippets.refreshIfLoaded();
-			void recovery.connect();
+			void (ws.connectionStatus.lastDisconnectedAt !== null ? recovery.reconnect() : recovery.connect());
 			chatPreambleSelectionInvalidationHub.publishReconnect();
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();

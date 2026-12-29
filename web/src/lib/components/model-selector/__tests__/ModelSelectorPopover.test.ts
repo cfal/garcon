@@ -317,6 +317,64 @@ describe('ModelSelectorPopover', () => {
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'claude', model: 'model-1' }));
 	});
 
+	it.each([
+		{ name: 'shifts', initial: ['model-0', 'model-1', 'model-2'], replacement: ['model-1', 'model-2'] },
+		{ name: 'shrinks', initial: ['model-0', 'model-1'], replacement: ['model-1'] },
+	])('keeps the highlighted model active when an ordinary refresh $name the list', async ({ initial, replacement }) => {
+		installMatchMedia(false);
+		const onChange = vi.fn();
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'fixed', source: 'hidden', surface: 'composer' },
+			includeDuplicateModel: false,
+			claudeModelValues: initial,
+			catalogVersion: 1,
+			onChange,
+		});
+		await openPopover();
+		const input = popoverContent().querySelector('[data-slot="model-selector-search-input"]')!;
+		await waitFor(() => expect(document.activeElement).toBe(input));
+		await fireEvent.keyDown(input, { key: 'ArrowDown' });
+		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-1$/));
+		await view.rerender({ claudeModelValues: replacement, catalogVersion: 2 });
+		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-0$/));
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'claude', model: 'model-1' }));
+	});
+
+	it('updates the active option when live committed selection changes while open untouched', async () => {
+		installMatchMedia(false);
+		const onChange = vi.fn();
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-5' },
+			mode: { agent: 'select', source: 'select', surface: 'composer' },
+			includeEndpointModel: true,
+			onChange,
+		});
+		await openPopover();
+		const input = popoverContent().querySelector('[data-slot="model-selector-search-input"]')!;
+		await waitFor(() => expect(document.activeElement).toBe(input));
+		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-5$/));
+
+		await view.rerender({
+			value: {
+				agentId: 'claude',
+				model: 'endpoint-model',
+				apiProviderId: 'acme',
+				modelEndpointId: 'acme-claude',
+				modelProtocol: 'anthropic-messages',
+			},
+		});
+		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-0$/));
+
+		await view.rerender({
+			value: { agentId: 'codex', model: 'codex-model-1' },
+		});
+		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-1$/));
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'codex', model: 'codex-model-1' }));
+	});
+
 	it('keeps fixed composer height stable through cold-to-warm hydration', async () => {
 		installMatchMedia(false);
 		const view = render(ModelSelectorPopoverHost, {

@@ -44,6 +44,8 @@
 		catalogValidated?: boolean;
 		catalogRefreshing?: boolean;
 		catalogEmpty?: boolean;
+		catalogVersion?: number;
+		claudeModelValues?: readonly string[];
 		onRetryCatalog?: () => void;
 	}
 
@@ -66,6 +68,8 @@
 		catalogValidated = true,
 		catalogRefreshing = false,
 		catalogEmpty = false,
+		catalogVersion,
+		claudeModelValues,
 		onRetryCatalog = () => {},
 	}: Props = $props();
 	const executorInventory = setExecutorsTestContext(untrack(() => executors));
@@ -74,10 +78,12 @@
 	}
 
 	let claudeModels = $derived.by<ModelOption[]>(() => {
-		const generated = Array.from({ length: modelCount }, (_, index): ModelOption => ({
-			value: `model-${index}`,
-			label: `Model ${index}`,
-		}));
+		const generated = claudeModelValues
+			? claudeModelValues.map((value): ModelOption => ({ value, label: value }))
+			: Array.from({ length: modelCount }, (_, index): ModelOption => ({
+					value: `model-${index}`,
+					label: `Model ${index}`,
+				}));
 		const withDuplicate = includeDuplicateModel
 			? [...generated, { value: 'same-model', label: 'same-model' }]
 			: generated;
@@ -152,7 +158,7 @@
 			return catalogRefreshing;
 		},
 		get version() {
-			return catalogEmpty ? 1 : 0;
+			return catalogVersion ?? (catalogEmpty ? 1 : 0);
 		},
 		forceRefresh: async () => onRetryCatalog(),
 		getSelectableAgents: () => catalogEmpty ? [] : selectableAgents,

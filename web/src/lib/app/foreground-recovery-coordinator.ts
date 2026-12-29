@@ -44,6 +44,7 @@ export class ForegroundRecoveryCoordinator {
 	}
 
 	reconnect(): Promise<void> {
+		this.#connectionObserved = true;
 		this.#supersede();
 		this.dependencies.apiProviders.reconcileOnReconnect();
 		this.dependencies.modelCatalog.markAllReconnectStale();

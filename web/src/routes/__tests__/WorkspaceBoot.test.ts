@@ -12,6 +12,7 @@ import * as completionSound from '$lib/notifications/completion-sound.js';
 import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
 import { createWsConnection, WsConnection } from '$lib/ws/connection.svelte.js';
 import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
+import { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { FileImageCache } from '$lib/files/images/file-image-cache.svelte.js';
 import WorkspaceRuntimeHarness from './WorkspaceRuntimeHarness.svelte';
@@ -468,4 +469,21 @@ it('owns the authentication failure handler and sound unlock listeners only whil
 	view.unmount();
 	expect(boot.ws.onAuthFailure).toBeNull();
 	expect(boot.removeUnlock).toHaveBeenCalledOnce();
+});
+
+it.each([
+	{ name: 'joins boot without reconnect reconciliation on a clean initial socket open', lastDisconnectedAt: null, reconnects: false },
+	{ name: 'reconciles providers and catalogs when the first socket open follows an outage', lastDisconnectedAt: 1_000, reconnects: true },
+])('$name', ({ lastDisconnectedAt, reconnects }) => {
+	const reconcileOnReconnect = vi.spyOn(ApiProvidersStore.prototype, 'reconcileOnReconnect');
+	const markAllReconnectStale = vi.spyOn(ModelCatalogStore.prototype, 'markAllReconnectStale');
+	mountWorkspaceBoot(true);
+	boot.ws.connectionStatus = {
+		...boot.ws.connectionStatus,
+		phase: 'connected',
+		lastDisconnectedAt,
+	};
+	flushSync();
+	expect(reconcileOnReconnect).toHaveBeenCalledTimes(reconnects ? 1 : 0);
+	expect(markAllReconnectStale).toHaveBeenCalledTimes(reconnects ? 1 : 0);
 });

@@ -59,6 +59,16 @@ it('joins boot demand on the initial connection and supersedes it only on a late
 	} finally { clock.mockRestore(); }
 });
 
+it('treats a later connect as a reconnect after an outage-driven first reconnect', async () => {
+	const { recovery, inventory, executors, modelCatalog, apiProviders } = fixture();
+	inventory.resolve();
+	await recovery.reconnect();
+	executors.refresh.mockResolvedValue(undefined);
+	await recovery.connect();
+	expect(apiProviders.reconcileOnReconnect).toHaveBeenCalledTimes(2);
+	expect(modelCatalog.markAllReconnectStale).toHaveBeenCalledTimes(2);
+});
+
 it('joins cold in-flight Local and remote catalog requests on the initial connection', async () => {
 	const inventory = [localExecutor, remoteExecutor];
 	const executors = new ExecutorsStore(async () => inventory);

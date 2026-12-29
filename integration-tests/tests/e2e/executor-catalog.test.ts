@@ -32,7 +32,6 @@ function installRemoteCatalogGate({ executorId, holdInitially }: { executorId: s
         document.documentElement.dataset.remoteCatalogAborts = String(aborts);
       }, { once: true });
       await catalogGate;
-      document.documentElement.dataset.remoteCatalogReleased = 'true';
     }
     return originalFetch(input, init);
   };
