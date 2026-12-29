@@ -7,6 +7,7 @@ import type { WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionRespo
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { withTimeout } from '../../support/deferred.js';
+import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
@@ -550,6 +551,7 @@ workflow(name="Synthetic approval", run=run)`),
       await withTimeout(held.received, 20_000, () => 'Workflow agent did not request its completion');
       const watchRun = decision === 'Allow once';
       if (watchRun) {
+        await page.addInitScript(seedLocalSettings, { collapseDelegatedChatsByDefault: false });
         await openWorkspace(page, `${integration.garcon.baseUrl}/chat/${target}`);
         await openLiveRunById(page, run.runId);
       }
