@@ -40,7 +40,8 @@ use objc2_ui_kit::{
     UIWindowSceneSessionRoleApplication,
 };
 use objc2_web_kit::{
-    WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebViewConfiguration,
+    WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKUserScript,
+    WKUserScriptInjectionTime, WKWebViewConfiguration,
 };
 pub(crate) use scenes::*;
 use std::{
@@ -82,6 +83,7 @@ struct IosWindowState {
     controller: Retained<UIViewController>,
     remote_document: Cell<bool>,
     keyboard_env: Cell<(bool, u32)>,
+    bridge_script_hardware: Cell<Option<bool>>,
     pointer_passthrough_rects: RefCell<Option<Vec<[f64; 4]>>>,
     suppress_context_menu_until: Cell<Option<Instant>>,
     swallowed_steer_press: Cell<usize>,
@@ -98,7 +100,14 @@ thread_local! {
 }
 
 pub(crate) fn bridge_script(dev_url: Option<&Url>, can_close_window: bool) -> String {
-    let hardware_keyboard = hardware_keyboard_connected();
+    bridge_script_with_hardware(dev_url, can_close_window, hardware_keyboard_connected())
+}
+
+fn bridge_script_with_hardware(
+    dev_url: Option<&Url>,
+    can_close_window: bool,
+    hardware_keyboard: bool,
+) -> String {
     let dev_origin = if tauri::is_dev() {
         dev_url.map(|url| url.origin().ascii_serialization())
     } else {
@@ -154,6 +163,7 @@ pub(crate) fn install(
             controller,
             remote_document: Cell::default(),
             keyboard_env: Cell::default(),
+            bridge_script_hardware: Cell::default(),
             pointer_passthrough_rects: RefCell::default(),
             suppress_context_menu_until: Cell::default(),
             swallowed_steer_press: Cell::default(),

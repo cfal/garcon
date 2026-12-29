@@ -80,19 +80,23 @@ it.each(['popover', 'dropdown-menu', 'context-menu', 'select'] as const)(
 	},
 );
 
-it('keeps a dialog open when a cancelled outside touch is followed by an inside click', async () => {
-	const onInteractOutside = vi.fn();
-	const view = render(InteractOutsideWrappersHost, { kind: 'dialog', onInteractOutside });
-	const dialog = await view.findByRole('dialog');
-	const checkbox = view.getByRole('checkbox') as HTMLInputElement;
-	await new Promise((resolve) => setTimeout(resolve, 20));
-	const touch = { pointerId: 1, pointerType: 'touch', button: 0, clientX: 100, clientY: 100 };
-	const overlay = document.querySelector('[data-slot="dialog-overlay"]')!;
-	await fireEvent.pointerDown(overlay, touch);
-	await fireEvent.pointerCancel(overlay, touch);
-	await new Promise((resolve) => setTimeout(resolve, 20));
-	await fireEvent.click(checkbox);
-	expect(checkbox.checked).toBe(true);
-	expect(view.getByRole('dialog')).toBe(dialog);
-	expect(onInteractOutside).not.toHaveBeenCalled();
-});
+it.each([true, false])(
+	'keeps the dialog open on an inside click after an outside touch (pointercancel: %s)',
+	async (cancelled) => {
+		const onInteractOutside = vi.fn();
+		const view = render(InteractOutsideWrappersHost, { kind: 'dialog', onInteractOutside });
+		const dialog = await view.findByRole('dialog');
+		const checkbox = view.getByRole('checkbox') as HTMLInputElement;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const touch = { pointerId: 1, pointerType: 'touch', button: 0, clientX: 100, clientY: 100 };
+		const overlay = document.querySelector('[data-slot="dialog-overlay"]')!;
+		await fireEvent.pointerDown(overlay, touch);
+		if (cancelled) await fireEvent.pointerCancel(overlay, touch);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		await fireEvent.click(checkbox);
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(checkbox.checked).toBe(true);
+		expect(view.getByRole('dialog')).toBe(dialog);
+		expect(onInteractOutside).not.toHaveBeenCalled();
+	},
+);

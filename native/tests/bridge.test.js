@@ -170,21 +170,29 @@ test('titlebar subscriptions report host state, failures and cleanup without opt
   expect(current).toEqual([{ hidden: true, failed: false }]);
 });
 
-test('iOS reports a connected hardware keyboard synchronously and accepts live changes', () => {
-  const { window, messages } = fixture(false, false, { singleWebview: true, hardwareKeyboardConnected: true });
+test.each([true, false])('iOS seeds hardwareConnected=%s before live changes and reload', async connected => {
+  const options = { singleWebview: true, hardwareKeyboardConnected: connected };
+  const { window, messages } = fixture(false, false, options);
   const { keyboard } = window.__GARCON_NATIVE__;
   const initial = keyboard.environment();
-  expect(initial).toEqual({ hardwareConnected: true, softwareHeight: 0 });
+  expect(initial).toEqual({ hardwareConnected: connected, softwareHeight: 0 });
   expect(Object.isFrozen(initial)).toBe(true);
   const seen = [];
   const unsubscribe = keyboard.subscribeEnvironment(snapshot => seen.push(snapshot));
   expect(seen).toEqual([initial]);
   expect(messages).toEqual(['environment']);
-  const detail = { hardwareConnected: false, softwareHeight: 280 };
+  await Promise.resolve();
+  const detail = { hardwareConnected: !connected, softwareHeight: connected ? 280 : 0 };
   window.dispatchEvent(Object.assign(new Event('garcon-native-keyboard-env'), { detail }));
   expect(seen).toEqual([initial, detail]);
   expect(keyboard.environment()).toBe(seen[1]);
   unsubscribe();
+
+  const reload = fixture(false, false, { ...options, hardwareKeyboardConnected: detail.hardwareConnected });
+  expect(reload.window.__GARCON_NATIVE__.keyboard.environment()).toEqual({
+    hardwareConnected: !connected, softwareHeight: 0,
+  });
+  expect(reload.messages).toEqual(['environment']);
 });
 
 test('iOS keyboard environment publishes frozen validated snapshots until unsubscribed', () => {

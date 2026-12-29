@@ -540,10 +540,17 @@ physical device verification.
 The bridge seeds `keyboard.environment()` and immediate subscribers with the
 hardware keyboard state at window creation and a software keyboard height of
 zero. Each document requests current values and receives live changes.
+When hardware keyboard connectivity changes, the host refreshes the Garcon
+script in `WKUserContentController` while preserving all other initialization
+scripts and their order. Reloads and navigations in the same WebView receive
+the updated state synchronously.
 
-Only iPad installs Tauri's input-accessory suppression. The WebView subclass
-overrides the public `inputAssistantItem` getter to clear populated button
-groups in place and return the same item. A guard prevents recursive clearing.
+Only iPad installs Tauri's input-accessory suppression. Although
+`UIResponder.inputAssistantItem` advises against overriding the getter,
+`WKWebView` itself overrides it and routes the `WKContentView` lookup through
+it. The iPad WebView subclass calls `[super inputAssistantItem]`, clears
+populated button groups in place and returns that exact same object.
+A guard prevents recursive clearing.
 The host also clears groups at setup, before keyboard presentation and frame
 changes, again on the next main-thread turn, and after frame changes.
 iPhone keeps its default accessory view and keyboard **Done** button.

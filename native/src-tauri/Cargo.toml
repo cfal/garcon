@@ -41,7 +41,7 @@ block2 = "=0.6.2"
 objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSDictionary", "NSObject", "NSString", "NSURL", "NSNotification", "NSOperation", "NSSet", "NSValue", "NSError", "NSUserActivity"] }
 objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "UIApplication", "UIAlertController", "UIColor", "UIDevice", "UIInterface", "UIResponder", "UITraitCollection", "UIView", "UIViewController", "UICommand", "UIKeyCommand", "UIMenuElement", "UIBarButtonItemGroup", "UIWindow", "UIKeyboardLayoutGuide", "UITrackingLayoutGuide", "UILayoutGuide", "NSLayoutConstraint", "NSLayoutAnchor", "UIEvent", "UIPressesEvent", "UIPress", "UIKey", "UIKeyConstants", "UITextInput", "UITouch", "UIMenuBuilder", "UIMenuSystem", "UIMenu", "UIScene", "UISceneDefinitions", "UISceneSession", "UISceneOptions", "UIWindowScene", "UISceneSessionActivationRequest", "UIScrollView", "UIGeometry"] }
-objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKScriptMessageHandler", "WKUserContentController", "WKWebViewConfiguration", "WKScriptMessage", "WKFrameInfo"] }
+objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKScriptMessageHandler", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKScriptMessage", "WKFrameInfo"] }
 
 [package.metadata.cargo-machete]
 ignored = ["tauri-build"]
