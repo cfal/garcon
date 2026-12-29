@@ -20,7 +20,7 @@ function fixture() {
 	return { ...dependencies, inventory, recovery: new ForegroundRecoveryCoordinator(dependencies) };
 }
 
-it('coalesces visible and pageshow until inventory settles', async () => {
+it('coalesces visible recovery until inventory settles', async () => {
 	const { recovery, inventory, executors, modelCatalog } = fixture();
 	recovery.visibilityChanged(true);
 	recovery.visibilityChanged(false);
@@ -63,6 +63,7 @@ it('joins cold in-flight Local and remote catalog requests on the initial connec
 	const inventory = [localExecutor, remoteExecutor];
 	const executors = new ExecutorsStore(async () => inventory);
 	const modelCatalog = createModelCatalogStore();
+	const recoverActive = vi.spyOn(modelCatalog, 'recoverActive');
 	const unsubscribe = executors.onChanged(() => modelCatalog.reconcileExecutors(executors.executors));
 	const recovery = new ForegroundRecoveryCoordinator({
 		...fixture(), executors, modelCatalog,
@@ -83,8 +84,7 @@ it('joins cold in-flight Local and remote catalog requests on the initial connec
 		const local = modelCatalog.refreshIfStale();
 		const remote = modelCatalog.forExecutor(remoteExecutor.id).refreshIfStale();
 		const connected = recovery.connect();
-		await Promise.resolve();
-		await Promise.resolve();
+		await vi.waitFor(() => expect(recoverActive).toHaveBeenCalled());
 		expect(fetchCatalog).toHaveBeenCalledTimes(2);
 		expect(signals.every(signal => !signal.aborted)).toBe(true);
 		for (const executor of inventory) {

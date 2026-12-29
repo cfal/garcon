@@ -71,6 +71,16 @@ async function closePopoverByOutsideClick(): Promise<void> {
 	}
 }
 
+async function openPopover(): Promise<void> {
+	await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+}
+
+function popoverContent(): HTMLElement {
+	const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+	expect(content).not.toBeNull();
+	return content as HTMLElement;
+}
+
 async function chooseCodexModelInCompactLayout(): Promise<void> {
 	await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 	await fireEvent.click(await screen.findByRole('button', { name: 'Codex' }));
@@ -211,15 +221,18 @@ describe('ModelSelectorPopover', () => {
 			catalogEmpty: true,
 			onRetryCatalog,
 		});
-		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		await openPopover();
 		const alert = await screen.findByRole('alert');
 		expect(alert.textContent).toContain('Failed to fetch model catalog: 502');
 		expect(screen.queryByText('Loading models...')).toBeNull();
-		await fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
-		expect(onRetryCatalog).toHaveBeenCalledOnce();
 		await view.rerender({ catalogRefreshing: true });
 		const retrying = within(alert).getByRole('button', { name: 'Retrying...' });
 		expect(retrying.getAttribute('aria-busy')).toBe('true');
+		await view.rerender({ catalogRefreshing: false });
+		const retry = within(alert).getByRole('button', { name: 'Retry' });
+		expect(retry.hasAttribute('aria-busy')).toBe(false);
+		await fireEvent.click(retry);
+		expect(onRetryCatalog).toHaveBeenCalledOnce();
 	});
 
 	it.each([false, true])('shows loading instead of empty model content (compact %s)', async compact => {
@@ -232,22 +245,17 @@ describe('ModelSelectorPopover', () => {
 			catalogValidated: false,
 			catalogEmpty: true,
 		});
-		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		await openPopover();
 		const loading = await screen.findAllByRole('status');
 		if (!compact) expect(loading).toHaveLength(1);
 		expect(loading.some(element => element.textContent?.trim() === 'Loading models...')).toBe(true);
 		expect(loading.some(element => element.querySelector('.animate-spin'))).toBe(true);
 		expect(screen.queryByText('No models available')).toBeNull();
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
+		const content = popoverContent();
 		if (!compact) expect(content?.className).toContain('h-[26rem]');
 		await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-		await view.rerender({
-			catalogValidated: true,
-			catalogEmpty: false,
-			mode: { agent: 'select', source: 'select', surface: 'composer' },
-		});
-		await within(content as HTMLElement).findByText('Model 0');
+		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		await within(content).findByText('Model 0');
 		expect(screen.queryByText('Loading models...')).toBeNull();
 		if (!compact) expect(content?.className).toContain('h-[26rem]');
 		if (!compact) {
@@ -270,13 +278,12 @@ describe('ModelSelectorPopover', () => {
 			catalogEmpty: true,
 			onChange: vi.fn(),
 		});
-		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		await openPopover();
 		const executorButton = await screen.findByRole('button', { name: 'Local' });
 		executorButton.focus();
 		await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 		await view.rerender({ catalogValidated: true, catalogEmpty: false });
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
+		const content = popoverContent();
 		const input = content?.querySelector('[data-slot="model-selector-search-input"]');
 		expect(input).not.toBeNull();
 		await waitFor(() => expect(input?.getAttribute('aria-activedescendant')).toMatch(/-option-5$/));
@@ -292,12 +299,11 @@ describe('ModelSelectorPopover', () => {
 			catalogEmpty: true,
 			onChange: vi.fn(),
 		});
-		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
+		await openPopover();
+		const content = popoverContent();
 		expect(content?.className).toContain('h-[26rem]');
 		await view.rerender({ catalogValidated: true, catalogEmpty: false });
-		await within(content as HTMLElement).findByText('Model 0');
+		await within(content).findByText('Model 0');
 		expect(content?.className).toContain('h-[26rem]');
 	});
 
@@ -329,11 +335,10 @@ describe('ModelSelectorPopover', () => {
 			catalogEmpty: true,
 			onChange,
 		});
-		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		await openPopover();
 		await view.rerender({ catalogValidated: true, catalogEmpty: false });
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
-		expect(await within(content as HTMLElement).findByText('Endpoint Model')).toBeTruthy();
+		const content = popoverContent();
+		expect(await within(content).findByText('Endpoint Model')).toBeTruthy();
 		if (compact) {
 			const doneButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Done' });
 			expect(doneButton.disabled).toBe(false);
@@ -358,12 +363,11 @@ describe('ModelSelectorPopover', () => {
 			catalogEmpty: true,
 			onChange,
 		});
-		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		await openPopover();
 		expect(screen.queryByRole('button', { name: /High Thorough reasoning/ })).toBeNull();
 		await view.rerender({ catalogValidated: true, catalogEmpty: false });
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
-		await within(content as HTMLElement).findByText('Endpoint Model');
+		const content = popoverContent();
+		await within(content).findByText('Endpoint Model');
 		const high = await screen.findByRole('button', { name: /High Thorough reasoning/ });
 		await fireEvent.click(high);
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
@@ -389,11 +393,10 @@ describe('ModelSelectorPopover', () => {
 			agentId: 'claude', model: 'endpoint-model', apiProviderId: 'acme',
 			modelEndpointId: 'acme-claude', modelProtocol: 'anthropic-messages', thinkingMode: 'none',
 		} });
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
-		const acme = await within(content as HTMLElement).findByRole('button', { name: 'Acme' });
+		const content = popoverContent();
+		const acme = await within(content).findByRole('button', { name: 'Acme' });
 		expect(acme.getAttribute('aria-pressed')).toBe('true');
-		await within(content as HTMLElement).findByText('Endpoint Model');
+		await within(content).findByText('Endpoint Model');
 		await fireEvent.click(screen.getByRole('button', { name: /High Thorough reasoning/ }));
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
 			agentId: 'claude', modelValue: 'acme-claude:endpoint-model', model: 'endpoint-model',
@@ -411,9 +414,8 @@ describe('ModelSelectorPopover', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
 		await view.rerender({ value: { agentId: 'codex', model: 'codex-model-1', thinkingMode: 'none' } });
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
-		await within(content as HTMLElement).findByText('Codex Model 1');
+		const content = popoverContent();
+		await within(content).findByText('Codex Model 1');
 		await fireEvent.click(screen.getByRole('button', { name: /High Thorough reasoning/ }));
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
 			agentId: 'codex', modelValue: 'codex-model-1', model: 'codex-model-1', thinkingMode: 'high',
@@ -429,47 +431,98 @@ describe('ModelSelectorPopover', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
 		await view.rerender({ value: { agentId: 'codex', model: 'codex-model-1' } });
-		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
-		expect(content).not.toBeNull();
-		await fireEvent.click(await within(content as HTMLElement).findByText('Codex Model 2'));
+		const content = popoverContent();
+		await fireEvent.click(await within(content).findByText('Codex Model 2'));
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
 			agentId: 'codex', modelValue: 'codex-model-2', model: 'codex-model-2',
 		}));
 	});
 
-	it('shows loading in a compact agent pane that becomes empty', async () => {
-		installMatchMedia(true);
+	it('uses a live effort update for a subsequent model-only edit', async () => {
+		const onChange = vi.fn();
 		const view = render(ModelSelectorPopoverHost, {
-			value: { agentId: 'claude', model: 'model-0' },
-			mode: { agent: 'select', source: 'hidden', surface: 'composer' },
-			onChange: vi.fn(),
+			value: { agentId: 'claude', model: 'model-0', thinkingMode: 'none' },
+			mode: { agent: 'fixed', source: 'select', surface: 'settings', effort: 'select' },
+			onChange,
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
-		await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
-		expect(await screen.findByRole('button', { name: 'Codex' })).toBeTruthy();
-		await view.rerender({ catalogValidated: false, catalogEmpty: true });
-		expect((await screen.findByRole('status')).textContent?.trim()).toBe('Loading models...');
-		expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull();
+		await view.rerender({ value: { agentId: 'claude', model: 'model-0', thinkingMode: 'high' } });
+		const high = await screen.findByRole('button', { name: /High Thorough reasoning/ });
+		expect(high.getAttribute('aria-pressed')).toBe('true');
+		await fireEvent.click(await screen.findByText('Model 1'));
+		await closePopoverByOutsideClick();
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			agentId: 'claude', modelValue: 'model-1', model: 'model-1', thinkingMode: 'high',
+		}));
 	});
 
-	it('shows loading in a compact source pane that becomes empty', async () => {
-		installMatchMedia(true);
+	it('preserves a live agent update when switching executors', async () => {
+		const onChange = vi.fn();
 		const view = render(ModelSelectorPopoverHost, {
 			value: { agentId: 'claude', model: 'model-0' },
-			mode: { agent: 'fixed', source: 'select', surface: 'composer' },
-			includeEndpointModel: true,
-			onChange: vi.fn(),
+			mode: { executor: 'select', agent: 'select', source: 'select', surface: 'composer' },
+			executors: [localExecutor, remoteExecutor],
+			onChange,
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
-		await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
-		expect(await screen.findByRole('button', { name: 'Claude OAuth' })).toBeTruthy();
-		await view.rerender({ catalogValidated: false, catalogEmpty: true });
-		expect((await screen.findByRole('status')).textContent?.trim()).toBe('Loading models...');
-		expect(screen.queryByRole('button', { name: 'Claude OAuth' })).toBeNull();
+		await view.rerender({ value: { agentId: 'codex', model: 'codex-model-1' } });
+		await fireEvent.click(await screen.findByRole('button', { name: remoteExecutor.label }));
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: remoteExecutor.label }).getAttribute('aria-pressed')).toBe('true');
+		});
+		const content = popoverContent();
+		await fireEvent.click(await within(content).findByText('Codex Model 2'));
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			executorId: remoteExecutor.id, agentId: 'codex', modelValue: 'codex-model-2', model: 'codex-model-2',
+		}));
 	});
 
-	it('shows loading in a compact recents pane that becomes empty', async () => {
+	it('does not normalize unsupported saved persistent effort on passive dismissal', async () => {
+		const onChange = vi.fn();
+		render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-1', thinkingMode: 'persistent' },
+			mode: { agent: 'fixed', source: 'select', surface: 'settings', effort: 'select' },
+			onChange,
+		});
+		await openPopover();
+		await closePopoverByOutsideClick();
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	function renderCompactColdPane(pane: 'agent' | 'source' | 'recent') {
 		installMatchMedia(true);
+		return render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: pane === 'source'
+				? { agent: 'fixed' as const, source: 'select' as const, surface: 'composer' as const }
+				: {
+						agent: 'select' as const,
+						source: pane === 'agent' ? 'hidden' as const : 'select' as const,
+						surface: 'composer' as const,
+					},
+			includeEndpointModel: pane === 'source',
+			recents: pane === 'recent' ? [claudeRecent(), codexRecent()] : [],
+			preferRecentsOnOpen: pane === 'recent',
+			onChange: vi.fn(),
+		});
+	}
+
+	it.each([
+		{ pane: 'agent', label: 'Codex' },
+		{ pane: 'source', label: 'Claude OAuth' },
+		{ pane: 'recent', label: 'Codex · OpenAI OAuth · Codex Model 1' },
+	] as const)('shows loading in a compact $pane pane that becomes empty', async ({ pane, label }) => {
+		const view = renderCompactColdPane(pane);
+		await openPopover();
+		if (pane !== 'recent') await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+		expect(await screen.findByText(label)).toBeTruthy();
+		await view.rerender({ catalogValidated: false, catalogEmpty: true });
+		expect((await screen.findByRole('status')).textContent?.trim()).toBe('Loading models...');
+		expect(screen.queryByText(label)).toBeNull();
+	});
+
+	it('shows a single desktop loading status for cold recents', async () => {
+		installMatchMedia(false);
 		const view = render(ModelSelectorPopoverHost, {
 			value: { agentId: 'claude', model: 'model-0' },
 			mode: { agent: 'select', source: 'select', surface: 'composer' },
@@ -477,11 +530,10 @@ describe('ModelSelectorPopover', () => {
 			preferRecentsOnOpen: true,
 			onChange: vi.fn(),
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		await openPopover();
 		expect(await screen.findByText('Codex · OpenAI OAuth · Codex Model 1')).toBeTruthy();
 		await view.rerender({ catalogValidated: false, catalogEmpty: true });
-		expect((await screen.findByRole('status')).textContent?.trim()).toBe('Loading models...');
-		expect(screen.queryByText('Codex · OpenAI OAuth · Codex Model 1')).toBeNull();
+		expect(await screen.findAllByRole('status')).toHaveLength(1);
 	});
 
 	it('commits normal model selection immediately and closes', async () => {

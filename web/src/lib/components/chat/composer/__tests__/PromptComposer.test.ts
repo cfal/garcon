@@ -576,7 +576,10 @@ describe('PromptComposer focus', () => {
 			.mockReturnValueOnce(coldLoad.promise)
 			.mockReturnValueOnce(reconnectLoad.promise);
 		vi.spyOn(remote, 'refreshIfStale').mockImplementation(async () => {
-			if (!remote.isValidated) await load();
+			if (!remote.isValidated) {
+				await load();
+				remote.lastValidatedAt = Date.now();
+			}
 		});
 		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
 		const onsubmit = vi.fn();
@@ -598,9 +601,11 @@ describe('PromptComposer focus', () => {
 		await fireEvent.keyDown(textarea, { key: 'Enter' });
 		expect(onsubmit).toHaveBeenCalledTimes(2);
 		coldLoad.resolve();
-		await waitFor(() => expect(send.disabled).toBe(false));
+		await waitFor(() => expect(remote.isValidated).toBe(true));
+		expect(send.disabled).toBe(false);
 
 		remote.invalidate();
+		expect(remote.isValidated).toBe(false);
 		await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
 		expect(send.disabled).toBe(false);
 		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
@@ -608,7 +613,8 @@ describe('PromptComposer focus', () => {
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
 		expect(onsubmit).toHaveBeenCalledTimes(3);
 		reconnectLoad.resolve();
-		await waitFor(() => expect(send.disabled).toBe(false));
+		await waitFor(() => expect(remote.isValidated).toBe(true));
+		expect(send.disabled).toBe(false);
 	});
 
 	it('gates a pending handoff back to the durable owner through click, Enter, and steer', async () => {

@@ -88,6 +88,7 @@ describe('ConversationSessionController', () => {
 		async scenario => {
 			const custom = scenario === 'custom-provider';
 			const { deps } = createDeps(createRunningChat({
+				isProcessing: true,
 				...(custom ? { apiProviderId: 'provider', modelEndpointId: 'endpoint' } : {}),
 			}));
 			deps.modelCatalog.isValidated = false;

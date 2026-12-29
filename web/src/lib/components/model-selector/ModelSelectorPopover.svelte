@@ -113,8 +113,7 @@
 		return 'w-[38rem]';
 	});
 	const contentHeightClass = $derived.by(() => {
-		if (mode.surface === 'composer' && !isCompactLayout) return 'h-[26rem]';
-		return !showAgent && !sourceSelectionEnabled ? 'h-[18rem]' : 'h-[26rem]';
+		return surfaceIsSettings && !showAgent && !sourceSelectionEnabled ? 'h-[18rem]' : 'h-[26rem]';
 	});
 	const triggerBaseClass = $derived(
 		cn(
@@ -225,7 +224,7 @@
 				class="shrink-0 text-foreground underline"
 				onRetry={() => void selector.modelCatalog.forceRefresh()}
 				retrying={selector.modelCatalog.isRefreshing}
-				resetKey={selector.draftExecutorId}
+				resetKey={selector.executorId}
 			/>
 		</div>
 	{/if}

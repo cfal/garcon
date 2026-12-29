@@ -567,10 +567,10 @@ describe('ModelCatalogStore', () => {
 		store.reconcileExecutors([localExecutor]);
 		await store.refreshIfStale(60_000);
 		expect(clientApi.apiFetch).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(30_000);
 		await store.refreshIfStale(60_000);
 		expect(clientApi.apiFetch).toHaveBeenCalledTimes(1);
 
-		await vi.advanceTimersByTimeAsync(30_000);
 		await store.refreshIfStale(0);
 		expect(clientApi.apiFetch).toHaveBeenCalledTimes(2);
 	});
@@ -876,12 +876,12 @@ describe('ModelCatalogStore', () => {
 		const remote = store.forExecutor(remoteExecutor.id);
 		store.reconcileExecutors([localExecutor, remoteExecutor]);
 		await remote.forceRefresh();
-		expect(readPersisted(remoteExecutor.id, 'test-owner').reconnectStale).not.toBe(true);
+		expect(readPersisted(remoteExecutor.id, 'test-owner').lastValidatedAt).toBe(remote.lastValidatedAt);
 		const restored = createModelCatalogStore();
 		restored.reconcileExecutors([localExecutor, remoteExecutor]);
 		restored.markAllReconnectStale();
 		expect(readPersisted(remoteExecutor.id, 'test-owner')).toMatchObject({
-			reconnectStale: true, etag: 'v1', lastValidatedAt: remote.lastValidatedAt,
+			etag: 'v1', lastValidatedAt: remote.lastValidatedAt,
 		});
 		api.mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample')]), 200, {
 			'X-Garcon-Executor-Instance': localExecutor.instanceId,
@@ -1072,7 +1072,7 @@ describe('ModelCatalogStore', () => {
 			expect(store.isStale()).toBe(true);
 			expect(store.lastValidatedAt).toBe(previousValidation);
 			expect(readPersisted('local', 'test-owner')).toMatchObject({
-				reconnectStale: true, lastValidatedAt: previousValidation,
+				lastValidatedAt: previousValidation,
 			});
 			const completion = recovery ?? store.recoverActive();
 			await vi.advanceTimersByTimeAsync(0);

@@ -9,6 +9,36 @@ import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claud
 import { claudeText } from '../../support/fake-claude-model.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 
+function installRemoteCatalogGate({ executorId, holdInitially }: { executorId: string; holdInitially: boolean }) {
+  const originalFetch = globalThis.fetch.bind(globalThis);
+  let phase = 1;
+  let release = () => {};
+  const hold = () => new Promise<void>((resolve) => { release = resolve; });
+  let catalogGate = holdInitially ? hold() : null;
+  let attempts = 0;
+  let aborts = 0;
+  document.addEventListener('hold-remote-catalog', () => { phase += 1; catalogGate = hold(); });
+  document.addEventListener('release-remote-catalog', () => release());
+  const gatedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === executorId && catalogGate) {
+      attempts += 1;
+      document.documentElement.dataset.remoteCatalogPhase = String(phase);
+      document.documentElement.dataset.remoteCatalogAttempts = String(attempts);
+      document.documentElement.dataset.remoteCatalogPending = 'true';
+      const signal = input instanceof Request ? input.signal : init?.signal;
+      signal?.addEventListener('abort', () => {
+        aborts += 1;
+        document.documentElement.dataset.remoteCatalogAborts = String(aborts);
+      }, { once: true });
+      await catalogGate;
+      document.documentElement.dataset.remoteCatalogReleased = 'true';
+    }
+    return originalFetch(input, init);
+  };
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: gatedFetch });
+}
+
 test('cold remote chats load their catalog before submission and refresh it after executor replacement', async () => {
   await withE2eFixture('executor-cold-catalog', async (fixture) => {
     const { client, directAgents, dirs, fakeProviders } = fixture.integration;
@@ -18,33 +48,7 @@ test('cold remote chats load their catalog before submission and refresh it afte
       thinkingMode: 'high',
     });
     await client.waitForTurnTerminal(chatId, started.turnId);
-    await fixture.page.evaluateOnNewDocument((executorId) => {
-      const originalFetch = globalThis.fetch.bind(globalThis);
-      let phase = 1;
-      let release = () => {};
-      const hold = () => new Promise<void>((resolve) => { release = resolve; });
-      let catalogGate = hold();
-      let attempts = 0;
-      let aborts = 0;
-      document.addEventListener('hold-remote-catalog', () => { phase += 1; catalogGate = hold(); });
-      document.addEventListener('release-remote-catalog', () => release());
-      const gatedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-        if (url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === executorId) {
-          attempts += 1;
-          document.documentElement.dataset.remoteCatalogPhase = String(phase);
-          document.documentElement.dataset.remoteCatalogAttempts = String(attempts);
-          const signal = input instanceof Request ? input.signal : init?.signal;
-          signal?.addEventListener('abort', () => {
-            aborts += 1;
-            document.documentElement.dataset.remoteCatalogAborts = String(aborts);
-          }, { once: true });
-          await catalogGate;
-        }
-        return originalFetch(input, init);
-      };
-      Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: gatedFetch });
-    }, client.executorId);
+    await fixture.page.evaluateOnNewDocument(installRemoteCatalogGate, { executorId: client.executorId, holdInitially: true });
     const app = new SpaDriver(fixture.page, fixture.integration);
     await app.openChat(chatId);
     await fixture.waitForSpaWebSocket();
@@ -98,25 +102,7 @@ test('hydrated native conversational chats send during unvalidated rediscovery a
       permissionMode: 'bypassPermissions',
     }));
     await client.waitForTurnTerminal(chatId, started.turnId);
-    await fixture.page.evaluateOnNewDocument((executorId) => {
-      const originalFetch = globalThis.fetch.bind(globalThis);
-      let gate: Promise<void> | null = null;
-      let release = () => {};
-      document.addEventListener('hold-remote-catalog', () => {
-        gate = new Promise<void>((resolve) => { release = resolve; });
-      });
-      document.addEventListener('release-remote-catalog', () => release());
-      Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true,
-        value: async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-          if (url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === executorId && gate) {
-            document.documentElement.dataset.remoteCatalogPending = 'true';
-            await gate;
-          }
-          return originalFetch(input, init);
-        },
-      });
-    }, client.executorId);
+    await fixture.page.evaluateOnNewDocument(installRemoteCatalogGate, { executorId: client.executorId, holdInitially: false });
     const initialCatalog = fixture.page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === client.executorId && response.ok();

@@ -643,37 +643,30 @@
 			chatCatalog.supportsFork(capabilityAgentId),
 		);
 	});
-	const submissionReadiness = $derived(resolveSubmissionReadiness({
-		caller: 'composer',
+	const submissionCatalogGate = $derived({
 		chat: sessions.selectedChat,
 		selection: submissionSelection,
+		commandTarget,
+		inheritsQueuedOwner,
+		hasPendingHandoff,
+		agentAvailable: Boolean(submissionAgent),
+		executionPolicy: submissionAgent?.executionPolicy ?? null,
+		executorHasSnapshot: executors.hasSnapshot,
+		catalogValidated: submissionCatalog.isValidated,
+	});
+	const submissionReadiness = $derived(resolveSubmissionReadiness({
+		...submissionCatalogGate,
+		caller: 'composer',
 		text: composerState.inputText,
 		attachmentCount: composerState.images.length,
 		transformPending: promptTransformPending,
 		unsupportedAttachments: attachmentError !== null,
 		directAdmissionPending,
-		commandTarget,
 		restoringQueuedSettings,
-		inheritsQueuedOwner,
-		hasPendingHandoff,
-		agentAvailable: Boolean(submissionAgent),
-		executionPolicy: submissionAgent?.executionPolicy ?? null,
 		executorReady: executors.isReady(submissionExecutorId),
-		executorHasSnapshot: executors.hasSnapshot,
-		catalogValidated: submissionCatalog.isValidated,
 		providerAvailable,
 	}));
-	const catalogBlocksSubmission = $derived(doesCatalogBlockSubmission({
-		chat: sessions.selectedChat,
-		selection: submissionSelection,
-		commandTarget,
-		inheritsQueuedOwner,
-		hasPendingHandoff,
-		agentAvailable: Boolean(submissionAgent),
-		executionPolicy: submissionAgent?.executionPolicy ?? null,
-		executorHasSnapshot: executors.hasSnapshot,
-		catalogValidated: submissionCatalog.isValidated,
-	}));
+	const catalogBlocksSubmission = $derived(doesCatalogBlockSubmission(submissionCatalogGate));
 	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
 		const chatId = sessions.selectedChatId;
 		if (!isVisible || !chatId) return null;

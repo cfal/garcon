@@ -125,6 +125,7 @@
 	] as SessionAgentId[]);
 
 	function modelsFor(agentId: string): ModelOption[] {
+		if (catalogEmpty) return [];
 		if (agentId === 'amp') return ampModels;
 		if (agentId === 'codex') return codexModels;
 		return directModelsByAgent[agentId] ?? claudeModels;
@@ -135,7 +136,6 @@
 		model: string,
 		endpointId?: string | null,
 	): ModelOption | null {
-		if (catalogEmpty) return null;
 		return findModelForSelection(modelsFor(agentId), model, endpointId);
 	}
 
@@ -175,15 +175,15 @@
 		}),
 		getAgentLabel: (agentId: string) =>
 			agentLabelFor(agentId, agentId === 'amp' ? 'Amp' : 'Claude'),
-		getModels: (agentId: string) => catalogEmpty ? [] : modelsFor(agentId),
+		getModels: (agentId: string) => modelsFor(agentId),
 		getThinkingModes: (agentId: string, model?: string) => catalogEmpty || agentId === 'amp' ? [] :
 			THINKING_MODE_VALUES.filter((mode) => mode !== 'persistent' || model === 'model-0'),
-		getDefaultModel: (agentId: string) => catalogEmpty ? '' : modelsFor(agentId)[0]?.value ?? '',
+		getDefaultModel: (agentId: string) => modelsFor(agentId)[0]?.value ?? '',
 		getModelForSelection: modelForSelection,
 		selectionFor: (agentId: string, model: string, endpointId?: string | null) =>
-			resolveModelSelection(catalogEmpty ? [] : modelsFor(agentId), model, endpointId),
+			resolveModelSelection(modelsFor(agentId), model, endpointId),
 		selectionValueFor: (agentId: string, model: string, endpointId?: string | null) =>
-			catalogEmpty ? model : modelValueForSelection(modelsFor(agentId), model, endpointId),
+			modelValueForSelection(modelsFor(agentId), model, endpointId),
 		findEndpoint: (endpointId: string) => {
 			if (endpointId !== 'acme-claude') return null;
 			const endpoint = {

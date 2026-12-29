@@ -247,13 +247,12 @@
 	<div data-slot="model-selector-compact-pane" class="flex min-h-0 flex-1 flex-col">
 		{#if pane === 'executor'}
 			<ModelSelectorExecutorPicker {selector} onSelect={handleExecutorSelect} />
+		{:else if pane !== 'model' && selector.isCatalogCold}
+			<ModelSelectorCatalogLoading />
 		{:else if pane === 'menu'}
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
-				{#if selector.isCatalogLoading && selector.recentOptions.length === 0 && selector.selectableAgentIds.length === 0}
-					<ModelSelectorCatalogLoading />
-				{/if}
 				{#if selector.recentOptions.length > 0}
 					<button
 						type="button"
@@ -271,9 +270,6 @@
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
-				{#if selector.isCatalogLoading && selector.recentOptions.length === 0}
-					<ModelSelectorCatalogLoading />
-				{/if}
 				{#each selector.recentOptions as recent (recent.id)}
 					{@const recentSelected = selector.isRecentSelected(recent)}
 					<button
@@ -297,18 +293,12 @@
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
-				{#if selector.isCatalogLoading && selector.selectableAgentIds.length === 0}
-					<ModelSelectorCatalogLoading />
-				{/if}
 				{@render agentGroups()}
 			</div>
 		{:else if pane === 'source'}
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
-				{#if selector.isCatalogLoading && selector.sources.length === 0}
-					<ModelSelectorCatalogLoading />
-				{/if}
 				{#each selector.sources as source (source.key)}
 					<button
 						type="button"

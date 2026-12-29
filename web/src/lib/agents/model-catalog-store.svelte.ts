@@ -151,11 +151,6 @@ export class ModelCatalogStore {
 					catalog.#requiresInventoryMatch = true;
 					catalog.#markReconnectStale();
 				}
-				if (executor.id === 'local') this.#markLocalSnapshotStale();
-				else if (Object.hasOwn(persisted, executor.id)) {
-					persisted[executor.id]!.reconnectStale = true;
-					snapshotsChanged = true;
-				}
 			} else if (changed || !enabled || availability === 'offline' || replaced) {
 				if (executor.id === 'local' && owner !== null) {
 					removeLocalStorageItem(LOCAL_STORAGE_KEYS.modelCatalog);
@@ -416,7 +411,7 @@ export class ModelCatalogStore {
 
 	hydrateFromStorage(): void {
 		const snapshot = this.#owner !== null ? readPersisted(this.executorId, this.#owner) : emptySnapshot();
-		this.#reconnectStale = snapshot.reconnectStale === true || snapshot.lastValidatedAt !== null;
+		this.#reconnectStale = snapshot.lastValidatedAt !== null;
 		this.#instanceId = snapshot.instanceId;
 		this.#requiresInventoryMatch = snapshot.lastValidatedAt !== null;
 		this.agentModels = snapshot.agentModels;
@@ -447,22 +442,8 @@ export class ModelCatalogStore {
 		if (this.#loginRefreshInstance === null || !this.#syncPromise) this.#supersedeRefresh();
 	}
 
-	#markLocalSnapshotStale(): void {
-		const owner = this.#owner;
-		if (owner === null) return;
-		const local = readPersisted('local', owner);
-		if (local.lastFetchedAt !== null || local.etag !== null)
-			persist('local', { ...local, reconnectStale: true }, owner);
-	}
-
 	markAllReconnectStale(): void {
 		for (const catalog of this.catalogs.values()) catalog.#markReconnectStale();
-		const owner = this.#owner;
-		if (owner === null) return;
-		this.#markLocalSnapshotStale();
-		const snapshots = readExecutorSnapshots(owner);
-		for (const snapshot of Object.values(snapshots)) snapshot.reconnectStale = true;
-		if (Object.keys(snapshots).length) writeExecutorSnapshots(owner, snapshots);
 	}
 
 	#ready(id: string): boolean {
@@ -601,7 +582,6 @@ export class ModelCatalogStore {
 		if (this.#owner === null) return;
 		persist(this.executorId, {
 			instanceId: this.#instanceId,
-			...(this.#reconnectStale ? { reconnectStale: true } : {}),
 			agentModels: this.agentModels,
 			agentMetadata: this.agentMetadata,
 			apiProviderCatalog: this.apiProviderCatalog,

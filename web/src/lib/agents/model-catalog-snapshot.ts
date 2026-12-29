@@ -80,7 +80,6 @@ interface ModelCatalogSnapshot {
 	etag: string | null;
 	lastFetchedAt: number | null;
 	lastValidatedAt: number | null;
-	reconnectStale?: boolean;
 }
 
 const SNAPSHOT_SCHEMA_VERSION = 3;
@@ -419,7 +418,6 @@ function normalizeSnapshot(parsed: Record<string, unknown>): ModelCatalogSnapsho
 		etag: typeof parsed.etag === 'string' ? parsed.etag : null,
 		lastFetchedAt,
 		lastValidatedAt,
-		...(parsed.reconnectStale === true ? { reconnectStale: true } : {}),
 	};
 }
 

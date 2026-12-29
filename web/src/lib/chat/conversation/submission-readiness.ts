@@ -9,24 +9,27 @@ export type SubmissionSelection = Parameters<typeof isCustomProviderSelectionAva
 	modelProtocol?: ChatSessionRecord['modelProtocol'];
 };
 
-export interface SubmissionReadinessInput {
-	caller: 'composer' | 'automatic-start';
+export interface SubmissionCatalogGateInput {
 	chat: Pick<ChatSessionRecord, 'status' | 'agentId' | 'executorId' | 'projectPath'> | null;
 	selection: SubmissionSelection;
+	commandTarget: ReturnType<typeof chatCommandTarget>;
+	inheritsQueuedOwner: boolean;
+	hasPendingHandoff: boolean;
+	agentAvailable: boolean;
+	executionPolicy: 'conversation' | 'literal' | null;
+	executorHasSnapshot: boolean;
+	catalogValidated: boolean;
+}
+
+export interface SubmissionReadinessInput extends SubmissionCatalogGateInput {
+	caller: 'composer' | 'automatic-start';
 	text: string;
 	attachmentCount: number;
 	transformPending: boolean;
 	unsupportedAttachments: boolean;
 	directAdmissionPending: boolean;
-	commandTarget: ReturnType<typeof chatCommandTarget>;
 	restoringQueuedSettings: boolean;
-	inheritsQueuedOwner: boolean;
-	hasPendingHandoff: boolean;
-	agentAvailable: boolean;
-	executionPolicy: 'conversation' | 'literal' | null;
 	executorReady: boolean;
-	executorHasSnapshot: boolean;
-	catalogValidated: boolean;
 	providerAvailable: boolean;
 }
 
@@ -59,39 +62,22 @@ export function resolveSubmissionSelection(
 	return submissionSelectionSnapshot(selection, chat.projectPath);
 }
 
-type SubmissionCatalogGateInput = Pick<
-	SubmissionReadinessInput,
-	| 'chat'
-	| 'selection'
-	| 'commandTarget'
-	| 'inheritsQueuedOwner'
-	| 'hasPendingHandoff'
-	| 'agentAvailable'
-	| 'executionPolicy'
-	| 'executorHasSnapshot'
-	| 'catalogValidated'
->;
-
-function requiresValidatedCatalog(input: SubmissionCatalogGateInput): boolean {
-	if (!input.chat) return false;
-	const selection = submissionSelectionSnapshot(input.selection);
-	const changesOwner = !input.inheritsQueuedOwner &&
-		!isSameAgentDestination(
-			{ agentId: selection.agentId ?? '', executorId: selection.executorId, projectPath: selection.projectPath },
-			input.chat,
-		);
-	return input.chat.status === 'draft' ||
+export function doesCatalogBlockSubmission(input: SubmissionCatalogGateInput): boolean {
+	if (!input.chat || input.catalogValidated || input.commandTarget === 'controller' || skipsCatalogValidation(input)) return false;
+	if (
+		input.chat.status === 'draft' ||
 		input.commandTarget !== null ||
 		input.hasPendingHandoff ||
 		input.executionPolicy !== 'conversation' ||
-		changesOwner ||
-		Boolean(input.selection.apiProviderId || input.selection.modelEndpointId);
-}
-
-export function doesCatalogBlockSubmission(input: SubmissionCatalogGateInput): boolean {
-	if (!input.chat || input.commandTarget === 'controller' || input.catalogValidated) return false;
-	return !skipsCatalogValidation(input) &&
-		(requiresValidatedCatalog(input) || !input.executorHasSnapshot || !input.agentAvailable);
+		!input.executorHasSnapshot ||
+		!input.agentAvailable ||
+		Boolean(input.selection.apiProviderId || input.selection.modelEndpointId)
+	) return true;
+	return !isSameAgentDestination({
+		agentId: input.selection.agentId ?? '',
+		executorId: input.selection.executorId,
+		projectPath: input.selection.projectPath,
+	}, input.chat);
 }
 
 function skipsCatalogValidation(input: SubmissionCatalogGateInput): boolean {
@@ -120,17 +106,11 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 	if (input.commandTarget === 'unavailable') return { kind: 'blocked', reason: 'command-unavailable' };
 	if (input.commandTarget !== 'controller') {
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
-		const requiresCatalog = requiresValidatedCatalog(input);
 		if (!skipsCatalogValidation(input)) {
 			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
-			if (!input.catalogValidated) {
-				if (requiresCatalog || !input.executorHasSnapshot || !input.agentAvailable) {
-					return { kind: 'blocked', reason: 'catalog-loading' };
-				}
-			} else {
-				if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
-				if (!input.providerAvailable) return { kind: 'blocked', reason: 'provider-unavailable' };
-			}
+			if (doesCatalogBlockSubmission(input)) return { kind: 'blocked', reason: 'catalog-loading' };
+			if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
+			if (input.catalogValidated && !input.providerAvailable) return { kind: 'blocked', reason: 'provider-unavailable' };
 		}
 	}
 	if (input.caller === 'composer') {
