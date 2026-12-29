@@ -4,6 +4,7 @@ import type { ProjectTarget, ProjectUnavailableReason } from '$shared/project-re
 import type { ProjectResolutionSnapshot } from '$lib/project-paths/project-resolution-store.svelte.js';
 import { effectiveExecutorId } from '$shared/executors';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface WorkspaceProjectLookup {
 	snapshotFor(target: ProjectTarget): ProjectResolutionSnapshot;
@@ -68,7 +69,7 @@ export class WorkspaceContextStore {
 			return {
 				kind: 'request-failed',
 				context: current,
-				message: 'Git is unavailable on this executor.',
+				message: m.workspace_git_unavailable_on_executor(),
 			};
 		}
 		const project = this.#resolvedProjectState;
@@ -95,7 +96,7 @@ export class WorkspaceContextStore {
 			return {
 				kind: 'request-failed',
 				context: current,
-				message: 'Files are unavailable on this executor.',
+				message: m.workspace_files_unavailable_on_executor(),
 			};
 		}
 		return this.#resolvedProjectState;

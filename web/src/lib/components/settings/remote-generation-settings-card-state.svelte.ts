@@ -24,6 +24,7 @@ import type {
 	RemoteUiSettings,
 } from '$shared/settings';
 import type { ResolvedModelSelection } from '$shared/start-selection';
+import { formatLocale } from '$lib/utils/format-locale';
 
 export type GenerationSettingsKey =
 	'chatTitle' | 'agentSwitchCompaction' | 'commitMessage' | 'promptRefinement';
@@ -456,7 +457,7 @@ export class RemoteGenerationSettingsCardState {
 
 	formatDuration(durationMs: number): string {
 		if (durationMs < 1_000) return `${Math.max(0, Math.round(durationMs))} ms`;
-		return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(durationMs / 1_000)} s`;
+		return `${new Intl.NumberFormat(formatLocale(), { maximumFractionDigits: 1 }).format(durationMs / 1_000)} s`;
 	}
 
 	async runGenerationModelTest(): Promise<void> {

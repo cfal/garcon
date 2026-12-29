@@ -1,6 +1,7 @@
 import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
-import { THINKING_MODES } from '$lib/chat/composer/chat-ui-constants.js';
+import { buildThinkingModeOptions } from '$lib/agents/thinking-mode-options';
 import { isCodexSolModel } from '$shared/models';
+import * as m from '$lib/paraglide/messages.js';
 
 export const COMPOSER_SETTING_BUTTON_CLASS =
 	'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
@@ -44,35 +45,38 @@ export interface ComposerModeOption<T extends string = string> extends ComposerM
 
 const PERMISSION_OPTION_METADATA: Record<
 	PermissionMode,
-	Omit<ComposerModeOption<PermissionMode>, 'value'>
+	Omit<ComposerModeOption<PermissionMode>, 'value' | 'label' | 'description'> & {
+		label: () => string;
+		description: () => string;
+	}
 > = {
 	default: {
-		label: 'Default',
-		description: 'Asks before high-impact operations.',
+		label: m.permission_mode_default_label,
+		description: m.permission_mode_default_description,
 		iconId: 'permission-default',
 		toneClass: COMPOSER_DEFAULT_TONE,
 	},
 	acceptEdits: {
-		label: 'Accept Edits',
-		description: 'Allows safe file edits without interruption.',
+		label: m.permission_mode_accept_edits_label,
+		description: m.permission_mode_accept_edits_description,
 		iconId: 'permission-accept-edits',
 		toneClass: 'bg-secondary text-secondary-foreground border-border hover:bg-secondary/80',
 	},
 	manualBypass: {
-		label: 'Manual Bypass',
-		description: 'Starts normally and auto-approves permission prompts.',
+		label: m.permission_mode_manual_bypass_label,
+		description: m.permission_mode_manual_bypass_description,
 		iconId: 'permission-manual-bypass',
 		toneClass: COMPOSER_SETTING_TONES.info,
 	},
 	bypassPermissions: {
-		label: 'Bypass Permissions',
-		description: 'Runs without permission prompts.',
+		label: m.permission_mode_bypass_label,
+		description: m.permission_mode_bypass_description,
 		iconId: 'permission-bypass',
 		toneClass: COMPOSER_SETTING_TONES.warning,
 	},
 	plan: {
-		label: 'Plan Mode',
-		description: 'Focuses on planning before execution.',
+		label: m.permission_mode_plan_label,
+		description: m.permission_mode_plan_description,
 		iconId: 'permission-plan',
 		toneClass: 'bg-card text-card-foreground border-border hover:bg-muted',
 	},
@@ -119,24 +123,25 @@ const THINKING_ICON_METADATA: Record<
 export function buildPermissionOptions(
 	modes: readonly PermissionMode[],
 ): ComposerModeOption<PermissionMode>[] {
-	return modes.map((mode) => ({
-		value: mode,
-		...PERMISSION_OPTION_METADATA[mode],
-	}));
+	return modes.map((mode) => {
+		const { label, description, ...presentation } = PERMISSION_OPTION_METADATA[mode];
+		return { value: mode, label: label(), description: description(), ...presentation };
+	});
 }
 
 export function buildThinkingOptions(
 	modes: readonly ThinkingMode[],
 	model?: string,
 ): ComposerModeOption<ThinkingMode>[] {
+	const options = buildThinkingModeOptions();
 	return modes.map((modeId) => {
-		const mode = THINKING_MODES.find((candidate) => candidate.id === modeId);
+		const mode = options.find((candidate) => candidate.id === modeId);
 		const iconMeta = THINKING_ICON_METADATA[modeId] ?? THINKING_ICON_METADATA.none;
 		const rainbow = modeId === 'ultra' && isCodexSolModel(model);
 		return {
 			value: modeId,
-			label: mode?.name ?? modeId,
-			description: mode?.description || 'Default thinking behavior.',
+			label: mode?.label ?? modeId,
+			description: mode?.description ?? '',
 			iconId: iconMeta.iconId,
 			toneClass: rainbow ? 'rainbow-ultra-surface' : iconMeta.toneClass,
 			...(rainbow ? { rainbow: true } : {}),

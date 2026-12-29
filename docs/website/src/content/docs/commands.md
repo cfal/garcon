@@ -7,7 +7,7 @@ Choose by who initiates the operation and where it runs.
 
 <h2 id="slash">Composer slash commands</h2>
 
-Type `/` in a conversation composer to see built-ins and discovered agent commands. Garcon built-ins include context clearing, forks, handoffs, queue steering, tags and delayed prompts. Available entries depend on chat mode and integration capabilities. See the [slash command reference](/slash-commands/).
+Type `/` in a conversation composer to see built-ins and discovered agent commands. Garcon built-ins include clearing displayed history, forks, handoffs, queue steering, tags and delayed prompts. Available entries depend on chat mode and integration capabilities. See the [slash command reference](/slash-commands/).
 
 <h2 id="composer">Composer input</h2>
 

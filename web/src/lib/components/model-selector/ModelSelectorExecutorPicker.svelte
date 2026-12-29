@@ -18,7 +18,7 @@
 </script>
 
 <section
-	aria-label="Executors"
+	aria-label={m.settings_tab_executors()}
 	data-slot="model-selector-executors"
 	class="h-full min-h-0 overflow-y-auto overscroll-contain p-1"
 >

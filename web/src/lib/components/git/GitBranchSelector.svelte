@@ -14,6 +14,7 @@
 		GitRefSortKey,
 		GitRemoteStatus,
 	} from '$lib/api/git';
+	import { messageParts } from '$lib/i18n/message-parts';
 	import * as m from '$lib/paraglide/messages.js';
 	import { cn } from '$lib/utils/cn';
 	import GitBranchRefList from './GitBranchRefList.svelte';
@@ -90,7 +91,7 @@
 	let selectedCurrentRef = false;
 
 	const listboxId = $props.id();
-	const currentBranchLabel = $derived(currentBranch || remoteStatus?.branch || 'Branch');
+	const currentBranchLabel = $derived(currentBranch || remoteStatus?.branch || m.git_branch_label());
 	const resolvedTriggerClass = $derived(
 		cn(
 			'min-w-0 flex items-center hover:bg-accent rounded-lg transition-colors duration-150',
@@ -119,11 +120,10 @@
 			menuClass,
 		),
 	);
-	const switchBranchTitle = $derived(
-		pendingSwitchRef
-			? `${pendingSwitchRef.kind === 'local-branch' ? m.git_branch_switch_title_before() : m.git_ref_checkout_title_before()}${pendingSwitchRef.name}${m.git_branch_switch_title_after()}`
-			: '',
+	const switchTitle = $derived(
+		pendingSwitchRef?.kind === 'local-branch' ? m.git_branch_switch_title : m.git_ref_checkout_title,
 	);
+	const switchTitleParts = $derived(messageParts((name) => switchTitle({ name })));
 	const confirmSwitchLabel = $derived(
 		pendingSwitchRef?.kind === 'local-branch'
 			? m.git_branch_switch_confirm()
@@ -376,19 +376,15 @@
 						<GitBranch class="h-5 w-5 text-diff-modified-foreground" />
 					</div>
 					<Dialog.Title
-						aria-label={switchBranchTitle}
+						aria-label={switchTitle({ name: pendingSwitchRef.name })}
 						class="flex min-w-0 max-w-full flex-1 items-baseline overflow-hidden text-left whitespace-nowrap"
 					>
-						<span aria-hidden="true" class="shrink-0"
-							>{pendingSwitchRef.kind === 'local-branch'
-								? m.git_branch_switch_title_before()
-								: m.git_ref_checkout_title_before()}</span
-						>
+						<span aria-hidden="true" class="shrink-0 whitespace-pre">{switchTitleParts[0]}</span>
 						<span aria-hidden="true" class="flex min-w-0 flex-1 items-baseline">
 							<span class="min-w-0 flex-1 truncate" title={pendingSwitchRef.name}>
 								{pendingSwitchRef.name}
 							</span>
-							<span class="shrink-0">{m.git_branch_switch_title_after()}</span>
+							<span class="shrink-0 whitespace-pre">{switchTitleParts[1]}</span>
 						</span>
 					</Dialog.Title>
 				</div>

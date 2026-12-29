@@ -27,6 +27,7 @@ it.each([
 	const view = render(TicketActor, props);
 	await fireEvent.click(screen.getByRole('button', { name: 'Synthetic actor chat …0001' }));
 	if (actor.kind === 'user') expect(view.container.textContent).toContain('You');
+	if (actor.kind !== 'chat') expect(view.container.textContent).toContain('declared for');
 	expect(onOpenChat).toHaveBeenCalledExactlyOnceWith(chatId);
 	await view.rerender({ ...props, chats: [] });
 	expect(screen.queryByRole('button')).toBeNull();

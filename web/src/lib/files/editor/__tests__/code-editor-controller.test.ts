@@ -250,6 +250,30 @@ describe('CodeEditorController', () => {
 		expect(view.state.selection.ranges).toHaveLength(2);
 	});
 
+	it('leaves Enter in Find to an active input method', async () => {
+		const { session, controller } = createController();
+		session.content = 'word word word';
+		const host = parent();
+		controller.attach(host);
+		controller.run('find');
+		const search = host.querySelector<HTMLInputElement>('input[name="search"]')!;
+		search.value = 'word';
+		search.dispatchEvent(new Event('input'));
+		const view = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!;
+		view.dispatch({ selection: { anchor: 0 } });
+		search.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }),
+		);
+		search.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }),
+		);
+		expect(view.state.selection.main.to).toBe(0);
+		search.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+		);
+		expect(view.state.selection.main.to).toBe(4);
+	});
+
 	it('counts only the captured selection and reports invalid regex without native controls', async () => {
 		const { session, controller } = createController();
 		session.content = 'word word word';

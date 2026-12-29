@@ -1,0 +1,50 @@
+---
+title: "快速上手"
+description: "安装 Garcon、创建账号、连接智能体，并在自托管的浏览器工作区中完成你的第一个聊天。"
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Garcon 在浏览器工作区中运行编码智能体。先从一台机器开始，之后再添加远程执行器，而不必改变日常操作界面。
+
+## 安装并启动 {#install-and-start}
+
+在 Linux x86-64 或搭载 Apple Silicon 的 macOS 上，在将托管控制器的机器上安装稳定版套件。你需要 Git、现代浏览器，以及已登录的智能体 CLI 或 API 提供商。将 `~/repos` 替换为包含你项目的现有目录。
+
+```sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+garcon-controller --project-base-dir ~/repos
+```
+
+该套件包含原生的 Rust 控制器、执行器和 CLI。编码智能体的 CLI 需在运行它的机器上单独安装。在 Linux arm64 上，请使用 [Docker](/zh-cn/installation/#docker) 或[从源码构建](/zh-cn/installation/#source-installation)。预发布版本请参阅 [Canary 更新](/zh-cn/installation/#updates)。
+
+打开 `http://127.0.0.1:8080`。首次启动时，在 `/setup` 创建你的账号。Garcon 会自动为你登录并打开工作区。身份验证默认开启。如果要使用另一台电脑的浏览器访问，请配置可访问的绑定地址和 HTTPS，而不是关闭身份验证。请参阅[部署](/zh-cn/deployment/)。
+
+## 连接智能体 {#connect-an-agent}
+
+打开**设置 > 服务器 > 提供商**。登录 Claude Code、Codex 或 Google Antigravity。你也可以添加自定义 API 提供商。对于 Amp、Cursor Agent、Factory Droid、OpenCode 或 Pi，请使用**其他智能体**，并在运行该智能体的机器上配置对应的 CLI。
+
+提供商的可用性取决于执行器。在单台机器的安装中，选择本地。配置了多台机器时，请选择目标执行器，并将自定义提供商分配给该执行器。笔记本电脑上的登录不会为远程工作进程完成身份验证。请参阅[提供商与模型](/zh-cn/providers/)。
+
+## 开始你的第一个聊天 {#start-your-first-chat}
+
+<Steps>
+
+1. 选择**新建聊天**。
+2. 选择执行器，然后选择该机器上的一个项目目录。如果只配置了一个执行器，则默认使用本地执行器。
+3. 选择智能体、模型、支持的推理强度和权限模式。如果需要可复用的指令，请选择前置指令。
+4. 输入一个有明确边界的任务，例如“解释请求处理函数并找出它的测试。不要修改文件”。
+5. 发送提示词。在对话记录中检查工具调用并回答审批请求。
+
+</Steps>
+
+项目目录是一个执行上下文，而不是上传的副本。智能体、文件、终端和 Git 操作都针对该机器上的检出目录运行。
+
+## 检查结果 {#review-the-result}
+
+在聊天旁边打开 Git 来检查更改。使用终端运行相关检查。只暂存你打算提交的更改，然后提交并推送。关闭聊天视图并不意味着其中的工作已经停止；需要停止时请使用聊天的停止控件。
+
+如果想让另一个智能体根据这份说明采取行动，请[在同一个聊天中切换智能体](/zh-cn/switching-agents/)，让它实现并测试该更改。
+
+对于并行工作，当多个智能体可能编辑同一批文件时，请新建另一个聊天并使用单独的工作树。[工作区导航](/zh-cn/workspace/)说明了窗口和标签页的用法；[执行器](/zh-cn/executors/)说明了如何添加另一台机器。

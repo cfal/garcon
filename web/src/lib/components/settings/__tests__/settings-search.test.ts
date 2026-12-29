@@ -26,6 +26,13 @@ describe('settings search', () => {
 			section: 'Behavior',
 		});
 	});
+	it('finds the language setting under Appearance', () => {
+		expect(searchSettings(settingsSearchEntries(), 'Language')).toContainEqual({
+			tab: 'appearance',
+			label: 'Language',
+			section: 'Appearance',
+		});
+	});
 	it.each([
 		'Model controls on the left',
 		'User message alignment',

@@ -1123,6 +1123,18 @@ describe('NewChatForm', () => {
 		expect(onStartChat).toHaveBeenCalledTimes(1);
 	});
 
+	it('leaves Enter in the project path to an active input method', async () => {
+		stubMatchMedia(false);
+		const messageInput = await renderSubmittableForm(vi.fn());
+		const pathInput = screen.getByRole('textbox', { name: 'Project Path' });
+		pathInput.focus();
+		await fireEvent.keyDown(pathInput, { key: 'Enter', isComposing: true });
+		await fireEvent.keyDown(pathInput, { key: 'Enter', keyCode: 229 });
+		expect(document.activeElement).toBe(pathInput);
+		await fireEvent.keyDown(pathInput, { key: 'Enter' });
+		expect(document.activeElement).toBe(messageInput);
+	});
+
 	it('does not submit on composing Enter or keyCode 229 in New Chat', async () => {
 		stubMatchMedia(false);
 		const onStartChat = vi.fn();

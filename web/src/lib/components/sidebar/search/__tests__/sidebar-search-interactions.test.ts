@@ -198,6 +198,28 @@ describe('sidebar search interactions', () => {
 		expect(onSelectChat).toHaveBeenCalledExactlyOnceWith('chat-1');
 	});
 
+	it('leaves Enter and arrow keys to an active input method', async () => {
+		const onSelectChat = vi.fn();
+		const onSelectRun = vi.fn();
+		render(SidebarSearchDialogHost, {
+			filteredChats: [createChat('chat-1', 'First chat'), createChat('chat-2', 'Second chat')],
+			workflowRuns: [createRun('run-1', 'Release check')],
+			sidebarOrder: ['run-1', 'chat-1', 'chat-2'],
+			onSelectChat,
+			onSelectRun,
+		});
+
+		const input = await screen.findByRole('textbox');
+		input.focus();
+		await fireEvent.keyDown(input, { key: 'ArrowDown', isComposing: true });
+		await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+		await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+		expect(onSelectRun).not.toHaveBeenCalled();
+		expect(onSelectChat).not.toHaveBeenCalled();
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onSelectRun).toHaveBeenCalledExactlyOnceWith('run-1');
+	});
+
 	it('activates a workflow run option by touch and click while preserving chat selection', async () => {
 		const onSelectChat = vi.fn();
 		const onSelectRun = vi.fn();

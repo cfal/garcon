@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { appPath } from '$lib/deployment/paths';
 	import { page } from '$app/state';
+	import AuthLanguage from '$lib/components/auth/AuthLanguage.svelte';
 	import SignInForm from '$lib/components/auth/SignInForm.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { safeLoginReturnTo } from './login-return-to';
@@ -23,5 +24,6 @@
 		<SignInForm
 			onSuccess={() => goto(appPath(safeLoginReturnTo(page.url.searchParams.get('returnTo'))))}
 		/>
+		<div class="mt-6"><AuthLanguage /></div>
 	</div>
 </div>

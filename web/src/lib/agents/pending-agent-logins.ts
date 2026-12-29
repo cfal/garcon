@@ -2,6 +2,7 @@ import {
 	getAgentAuthLoginStatus, getAgentAuthStatus, launchAgentAuthLogin, type AgentAuthLoginStatus, type AgentAuthStatus,
 } from '$lib/api/agents.js';
 import { ApiError } from '$lib/api/client.js';
+import * as m from '$lib/paraglide/messages.js';
 
 type LoginEvent = Exclude<AgentAuthLoginStatus, { state: 'idle' }>
 	| { state: 'launching' }
@@ -96,7 +97,7 @@ export class PendingAgentLogins {
 		clearTimeout(pending.expiry);
 		pending.expiry = setTimeout(() => {
 			if (this.#pending.get(agentId) !== pending) return;
-			this.#stop(agentId, { state: 'error', error: 'Sign-in status timed out.' });
+			this.#stop(agentId, { state: 'error', error: m.settings_agents_login_timed_out() });
 		}, ms);
 	}
 

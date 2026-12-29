@@ -35,12 +35,16 @@
 		const value = items[0]?.[key];
 		return value && items.every((s) => s[key] === value) ? value : null;
 	}
-	const executorLabel = (name: string) => name === 'local' ? 'Local' : name;
+	const executorLabel = (name: string) => name === 'local' ? m.executors_local() : name;
 	const folder = $derived(shared(steps, 'folder'));
 	const executor = $derived(shared(steps, 'executor'));
 	const agent = $derived(shared(chats, 'agent'));
 	const model = $derived(shared(chats, 'model'));
-	const common = $derived([folder && 'in ' + folder, executor && 'on ' + executorLabel(executor)].filter(Boolean).join(' '));
+	const common = $derived.by(() => {
+		if (folder && executor) return m.script_approval_steps_in_on({ folder, executor: executorLabel(executor) });
+		if (folder) return m.script_approval_steps_in({ folder });
+		return executor ? m.script_approval_steps_on({ executor: executorLabel(executor) }) : '';
+	});
 	const route = $derived([agent, model].filter(Boolean).join(' '));
 </script>
 
@@ -67,8 +71,8 @@
 			<div class="mt-3 min-w-0 space-y-2 text-sm">
 				{#if common || route}
 					<p class="wrap-anywhere text-foreground">
-						{#if common}All steps run {common}.{/if}
-						{#if route}Chats use {route}.{/if}
+						{common}
+						{#if route}{m.script_approval_chats_use({ route })}{/if}
 					</p>
 				{/if}
 				{#if workflow.inputs !== '{}'}
@@ -85,27 +89,27 @@
 								<span class="text-xs text-muted-foreground tabular-nums">{index + 1}</span>
 								<div class="min-w-0 flex-1 wrap-anywhere">
 									<div class="flex flex-wrap items-center gap-1.5 text-xs">
-										<span class="font-medium">{step.resume ? 'Resume a chat started by this workflow' : step.command ? 'Command' : 'Chat'}</span>
+										<span class="font-medium">{step.resume ? m.script_approval_step_resume() : step.command ? m.script_approval_step_command() : m.command_category_chat()}</span>
 										{#if step.mode}
 											<span class={extra ? 'rounded bg-destructive px-1.5 py-0.5 font-semibold text-destructive-foreground' : 'text-muted-foreground'}>{buildPermissionOptions([step.mode])[0].label}</span>
 										{/if}
 										<span class="ml-auto text-muted-foreground">{step.location}</span>
 									</div>
 									{#if step.alternatives?.length}
-										<p class="text-xs font-medium">Uses one of</p>
+										<p class="text-xs font-medium">{m.script_approval_uses_one_of()}</p>
 										{#each step.alternatives as option, optionIndex (optionIndex)}
 											<p class="text-xs">{option}</p>
 										{/each}
 									{:else if !step.executor && !step.resume}
-										<p class="text-xs font-medium">Target resolved at runtime</p>
+										<p class="text-xs font-medium">{m.script_approval_target_at_runtime()}</p>
 									{/if}
 									{#if step.route}<p class="text-xs">{step.route}</p>{/if}
-									{#if step.scripts}<p class="text-xs">Script permissions · {step.scripts}</p>{/if}
+									{#if step.scripts}<p class="text-xs">{m.script_approval_script_permissions({ permissions: step.scripts })}</p>{/if}
 									{#if target || step.outside}
-										<p class={step.outside ? 'mt-1 rounded border-l-4 border-destructive bg-destructive/10 px-1 font-semibold text-foreground' : 'text-xs text-muted-foreground'}>{[step.outside && 'Outside this project', target].filter(Boolean).join(' · ')}</p>
+										<p class={step.outside ? 'mt-1 rounded border-l-4 border-destructive bg-destructive/10 px-1 font-semibold text-foreground' : 'text-xs text-muted-foreground'}>{[step.outside && m.script_approval_outside_project(), target].filter(Boolean).join(' · ')}</p>
 									{/if}
 									<p class="mt-1 whitespace-pre-wrap" class:font-mono={step.command}>{step.text}</p>
-									{#if step.addsData}<p class="mt-1 text-xs font-medium">Adds data</p>{/if}
+									{#if step.addsData}<p class="mt-1 text-xs font-medium">{m.script_approval_adds_data()}</p>{/if}
 								</div>
 							</li>
 						{/each}

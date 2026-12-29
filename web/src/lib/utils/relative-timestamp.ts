@@ -1,22 +1,31 @@
+import { formatLocale } from './format-locale';
+
 export interface RelativeTimestamp {
 	label: string;
 	tooltip: string;
 }
 
-const LONG_DATE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
-	dateStyle: 'medium',
-	timeStyle: 'short',
-});
+interface TimestampFormatters {
+	readonly dateTime: Intl.DateTimeFormat;
+	readonly relative: Intl.RelativeTimeFormat;
+	readonly now: Intl.RelativeTimeFormat;
+}
 
-const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat(undefined, {
-	numeric: 'always',
-	style: 'narrow',
-});
+const formattersByLocale = new Map<string | undefined, TimestampFormatters>();
 
-const NOW_FORMATTER = new Intl.RelativeTimeFormat(undefined, {
-	numeric: 'auto',
-	style: 'narrow',
-});
+function formatters(): TimestampFormatters {
+	const locale = formatLocale();
+	let cached = formattersByLocale.get(locale);
+	if (!cached) {
+		cached = {
+			dateTime: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
+			relative: new Intl.RelativeTimeFormat(locale, { numeric: 'always', style: 'narrow' }),
+			now: new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' }),
+		};
+		formattersByLocale.set(locale, cached);
+	}
+	return cached;
+}
 
 const SECOND_MS = 1_000;
 const MINUTE_MS = 60 * SECOND_MS;
@@ -44,7 +53,7 @@ function formatRelativeLabel(timestamp: Date, currentTime: Date): string {
 	const absoluteElapsedMs = Math.abs(elapsedMs);
 
 	if (absoluteElapsedMs < MINUTE_MS) {
-		return NOW_FORMATTER.format(0, 'second');
+		return formatters().now.format(0, 'second');
 	}
 
 	const bucket =
@@ -53,7 +62,7 @@ function formatRelativeLabel(timestamp: Date, currentTime: Date): string {
 	const count = Math.max(1, Math.floor(absoluteElapsedMs / bucket.divisorMs));
 	const signedCount = elapsedMs < 0 ? count : -count;
 
-	return RELATIVE_TIME_FORMATTER.format(signedCount, bucket.unit);
+	return formatters().relative.format(signedCount, bucket.unit);
 }
 
 export function formatRelativeTimestamp(
@@ -67,6 +76,6 @@ export function formatRelativeTimestamp(
 
 	return {
 		label: formatRelativeLabel(parsed, currentTime),
-		tooltip: LONG_DATE_TIME_FORMATTER.format(parsed),
+		tooltip: formatters().dateTime.format(parsed),
 	};
 }

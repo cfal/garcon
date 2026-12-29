@@ -22,7 +22,7 @@
 	);
 
 	const statusLabel = $derived.by(() => {
-		if (!executors.ghAvailable(executorId)) return 'Unavailable';
+		if (!executors.ghAvailable(executorId)) return m.common_unavailable();
 		if (!ghCapability.hasChecked || ghCapability.isLoading) return m.settings_gh_status_checking();
 		if (ghCapability.lastError) return m.settings_gh_status_error();
 		if (ghCapability.available) {

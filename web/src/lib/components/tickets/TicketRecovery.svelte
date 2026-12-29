@@ -2,6 +2,7 @@
 	import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 	import { copyToClipboard } from '$lib/utils/clipboard.js';
 	import TicketDraftFeedback from './TicketDraftFeedback.svelte';
+	import { ticketDraftKindLabel } from './ticket-presentation.js';
 	import * as m from '$lib/paraglide/messages.js';
 	let { controller }: { controller: TicketsController } = $props();
 	let message = $state('');
@@ -34,7 +35,10 @@
 		<summary>{m.tickets_recovery()} · {count}</summary>
 		<p class="ticket-muted">{m.tickets_recovery_hint()}</p>
 		{#each retained as draft (draft.current.id)}<div class="ticket-recovery-entry">
-				<strong>{draft.current.ticketId ?? m.tickets_new()} · {draft.current.kind}</strong><button
+				<strong>{draft.current.ticketId
+						? `${draft.current.ticketId} · ${ticketDraftKindLabel(draft.current.kind)}`
+						: ticketDraftKindLabel(draft.current.kind)}</strong
+				><button
 					type="button"
 					class="ticket-text-button"
 					onclick={() => controller.openDraft(draft)}>{m.tickets_recovery_open()}</button

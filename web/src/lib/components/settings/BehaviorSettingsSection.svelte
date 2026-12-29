@@ -220,6 +220,7 @@
 					oninput={() => (snippetTriggerError = null)}
 					onblur={commitSnippetTrigger}
 					onkeydown={(event) => {
+						if (event.isComposing || event.keyCode === 229) return;
 						if (event.key === 'Enter') {
 							event.preventDefault();
 							commitSnippetTrigger();
@@ -271,7 +272,9 @@
 					{/each}
 				</select>
 			</div>
-			<div class="flex items-center justify-between gap-4 border-t border-border py-2">
+			<div
+				class="flex flex-col items-start gap-2 border-t border-border py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
 				<div class="min-w-0">
 					<div class="text-sm font-medium text-foreground">{m.settings_file_recovery_title()}</div>
 					<p class="mt-0.5 text-xs text-muted-foreground">
@@ -292,7 +295,9 @@
 					{m.settings_file_recovery_clear()}
 				</Button>
 			</div>
-			<div class="flex items-center justify-between gap-4 border-t border-border py-2">
+			<div
+				class="flex flex-col items-start gap-2 border-t border-border py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
 				<div class="min-w-0">
 					<div class="text-sm font-medium text-foreground">
 						{m.onboarding_setup_wizard_label()}
@@ -301,7 +306,12 @@
 						{m.onboarding_restart_wizard_hint()}
 					</p>
 				</div>
-				<Button variant="outline" size="sm" onclick={() => appShell.openOnboardingWizard()}>
+				<Button
+					variant="outline"
+					size="sm"
+					class="h-auto min-h-8 max-w-full py-1 whitespace-normal"
+					onclick={() => appShell.openOnboardingWizard()}
+				>
 					{m.onboarding_restart_wizard()}
 				</Button>
 			</div>

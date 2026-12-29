@@ -1,0 +1,35 @@
+---
+title: Garcon マニュアル
+description: Garcon をインストールし、プロジェクトでコーディングエージェントを実行して、複数のマシンにまたがる作業を管理します。
+sidebar:
+  label: 概要
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+[Garcon](https://garconcode.com/) は、コーディングエージェントのためのセルフホスト型ワークスペースです。1 台のマシンでコントローラーを実行し、ブラウザーで開けば、エージェント、ファイル、Git、ターミナルを同じプロジェクト内で使って作業できます。
+
+<CardGrid>
+  <LinkCard title="最初のチャットを始める" href="/ja/getting-started/" description="Garcon をインストールしてアカウントを作成し、エージェントにタスクを与えます。" />
+  <LinkCard title="ワークスペースを設定する" href="/ja/workspace/" description="チャット、差分、ターミナルを並べて表示します。" />
+  <LinkCard title="別のマシンを接続する" href="/ja/executors/connect/" description="リポジトリやツールがあるマシンでエージェントを実行します。" />
+  <LinkCard title="ワークフローを自動化する" href="/ja/workflows/" description="ワークフローをシミュレーションしてから、実際の実行を開始します。" />
+</CardGrid>
+
+## 最初のセットアップ {#first-setup}
+
+- <span id="requirements">**要件。**</span> Git、最新のブラウザー、エージェントへのログイン情報または API プロバイダーを用意します。
+- <span id="install">**インストール。**</span> [Linux x86-64 または Apple Silicon の macOS 向けインストーラー](/ja/installation/)、[ソースからのビルド](/ja/installation/#source-installation)、[Docker](/ja/installation/#docker) のいずれかを選びます。
+- <span id="account">**アカウント。**</span> 初回起動時に[アカウントを作成](/ja/security/#account-and-sessions)します。
+- <span id="connect">**接続。**</span> エージェントを実行するマシンで[プロバイダー](/ja/providers/)を設定します。
+- <span id="first-chat">**最初のチャット。**</span> [マシン、プロジェクト、モデルを選択する](/ja/getting-started/#start-your-first-chat)か、[CLI からチャットを開始する](/ja/cli/#discover-and-start)方法があります。
+
+## 最初のチャットのその先 {#beyond-the-first-chat}
+
+- 1 つのエージェントにバグの原因を調べさせた後、[同じチャットでエージェントを切り替えて](/ja/switching-agents/)修正させることができます。
+- [Garcon Script](/ja/garcon-script/) を使って、独立した 2 つのレビューを集められます。
+- <span id="skills">[Garcon Skills](/ja/skills/)</span> を使うと、エージェントがワークスペース内の作業を連携できます。
+- <span id="configuration">[サーバーのオプション](/ja/configuration/)</span>と[設定](/ja/settings/)では、コントローラーとブラウザーの環境設定を行えます。
+- <span id="security">[認証と実行環境の信頼](/ja/security/)</span>では、インストール済み環境を外部に公開する前に確認すべき点を説明しています。
+
+このマニュアルは開発ビルドに沿っています。機能は最新の[安定版リリース](https://github.com/cfal/garcon/releases/latest)とは異なる場合があります。コントローラー、CLI、実行環境は同じビルドに揃えてください。

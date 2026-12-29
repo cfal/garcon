@@ -61,3 +61,8 @@ it('disables repeat clicks until registration succeeds', async () => {
 	pending.resolve({ success: true });
 	await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/tools/'));
 });
+
+it('offers the language picker on the setup page', () => {
+	render(Setup);
+	expect(screen.getByRole('combobox', { name: m.settings_language() })).toBeTruthy();
+});

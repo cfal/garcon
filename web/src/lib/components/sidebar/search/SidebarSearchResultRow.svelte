@@ -51,10 +51,10 @@
 	);
 
 	function roleLabel(role: ChatSearchSnippetRole): string {
-		if (role === 'user') return 'User';
-		if (role === 'assistant') return 'Assistant';
-		if (role === 'tool') return 'Tool';
-		return 'System';
+		if (role === 'user') return m.sidebar_search_role_user();
+		if (role === 'assistant') return m.sidebar_search_role_assistant();
+		if (role === 'tool') return m.sidebar_search_role_tool();
+		return m.sidebar_search_role_system();
 	}
 
 	function selectResult(): void {

@@ -25,6 +25,15 @@ it('opens the recorded source only on activation and disables deleted-chat navig
 				action: 'created',
 				ticket: syntheticTicket(),
 			},
+			{
+				sequence: 2,
+				ticketId: 'G-1',
+				at: '2026-01-01T01:00:00.000Z',
+				actor: syntheticTicket().createdBy,
+				source: null,
+				action: 'updated',
+				changes: [{ field: 'title', before: 'Old title', after: 'New title' }],
+			},
 		],
 	};
 	const onOpenSource = vi.fn();
@@ -38,6 +47,8 @@ it('opens the recorded source only on activation and disables deleted-chat navig
 	const view = render(TicketActivity, props);
 	expect(api.history).not.toHaveBeenCalled();
 	expect(onOpenSource).not.toHaveBeenCalled();
+	expect(screen.getByText('Title')).toBeTruthy();
+	expect(screen.queryByText('title')).toBeNull();
 	await fireEvent.click(screen.getByRole('button', { name: 'Open source' }));
 	expect(onOpenSource).toHaveBeenCalledExactlyOnceWith(source);
 	await view.rerender({ ...props, chats: [] });

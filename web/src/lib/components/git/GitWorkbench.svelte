@@ -260,7 +260,7 @@
 		return {
 			type: 'discard',
 			file: staging.pendingDiscardFile,
-			message: `Are you sure you want to discard changes in "${name}"? This cannot be undone.`,
+			message: m.git_discard_confirm({ name }),
 		};
 	});
 </script>
@@ -349,7 +349,7 @@
 					? 'border-b-2 border-interactive-accent text-interactive-accent'
 					: 'text-muted-foreground hover:text-foreground'}"
 			>
-				<span class="truncate">{tab === 'unstaged' ? 'Unstaged' : 'Staged'}</span>
+				<span class="truncate">{tab === 'unstaged' ? m.git_changes_unstaged() : m.git_action_staged()}</span>
 				<span class="ml-1 text-[10px] opacity-70"
 					>({tab === 'unstaged' ? files.unstagedFileCount() : files.stagedFileCount()})</span
 				>
@@ -547,7 +547,7 @@
 								? 'border-b-2 border-interactive-accent text-interactive-accent'
 								: 'text-muted-foreground hover:text-foreground'}"
 						>
-							{pane === 'files' ? 'Files' : 'Diff'}
+							{pane === 'files' ? m.git_diff_document_files() : m.git_diff_document_diff()}
 						</button>
 					{/each}
 				</div>

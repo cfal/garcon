@@ -6,6 +6,7 @@ import {
 } from '$shared/chat-types';
 import { isRecord } from '$shared/json';
 import type { PermissionTerminalState } from './conversation-feed-items.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface HistoricalAskUserQuestion {
 	request: PermissionRequestMessage;
@@ -141,7 +142,7 @@ function terminalFromResult(
 	const rawText = rawToolResultText(result.content);
 	if (answers) {
 		if (Object.keys(answers).length === 0) {
-			return { state: 'resolved', allowed: false, reason: rawText || 'User skipped question' };
+			return { state: 'resolved', allowed: false, reason: rawText || m.chat_permission_question_skipped() };
 		}
 		const textAnswers = isRecord(result.content.toolUseResult)
 			? result.content.toolUseResult.textAnswers
@@ -155,7 +156,7 @@ function terminalFromResult(
 	}
 
 	if (/did not answer|declined to answer|skipped question|skipped the question/i.test(rawText)) {
-		return { state: 'resolved', allowed: false, reason: rawText || 'User skipped question' };
+		return { state: 'resolved', allowed: false, reason: rawText || m.chat_permission_question_skipped() };
 	}
 
 	const legacyAnswers = answersFromLegacyText(tool, rawText);

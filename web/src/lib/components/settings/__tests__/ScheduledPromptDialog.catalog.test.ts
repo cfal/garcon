@@ -125,6 +125,18 @@ it('cancels pending scheduled snippets when the same target changes execution po
 	expect(input.readOnly).toBe(false);
 });
 
+it('ignores composing save shortcuts while the schedule is valid', async () => {
+	const { onSave } = renderExistingSchedule();
+	const save = await screen.findByRole<HTMLButtonElement>('button', { name: 'Save Prompt' });
+	await waitFor(() => expect(save.disabled).toBe(false));
+	const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, isComposing: true });
+	await fireEvent.keyDown(input, { key: 'Enter', metaKey: true, keyCode: 229 });
+	expect(onSave).not.toHaveBeenCalled();
+	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+	await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+});
+
 it('retains fields but blocks click and keyboard retries after unknown creation', async () => {
 	const { prompt, onSave } = renderExistingSchedule();
 	onSave.mockRejectedValue(new ApiMutationOutcomeUnknownError('Check Scheduled prompts before creating another.'));

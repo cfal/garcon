@@ -5,6 +5,7 @@
 	import type { GitDiffTab } from '$lib/api/git.js';
 	import type { GitVirtualFileHeaderRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { gitFileCategoryLabel } from './git-file-category-label';
 
 	interface GitVirtualFileHeaderProps {
 		row: GitVirtualFileHeaderRow;
@@ -36,17 +37,17 @@
 		const status = row.file.workTreeStatus.trim() || row.file.indexStatus.trim() || 'M';
 		switch (status) {
 			case '?':
-				return 'Untracked';
+				return m.git_changes_untracked();
 			case 'A':
-				return 'Added';
+				return m.git_diff_document_status_added();
 			case 'D':
-				return 'Deleted';
+				return m.git_diff_document_status_deleted();
 			case 'R':
-				return 'Renamed';
+				return m.git_diff_document_status_renamed();
 			case 'C':
-				return 'Copied';
+				return m.git_diff_document_status_copied();
 			default:
-				return 'Modified';
+				return m.git_diff_document_status_modified();
 		}
 	});
 	let unstagedStatus = $derived(
@@ -77,7 +78,7 @@
 	</span>
 	{#if row.file.category !== 'normal'}
 		<span class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-			{row.file.category}
+			{gitFileCategoryLabel(row.file.category)}
 		</span>
 	{/if}
 	<span class="hidden rounded bg-muted px-1.5 py-0.5 text-[10px] text-git-added sm:inline">

@@ -28,6 +28,7 @@ import {
 	type AgentModels,
 	type ModelOption,
 } from './model-catalog-snapshot.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export type { AgentMetadata, ModelOption } from './model-catalog-snapshot.js';
 
@@ -544,7 +545,7 @@ export class ModelCatalogStore {
 				(this.#inventoryInstance !== null && this.#inventoryInstance !== responseInstance)) {
 				const inventory = this.#inventoryInstance;
 				this.#revokeValidation();
-				this.error = 'Executor changed during model discovery.';
+				this.error = m.model_catalog_executor_changed();
 				if (this.#mismatches.has(servingInstance)) return;
 				this.#mismatches.add(servingInstance);
 				const owner = this.#owner;
@@ -579,7 +580,7 @@ export class ModelCatalogStore {
 			if (!retryable || (error instanceof ApiError && error.errorCode === 'EXECUTOR_UNAVAILABLE'))
 				this.#revokeValidation();
 			this.#refreshDirty = retryable && this.isValidated;
-			this.error = this.#refreshDirty ? null : formatRequestErrorMessage(error, 'Unknown error');
+			this.error = this.#refreshDirty ? null : formatRequestErrorMessage(error, m.common_unknown_error());
 			const delay = CATALOG_RETRY_DELAYS_MS[this.#retryAttempt];
 			if (retryable && delay !== undefined && this.#loginRefreshInstance === null && this.#ready(this.executorId)) {
 				this.#retryAttempt++;

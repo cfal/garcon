@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MessageSlot from '$lib/components/shared/MessageSlot.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
@@ -25,8 +26,9 @@
 		<div class="space-y-2">
 			<div class="text-sm font-medium text-foreground">{m.git_revert_title()}</div>
 			<div class="text-sm text-muted-foreground">
-				{m.git_revert_description_prefix()}
-				<span class="font-mono text-foreground">{commitShortHash}</span>.
+				<MessageSlot message={(commit) => m.git_revert_description({ commit })}>
+					<span class="font-mono text-foreground">{commitShortHash}</span>
+				</MessageSlot>
 			</div>
 			<div class="rounded border border-border bg-muted/30 px-3 py-2 text-xs text-foreground">
 				{commitSubject || commitShortHash}

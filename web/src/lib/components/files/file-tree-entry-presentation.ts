@@ -4,6 +4,7 @@ import type {
 	OptionalFileTreeColumnKey,
 } from '$lib/files/tree/file-tree.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
+import { formatLocale } from '$lib/utils/format-locale';
 
 export interface FileTreeDetailPresentation {
 	readonly key: OptionalFileTreeColumnKey;
@@ -42,7 +43,7 @@ export function formatFileTreeModified(value: string | null, now = Date.now()): 
 	if (remaining < 24) return m.filetree_hours_ago({ count: remaining });
 	remaining = Math.floor(remaining / 24);
 	if (remaining < 30) return m.filetree_days_ago({ count: remaining });
-	return new Date(timestamp).toLocaleDateString();
+	return new Date(timestamp).toLocaleDateString(formatLocale());
 }
 
 export function presentFileTreeDetail(

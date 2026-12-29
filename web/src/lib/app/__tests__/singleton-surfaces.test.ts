@@ -165,6 +165,26 @@ describe('SingletonSurfaceRegistry', () => {
 		expect(dispose).toHaveBeenCalledOnce();
 		expect(registry.ticketsIfPresent()).toBeNull();
 	});
+	it('warns before unload while a commit draft is retained', () => {
+		const gitDeps = createGitSurfaceTestDeps();
+		const controller = new CommitController(gitDeps);
+		const registry = new SingletonSurfaceRegistry({
+			...unusedSingletonFactories,
+			...gitDeps,
+			createCommit: () => controller,
+			createPullRequests: () => newPullRequestsStore(),
+		});
+		registries.push(registry);
+		registry.commit();
+		controller.message = 'Synthetic commit draft';
+		const exit = new Event('beforeunload', { cancelable: true });
+		window.dispatchEvent(exit);
+		expect(exit.defaultPrevented).toBe(true);
+		controller.discardDrafts();
+		const clean = new Event('beforeunload', { cancelable: true });
+		window.dispatchEvent(clean);
+		expect(clean.defaultPrevented).toBe(false);
+	});
 	it('retains the Tickets exit guard after closing a renderer with old-store recovery', () => {
 		const harness = ticketTestHarness();
 		const gitDeps = createGitSurfaceTestDeps();

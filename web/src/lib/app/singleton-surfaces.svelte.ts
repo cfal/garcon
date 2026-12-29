@@ -15,6 +15,7 @@ import { GitCompareSurfaceController } from '$lib/git/review/git-compare-surface
 import type { GitComparisonPreferences } from '$lib/git/review/git-comparison-preferences.js';
 import type { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
+import { CommitExitGuard } from '$lib/git/commit/commit-exit-guard.js';
 import { ChatMapController } from '$lib/chat-map/chat-map-controller.svelte.js';
 import { CanvasController } from '$lib/chat-canvas/canvas-controller.svelte.js';
 import { CanvasExitGuard } from '$lib/chat-canvas/canvas-exit-guard.js';
@@ -79,9 +80,13 @@ export class SingletonSurfaceRegistry {
 		browserCanvasRecovery,
 		() => this.chatCanvasIfPresent()?.session ?? null,
 	);
+	readonly #commitExitGuard = new CommitExitGuard(
+		() => this.commitIfPresent()?.retainedDraftCount ?? 0,
+	);
 
 	constructor(private readonly deps: SingletonSurfaceRegistryDeps) {
 		this.#canvasExitGuard.activate();
+		this.#commitExitGuard.activate();
 		this.#factories = {
 			tickets: () => this.deps.createTickets(),
 			git: () => new GitWorkbenchSurfaceController(this.deps),
@@ -217,6 +222,7 @@ export class SingletonSurfaceRegistry {
 	destroy(): void {
 		for (const kind of [...this.#controllers.keys()]) this.#destroySurface(kind);
 		this.#canvasExitGuard.dispose();
+		this.#commitExitGuard.dispose();
 	}
 
 	#controller<K extends keyof SingletonControllerByKind>(kind: K): SingletonControllerByKind[K] {

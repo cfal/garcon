@@ -50,6 +50,31 @@ function workspaceBoundary(depth = 1) {
 		message: 'Keep feature dependencies out of the workspace kernel.',
 	};
 }
+const rawFetchSyntax = {
+	selector: [
+		'ImportSpecifier[imported.name="apiFetch"]',
+		'ExportSpecifier[local.name="apiFetch"]',
+		'MemberExpression[computed=false][property.name="apiFetch"]',
+		'MemberExpression[computed=true][property.value="apiFetch"]',
+		'ObjectPattern > Property[key.name="apiFetch"]',
+	].join(', '),
+	message: 'Keep raw authenticated HTTP handling in lib/api; consume a domain API function.',
+};
+const untranslatedText = String.raw`[value=/^(?!\s*(px|MiB|stderr|\(JSON\))\s*$)[^]*\p{L}{2,}/u]`;
+const translatableAttributes = 'aria-label|aria-description|title|placeholder|alt';
+const untranslatedExpressionLiteral = String.raw`[value=/^\p{Lu}\p{Ll}|\s\p{L}/u]`;
+const untranslatedTemplateLiteral = String.raw`[value.cooked=/^\p{Lu}\p{Ll}|\s\p{L}/u]`;
+const untranslatedSyntax = [
+	String.raw`SvelteText${untranslatedText}:not(SvelteElement[name.name=/^(code|kbd|pre|style|script)$/] *):not(SvelteStyleElement *):not(SvelteScriptElement *)`,
+	String.raw`SvelteAttribute[key.name=/^(${translatableAttributes})$/] > SvelteLiteral[value=/\p{L}{2,}/u]`,
+	String.raw`SvelteMustacheTag:not(SvelteAttribute > SvelteMustacheTag):not(SvelteStyleDirective > SvelteMustacheTag) Literal${untranslatedExpressionLiteral}`,
+	String.raw`SvelteMustacheTag:not(SvelteAttribute > SvelteMustacheTag):not(SvelteStyleDirective > SvelteMustacheTag) TemplateElement${untranslatedTemplateLiteral}`,
+	String.raw`SvelteAttribute[key.name=/^(${translatableAttributes})$/] SvelteMustacheTag Literal${untranslatedExpressionLiteral}`,
+	String.raw`SvelteAttribute[key.name=/^(${translatableAttributes})$/] SvelteMustacheTag TemplateElement${untranslatedTemplateLiteral}`,
+].map((selector) => ({
+	selector,
+	message: 'Add this text to web/messages and use the message, so every language can translate it.',
+}));
 const workspaceTypeConsumers = [
 	'src/lib/workspace/file-dialog-coordinator.ts',
 	'src/lib/workspace/workspace-chat-tiling.ts',
@@ -245,18 +270,12 @@ export default defineConfig(
 	{
 		files: ['src/**/*.{ts,svelte}'],
 		ignores: ['src/lib/api/**', 'src/**/__tests__/**'],
-		rules: {
-			'no-restricted-syntax': ['error', {
-				selector: [
-					'ImportSpecifier[imported.name="apiFetch"]',
-					'ExportSpecifier[local.name="apiFetch"]',
-					'MemberExpression[computed=false][property.name="apiFetch"]',
-					'MemberExpression[computed=true][property.value="apiFetch"]',
-					'ObjectPattern > Property[key.name="apiFetch"]',
-				].join(', '),
-				message: 'Keep raw authenticated HTTP handling in lib/api; consume a domain API function.',
-			}],
-		},
+		rules: { 'no-restricted-syntax': ['error', rawFetchSyntax] },
+	},
+	{
+		files: ['src/**/*.svelte'],
+		ignores: ['src/**/__tests__/**', 'src/lib/components/settings/TypographyPreview.svelte'],
+		rules: { 'no-restricted-syntax': ['error', rawFetchSyntax, ...untranslatedSyntax] },
 	},
 	{
 		files: ['src/**/*.{ts,svelte}'],

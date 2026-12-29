@@ -23,6 +23,7 @@ import {
 import { ApiError } from '$lib/api/client.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 import type { GitWorkbenchMutationRunner } from '$lib/git/workbench/git-workbench-types.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export type GitInspectorView = 'none' | 'conflicts' | 'stash' | 'history' | 'graph';
 
@@ -88,7 +89,7 @@ export class GitPorcelainState {
 
 	async loadConflicts(project: GitProjectTarget, parent?: PorcelainLoadContext): Promise<void> {
 		await this.withLoading(
-			'Failed to load conflicts',
+			m.git_porcelain_load_conflicts_failed,
 			async (context) => {
 				this.conflicts = [];
 				this.conflictDetails = null;
@@ -110,7 +111,7 @@ export class GitPorcelainState {
 	}
 
 	async selectConflict(project: GitProjectTarget, filePath: string): Promise<void> {
-		await this.withLoading('Failed to load conflict details', async (context) => {
+		await this.withLoading(m.git_porcelain_load_conflict_details_failed, async (context) => {
 			this.conflictDetails = null;
 			const details = await getGitConflictDetails(project, filePath, { signal: context.signal });
 			if (this.isActiveLoad(context)) this.conflictDetails = details;
@@ -123,7 +124,7 @@ export class GitPorcelainState {
 		side: 'ours' | 'theirs',
 	): Promise<void> {
 		if (!this.canMutateConflict(project, filePath)) return;
-		await this.withLoading('Failed to accept conflict side', async (context) => {
+		await this.withLoading(m.git_porcelain_accept_conflict_side_failed, async (context) => {
 			await this.deps.runGitMutation(project, async () => {
 				const result = await gitAcceptConflictSide(project, filePath, side);
 				if (result.success && this.isActiveLoad(context) && this.deps.isCurrentTarget(project)) {
@@ -137,7 +138,7 @@ export class GitPorcelainState {
 
 	async markConflictResolved(project: GitProjectTarget, filePath: string): Promise<void> {
 		if (!this.canMutateConflict(project, filePath)) return;
-		await this.withLoading('Failed to mark conflict resolved', async (context) => {
+		await this.withLoading(m.git_porcelain_mark_conflict_resolved_failed, async (context) => {
 			await this.deps.runGitMutation(project, async () => {
 				const result = await gitMarkConflictResolved(project, filePath);
 				if (result.success && this.isActiveLoad(context) && this.deps.isCurrentTarget(project)) {
@@ -160,7 +161,7 @@ export class GitPorcelainState {
 
 	async loadStashes(project: GitProjectTarget, parent?: PorcelainLoadContext): Promise<void> {
 		await this.withLoading(
-			'Failed to load stashes',
+			m.git_porcelain_load_stashes_failed,
 			async (context) => {
 				const result = await getGitStashes(project, { signal: context.signal });
 				if (!this.isActiveLoad(context)) return;
@@ -172,7 +173,7 @@ export class GitPorcelainState {
 
 	async createStash(project: GitProjectTarget): Promise<void> {
 		if (!this.deps.isCurrentTarget(project) || !this.deps.ensureFreshForGitMutation()) return;
-		await this.withLoading('Failed to create stash', async (context) => {
+		await this.withLoading(m.git_porcelain_create_stash_failed, async (context) => {
 			await this.deps.runGitMutation(project, async () => {
 				const result = await gitCreateStash(project, this.stashMessage, this.stashIncludeUntracked);
 				if (result.success && this.isActiveLoad(context) && this.deps.isCurrentTarget(project)) {
@@ -188,7 +189,7 @@ export class GitPorcelainState {
 	async applyStash(project: GitProjectTarget, stash: GitStashTarget): Promise<void> {
 		const target = { ref: stash.ref, hash: stash.hash };
 		if (!this.deps.isCurrentTarget(project) || !this.deps.ensureFreshForGitMutation()) return;
-		await this.withLoading('Failed to apply stash', async (context) => {
+		await this.withLoading(m.git_porcelain_apply_stash_failed, async (context) => {
 			await this.deps.runGitMutation(project, async () => {
 				const result = await this.submitStashAction(project, context, () =>
 					gitApplyStash(project, target),
@@ -203,7 +204,7 @@ export class GitPorcelainState {
 	async popStash(project: GitProjectTarget, stash: GitStashTarget): Promise<void> {
 		const target = { ref: stash.ref, hash: stash.hash };
 		if (!this.deps.isCurrentTarget(project) || !this.deps.ensureFreshForGitMutation()) return;
-		await this.withLoading('Failed to pop stash', async (context) => {
+		await this.withLoading(m.git_porcelain_pop_stash_failed, async (context) => {
 			await this.deps.runGitMutation(project, async () => {
 				const result = await this.submitStashAction(project, context, () =>
 					gitPopStash(project, target),
@@ -220,7 +221,7 @@ export class GitPorcelainState {
 	async dropStash(project: GitProjectTarget, stash: GitStashTarget): Promise<void> {
 		const target = { ref: stash.ref, hash: stash.hash };
 		if (!this.deps.isCurrentTarget(project) || !this.deps.ensureFreshForGitMutation()) return;
-		await this.withLoading('Failed to drop stash', async (context) => {
+		await this.withLoading(m.git_porcelain_drop_stash_failed, async (context) => {
 			await this.deps.runGitMutation(project, async () => {
 				const result = await this.submitStashAction(project, context, () =>
 					gitDropStash(project, target),
@@ -254,7 +255,7 @@ export class GitPorcelainState {
 
 	private async loadHistory(project: GitProjectTarget): Promise<void> {
 		const filePath = this.deps.selectedFile();
-		await this.withLoading('Failed to load file history', async (context) => {
+		await this.withLoading(m.git_porcelain_load_file_history_failed, async (context) => {
 			const { signal } = context;
 			if (!filePath) {
 				this.fileHistory = [];
@@ -274,7 +275,7 @@ export class GitPorcelainState {
 	}
 
 	private async loadGraph(project: GitProjectTarget): Promise<void> {
-		await this.withLoading('Failed to load commit graph', async (context) => {
+		await this.withLoading(m.git_porcelain_load_commit_graph_failed, async (context) => {
 			const result = await getGitGraph(project, 30, { signal: context.signal });
 			if (this.isActiveLoad(context)) this.graphCommits = result.commits;
 		});
@@ -309,7 +310,7 @@ export class GitPorcelainState {
 	}
 
 	private async withLoading(
-		label: string,
+		failure: (inputs: { detail: string }) => string,
 		action: (context: PorcelainLoadContext) => Promise<void>,
 		parent?: PorcelainLoadContext,
 	): Promise<void> {
@@ -322,7 +323,7 @@ export class GitPorcelainState {
 			if (isAbortError(error)) return;
 			if (this.isActiveLoad(context)) {
 				this.deps.surfaceError(
-					`${label}: ${error instanceof Error ? error.message : String(error)}`,
+					failure({ detail: error instanceof Error ? error.message : String(error) }),
 				);
 			}
 		} finally {

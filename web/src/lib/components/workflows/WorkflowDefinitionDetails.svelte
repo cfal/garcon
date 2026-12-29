@@ -10,6 +10,7 @@
 		type WorkflowDefinitionBrowser,
 		type WorkflowPreparedRevision,
 	} from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+	import MessageSlot from '$lib/components/shared/MessageSlot.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowBundleDiff from './WorkflowBundleDiff.svelte';
 
@@ -236,7 +237,7 @@
 
 {#snippet author(save: WorkflowDefinition)}
 	{#if save.savedByChatId}
-		<p>Saved by <WorkflowSavingChat id={save.savedByChatId} /></p>
+		<p><MessageSlot message={(chat) => m.workflow_saved_by({ chat })}><WorkflowSavingChat id={save.savedByChatId} /></MessageSlot></p>
 	{/if}
 {/snippet}
 

@@ -106,6 +106,7 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			event.preventDefault();
 			moveActive(event.key === 'ArrowDown' ? 1 : -1);

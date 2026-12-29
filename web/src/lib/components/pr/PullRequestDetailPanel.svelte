@@ -11,6 +11,7 @@
 	import PullRequestHeader from './PullRequestHeader.svelte';
 	import PullRequestChangesTab from './PullRequestChangesTab.svelte';
 	import PullRequestChecksTab from './PullRequestChecksTab.svelte';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	interface PullRequestDetailPanelProps {
 		controller: PullRequestsStore;
@@ -74,8 +75,8 @@
 					{tab.label()}
 					{#if tab.id === 'changes'}
 						<span class="text-xs tabular-nums">
-							<span class="text-git-added">+{entry.pull.additions.toLocaleString()}</span>
-							<span class="text-git-deleted">−{entry.pull.deletions.toLocaleString()}</span>
+							<span class="text-git-added">+{entry.pull.additions.toLocaleString(formatLocale())}</span>
+							<span class="text-git-deleted">−{entry.pull.deletions.toLocaleString(formatLocale())}</span>
 						</span>
 					{/if}
 				</button>

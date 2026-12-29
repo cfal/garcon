@@ -1,0 +1,50 @@
+---
+title: "開始使用"
+description: "安裝 Garcon、建立帳號、連接代理程式，並在自行託管的瀏覽器工作區中完成第一個聊天。"
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Garcon 在瀏覽器工作區中執行程式設計代理程式。先從一台機器開始，之後再加入遠端執行器，而不必把日常工作流程搬到另一個介面。
+
+## 安裝與啟動 {#install-and-start}
+
+在 Linux x86-64 或搭載 Apple Silicon 的 macOS 上，在將要託管控制器的機器上安裝穩定版套件。你需要 Git、現代瀏覽器，以及已登入的代理程式 CLI 或 API 供應商。將 `~/repos` 替換為存放你專案的現有目錄。
+
+```sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+garcon-controller --project-base-dir ~/repos
+```
+
+此套件包含原生 Rust 版的控制器、執行器和 CLI。程式設計代理程式的 CLI 請另外在執行它的機器上安裝。在 Linux arm64 上，請使用 [Docker](/zh-tw/installation/#docker) 或[從原始碼建置](/zh-tw/installation/#source-installation)。發行前版本請參閱 [Canary 更新](/zh-tw/installation/#updates)。
+
+開啟 `http://127.0.0.1:8080`。首次啟動時，在 `/setup` 建立你的帳號。Garcon 會自動為你登入並開啟工作區。身分驗證預設為啟用。若要從另一台電腦的瀏覽器使用，請設定可連線的繫結位址和 HTTPS，而不要停用身分驗證。請參閱[部署](/zh-tw/deployment/)。
+
+## 連接代理程式 {#connect-an-agent}
+
+開啟**設定 > 伺服器 > 供應商**。登入 Claude Code、Codex 或 Google Antigravity。你也可以新增自訂 API 供應商。對於 Amp、Cursor Agent、Factory Droid、OpenCode 或 Pi，請使用**其他代理程式**，並在執行代理程式的機器上設定對應的 CLI。
+
+供應商是否可用，是依執行器而定。在單機安裝環境中，選擇本機。使用遠端機器時，選擇目標執行器並將自訂供應商指派給它。筆電上的登入並不會讓遠端工作程序完成驗證。請參閱[供應商與模型](/zh-tw/providers/)。
+
+## 開始你的第一個聊天 {#start-your-first-chat}
+
+<Steps>
+
+1. 選擇**新增聊天**。
+2. 選擇執行器，再選擇該機器上的專案目錄。如果本機是唯一設定的執行器，系統會隱含選用本機。
+3. 選擇代理程式、模型、支援的推理強度等級和權限模式。如果需要可重複使用的指令，請選取前置指令。
+4. 輸入範圍明確的任務，例如「說明這個請求處理常式並找出對應的測試。不要變更任何檔案。」
+5. 傳送提示詞。在對話記錄中檢視工具呼叫並回答核准要求。
+
+</Steps>
+
+專案目錄是一個執行環境上下文，不是上傳的副本。代理程式、檔案、終端機和 Git 操作都直接針對那台機器上的簽出目錄執行。
+
+## 檢視結果 {#review-the-result}
+
+在聊天旁邊開啟 Git 來檢視變更，使用終端機執行相關檢查。只暫存你打算提交的變更，然後提交並推送。關閉聊天檢視並不代表它的工作已經停止；需要時請使用聊天的「停止」控制項。
+
+如果要讓另一個代理程式根據這份說明採取行動，請[在同一個聊天中切換代理程式](/zh-tw/switching-agents/)，並要求它實作並測試這項變更。
+
+若要平行作業，請另建一個聊天；當代理程式可能編輯相同檔案時，請使用獨立的工作樹。[工作區導覽](/zh-tw/workspace/)說明視窗與分頁，[執行器](/zh-tw/executors/)則說明如何新增另一台機器。

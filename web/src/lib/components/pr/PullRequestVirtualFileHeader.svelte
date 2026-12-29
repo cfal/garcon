@@ -62,7 +62,7 @@
 		{#if threadCount > 0}
 			<span
 				class="flex flex-shrink-0 items-center gap-0.5 rounded-full bg-accent px-1.5 text-[10px] font-medium text-accent-foreground"
-				title={`${threadCount} review ${threadCount === 1 ? 'thread' : 'threads'}`}
+				title={m.pull_request_review_threads({ count: threadCount })}
 			>
 				<MessageSquare class="h-2.5 w-2.5" />
 				{threadCount}

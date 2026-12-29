@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import AuthLanguage from '$lib/components/auth/AuthLanguage.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { getAuth } from '$lib/context';
@@ -181,6 +182,7 @@
 					</Button>
 				</div>
 			</form>
+			<div class="mt-6"><AuthLanguage /></div>
 		</div>
 	</div>
 </div>

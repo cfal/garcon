@@ -9,6 +9,7 @@ import {
 import { ApiError } from '$lib/api/client.js';
 import { resolveProject } from '$lib/api/project-resolution.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export type ProjectResolutionSnapshot =
 	| { readonly kind: 'unchecked' }
@@ -80,7 +81,7 @@ class ProjectResolutionRecord {
 				if (!isCurrent()) return;
 				this.snapshot = {
 					kind: 'request-failed',
-					message: formatRequestErrorMessage(error, 'Project check failed'),
+					message: formatRequestErrorMessage(error, m.project_check_failed()),
 				};
 				if (
 					error instanceof ApiError &&

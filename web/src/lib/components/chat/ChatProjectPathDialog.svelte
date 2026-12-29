@@ -130,7 +130,7 @@
 	}
 
 	function handlePathKeydown(event: KeyboardEvent): void {
-		if (event.key !== 'Enter') return;
+		if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
 		event.preventDefault();
 		void submitProjectPath();
 	}

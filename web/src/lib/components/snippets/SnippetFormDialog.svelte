@@ -120,6 +120,7 @@
 	}
 
 	function handleFormKeyDown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey)) return;
 		event.preventDefault();
 		void save();

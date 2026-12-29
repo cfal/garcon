@@ -60,7 +60,7 @@
 		else if (target.ruleKey)
 			policy = {
 				id: 'local',
-				label: executors.get('local')?.label ?? 'Local',
+				label: executors.get('local')?.label ?? m.executors_local(),
 				ruleKey: target.ruleKey,
 			};
 		else if (target.section === 'defaults') policy = { id: null, label: m.executor_policy_initial() };
@@ -82,7 +82,7 @@
 		if (!editor.canCopyConnection) return;
 		const url = editor.connectionUrl;
 		copied = await copyToClipboard(url, content ?? undefined, () => editor.connectionUrl === url);
-		if (!copied) editor.error = 'Unable to copy connection URL';
+		if (!copied) editor.error = m.executors_copy_failed();
 	}
 
 	function connectionLabel(executor: ExecutorSnapshot): string {
