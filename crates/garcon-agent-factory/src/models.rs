@@ -118,12 +118,12 @@ async fn read_factory_help_output(
             warn_sweep_failure,
         )
         .await?;
-    Ok(decode_output(
+    decode_output(
         exit_code(output.status),
         &output.stdout,
         &output.stderr,
         "Factory help",
-    )?)
+    )
 }
 
 static MODEL: LazyLock<Regex> = LazyLock::new(|| {

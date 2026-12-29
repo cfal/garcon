@@ -1,8 +1,8 @@
 use std::{
-    collections::HashMap,
+    cell::RefCell,
     ffi::{OsStr, OsString},
     future::Future,
-    sync::{LazyLock, Mutex, mpsc},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -12,35 +12,38 @@ mod owned_grandchild;
 #[cfg(unix)]
 pub use owned_grandchild::{GrandchildTerm, OwnedGrandchild};
 
-static CLI_PROBES: LazyLock<Mutex<HashMap<OsString, Vec<bool>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static CLI_PROBES: RefCell<Option<Vec<(OsString, bool)>>> = const { RefCell::new(None) };
+}
 
-struct CliProbeRegistration(OsString);
+struct CliProbeRegistration;
 
 impl CliProbeRegistration {
-    fn new(binary: &OsStr, count: usize) -> Self {
-        let mut probes = CLI_PROBES.lock().unwrap();
-        assert!(
-            !probes.contains_key(binary),
-            "duplicate concurrent CLI probe registration for {binary:?}"
-        );
-        probes.insert(binary.to_owned(), vec![false; count]);
-        Self(binary.to_owned())
+    fn new(binary: &OsStr) -> Self {
+        CLI_PROBES.with(|probes| {
+            assert!(
+                probes.borrow().is_none(),
+                "duplicate concurrent CLI probe registration for {binary:?}"
+            );
+            *probes.borrow_mut() = Some(Vec::new());
+        });
+        Self
     }
 }
 
 impl Drop for CliProbeRegistration {
     fn drop(&mut self) {
-        CLI_PROBES.lock().unwrap().remove(&self.0);
+        CLI_PROBES.with(|probes| *probes.borrow_mut() = None);
     }
 }
 
 pub(crate) fn record_cli_probe(binary: &OsStr, attempted: bool) {
-    if let Ok(mut probes) = CLI_PROBES.try_lock()
-        && let Some(attempts) = probes.get_mut(binary)
-    {
-        attempts.push(attempted);
-    }
+    CLI_PROBES.with(|probes| {
+        if let Some(probes) = probes.borrow_mut().as_mut() {
+            probes.push((binary.to_owned(), attempted));
+        }
+    });
 }
 
 pub async fn assert_cli_probe_skipped<T>(
@@ -48,12 +51,14 @@ pub async fn assert_cli_probe_skipped<T>(
     count: usize,
     probe: impl Future<Output = T>,
 ) -> T {
-    let registration = CliProbeRegistration::new(binary, count);
+    let registration = CliProbeRegistration::new(binary);
     let outcome = probe.await;
-    assert_eq!(
-        CLI_PROBES.lock().unwrap().get(binary),
-        Some(&vec![false; count])
-    );
+    CLI_PROBES.with(|probes| {
+        assert_eq!(
+            probes.borrow().as_ref(),
+            Some(&vec![(binary.to_owned(), false); count])
+        );
+    });
     drop(registration);
     outcome
 }

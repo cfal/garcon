@@ -87,19 +87,13 @@ fn gated<T: 'static>(
             let attempt = calls.replace(calls.get() + 1);
             started.send(attempt).unwrap();
             let value = values.borrow_mut().pop_front().unwrap();
-            let held = hold.get().then(|| {
+            if hold.get() {
                 let (release, held) = oneshot::channel();
                 releases.borrow_mut().push_back((release, value));
-                held
-            });
-            async move {
-                if let Some(held) = held {
-                    Ok(held.await?)
-                } else {
-                    Ok(value)
-                }
+                async move { Ok(held.await?) }.boxed_local()
+            } else {
+                async move { Ok(value) }.boxed_local()
             }
-            .boxed_local()
         }
     });
     (

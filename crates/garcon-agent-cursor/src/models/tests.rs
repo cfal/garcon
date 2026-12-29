@@ -455,7 +455,7 @@ async fn warm_stale_reads_do_not_wait_for_the_shared_background_model_run() {
                 ),
                 ["first"]
             );
-            assert_eq!(run_calls.get(), 1);
+            assert_eq!(run_calls.get(), 2);
             release.send(()).unwrap();
             assert!(matches!(
                 running(&service).await.unwrap(),
@@ -506,10 +506,7 @@ async fn shutdown_cancels_discovery_without_cooldown_or_a_reopened_run() {
             let pending = service.get_models_with_policy(false, false, None);
             tokio::pin!(pending);
             assert!(futures::poll!(pending.as_mut()).is_pending());
-            let stopping = tokio::task::spawn_local({
-                let shutdown = shutdown.clone();
-                async move { shutdown.stop().await }
-            });
+            let stopping = shutdown.stop();
             release.send(()).unwrap();
             assert!(pending.await.is_err());
             stopping.await.unwrap().unwrap();

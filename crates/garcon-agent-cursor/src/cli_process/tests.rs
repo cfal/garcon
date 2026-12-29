@@ -60,8 +60,11 @@ async fn timeout_escalates_to_sigkill_and_reaps_the_whole_process_group() {
             let binary = directory.path().join("cursor-agent");
             let grandchild = OwnedGrandchild::default();
             let script = format!(
-                "trap '' TERM\n{}\nprintf '%s\\n' \"$$\" > \"$0.leader\"\n: > \"$0.ready\"\n",
-                grandchild.script(GrandchildTerm::Ignore, "wait")
+                "trap '' TERM\n{}\n",
+                grandchild.script(
+                    GrandchildTerm::Ignore,
+                    "printf '%s\\n' \"$$\" > \"$0.leader\"\n: > \"$0.ready\"\nwait"
+                )
             );
             write_executable(&binary, script.as_bytes(), 0o700).unwrap();
             let shutdown = AcpShutdown::default();
@@ -110,8 +113,11 @@ async fn sigterm_trapping_exit_zero_still_returns_timed_out() {
             let binary = directory.path().join("cursor-agent");
             let grandchild = OwnedGrandchild::default();
             let script = format!(
-                "trap 'printf trapped > \"$0.trapped\"; exit 0' TERM\n{}\nprintf '%s\\n' \"$$\" > \"$0.leader\"\n: > \"$0.ready\"\n",
-                grandchild.script(GrandchildTerm::Default, "wait")
+                "trap 'printf trapped > \"$0.trapped\"; exit 0' TERM\n{}\n",
+                grandchild.script(
+                    GrandchildTerm::Default,
+                    "printf '%s\\n' \"$$\" > \"$0.leader\"\n: > \"$0.ready\"\nwait"
+                )
             );
             write_executable(&binary, script.as_bytes(), 0o700).unwrap();
             let shutdown = AcpShutdown::default();
