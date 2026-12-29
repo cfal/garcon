@@ -430,6 +430,7 @@ async fn warm_stale_reads_do_not_wait_for_the_shared_background_model_run() {
                 clock.clone(),
                 Rc::new(RecordingLogger::default()),
                 run,
+                None,
             );
             service
                 .get_models_with_policy(false, false, None)
