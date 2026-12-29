@@ -15,7 +15,8 @@
 		preamble: Preamble;
 		index: number;
 		total: number;
-		error?: string;
+		textError?: string;
+		scriptError?: string;
 		disabled?: boolean;
 		reorderDisabled?: boolean;
 		onEdit: () => void;
@@ -30,7 +31,8 @@
 		preamble,
 		index,
 		total,
-		error,
+		textError,
+		scriptError,
 		disabled = false,
 		reorderDisabled = false,
 		onEdit,
@@ -41,7 +43,7 @@
 		onEnabledChange,
 	}: Props = $props();
 
-	const active = $derived(preamble.enabled && !error);
+	const active = $derived(preamble.enabled && !textError && !scriptError);
 
 	function projectPathBadgeLabel(count: number): string {
 		if (count === 1) return m.preambles_project_path_badge_singular();
@@ -70,6 +72,14 @@
 				>
 					{preamble.title}
 				</h3>
+				{#if preamble.builtIn}
+					<span
+						data-slot="preamble-built-in"
+						class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+					>
+						{m.preambles_built_in_badge()}
+					</span>
+				{/if}
 				{#if preamble.scope.type === 'global'}
 					<span class="rounded-full bg-accent px-2 py-0.5 text-xs text-accent-foreground">
 						{m.preambles_global_badge()}
@@ -79,7 +89,7 @@
 						{projectPathBadgeLabel(preamble.scope.rules.length)}
 					</span>
 				{/if}
-				{#if !preamble.enabled && !error}
+				{#if !preamble.enabled && !textError && !scriptError}
 					<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
 						{m.preambles_manual_only_badge()}
 					</span>
@@ -88,9 +98,16 @@
 			<p class="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
 				{preamble.script !== undefined ? m.preambles_script_python() : preamble.content}
 			</p>
-			{#if error}
+			{#if textError}
 				<p data-slot="preamble-row-error" class="break-words text-xs text-destructive">
-					{error}
+					{textError}
+				</p>
+			{:else if scriptError}
+				<p data-slot="preamble-row-error" class="break-words text-xs text-destructive">
+					{scriptError}
+				</p>
+				<p data-slot="preamble-row-edit-hint" class="break-words text-xs text-destructive">
+					{m.preambles_script_outdated()}
 				</p>
 			{/if}
 			{#if preamble.agentIds.length > 0 || preamble.tagFilter.tags.length > 0}
@@ -147,7 +164,7 @@
 					preamble.script === undefined ? 'col-span-2' : 'self-center',
 				]}
 				checked={active}
-				disabled={disabled || Boolean(error)}
+				disabled={disabled || Boolean(textError || scriptError)}
 				onCheckedChange={onEnabledChange}
 				aria-label={active
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })

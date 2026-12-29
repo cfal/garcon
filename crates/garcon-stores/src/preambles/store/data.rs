@@ -258,10 +258,10 @@ pub struct DataAccess {
 }
 
 impl PreambleStore {
-    async fn data_path(&self, id: &str) -> Result<PathBuf> {
-        let directory = super::files::folder(self.catalog.path(), id, false)
+    async fn data_path(&self, id: &str, create: bool) -> Result<PathBuf> {
+        let directory = super::files::folder(self.catalog.path(), id, create)
             .await?
-            .ok_or_else(|| invalid("The preamble folder is unavailable."))?;
+            .unwrap_or_else(|| super::files::folder_path(self.catalog.path(), id));
         Ok(directory.join("data.json"))
     }
 
@@ -322,7 +322,7 @@ impl PreambleStore {
         self.data_locks
             .run_exclusive_many(&[id], || async {
                 self.check_script(id)?;
-                let file = load(&self.data_path(id).await?).await?;
+                let file = load(&self.data_path(id, false).await?).await?;
                 Ok(file.values())
             })
             .await
@@ -364,7 +364,9 @@ impl PreambleStore {
         guard: Rc<dyn Fn() -> bool>,
     ) -> Result<PreambleDataResponse> {
         self.check_script(id)?;
-        let path = self.data_path(id).await?;
+        let path = self
+            .data_path(id, !matches!(change, DataChange::Read))
+            .await?;
         let mut file = match load(&path).await {
             Ok(_) if matches!(change, DataChange::Clear(None)) => {
                 return Err(changed("The data is now readable.").into());

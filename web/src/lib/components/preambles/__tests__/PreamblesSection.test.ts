@@ -68,6 +68,28 @@ describe('PreamblesSection', () => {
 		});
 	});
 
+	it('shows shipped source with a Built in mark only on built-in rows', async () => {
+		const source = 'preamble(name="Shipped", groups={"default":{"guidance":"Hello"}})';
+		const builtIn = {
+			...globalPreamble('built', 'Script: example', ''),
+			builtIn: true as const,
+			script: source,
+		};
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 1,
+				preambles: [builtIn, globalPreamble('custom', 'Custom', 'Custom text')],
+			},
+		});
+
+		expect(document.querySelectorAll('[data-slot="preamble-built-in"]')).toHaveLength(1);
+		expect(screen.getByText('Built in')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Script: example' }));
+		await waitFor(() => {
+			expect(document.querySelector('.cm-content')?.textContent).toBe(source);
+		}, { timeout: 5000 });
+	});
+
 	it('renders singular and plural project path counts', () => {
 		const single = projectPreamble('single-path', 'Single path', 'Single path body.');
 		const multiple: Preamble = {
@@ -135,6 +157,7 @@ describe('PreamblesSection', () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
 		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
+		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('stays off until you edit it');
 		expect(screen.queryByText('Manual only')).toBeNull();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
@@ -724,10 +747,11 @@ describe('Python preamble editor', () => {
 		});
 		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
 		render(PreamblesSectionTestHost, {
-			snapshot: { revision: 1, preambles: [installed], scriptErrors: { example: reason } },
+			snapshot: { revision: 1, preambles: [installed], textErrors: { example: reason } },
 			deps: { update },
 		});
 		expect(screen.getByText(reason)).toBeTruthy();
+		expect(screen.queryByText(/stays off until you edit it/)).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Example' }));
 		const editor = await pythonEditor(original);
 		if (enabled) {

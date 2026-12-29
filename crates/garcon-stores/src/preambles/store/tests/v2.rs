@@ -63,22 +63,6 @@ impl Catalog {
     }
 }
 
-fn bundle(id: &str) -> BundledPreambleDefinition {
-    let mut definition = preamble(id).definition;
-    definition.enabled = false;
-    BundledPreambleDefinition {
-        id: id.into(),
-        definition,
-    }
-}
-
-fn installed(id: &str) -> Preamble {
-    Preamble {
-        definition: bundle(id).definition,
-        ..preamble(id)
-    }
-}
-
 fn legacy_row(id: &str) -> Value {
     let mut row = serde_json::to_value(preamble(id)).unwrap();
     let fields = row.as_object_mut().unwrap();
@@ -89,59 +73,128 @@ fn legacy_row(id: &str) -> Value {
 
 fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
     PreamblesSnapshot {
+        restorable_preambles: Default::default(),
         revision,
         preambles,
     }
 }
 
 #[tokio::test]
-async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_new_entries() {
+async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes() {
     run_local(async {
-            let catalog = Catalog::new();
-            let mut edited = preamble(A);
-            edited.definition.title = "Customized instructions".into();
-            catalog
-                .seed(
-                    json!({"version":2,"revision":7,"preambles":[edited],"retiredPreambleIds":[B]}),
-                )
-                .await;
-            let store = catalog.open().await;
-            let result = store
-                .install_bundled(
-                    &[bundle(A), bundle(B), bundle(C)],
-                    date_parse(EPOCH).unwrap(),
-                    None,
-                )
-                .await
-                .unwrap();
-            assert_eq!(
-                result,
-                BundledPreambleInstallResult {
-                    installed: 1,
-                    deferred: 0
-                }
-            );
-            let expected = vec![edited, installed(C)];
-            assert_eq!(store.snapshot(), snapshot(8, expected.clone()));
-            assert_eq!(
-                catalog.disk().await,
-                json!({"version":3,"legacyRetiredCount":1,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
-            );
-        })
-        .await;
+        let catalog = Catalog::new();
+        let deleted = bundled::definitions().unwrap().remove(6);
+        let rows: Vec<_> = (0..PREAMBLE_MAX_COUNT)
+            .map(|index| preamble(&numbered_id(index)))
+            .collect();
+        catalog
+            .seed(json!({
+                "version":2,"revision":7,"preambles":rows,"retiredPreambleIds":[deleted.id]
+            }))
+            .await;
+        let store = catalog.open().await;
+        let before = store.snapshot();
+        let error = restore(&store, vec![deleted.id.clone()], 7)
+            .await
+            .unwrap_err();
+        assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
+        assert_eq!(store.snapshot(), before);
+        assert!(
+            store
+                .snapshot()
+                .restorable_preambles
+                .iter()
+                .any(|entry| { entry.id == deleted.id && entry.deleted })
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
-async fn normalizes_legacy_version_two_filters_in_memory_and_persists_them_on_mutation() {
+async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
     run_local(async {
         let catalog = Catalog::new();
-        let original = catalog.seed(json!({"version":2,"revision":7,"preambles":[legacy_row(A)],"retiredPreambleIds":[]})).await;
+        let deleted = bundled::definitions().unwrap().remove(6);
+        catalog
+            .seed(json!({
+                "version":2,"revision":7,"preambles":[],"retiredPreambleIds":[deleted.id]
+            }))
+            .await;
+        let folder = catalog.0.path().join("preambles").join(&deleted.id);
+        let foreign = folder.join("data.json");
+        fs::create_dir_all(&folder).await.unwrap();
+        fs::write(&foreign, "synthetic-data").await.unwrap();
         let store = catalog.open().await;
-        assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
-        assert_eq!(fs::read(catalog.0.path().join("preambles.v2.json")).await.unwrap(), original);
-        store.reorder(vec![A.into()], 7, no_references()).await.unwrap();
-        assert_eq!(catalog.disk().await, json!({"version":3,"revision":8,"preambles":[preamble(A)],"retiredPreambleIds":[]}));
-    }).await;
+        let before = store.snapshot();
+        let error = restore(&store, vec![deleted.id.clone()], 7)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(&folder.display().to_string()));
+        assert_eq!(store.snapshot(), before);
+        assert_eq!(
+            fs::read_to_string(&foreign).await.unwrap(),
+            "synthetic-data"
+        );
+        fs::remove_dir_all(&folder).await.unwrap();
+        restore(&store, vec![deleted.id.clone()], 7).await.unwrap();
+        assert!(
+            store
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
+        let reopened = catalog.open().await;
+        assert!(
+            reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
+        reopened
+            .remove(deleted.id.clone(), reopened.revision(), no_references())
+            .await
+            .unwrap();
+        assert!(
+            !reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn converts_missing_filters_and_preserves_them_on_restart_and_mutation() {
+    run_local(async {
+        for version in [1, 2] {
+            let catalog = Catalog::new();
+            let mut input = json!({"version":version,"revision":7,"preambles":[legacy_row(A)]});
+            if version == 2 {
+                input["retiredPreambleIds"] = json!([]);
+            }
+            let original = catalog.seed(input).await;
+            let store = catalog.open().await;
+            let mut expected =
+                json!({"version":3,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]});
+            assert_eq!(catalog.disk().await, expected);
+            assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
+            let backup = catalog.0.path().join(format!("preambles.v{version}.json"));
+            assert_eq!(fs::read(backup).await.unwrap(), original);
+            let reopened = catalog.open().await;
+            assert_eq!(reopened.snapshot(), store.snapshot());
+            reopened
+                .reorder(vec![A.into()], 7, no_references())
+                .await
+                .unwrap();
+            expected["revision"] = json!(8);
+            assert_eq!(catalog.disk().await, expected);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -325,7 +378,11 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
     run_local(async {
         let catalog = Catalog::new();
         let active = numbered_id(0);
-        let mut retired: Vec<_> = (1..PREAMBLE_ID_LIFETIME_MAX_COUNT).map(numbered_id).collect();
+        let deleted = bundled::definitions().unwrap().remove(6);
+        let mut retired: Vec<_> = (1..PREAMBLE_ID_LIFETIME_MAX_COUNT - 1)
+            .map(numbered_id)
+            .collect();
+        retired.push(deleted.id.clone());
         let original = catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(&active)],"retiredPreambleIds":retired})).await;
         let full = catalog.open().await;
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
@@ -335,6 +392,16 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
         retired.push(active);
         assert_eq!(catalog.disk().await, json!({"version":3,"legacyRetiredCount":retired.len()-1,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
+        restore(&full, vec![deleted.id.clone()], 2)
+        .await
+        .unwrap();
+        assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
+        assert!(
+            full.snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id && entry.built_in)
+        );
     }).await;
 }
 

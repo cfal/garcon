@@ -28,6 +28,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
         assert_eq!(
             store.snapshot(),
             PreamblesSnapshot {
+                restorable_preambles: Default::default(),
                 revision: 0,
                 preambles: vec![]
             }
@@ -55,6 +56,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
         assert_eq!(
             store.snapshot(),
             PreamblesSnapshot {
+                restorable_preambles: Default::default(),
                 revision: 3,
                 preambles: vec![second, first]
             }
