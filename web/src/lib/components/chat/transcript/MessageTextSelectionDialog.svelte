@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { getAbortSignal } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -17,6 +17,8 @@
 	let { open, text, onClose }: Props = $props();
 
 	let textSurfaceRef = $state<HTMLElement | null>(null);
+	let copyButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
+	let pendingSelection: { pointerId: number; text: string; sourceText: string } | null = null;
 	const clipboard = new ChatClipboardFeedback();
 
 	function handleOpenChange(nextOpen: boolean): void {
@@ -24,7 +26,37 @@
 	}
 
 	$effect(() => {
-		if (!open) clipboard.reset();
+		const source = text;
+		if (pendingSelection && pendingSelection.sourceText !== source) clearPendingSelection();
+	});
+
+	function clearIfOutside(event: PointerEvent): void {
+		if (!(event.target instanceof Node && copyButton?.contains(event.target))) clearPendingSelection();
+	}
+
+	$effect(() => {
+		if (!open) return;
+		const signal = getAbortSignal();
+		const capture = { signal, capture: true };
+		window.addEventListener(
+			'pointerup',
+			(event) => {
+				if (pendingSelection?.pointerId === event.pointerId) clearIfOutside(event);
+			},
+			capture,
+		);
+		window.addEventListener(
+			'pointercancel',
+			(event) => {
+				if (pendingSelection?.pointerId === event.pointerId) clearPendingSelection();
+			},
+			capture,
+		);
+		window.addEventListener('blur', clearPendingSelection, { signal });
+		return () => {
+			clearPendingSelection();
+			clipboard.reset();
+		};
 	});
 
 	function selectAllDialogText(): void {
@@ -38,16 +70,61 @@
 		selection.addRange(range);
 	}
 
-	function copyDialogText(event: MouseEvent): Promise<void> {
-		const container = (event.currentTarget as HTMLElement)?.closest('[role="dialog"]') ?? undefined;
-		return clipboard.copy(text, container);
+	function selectedDialogText(): string | null {
+		const selection = window.getSelection();
+		const surface = textSurfaceRef;
+		if (!surface || !selection || selection.isCollapsed) return null;
+		let selected = '';
+		for (let i = 0; i < selection.rangeCount; i++) {
+			const range = selection.getRangeAt(i).cloneRange();
+			if (!surface.contains(range.startContainer)) return null;
+			if (!surface.contains(range.endContainer)) {
+				const tail = range.cloneRange();
+				tail.setStartAfter(surface);
+				if (tail.toString().trim().length) return null;
+				range.setEnd(surface, surface.childNodes.length);
+			}
+			selected += range.toString();
+		}
+		return selected || null;
 	}
 
-	onDestroy(() => clipboard.reset());
+	function handleCopy(event: ClipboardEvent): void {
+		if (!event.clipboardData) return;
+		const selected = selectedDialogText();
+		if (selected === null) return;
+		event.preventDefault();
+		event.clipboardData.clearData();
+		event.clipboardData.setData('text/plain', selected);
+	}
+
+	function captureSelection(event: PointerEvent): void {
+		if (event.button !== 0) return;
+		const selected = selectedDialogText();
+		pendingSelection = selected === null
+			? null
+			: { pointerId: event.pointerId, text: selected, sourceText: text };
+	}
+
+	function clearPendingSelection(): void {
+		pendingSelection = null;
+	}
+
+	function copyDialogText(event: MouseEvent): Promise<void> {
+		const container = (event.currentTarget as HTMLElement)?.closest('[role="dialog"]') ?? undefined;
+		const snapshot = pendingSelection?.sourceText === text ? pendingSelection.text : null;
+		const value = selectedDialogText() ?? snapshot ?? text;
+		clearPendingSelection();
+		return clipboard.copy(value, container);
+	}
 </script>
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
-	<Dialog.Content class="flex max-h-[calc(var(--app-height,100dvh)*0.85)] flex-col overflow-hidden sm:max-w-2xl">
+	<Dialog.Content
+		oncopy={handleCopy}
+		onpointerdowncapture={clearIfOutside}
+		class="flex max-h-[calc(var(--app-height,100dvh)*0.85)] flex-col overflow-hidden sm:max-w-2xl"
+	>
 		<Dialog.Header class="shrink-0">
 			<Dialog.Title>{m.chat_message_select_text_dialog_title()}</Dialog.Title>
 			<Dialog.Description class="sr-only">
@@ -67,7 +144,15 @@
 				<TextSelect class="size-4" />
 				{m.chat_message_select_text_select_all()}
 			</Button>
-			<Button onclick={copyDialogText} variant={clipboard.copied ? 'outline' : 'default'}>
+			<Button
+				bind:ref={copyButton}
+				onpointerdown={captureSelection}
+				onblur={clearPendingSelection}
+				onpointercancel={clearPendingSelection}
+				onkeydown={clearPendingSelection}
+				onclick={copyDialogText}
+				variant={clipboard.copied ? 'outline' : 'default'}
+			>
 				{#if clipboard.copied}
 					<Check class="size-4" />
 					{m.chat_message_select_text_copied()}
