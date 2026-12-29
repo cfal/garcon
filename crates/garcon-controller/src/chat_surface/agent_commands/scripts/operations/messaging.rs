@@ -384,7 +384,7 @@ impl MessageSender {
         mode: ScriptApprovalMode,
         targets: &[MessageTarget],
     ) -> bool {
-        if mode == ScriptApprovalMode::BroaderChat {
+        if mode == ScriptApprovalMode::Ask {
             self == original
         } else {
             !self.needs_approval(targets)
@@ -483,7 +483,7 @@ impl Operations {
             );
         }
         details.push(message.to_owned());
-        Ok(ScriptApprovalMode::BroaderChat)
+        Ok(ScriptApprovalMode::Ask)
     }
 
     async fn resume_run(
@@ -916,7 +916,7 @@ impl Operations {
             &command,
         )?;
         let permit = self
-            .ask_with_mode(request, &source, &operation, approval)
+            .authorize_and_save_chat_data(request, &source, &operation, approval)
             .await?;
         let deadline = request.budget.deadline();
         let keys = [format!("chat:{sender}"), format!("chat:{chat}")];

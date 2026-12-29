@@ -48,7 +48,7 @@ use garcon_link::{
     },
     rpc_lane::RpcLane,
     rpc_protocol::{ExecutorDescription, IntegrationManifest},
-    script_protocol::{ScriptReplyShape, encode_request as encode_script_request},
+    script_protocol::{decode_reply, encode_request as encode_script_request},
     session_transport::SessionTransport,
     websocket_link::WebSocketLink,
 };
@@ -1024,7 +1024,6 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             .as_ref()
             .map_or_else(CancellationToken::new, CancellationToken::child_token);
         let _cancel_on_drop = signal.clone().drop_guard();
-        let shape = ScriptReplyShape::for_request(&request);
         let payload = encode_script_request(&request)
             .map_err(|_| not_dispatched("Invalid script step request"))?;
         let held_options = HeldCallOptions {
@@ -1090,7 +1089,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         }
         reply
             .as_ref()
-            .and_then(|reply| shape.decode(reply).ok())
+            .and_then(|reply| decode_reply(&request, reply).ok())
             .ok_or_else(|| {
                 AgentCallError::new(AgentDeliveryOutcome::Unknown, "Invalid script step reply")
                     .into()

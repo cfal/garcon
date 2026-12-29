@@ -14,7 +14,7 @@ Value = bool | int | float | str | list["Value"] | dict[str, "Value"]
 Result = bool | int | float | str | list["Result"] | dict[str, "Result"] | tuple["Result", ...] | None
 
 args: dict[str, Value]
-persist: dict[str, Value]
+chat_data: dict[str, Value]
 
 Rule = Literal["allow", "deny", "ask"]
 
@@ -34,6 +34,7 @@ class Rules(TypedDict):
     workflows: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
     write_tickets: NotRequired[Rule]
+    preamble_data: NotRequired[Rule]
 
 ScriptPermissions = Literal["off", "read-only", "standard", "privileged"] | Rules
 
@@ -627,6 +628,12 @@ class LinkActivity(Activity, TicketLink):
 class TicketHistory(SequencePage):
     items: list[Creation | Modification | CommentActivity | LinkActivity]
 
+@overload
+def get_preamble_data() -> dict[str, Value]: ...
+@overload
+def get_preamble_data(key: str, *, default: Value = ...) -> Value: ...
+def set_preamble_data(key: str, value: Value) -> None: ...
+def delete_preamble_data(key: str) -> None: ...
 def chat_id() -> str: ...
 @overload
 def start_chat(

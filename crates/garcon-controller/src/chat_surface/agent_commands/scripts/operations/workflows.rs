@@ -250,7 +250,7 @@ impl Operations {
             ));
         }
         let permit = self
-            .ask_with_mode(request, &caller, &operation, mode)
+            .authorize_and_save_chat_data(request, &caller, &operation, mode)
             .await
             .map_err(|mut e| {
                 match e.code.as_str() {

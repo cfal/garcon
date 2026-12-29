@@ -1,4 +1,5 @@
-use crate::persistence::Persistence;
+pub mod data;
+use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::reference_retention::RetainReferences;
 use std::path::Path;
 use std::{collections::HashSet, error::Error, rc::Rc};
@@ -6,6 +7,7 @@ use std::{collections::HashSet, error::Error, rc::Rc};
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     json_file_store::{AtomicBytesWriter, JsonFileStore},
+    keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     stored_json::parse_stored_json,
     subscription::Subscription,
@@ -344,6 +346,8 @@ pub struct BundledPreambleInstallResult {
 }
 
 pub struct PreambleStore {
+    data_locks: KeyedLock,
+    data_writes: DetachedWrites,
     occupied_folders: HashSet<String>,
     catalog: RevisionedCatalog<PreamblePolicy>,
     listeners: ListenerSet<dyn Fn(u64)>,
@@ -401,6 +405,8 @@ impl PreambleStore {
         };
         let occupied_folders = files::inspect(&path, &file).await;
         Ok(Rc::new(Self {
+            data_locks: KeyedLock::new(),
+            data_writes: DetachedWrites::new(),
             occupied_folders,
             catalog: RevisionedCatalog::new(path, file, writer),
             listeners: ListenerSet::default(),
@@ -408,6 +414,7 @@ impl PreambleStore {
     }
 
     pub async fn drain(&self) {
+        self.data_writes.drain().await;
         self.catalog.drain().await;
     }
 
@@ -611,18 +618,30 @@ impl PreambleStore {
         expected_revision: u64,
         retain: RetainReferences,
     ) -> Result<()> {
-        self.mutate(expected_revision, Some(retain), move |file| {
-            let index = file
-                .preambles
-                .iter()
-                .position(|entry| entry.id == id)
-                .ok_or_else(not_found)?;
-            file.broken.remove(&id);
-            file.retired_preamble_ids
-                .push(file.preambles.remove(index).id);
-            Ok(())
-        })
-        .await
+        let store = self.clone();
+        self.data_writes
+            .run(async move {
+                store
+                    .data_locks
+                    .run_exclusive_many(&[&id], || async {
+                        let target = id.clone();
+                        store
+                            .mutate(expected_revision, Some(retain), move |file| {
+                                let index = file
+                                    .preambles
+                                    .iter()
+                                    .position(|entry| entry.id == target)
+                                    .ok_or_else(not_found)?;
+                                file.broken.remove(&target);
+                                file.retired_preamble_ids
+                                    .push(file.preambles.remove(index).id);
+                                Ok(())
+                            })
+                            .await
+                    })
+                    .await
+            })
+            .await
     }
 
     pub async fn reorder(

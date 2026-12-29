@@ -27,8 +27,14 @@ pub use operations::*;
 pub use rows::*;
 pub use schedules::*;
 pub(crate) use value::NullableValue;
-pub use value::{ScriptObject, ScriptValue, object_depth_is_valid, returned_value};
+pub use value::{
+    ScriptObject, ScriptValue, object_depth_is_valid, object_is_valid, returned_value,
+};
 pub use workflow::*;
+
+pub fn valid_data_key(key: &str) -> bool {
+    (1..=128).contains(&key.len()) && !key.chars().any(char::is_control)
+}
 
 pub const SCRIPT_VERSION: u32 = 2;
 pub const SCRIPT_MAX_CALLS: usize = 16;
@@ -36,7 +42,9 @@ pub const SCRIPT_MAX_SOURCE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_VALUE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_PREFIX_BYTES: usize = 1 << 20;
 pub const SCRIPT_MAX_EMITTED_BYTES: usize = 256 << 10;
-pub const SCRIPT_MAX_STEP_BYTES: usize = 2 * crate::script_library::MAX_SELECTED_BYTES
+pub const PREAMBLE_DATA_MAX_BYTES: usize = 128 << 10;
+pub const SCRIPT_MAX_STEP_BYTES: usize = PREAMBLE_DATA_MAX_BYTES
+    + 2 * crate::script_library::MAX_SELECTED_BYTES
     + 2 * SCRIPT_MAX_SOURCE_BYTES
     + SCRIPT_MAX_PREFIX_BYTES
     + 2 * SCRIPT_MAX_VALUE_BYTES;
@@ -54,6 +62,74 @@ pub struct ScriptStepRequest {
 }
 
 impl ScriptStepRequest {
+    pub fn accepts(&self, reply: &ScriptStepReply) -> bool {
+        use crate::garcon_workflow_signal::{
+            WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX, is_item_key,
+            is_signal_name,
+        };
+        match (&self.profile, reply) {
+            (
+                _,
+                ScriptStepReply::Failed {
+                    library_id,
+                    line,
+                    message,
+                    detail,
+                    ..
+                },
+            ) => {
+                self.accepts_diagnostic_location(library_id.as_deref(), *line)
+                    && !message.is_empty()
+                    && message.len() <= crate::script_result::MAX_SCRIPT_DIAGNOSTIC_BYTES
+                    && detail.as_ref().is_none_or(ScriptFailureDetail::is_valid)
+            }
+            (
+                ScriptProfile::Interactive {
+                    chat_data: initial, ..
+                },
+                ScriptStepReply::Need {
+                    index,
+                    call,
+                    chat_data,
+                },
+            ) => {
+                (initial.is_some() && call.changes_state()) == chat_data.is_some()
+                    && chat_data.as_ref().is_none_or(object_is_valid)
+                    && self.answers.len() < SCRIPT_MAX_CALLS
+                    && *index as usize == self.answers.len()
+                    && call.is_valid()
+            }
+            (
+                ScriptProfile::Interactive {
+                    chat_data: initial, ..
+                },
+                ScriptStepReply::Done { result, chat_data },
+            ) => {
+                initial.is_some() == chat_data.is_some()
+                    && chat_data.as_ref().is_none_or(object_is_valid)
+                    && match result {
+                        ScriptReturn::Value(value) => {
+                            !matches!(value, ScriptValue::Null)
+                                && value.depth_is_valid(0)
+                                && script_fits_encoded(result, SCRIPT_MAX_VALUE_BYTES)
+                        }
+                        ScriptReturn::Silent | ScriptReturn::Null => true,
+                    }
+            }
+            (ScriptProfile::EmitOnly, ScriptStepReply::Emitted { items }) => {
+                items.len() <= WORKFLOW_SIGNALS_PER_MESSAGE_MAX
+                    && script_fits_encoded(items, SCRIPT_MAX_EMITTED_BYTES)
+                    && items.iter().all(|item| {
+                        is_signal_name(&item.name)
+                            && is_item_key(&item.key)
+                            && object_depth_is_valid(&item.data)
+                            && script_fits_encoded(&item.data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
+                    })
+            }
+            _ => false,
+        }
+    }
+
     const ENCODED_LIMIT: (ScriptErrorCode, &'static str) = (
         ScriptErrorCode::InvalidArgument,
         "Script request exceeds the encoded size limit.",
@@ -123,11 +199,9 @@ impl ScriptStepRequest {
             ));
         }
         match &self.profile {
-            ScriptProfile::Interactive { persist, args } => {
-                for object in persist.iter().chain(args) {
-                    if !object_depth_is_valid(object)
-                        || !script_fits_encoded(object, SCRIPT_MAX_VALUE_BYTES)
-                    {
+            ScriptProfile::Interactive { chat_data, args } => {
+                for object in chat_data.iter().chain(args) {
+                    if !object_is_valid(object) {
                         return Err((
                             ScriptErrorCode::InvalidArgument,
                             "Script state or arguments exceed the data limits.",
@@ -179,7 +253,7 @@ pub enum ScriptProfile {
             deserialize_with = "present",
             skip_serializing_if = "Option::is_none"
         )]
-        persist: Option<ScriptObject>,
+        chat_data: Option<ScriptObject>,
         #[serde(
             default,
             deserialize_with = "present",
@@ -210,6 +284,12 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ScriptStepReply {
     Need {
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        chat_data: Option<ScriptObject>,
         index: u32,
         call: ScriptCall,
     },
@@ -220,7 +300,7 @@ pub enum ScriptStepReply {
             deserialize_with = "present",
             skip_serializing_if = "Option::is_none"
         )]
-        persist: Option<ScriptObject>,
+        chat_data: Option<ScriptObject>,
     },
     Emitted {
         items: Vec<ScriptSignal>,
@@ -245,6 +325,10 @@ pub enum ScriptStepReply {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum ScriptFailureDetail {
+    UnavailablePreambleData,
+    MissingPreambleKey {
+        key: String,
+    },
     ValueType {
         name: String,
         key: bool,
@@ -320,13 +404,17 @@ impl ScriptFailureDetail {
                 })
         };
         match self {
+            Self::MissingPreambleKey { key } => valid_data_key(key),
             Self::ValueType { name, .. }
             | Self::StringConversion { name }
             | Self::NumberOperand { name } => word(name),
             Self::CallValueType { function, name, .. } => {
                 ScriptFunction::from_qualified_name(function).is_some() && word(name)
             }
-            Self::NonFiniteNumber | Self::IntegerRange | Self::CallLimit => true,
+            Self::UnavailablePreambleData
+            | Self::NonFiniteNumber
+            | Self::IntegerRange
+            | Self::CallLimit => true,
             Self::Arguments { function } => ScriptFunction::from_qualified_name(function).is_some(),
             Self::Syntax { name, .. } => name.as_deref().is_none_or(path),
         }
@@ -387,7 +475,7 @@ pub enum ScriptErrorCode {
     HostUnknown,
     InvalidResult,
     ResultTooLarge,
-    InvalidPersist,
+    InvalidChatData,
     MemoryLimit,
     DepthLimit,
     DeadlineExceeded,
@@ -397,6 +485,15 @@ pub enum ScriptErrorCode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScriptCall {
+    SetPreambleData {
+        id: String,
+        key: String,
+        value: ScriptValue,
+    },
+    DeletePreambleData {
+        id: String,
+        key: String,
+    },
     #[serde(deserialize_with = "empty_variant")]
     ChatId,
     StartChat(Box<ScriptStartChat>),
@@ -598,6 +695,7 @@ pub enum ScriptOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScriptCallResult {
+    PreambleData {},
     ChatId {
         chat_id: String,
     },

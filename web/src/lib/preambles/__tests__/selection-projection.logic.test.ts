@@ -1,3 +1,4 @@
+import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fixtures';
 import { describe, expect, it } from 'vitest';
 import {
 	candidateUnavailableReason,
@@ -10,18 +11,7 @@ const ID_B: PreambleId = '80becfa6-c9c7-4b31-9190-fd23c0bedf9c';
 const ID_MISSING: PreambleId = '936903ad-8b98-43eb-a7d4-c17ce0dc18d8';
 
 function preamble(id: PreambleId, overrides: Partial<Preamble> = {}): Preamble {
-	return {
-		id,
-		enabled: true,
-		title: `Title ${id}`,
-		content: `Body ${id}`,
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-		createdAt: '2029-01-01T00:00:00.000Z',
-		updatedAt: '2029-01-01T00:00:00.000Z',
-		...overrides,
-	};
+	return { ...globalPreamble(id, `Title ${id}`, `Body ${id}`), ...overrides };
 }
 
 describe('projectDraftSelection', () => {

@@ -22,6 +22,12 @@ import {
 } from '../executor-policy';
 import { scriptLimitPreset, scriptLimitRules } from '$lib/permissions/script-limit';
 
+import { scriptGroups } from '../rule-labels';
+
+it('shows each script permission exactly once', () => {
+	expect(scriptGroups.flatMap((group) => group.keys).sort()).toEqual([...SCRIPT_PERMISSION_KEYS].sort());
+});
+
 const workspace: WorkspaceScriptPolicySnapshot = {
 	policyRevision: 'revision',
 	localScript: { scope: 'this-executor', limit: 'privileged' },

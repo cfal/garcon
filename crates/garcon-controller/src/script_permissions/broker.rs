@@ -91,6 +91,11 @@ impl ScriptOperation {
     }
 
     pub(crate) fn bounded(&self) -> bool {
+        let max_bytes = if self.rules == [ScriptPermissionKey::PreambleData] {
+            6 * 64 * 1024 + 8 * 1024
+        } else {
+            MAX_DETAIL_BYTES
+        };
         self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
             && self.presentation.workflow.as_ref().is_none_or(|plan| {
@@ -109,7 +114,7 @@ impl ScriptOperation {
                 .fold(self.presentation.summary.len(), |size, item| {
                     size.saturating_add(item.len())
                 })
-                <= MAX_DETAIL_BYTES
+                <= max_bytes
             && !self.presentation.summary.trim().is_empty()
             && self
                 .presentation
@@ -142,10 +147,10 @@ impl ScriptPolicyError {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptApprovalMode {
     Policy,
-    BroaderChat,
+    Ask,
     ExactTarget,
 }
 
@@ -297,7 +302,7 @@ impl ScriptApprovalBroker {
             }
             _ => {
                 let grant = match mode {
-                    ScriptApprovalMode::Policy | ScriptApprovalMode::BroaderChat => {
+                    ScriptApprovalMode::Policy | ScriptApprovalMode::Ask => {
                         self.matching_grant(policy, &operation)
                     }
                     ScriptApprovalMode::ExactTarget => None,
@@ -336,7 +341,7 @@ impl ScriptApprovalBroker {
         }
         self.recheck_disclosure(&permit.disclosure)?;
         if let Some(mode) = permit.grant_session {
-            if mode == ScriptApprovalMode::BroaderChat
+            if mode == ScriptApprovalMode::Ask
                 && let Some(message) = permit.operation.presentation.details.last_mut()
             {
                 *message = approval_preview(std::mem::take(message));
@@ -390,7 +395,7 @@ impl ScriptApprovalBroker {
             if state.pending.len() >= MAX_PENDING || state.pending.contains_key(chat_id) {
                 return Err(ScriptPolicyError::Busy);
             }
-            let allows_session = mode != ScriptApprovalMode::ExactTarget
+            let allows_session = !matches!(mode, ScriptApprovalMode::ExactTarget)
                 && operation.session_scope().is_some()
                 && has_grant_capacity(&state, chat_id);
             state.pending.insert(

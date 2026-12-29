@@ -68,7 +68,7 @@ test('denied Python operations do not disclose missing targets or admit work', a
       const result = await run(`return ${name}${args}`);
       expect(result).toMatchObject({
         status: 'error', error: { phase: 'host', function: name, code: 'PERMISSION_DENIED', callIndex: 0 },
-        effects: [], persistStatus: 'discarded',
+        effects: [], chatDataStatus: 'discarded',
       });
     }
     expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([chatId]);
@@ -121,27 +121,45 @@ test('Python binds ticket arguments before writing and keeps nested patches inta
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 90_000);
 
+test('a final save can restore the value from before an approved write', async () => {
+  await withIntegrationFixture('script-restore-value', async fixture => {
+    const run = directScripts(fixture, fixture.newChatId());
+    expect(await run('chat_data["value"] = "A"; return True')).toMatchObject({ status: 'ok' });
+    expect(await run('chat_data["value"] = "unsaved"; chat_id(); return 1 // 0')).toMatchObject({
+      status: 'error', chatDataStatus: 'discarded',
+    });
+    expect(await run('return chat_data["value"]')).toMatchObject({ value: 'A' });
+    expect(await run([
+      'chat_data["value"] = "B"',
+      'add_row("Synthetic row")',
+      'chat_data["value"] = "A"',
+      'return True',
+    ].join('\n'))).toMatchObject({ status: 'ok', chatDataStatus: 'committed' });
+    expect(await run('return chat_data["value"]')).toMatchObject({ value: 'A' });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 60_000);
+
 test('a Python runtime failure preserves the accepted effect but discards proposed state', async () => {
   await withIntegrationFixture('garcon-script-effect-then-error', async fixture => {
     const chatId = fixture.newChatId();
     const run = directScripts(fixture, chatId);
-    expect(await run('persist["value"] = "original"; return persist["value"]')).toMatchObject({
-      status: 'ok', value: 'original', persistStatus: 'committed', effects: [],
+    expect(await run('chat_data["value"] = "original"; return chat_data["value"]')).toMatchObject({
+      status: 'ok', value: 'original', chatDataStatus: 'committed', effects: [],
     });
     const path = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json');
     const saved = await readFile(path, 'utf8');
     const result = await run([
       'prior = list_child_chats()',
       'created = tickets.create(title="Synthetic single write", project="Synthetic", idempotency_key="only-write")',
-      'persist["value"] = created["ticket_id"]',
+      'chat_data["value"] = created["ticket_id"]',
       'return 1 // 0',
     ].join('\n'));
     expect(result).toMatchObject({
-      status: 'error', error: { phase: 'runtime', code: 'RUNTIME' }, persistStatus: 'discarded',
+      status: 'error', error: { phase: 'runtime', code: 'RUNTIME' }, chatDataStatus: 'discarded',
       effects: [{ kind: 'ticket_write', callIndex: 1, status: 'accepted', idempotency_key: 'only-write', receipt: { ticketId: 'G-1', revision: 1 } }],
     });
     expect(await readFile(path, 'utf8')).toBe(saved);
-    expect(await run('return persist["value"]')).toMatchObject({ status: 'ok', value: 'original', effects: [] });
+    expect(await run('return chat_data["value"]')).toMatchObject({ status: 'ok', value: 'original', effects: [] });
     expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [{ id: 'G-1', revision: 1 }] });
     expect(fixture.fakeProviders.openAi.requests()).toHaveLength(6);
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
@@ -358,9 +376,10 @@ test('a session approval for an update without expected_revision ends when the s
     expect((await run(update, decide('allow-session', 'remains disabled'))).status).toBe('ok');
     expect((await run(update)).status).toBe('ok');
     await change(true);
-    expect(await run(update, decide('deny', 'remains enabled'))).toMatchObject({
+    expect(await run(`chat_data['pending'] = True\n${update}`, decide('deny', 'remains enabled'))).toMatchObject({
       status: 'error', effects: [], error: { code: 'USER_DENIED' },
     });
+    expect(await run('return "pending" in chat_data')).toMatchObject({ status: 'ok', value: false });
   }, { prepareControllerWorkspace: scheduleWorkspace });
 }, 60_000);
 
@@ -579,7 +598,7 @@ test('committed assistant script returns its captured chat ID to the next provid
         status: 'ok',
         value: chatId,
         effects: [],
-        persistStatus: 'unchanged',
+        chatDataStatus: 'unchanged',
       });
       expect(content).toMatchObject({ status: 'ok', returnKind: 'value', effectCount: 0 });
       expect(environment.model.requests()).toHaveLength(2);
@@ -693,7 +712,7 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       expect(limitInputUserText).toContain(LIMIT_RESULT_CODE);
       expect(firstLimitInput).toMatchObject({
         status: 'error',
-        persistStatus: 'unchanged',
+        chatDataStatus: 'unchanged',
         error: { phase: 'limit', code: LIMIT_RESULT_CODE, message: LIMIT_RESULT_MESSAGE },
       });
       expect(toolBarriers).toEqual(['toolu_limit_27', 'toolu_limit_28', 'toolu_limit_29', 'toolu_limit_30']);
@@ -853,23 +872,23 @@ const cases = [
   { name: 'None and tuple', source: 'return 1, None, (2, [None])', value: [1, null, [2, [null]]] },
   {
     name: 'unreturnable value',
-    source: 'persist["synthetic"] = True\nreturn {"key": {1: 2}}',
+    source: 'chat_data["synthetic"] = True\nreturn {"key": {1: 2}}',
     code: 'INVALID_RESULT', phase: 'result', line: 2,
     message: 'The return value contains a dictionary with a key of type `int`. Dictionary keys must be strings.',
   },
   {
     name: 'None in argument',
-    source: 'persist["synthetic"] = True\nreturn list_child_chats(limit=None)',
+    source: 'chat_data["synthetic"] = True\nreturn list_child_chats(limit=None)',
     code: 'INVALID_ARGUMENT', phase: 'runtime', line: 2,
     message: 'An argument is a `NoneType`, which a call cannot take. Pass strings, numbers, booleans, lists or dictionaries with string keys, and leave an optional argument out instead of passing None.',
   },
   {
     name: 'None in state',
-    source: 'persist["synthetic"] = None\nreturn 1',
-    code: 'INVALID_PERSIST', phase: 'persist',
-    message: '`persist` cannot store a `NoneType`. Store strings, numbers, booleans, lists or dictionaries with string keys.',
+    source: 'chat_data["synthetic"] = None\nreturn 1',
+    code: 'INVALID_CHAT_DATA', phase: 'chat_data',
+    message: '`chat_data` cannot store a `NoneType`. Store strings, numbers, booleans, lists or dictionaries with string keys.',
   },
-  { name: 'syntax', source: 'persist["synthetic"] = True\nreturn (', code: 'SYNTAX', phase: 'compile' },
+  { name: 'syntax', source: 'chat_data["synthetic"] = True\nreturn (', code: 'SYNTAX', phase: 'compile' },
 ] as const;
 
 for (const sample of cases) {
@@ -923,11 +942,11 @@ for (const sample of cases) {
                 code: sample.code, phase: sample.phase,
                 ...('message' in sample ? { message: sample.message, ...('line' in sample ? { line: sample.line } : {}) } : {}),
               },
-              persistStatus: 'discarded',
+              chatDataStatus: 'discarded',
             });
             expect(actual).not.toHaveProperty('value');
           } else {
-            expect(actual).toMatchObject({ status: 'ok', value: sample.value, persistStatus: 'unchanged' });
+            expect(actual).toMatchObject({ status: 'ok', value: sample.value, chatDataStatus: 'unchanged' });
           }
         }
         expect(environment.model.requests()).toHaveLength(expectedFollowUp ? 2 : 1);
@@ -1223,7 +1242,7 @@ test('reading children before delegation still commits state and delivers the ch
         'prior = list_child_chats()',
         'if len(prior["items"]) != 0:\n    return "unexpected child"',
         `child = start_child_chat(prompt="${childPrompt}", ref="review-child")`,
-        'persist["id"] = child["chat_id"]',
+        'chat_data["id"] = child["chat_id"]',
         'return child["chat_id"]',
         '</garcon-script>',
       ].join('\n'))]);
@@ -1261,7 +1280,7 @@ test('reading children before delegation still commits state and delivers the ch
       const terminal = await client.waitForTurnTerminal(child.id, undefined, { afterIndex: cursor });
       expect(terminal.type).toBe('agent-run-finished');
       expect(result).toMatchObject({
-        status: 'ok', value: child.id, persistStatus: 'committed',
+        status: 'ok', value: child.id, chatDataStatus: 'committed',
         effects: [{ callIndex: 1, kind: 'start_child_chat', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
       });
       const path = join(fixture.dirs.workspace, 'transcript-ledgers', parent, 'script_state.json');

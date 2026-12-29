@@ -6,7 +6,7 @@ def helper(body):
     return PREFIX + body
 
 def manage():
-    persist["child"] = start_child_chat("Review", preambles=["self:member", 'self:default'])
+    chat_data["child"] = start_child_chat("Review", preambles=["self:member", 'self:default'])
 
 def message(body):
     return helper(body)
@@ -32,7 +32,7 @@ fn isolates_dependencies_and_resolves_only_whole_literals() -> Result<(), String
     assert_eq!(member.source.lines().nth(8), Some("def message(body):"));
     assert!(member.source.contains("def helper"));
     assert!(member.source.contains("prefix self:member"));
-    for absent in ["persist", "manage", "HELP", "preamble("] {
+    for absent in ["chat_data", "manage", "HELP", "preamble("] {
         assert!(!member.source.contains(absent))
     }
     for id in ["first", "second"] {
@@ -352,8 +352,8 @@ fn bounds_shared_guidance_and_function_expansion() {
 fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
     let library = parse_library(include_str!("../../../../docs/examples/garcon-manager.py"))?;
     assert_eq!(library.name, "Garcon Manager");
-    assert!(library.groups["default"].requires_persist);
-    assert!(!library.groups["member"].requires_persist);
+    assert!(library.groups["default"].requires_chat_data);
+    assert!(!library.groups["member"].requires_chat_data);
     let manager = library.select("team", "default")?;
     assert_eq!(
         manager.exports,
@@ -365,7 +365,7 @@ fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Re
         ]
     );
     assert!(manager.source.contains("team:member"));
-    assert!(manager.source.contains("persist"));
+    assert!(manager.source.contains("chat_data"));
     assert!(manager.source.contains("garcon_manager_roster"));
     assert!(manager.source.contains("not child[\"archived\"]"));
     assert!(manager.source.contains("archive_child_chat("));
@@ -381,7 +381,7 @@ fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Re
         "garcon_manager_init",
         "ROSTER",
         "garcon_manager_roster",
-        "persist",
+        "chat_data",
         "start_child_chat",
         "resume_child_chat",
         "archive_child_chat",
@@ -560,16 +560,20 @@ fn byte_limits_accept_the_exact_maximum_and_refuse_one_more_byte() -> Result<(),
         source: "return 1".into(),
         profile: ScriptProfile::Interactive {
             args: None,
-            persist: None,
+            chat_data: None,
         },
         libraries: vec![
             ScriptLibrary {
+                data_unavailable: false,
+                data: None,
                 id: "a".into(),
                 group: "default".into(),
                 source: "x".repeat(total / 2),
                 exports: vec!["a".into()],
             },
             ScriptLibrary {
+                data_unavailable: false,
+                data: None,
                 id: "b".into(),
                 group: "default".into(),
                 source: "x".repeat(total - total / 2),
@@ -640,26 +644,26 @@ fn materialized_limit_counts_source_guidance_signatures_and_exports_in_bytes() -
 
 #[test]
 fn persistence_depends_only_on_reachable_identifier_access() -> Result<(), String> {
-    let source = r#"KEY = "persist"
+    let source = r#"KEY = "chat_data"
 def shared(): return KEY
-def read_value(): return persist.get(shared())
+def read_value(): return chat_data.get(shared())
 def indirect(): return read_value()
 def manager(): return indirect()
-def member(): return {"persist": shared()}
-def save(value): persist[KEY] = value
+def member(): return {"chat_data": shared()}
+def save(value): chat_data[KEY] = value
 preamble(name="Roles", groups={
     "default": {"exports": [manager]},
-    "member": {"guidance": "persist", "exports": [member]},
+    "member": {"guidance": "chat_data", "exports": [member]},
     "writer": {"exports": [save]},
     "guide": {"guidance": KEY},
 })"#;
     let library = parse_library(source)?;
-    assert!(library.groups["default"].requires_persist);
-    assert!(library.groups["writer"].requires_persist);
-    assert!(!library.groups["member"].requires_persist);
-    assert!(!library.groups["guide"].requires_persist);
+    assert!(library.groups["default"].requires_chat_data);
+    assert!(library.groups["writer"].requires_chat_data);
+    assert!(!library.groups["member"].requires_chat_data);
+    assert!(!library.groups["guide"].requires_chat_data);
     let disconnected = parse_library(&source.replace("return indirect()", "return shared()"))?;
-    assert!(!disconnected.groups["default"].requires_persist);
+    assert!(!disconnected.groups["default"].requires_chat_data);
     let selected = library.select("team", "default")?;
     let wire = serde_json::to_value(&selected).map_err(|e| e.to_string())?;
     assert_eq!(
@@ -741,4 +745,38 @@ fn layout_does_not_consume_or_reset_expression_limits() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn preamble_access_follows_only_reachable_helpers_and_rejects_owner_arguments() {
+    let source = r#"def change():
+    set_preamble_data("example", {"ok": True})
+def update():
+    change()
+def read():
+    return get_preamble_data()
+def remove():
+    delete_preamble_data("example")
+preamble(name="Example", groups={
+    "default":{"exports":[update]},
+    "reader":{"exports":[read]},
+    "delete":{"exports":[remove]}
+})"#;
+    let library = parse_library(source).unwrap();
+    use ScriptFunction::{DeletePreambleData, GetPreambleData, SetPreambleData};
+    for (group, function) in [
+        ("default", SetPreambleData),
+        ("reader", GetPreambleData),
+        ("delete", DeletePreambleData),
+    ] {
+        assert_eq!(library.groups[group].data_functions, [function]);
+    }
+    assert!(
+        parse_library(&source.replace("get_preamble_data()", "get_preamble_data(id='other')"))
+            .is_err()
+    );
+    assert!(
+        parse_library(&source.replace("delete_preamble_data(", "delete_preamble_data('other', "))
+            .is_err()
+    );
 }

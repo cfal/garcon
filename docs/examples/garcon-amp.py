@@ -1,5 +1,6 @@
 def specialist(batch, role, task):
-    return start_child_chat(role + ": " + task, title=role, ref=batch + "-" + role)
+    title = get_preamble_data("title:" + role, default=role)
+    return start_child_chat(role + ": " + task, title=title, ref=batch + "-" + role)
 
 
 def consult(batch, task):
