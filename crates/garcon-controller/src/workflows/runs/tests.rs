@@ -3334,11 +3334,11 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
         );
         inherit_bundle.run_defaults = Some(garcon_contract::workflows::WorkflowRunDefaults {
             project_spec: Some(garcon_contract::workflows::WorkflowProjectSpec {
-                executor_id: "local".into(),
+                executor_id: "other".into(),
                 project_path: "/repo".into(),
             }),
             model_spec: Some(garcon_contract::workflows::WorkflowModelSpec {
-                executor_id: "other".into(),
+                executor_id: "local".into(),
                 agent_id: "agent-a".into(),
                 model: "native-a".into(),
                 api_provider_id: None,
@@ -3372,11 +3372,11 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
         )
         .unwrap();
         let plain = service.plan_script(&chat, &plain, &signal).await.unwrap();
-        assert_eq!(folder_executor(&plain), "local");
+        assert_eq!(folder_executor(&plain), "other");
         let called: ScriptStartWorkflow =
-            serde_json::from_value(json!({"workflow":"inherit","executor_id":"other","inputs":{"folder":{"project_path":"/repo"}}})).unwrap();
+            serde_json::from_value(json!({"workflow":"inherit","executor_id":"local","inputs":{"folder":{"project_path":"/repo"}}})).unwrap();
         let called = service.plan_script(&chat, &called, &signal).await.unwrap();
-        assert_eq!(folder_executor(&called), "other");
+        assert_eq!(folder_executor(&called), "local");
         h.workspace.rules.borrow_mut().scope =
             garcon_contract::script_permissions::ExecutorScope::ThisExecutor;
         let unknown:ScriptStartWorkflow=serde_json::from_value(json!({"source":"async def run(wf, inputs):\n    await wf.start_chat('Review', model=inputs['answer'])\nworkflow(name='Unknown', inputs={'answer':'text'},run=run)","inputs":{"answer":"unavailable"},"project_path":"/outside"})).unwrap();
