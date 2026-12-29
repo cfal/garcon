@@ -1,4 +1,4 @@
-from typing import Callable, Literal, NoReturn, NotRequired, Protocol, TypedDict, overload
+from typing import Callable, Literal, Mapping, NoReturn, NotRequired, Protocol, TypedDict, overload
 
 class PreambleGroup(TypedDict):
     guidance: NotRequired[str]
@@ -895,11 +895,25 @@ class WorkflowRun(WorkflowSummary):
     launches: int
     max_launches: int
 
+class WorkflowProjectInput(TypedDict):
+    executor_id: NotRequired[str]
+    project_path: str
+
+class WorkflowModelInput(TypedDict):
+    executor_id: NotRequired[str]
+    agent_id: str
+    model: str
+    provider_id: NotRequired[str]
+    endpoint_id: NotRequired[str]
+    reasoning_effort: NotRequired[str]
+
+WorkflowInputs = Mapping[str, Value | WorkflowProjectInput | WorkflowModelInput]
+
 @overload
 def start_child_workflow(
     *,
     workflow: str,
-    inputs: dict[str, Value] = ...,
+    inputs: WorkflowInputs = ...,
     title: str = ...,
     ref: str = ...,
     max_launches: int = ...,
@@ -919,7 +933,7 @@ def start_child_workflow(
 def start_child_workflow(
     *,
     workflow: str,
-    inputs: dict[str, Value] = ...,
+    inputs: WorkflowInputs = ...,
     title: str = ...,
     ref: str = ...,
     max_launches: int = ...,
@@ -938,7 +952,7 @@ def start_child_workflow(
 def start_child_workflow(
     *,
     source: str,
-    inputs: dict[str, Value] = ...,
+    inputs: WorkflowInputs = ...,
     title: str = ...,
     ref: str = ...,
     max_launches: int = ...,
@@ -954,7 +968,7 @@ def start_child_workflow(
 def start_child_workflow(
     *,
     source: str,
-    inputs: dict[str, Value] = ...,
+    inputs: WorkflowInputs = ...,
     title: str = ...,
     ref: str = ...,
     max_launches: int = ...,

@@ -653,18 +653,49 @@ fn target_choices(
     Ok(choices)
 }
 
-fn inputs_for(
+pub(super) fn inputs_for(
     input: &ScriptStartWorkflow,
     bundle: &WorkflowBundle,
-    program: &WorkflowProgram,
+    schema: &garcon_contract::workflows::WorkflowSchema,
+    chat_executor: &str,
 ) -> Result<WorkflowData, String> {
     let mut data = bundle
         .run_defaults
         .as_ref()
         .map(|d| d.input_defaults.clone())
         .unwrap_or_default();
-    merge_fields(&mut data, &input.inputs, &program.inputs);
-    check_workflow_record(&program.inputs, &data, "input")?;
+    merge_fields(&mut data, &input.inputs, schema);
+    let executor = input.executor_id.as_deref().unwrap_or(chat_executor);
+    for name in input.inputs.keys() {
+        let Some(obj) = data.get_mut(name).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let (required, optional): (&[(&str, &str)], &[&str]) = match schema.get(name) {
+            Some(WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew) => {
+                (&[("projectPath", "project_path")], &[])
+            }
+            Some(WorkflowFieldType::Model) => (
+                &[("agentId", "agent_id"), ("model", "model")],
+                &["apiProviderId", "modelEndpointId", "thinkingMode"],
+            ),
+            _ => continue,
+        };
+        for key in obj.keys() {
+            if !matches!(key.as_str(), "kind" | "executorId")
+                && !required.iter().any(|(k, _)| key == *k)
+                && !optional.contains(&key.as_str())
+            {
+                return Err(format!("Input {name:?} has an unknown field {key:?}."));
+            }
+        }
+        for (key, field) in required {
+            if !obj.contains_key(*key) {
+                return Err(format!("Input {name:?} is missing field {field:?}."));
+            }
+        }
+        obj.entry("executorId").or_insert_with(|| executor.into());
+    }
+    check_workflow_record(schema, &data, "input")?;
     Ok(data)
 }
 
@@ -816,7 +847,7 @@ impl WorkflowRunService {
             return Err(diagnostic(d));
         }
         let program = validation.program.ok_or("Invalid workflow.")?;
-        let inputs = inputs_for(input, &bundle, &program)
+        let inputs = inputs_for(input, &bundle, &program.inputs, &stored.source.executor_id)
             .map_err(|msg| format!("{entry}:{registration}: {msg}"))?;
         let check_inputs = |rights: &Rights<'_>| -> Result<(), String> {
             for (key, value) in &inputs {

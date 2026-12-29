@@ -3173,6 +3173,42 @@ async fn narrowing_scope_during_validation_prevents_remote_lookups() {
     }).await;
 }
 
+#[test]
+fn script_workflow_inputs_default_only_missing_executors_and_name_bad_fields() {
+    use garcon_contract::script::ScriptStartWorkflow;
+    let schema = BTreeMap::from([
+        ("folder".into(), WorkflowFieldType::Project),
+        ("reviewer".into(), WorkflowFieldType::Model),
+    ]);
+    let bundle = revision_bundle(1);
+    let resolve =
+        |input: &ScriptStartWorkflow| script::inputs_for(input, &bundle, &schema, "remote");
+    let mut args = json!({"inputs":{"folder":{"project_path":"/project"},"reviewer":{"agent_id":"test","model":"example"}}});
+    let mut input: ScriptStartWorkflow = serde_json::from_value(args.clone()).unwrap();
+    let data = resolve(&input).unwrap();
+    assert_eq!(data["folder"]["executorId"], "remote");
+    assert_eq!(data["reviewer"]["executorId"], "remote");
+    input.executor_id = Some("chosen".into());
+    assert_eq!(resolve(&input).unwrap()["reviewer"]["executorId"], "chosen");
+    for (key, value, field) in [
+        ("folder", json!({}), "project_path"),
+        ("reviewer", json!({"model":"example"}), "agent_id"),
+        (
+            "folder",
+            json!({"project_path":"/project","typo":1}),
+            "typo",
+        ),
+    ] {
+        let mut bad = args.clone();
+        bad["inputs"][key] = value;
+        let error = resolve(&serde_json::from_value(bad).unwrap()).unwrap_err();
+        assert!(error.contains(key) && error.contains(field), "{error}");
+    }
+    args["inputs"]["folder"]["executor_id"] = "explicit".into();
+    let data = resolve(&serde_json::from_value(args).unwrap()).unwrap();
+    assert_eq!(data["folder"]["executorId"], "explicit");
+}
+
 #[tokio::test]
 async fn script_workflow_pins_source_inputs_and_limit_before_start() {
     use garcon_chats::store::NewChatRegistryEntry;
