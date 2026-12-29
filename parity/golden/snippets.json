@@ -3689,8 +3689,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 133623,
-          "sha256": "315d8635decda058ef14a39595099baef0b7730d30ba894faee0aabe826886b1"
+          "length": 143452,
+          "sha256": "f3322780cbee94fdf62893fb1a6a38a6ffe9c17d08962d3f60dee47c081d16ef"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -19401,6 +19401,23 @@
                     "mode": "any",
                     "tags": []
                   },
+                  "title": "Script: garcon-workflow",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid16}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
                   "title": "Script: all calls",
                   "updatedAt": "{{timestamp}}"
                 },
@@ -19657,7 +19674,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid16}}",
+                  "{{uuid17}}",
                   0
                 ]
               ],
@@ -19842,7 +19859,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid18}}",
                   0,
                   0
                 ]

@@ -1101,6 +1101,23 @@
                     "mode": "any",
                     "tags": []
                   },
+                  "title": "Script: garcon-workflow",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid18}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
                   "title": "Script: all calls",
                   "updatedAt": "{{timestamp}}"
                 }
@@ -1277,7 +1294,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid18}}",
+                  "{{uuid19}}",
                   0
                 ]
               ],
@@ -1615,7 +1632,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid19}}",
+                  "{{uuid20}}",
                   0,
                   0
                 ]

@@ -8,7 +8,7 @@ Garcon Script lets a live assistant call Garcon functions from a chat. The origi
 ## Try a read-only request
 
 1. Open **Settings > Server > Executors** and choose **Permissions** beside the executor that runs the chat. Local starts with **Privileged** rules. Any preset except Off allows `chat_id()`.
-2. Open a saved chat on that executor. When you want guidance tailored to this chat, select the optional `Script: all calls` preamble through **More actions > Configure preambles**. It lists the functions that the current rules allow. The other shipped `Script:` preambles provide focused guidance for Captain, agents, tasks, messages, schedules, tickets, Amp and Manager.
+2. Open a saved chat on that executor. When you want guidance tailored to this chat, select the optional `Script: all calls` preamble through **More actions > Configure preambles**. It lists the functions that the current rules allow. The other shipped `Script:` preambles provide focused guidance for Captain, agents, tasks, messages, schedules, tickets, Amp, Manager and workflows.
 3. Confirm that the executor is ready.
 4. Ask the assistant to return its own chat ID using Garcon Script. Its response should contain a single block like this.
 

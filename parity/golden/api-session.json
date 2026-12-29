@@ -512,8 +512,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 133349,
-          "sha256": "96b9080271fcf5bc0b4b7ca71b31128d8cb3a626af9a7eb233ffca392d3a853b"
+          "length": 143178,
+          "sha256": "fefc77bc2e447134cd325adeae43f707fa57a616216b961fd7ad004b4d9eb9f5"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2933,7 +2933,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "134152",
+          "content-length": "144029",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2970,8 +2970,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 133349,
-          "sha256": "96b9080271fcf5bc0b4b7ca71b31128d8cb3a626af9a7eb233ffca392d3a853b"
+          "length": 143178,
+          "sha256": "fefc77bc2e447134cd325adeae43f707fa57a616216b961fd7ad004b4d9eb9f5"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3032,8 +3032,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 133349,
-          "sha256": "96b9080271fcf5bc0b4b7ca71b31128d8cb3a626af9a7eb233ffca392d3a853b"
+          "length": 143178,
+          "sha256": "fefc77bc2e447134cd325adeae43f707fa57a616216b961fd7ad004b4d9eb9f5"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -5319,6 +5319,23 @@
                     "mode": "any",
                     "tags": []
                   },
+                  "title": "Script: garcon-workflow",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid16}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
                   "title": "Script: all calls",
                   "updatedAt": "{{timestamp}}"
                 }
@@ -5665,7 +5682,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid16}}",
+                  "{{uuid17}}",
                   0,
                   0
                 ]
