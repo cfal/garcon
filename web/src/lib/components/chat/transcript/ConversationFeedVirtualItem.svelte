@@ -145,7 +145,7 @@
 		{/if}
 	</div>
 {:else if item.kind === 'tool-group'}
-	<ConversationToolGroupRow {item} onToggle={onToggleToolGroup} {renderModel} {scriptActivityState} />
+	<ConversationToolGroupRow {item} onToggle={onToggleToolGroup} />
 {:else}
 	<div class="flow-root">
 		<ConversationTranscriptItem

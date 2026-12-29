@@ -674,7 +674,7 @@ workflow(name="Synthetic approval", run=run)`),
       bunExpect(resultFromModelInput(request.lastUserText)).toMatchObject(
         failed ? { status: 'error', error: { code: 'USER_DENIED' } } : { status: 'ok' },
       );
-      await feed.getByRole('button', { name: failed ? 'Execute garcon-script Script failed' : 'Execute garcon-script', exact: true }).first().click();
+      await feed.getByRole('button', { name: 'Execute garcon-script', exact: true }).first().click();
       if (failed) await expect(feed.locator('[data-garcon-script-result="error"]')).toContainText('USER_DENIED');
       else await expect(feed.locator('[data-garcon-script-result="ok"]')).toBeVisible();
       const settled = await waitForRunDetail(integration, run.runId, value => value.run.status !== 'running');
