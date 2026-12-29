@@ -394,6 +394,7 @@
 			detachedStatus: m.chat_feed_new_response_available(),
 			hiddenToolTypes: localSettings.hiddenToolTypes,
 			hiddenBashCommands,
+			scriptApprovalId: currentScriptApproval?.approvalId,
 			floatingPermissionOccurrences: projectionInput.pendingPermissions.map(
 				(request) => request.permissionOccurrenceId,
 			),
@@ -653,13 +654,6 @@
 	>
 		{#key announcement.sequence}<span>{announcement.text}</span>{/key}
 	</div>
-	{#if scriptPolicyTarget}
-		<div class="sr-only" aria-live={announcementsEnabled ? 'polite' : 'off'} aria-atomic="true">
-			{#if currentScriptApproval}
-				{#key currentScriptApproval.approvalId}<span>{m.script_approval_title()}</span>{/key}
-			{/if}
-		</div>
-	{/if}
 {/snippet}
 
 {#if isIosWebKit()}

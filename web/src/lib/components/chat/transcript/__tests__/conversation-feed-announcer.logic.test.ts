@@ -749,6 +749,18 @@ describe('ConversationFeedAnnouncerState', () => {
 		).toBeNull();
 	});
 
+	it('announces each script approval once even if the card reappears', () => {
+		const announcer = new ConversationFeedAnnouncerState();
+		const input = { ...enabled, surfaceIdentity: 'chat:generation', rows: [], mutationClock: clock(1) };
+		announcer.reconcile(input);
+		const first = { ...input, scriptApprovalId: 'first' };
+		expect(announcer.reconcile(first)).toBe('Script approval required');
+		expect(announcer.reconcile(first)).toBeNull();
+		announcer.reconcile(input);
+		expect(announcer.reconcile(first)).toBeNull();
+		expect(announcer.reconcile({ ...input, scriptApprovalId: 'second' })).toBe('Script approval required');
+	});
+
 	it('announces appended local notices and floating permissions without virtual mount events', () => {
 		const announcer = new ConversationFeedAnnouncerState();
 		announcer.reconcile({
