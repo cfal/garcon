@@ -13,6 +13,7 @@ const button = (name: string) => screen.getByRole('button', { name });
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 it('wraps sized image buttons alongside selectable file chips', () => {
@@ -148,7 +149,25 @@ it('fits a different cached source after manual zoom', async () => {
 it('reports a decode failure and restores controls for a new image', async () => {
 	const view = renderViewer();
 	const dialog = screen.getByRole('dialog');
+	const viewport = screen.getByRole('region');
+	const captures = new Set<number>();
+	viewport.setPointerCapture = (id) => { captures.add(id); };
+	viewport.hasPointerCapture = (id) => captures.has(id);
+	viewport.releasePointerCapture = (id) => { captures.delete(id); };
+	for (const pointerId of [1, 2]) {
+		await fireEvent.pointerDown(viewport, {
+			pointerId, pointerType: 'touch', clientX: pointerId * 40, clientY: 20,
+		});
+	}
+	expect(captures.size).toBe(2);
+	expect(viewport.classList).toContain('cursor-grabbing');
 	await fireEvent.error(dialog.querySelector('img')!);
+	await fireEvent.pointerMove(viewport, {
+		pointerId: 2, pointerType: 'touch', clientX: 120, clientY: 20,
+	});
+	expect(screen.getByText('100%')).toBeTruthy();
+	expect(viewport.classList).not.toContain('cursor-grabbing');
+	expect(captures.size).toBe(0);
 	expect(screen.getByRole('alert').textContent).toBe('Unable to load image');
 	const controls = ['Zoom in (+)', 'Zoom out (-)', 'Fit to window (0)'].map(button);
 	for (const control of controls) expect(control.hasAttribute('disabled')).toBe(true);
@@ -176,4 +195,60 @@ it('releases a removed duplicate without focusing its detached button', async ()
 	expect(screen.queryByRole('dialog')).toBeNull();
 	expect(trigger.isConnected).toBe(false);
 	expect(focus).not.toHaveBeenCalled();
+});
+
+it('anchors wheel zoom at the cursor when a manual resize restore is pending', async () => {
+	let resize!: () => void;
+	vi.stubGlobal('ResizeObserver', class extends ResizeObserver {
+		constructor(private readonly notify: ResizeObserverCallback) {
+			super(notify);
+		}
+		override observe(target: Element) {
+			if (target.classList.contains('zoom-viewer-viewport')) {
+				resize = () => this.notify([], this);
+			} else super.observe(target);
+		}
+	});
+	const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+	renderViewer();
+	const viewport = screen.getByRole('region');
+	const image = screen.getByRole('dialog').querySelector('img')!;
+	const stage = image.parentElement!;
+	let width = 400;
+	Object.defineProperties(viewport, {
+		clientWidth: { get: () => width },
+		clientHeight: { value: 400 },
+	});
+	Object.defineProperties(image, { naturalWidth: { value: 800 }, naturalHeight: { value: 800 } });
+	viewport.getBoundingClientRect = () => new DOMRect(0, 0, width, 400);
+	stage.getBoundingClientRect = () => new DOMRect(
+		parseFloat(stage.style.left) - viewport.scrollLeft,
+		parseFloat(stage.style.top) - viewport.scrollTop,
+		parseFloat(stage.style.width),
+		parseFloat(stage.style.height),
+	);
+	await fireEvent.load(image);
+	await frame();
+	await fireEvent.click(button('Zoom in (+)'));
+	await frame();
+	width = 360;
+	resize();
+	await frame();
+	const focal = () => {
+		const rect = stage.getBoundingClientRect();
+		return (80 - rect.left) / rect.width;
+	};
+	const before = focal();
+	expect(before).toBeLessThan(0.4);
+	const wheel = new Event('wheel', { bubbles: true, cancelable: true });
+	Object.defineProperties(wheel, {
+		ctrlKey: { value: true },
+		clientX: { value: 80 },
+		clientY: { value: 120 },
+		deltaY: { value: -250 },
+	});
+	await fireEvent(viewport, wheel);
+	await frame();
+	expect(parseFloat(stage.style.width)).toBeGreaterThan(800);
+	expect(focal()).toBeCloseTo(before, 3);
 });

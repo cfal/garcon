@@ -25,6 +25,11 @@
 		if (failedSource !== props.source) failedSource = null;
 	});
 
+	function handleError() {
+		failedSource = props.source;
+		viewer.cancelInteraction();
+	}
+
 	function handleLoad() {
 		failedSource = null;
 		viewer.refreshGeometry();
@@ -138,7 +143,7 @@
 							alt={props.title}
 							class="block size-full max-w-none"
 							draggable="false"
-							onerror={() => (failedSource = props.source)}
+							onerror={handleError}
 							onload={handleLoad}
 						/>
 					{/if}

@@ -157,6 +157,9 @@ test('fits a portrait attachment into a compact thumbnail and restores focus aft
     });
     await browserExpect(composer.getByRole('button', { name: 'Remove attachment portrait.png' })).toBeVisible();
     await composer.getByRole('button', { name: 'Send message', exact: true }).click();
+    await browserExpect(
+      page.locator('[data-chat-scroll-viewport]').getByText('echo:Synthetic portrait caption', { exact: true }),
+    ).toBeVisible();
 
     phase('checking the medium portrait thumbnail geometry');
     const thumbnail = page.locator('[data-chat-scroll-viewport] button.inline-image-thumbnail');

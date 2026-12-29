@@ -129,9 +129,7 @@ export class ZoomViewer {
 	private scheduleAnchorRestore = (anchor: ZoomAnchor | null) => {
 		if (!anchor) return;
 		if (!this.pendingZoomAnchor && this.zoomFrame !== null) this.cancelAnchorRestore();
-		this.pendingZoomAnchor = this.pendingZoomAnchor
-			? { client: anchor.client, focal: this.pendingZoomAnchor.focal }
-			: anchor;
+		this.pendingZoomAnchor = anchor;
 		if (this.zoomFrame !== null) return;
 		this.zoomFrame = requestAnimationFrame(() => {
 			this.zoomFrame = null;
@@ -145,6 +143,7 @@ export class ZoomViewer {
 	private setZoom = (nextZoom: number, client?: ZoomPoint) => {
 		const clampedZoom = clampZoomScale(nextZoom, this.gestureZoomMin, ZOOM_MAX);
 		if (clampedZoom === this.zoom) return;
+		if (this.pendingZoomAnchor) this.restoreScheduledAnchor();
 		const anchor = this.captureCurrentAnchor(client);
 		this.viewMode = 'manual';
 		this.zoom = clampedZoom;
@@ -183,11 +182,10 @@ export class ZoomViewer {
 
 	handleOpenChange = (nextOpen: boolean) => {
 		if (!nextOpen) {
-			this.cancelAnchorRestore();
+			this.cancelInteraction();
 			this.viewMode = 'fit';
 			this.zoom = 1;
 			this.gestureZoomMin = ZOOM_MIN;
-			this.clearPointers();
 		}
 		this.options().onOpenChange(nextOpen);
 	};
@@ -315,6 +313,11 @@ export class ZoomViewer {
 		this.removePointer(event.pointerId, false);
 	};
 
+	cancelInteraction = () => {
+		this.cancelAnchorRestore();
+		this.clearPointers();
+	};
+
 	private clearPointers = () => {
 		const ownedPointerIds = [...this.pointers.keys()];
 		this.pointers.clear();
@@ -358,8 +361,7 @@ export class ZoomViewer {
 				observer.disconnect();
 				if (frame !== null) cancelAnimationFrame(frame);
 				if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-				this.cancelAnchorRestore();
-				this.clearPointers();
+				this.cancelInteraction();
 			};
 		});
 	}
