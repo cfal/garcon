@@ -152,7 +152,7 @@ impl Authorized {
     where
         F: Future<Output = ExecutorResult<T>>,
     {
-        let refused = || read_error(index);
+        let refused = || read_failure(index, self.deadline);
         let disclosure = self.take_disclosure(target_current).ok_or_else(refused)?;
         let read_current: ScriptDisclosureGuard = Rc::new({
             let disclosure = disclosure.clone();
@@ -493,7 +493,7 @@ impl Operations {
         summary: &str,
         query: &impl serde::Serialize,
     ) -> Result<Authorized, ScriptResultError> {
-        let error = || read_error(request.index);
+        let error = || read_failure(request.index, request.budget.deadline());
         let authority = self
             .authorize_workspace(
                 request,
@@ -871,6 +871,18 @@ fn workspace_error(index: u32, code: &str, message: &str) -> ScriptResultError {
         message: message.into(),
         line: None,
         call_index: Some(index),
+    }
+}
+
+fn read_failure(index: u32, deadline: Instant) -> ScriptResultError {
+    if Instant::now() >= deadline {
+        workspace_error(
+            index,
+            "DEADLINE_EXCEEDED",
+            "The script operation exceeded its deadline.",
+        )
+    } else {
+        read_error(index)
     }
 }
 

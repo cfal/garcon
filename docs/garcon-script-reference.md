@@ -275,7 +275,9 @@ These three catalog calls need no rule.
 - `list_agents(*, limit?, offset?, executor_id?)` returns
   `{items, total, next_offset?, executor_id}` with up to 25 items by default. Each item
   has `agent_id, label, permission_modes, reasoning_efforts, default_model,
-  supports_steering, supports_fork`. Pass `executor_id` for another executor in
+  supports_steering, supports_fork`. If the catalog fails to load or takes more
+  than five seconds, the agent stays in the list with an empty `default_model`.
+  Pass `executor_id` for another executor in
   Script scope. Choose `permission_mode` from `permission_modes` and
   `reasoning_effort` from `reasoning_efforts`.
 - `list_models(agent_id, *, provider_id?, endpoint_id?, limit?, offset?, executor_id?)`

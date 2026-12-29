@@ -18,7 +18,7 @@ use super::{
     Authorized, ChatId, ChatListAccess, ExecutorResult, Instant, LedgerKey, LockAborted,
     Operations, OwnChange, Rc, ReplacedOwners, Scope, ScriptCallResult, ScriptDisclosureGuard,
     ScriptHostOutcome, ScriptHostRequest, ScriptPermissionKey, ScriptResultError, digest,
-    read_error, workspace_reads,
+    read_error, read_failure, workspace_reads,
 };
 
 #[cfg(test)]
@@ -253,7 +253,7 @@ impl Operations {
         self.preflight(request, &rules)?;
         let captured = TranscriptTarget::for_request(scope, request, target_id)
             .await
-            .ok_or_else(|| read_error(request.index))?;
+            .ok_or_else(|| read_failure(request.index, request.budget.deadline()))?;
         let mut input = input.clone();
         input
             .transcript_view_id
@@ -305,7 +305,7 @@ impl TranscriptTarget {
         let pin = self
             .pin_authorized(registry, store, authority, || target_scope(), signal)
             .await
-            .ok_or_else(|| read_error(index))?;
+            .ok_or_else(|| read_failure(index, authority.deadline))?;
         let target = Rc::new(self);
         let target_current = {
             let registry = registry.clone();

@@ -18,6 +18,24 @@ use garcon_interface::{
     errors::{AgentIntegrationErrorCode, executor_disconnect::as_agent_integration_error},
 };
 
+async fn agent_defaults(
+    agents: impl Iterator<Item = ScriptAgentItem>,
+    signal: &CancellationToken,
+    lookup: impl AsyncFn(&str) -> Option<String>,
+) -> ExecutorResult<Vec<ScriptAgentItem>> {
+    let lookup = &lookup;
+    try_join_all(agents.map(|mut agent| async move {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), lookup(&agent.agent_id)).await
+        {
+            Ok(Some(model)) => agent.default_model = model,
+            _ if signal.is_cancelled() => return Err(LockAborted.into()),
+            _ => {}
+        }
+        Ok(agent)
+    }))
+    .await
+}
+
 fn too_large() -> Box<dyn std::error::Error> {
     Box::new(DomainError::new(
         ErrorCode::CLI_RESULT_TOO_LARGE,
@@ -169,7 +187,7 @@ impl Operations {
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let rule = ScriptPermissionKey::ReadChats;
         self.preflight(request, &[rule])?;
-        let refused = || read_error(request.index);
+        let refused = || read_failure(request.index, request.budget.deadline());
         let chat = match &input.chat_id {
             Some(id) => id.clone(),
             None => ChatId::parse_str(request.invocation.origin.ledger_key.chat_id())
@@ -304,52 +322,40 @@ impl Operations {
                 Rc::new(move || executors.is_ready(&id)),
                 move |_| async move {
                     let agents = self.directory.list(Some(&executor_id))?;
-                    let lookups = agents.iter().map(|integration| {
-                        let executor_id = &executor_id;
-                        async move {
-                            let query = AgentModelQuery {
-                                executor_id: Some(executor_id),
-                                signal: Some(CatalogQuerySignal {
-                                    token: request.signal,
-                                    reason: &|| Box::new(LockAborted),
-                                }),
-                                ..Default::default()
-                            };
-                            let entry = self
-                                .selection
-                                .agents
-                                .get_agent_catalog_entry(&integration.descriptor.id, query)
-                                .await;
-                            let default_model = match entry {
-                                Ok(Some(entry)) => entry
-                                    .models
-                                    .iter()
-                                    .find(|model| model.value == entry.default_model)
-                                    .and_then(|model| model.raw_model.clone())
-                                    .unwrap_or(entry.default_model),
-                                _ if request.signal.is_cancelled() => {
-                                    return Err(LockAborted.into());
-                                }
-                                _ => String::new(),
-                            };
-                            Ok::<ScriptAgentItem, Box<dyn std::error::Error>>(ScriptAgentItem {
-                                agent_id: integration.descriptor.id.clone(),
-                                label: integration.descriptor.label.clone(),
-                                permission_modes: integration
-                                    .descriptor
-                                    .supported_permission_modes
-                                    .clone(),
-                                reasoning_efforts: integration
-                                    .descriptor
-                                    .supported_thinking_modes
-                                    .clone(),
-                                default_model,
-                                supports_steering: integration.steering.is_some(),
-                                supports_fork: integration.forking.is_some(),
-                            })
-                        }
+                    let agents = agents.iter().map(|integration| ScriptAgentItem {
+                        agent_id: integration.descriptor.id.clone(),
+                        label: integration.descriptor.label.clone(),
+                        permission_modes: integration.descriptor.supported_permission_modes.clone(),
+                        reasoning_efforts: integration.descriptor.supported_thinking_modes.clone(),
+                        default_model: String::new(),
+                        supports_steering: integration.steering.is_some(),
+                        supports_fork: integration.forking.is_some(),
                     });
-                    let items = try_join_all(lookups).await?;
+                    let items = agent_defaults(agents, request.signal, async |id| {
+                        let query = AgentModelQuery {
+                            executor_id: Some(&executor_id),
+                            signal: Some(CatalogQuerySignal {
+                                token: request.signal,
+                                reason: &|| Box::new(LockAborted),
+                            }),
+                            ..Default::default()
+                        };
+                        let entry = self
+                            .selection
+                            .agents
+                            .get_agent_catalog_entry(id, query)
+                            .await
+                            .ok()??;
+                        Some(
+                            entry
+                                .models
+                                .iter()
+                                .find(|model| model.value == entry.default_model)
+                                .and_then(|model| model.raw_model.clone())
+                                .unwrap_or(entry.default_model),
+                        )
+                    })
+                    .await?;
                     let total = items.len();
                     let (items, next_offset) =
                         page(items.into_iter(), input.limit, input.offset, &executor_id)?;
@@ -526,6 +532,39 @@ impl Operations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn list_agents_keeps_agents_with_slow_catalogs() {
+        let agents = ["fast", "slow", "also-slow"]
+            .into_iter()
+            .map(|id| ScriptAgentItem {
+                agent_id: id.into(),
+                label: id.into(),
+                permission_modes: vec![],
+                reasoning_efforts: vec![],
+                supports_steering: false,
+                supports_fork: false,
+                default_model: String::new(),
+            });
+        let start = Instant::now();
+        let items = agent_defaults(agents, &CancellationToken::new(), async |id| {
+            if id == "fast" {
+                Some("example".into())
+            } else {
+                std::future::pending().await
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(5));
+        assert_eq!(
+            items
+                .iter()
+                .map(|a| (a.agent_id.as_str(), a.default_model.as_str()))
+                .collect::<Vec<_>>(),
+            [("fast", "example"), ("slow", ""), ("also-slow", "")]
+        );
+    }
 
     #[test]
     fn pending_question_marks_secrets_and_limits_text() {

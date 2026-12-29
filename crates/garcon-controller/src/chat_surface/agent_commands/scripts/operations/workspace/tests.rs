@@ -512,6 +512,24 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
         .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn workspace_read_reports_an_expired_script_deadline() {
+    let signal = CancellationToken::new();
+    let authority = workspace_authority(
+        Rc::new(Cell::new(ScriptPermissionValue::Allow)),
+        ScriptPermissionKey::ReadChats,
+        &(),
+        &signal,
+    )
+    .await
+    .unwrap();
+    authority.admit().unwrap();
+    let outcome = authority
+        .run_read(0, Rc::new(|| true), |_| std::future::pending())
+        .await;
+    assert!(matches!(outcome, Err(error) if error.code == "DEADLINE_EXCEEDED"));
+}
+
 #[tokio::test]
 async fn workspace_admission_checks_prior_disclosure_without_retaining_it_in_read_answers() {
     let signal = CancellationToken::new();
