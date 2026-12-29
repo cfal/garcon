@@ -271,12 +271,12 @@ impl CursorModelCatalogService {
             if let Some(cached) = self.0.cached_within(MODEL_CACHE_TTL_MS) {
                 return Ok(cached.models);
             }
-            let fallback = self.0.fallback_models();
-            if self.0.failure_retry_at.get().is_some() || !fallback.is_empty() {
-                if !self.0.cooling_down() {
-                    drop(self.refresh());
-                }
-                return Ok(fallback);
+            if self.0.cooling_down() {
+                return Ok(self.0.fallback_models());
+            }
+            if let Some(cached) = self.0.cached_within(MAX_STALE_AGE_MS) {
+                drop(self.refresh());
+                return Ok(cached.models);
             }
         }
         match wait_unless_aborted(self.refresh(), signal).await? {

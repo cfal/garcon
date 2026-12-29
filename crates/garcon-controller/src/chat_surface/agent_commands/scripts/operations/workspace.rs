@@ -374,7 +374,9 @@ async fn run_list(
     parent: Option<&str>,
     signal: &CancellationToken,
 ) -> Result<ScriptHostOutcome, ScriptResultError> {
-    authority.check().map_err(|_| read_error(index))?;
+    authority
+        .check()
+        .map_err(|_| read_failure(index, authority.deadline))?;
     if let Err(error) = check_script_filter(index, input.filter.as_deref()) {
         return authority.reject(index, error);
     }
@@ -405,7 +407,9 @@ async fn run_search(
     input: &SearchTranscriptsRequest,
     signal: &CancellationToken,
 ) -> Result<ScriptHostOutcome, ScriptResultError> {
-    authority.check().map_err(|_| read_error(index))?;
+    authority
+        .check()
+        .map_err(|_| read_failure(index, authority.deadline))?;
     if let Err(error) = check_script_filter(index, input.filter.as_deref()) {
         return authority.reject(index, error);
     }

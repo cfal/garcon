@@ -398,12 +398,7 @@ impl WorkflowRunService {
         let defaults = bundle.run_defaults.clone().unwrap_or_default();
         let project = defaults.project_spec.as_ref();
         let model = defaults.model_spec.as_ref();
-        let executor_id = input
-            .executor_id
-            .clone()
-            .or_else(|| project.map(|s| s.executor_id.clone()))
-            .or_else(|| model.map(|s| s.executor_id.clone()))
-            .unwrap_or_else(|| source.executor_id.clone());
+        let executor_id = script_executor(input, bundle, &source.executor_id).to_owned();
         rights.target(&executor_id)?;
         let project_path = input
             .project_path
@@ -653,6 +648,20 @@ fn target_choices(
     Ok(choices)
 }
 
+fn script_executor<'a>(
+    input: &'a ScriptStartWorkflow,
+    bundle: &'a WorkflowBundle,
+    chat: &'a str,
+) -> &'a str {
+    let defaults = bundle.run_defaults.as_ref();
+    input
+        .executor_id
+        .as_deref()
+        .or_else(|| Some(defaults?.project_spec.as_ref()?.executor_id.as_str()))
+        .or_else(|| Some(defaults?.model_spec.as_ref()?.executor_id.as_str()))
+        .unwrap_or(chat)
+}
+
 pub(super) fn inputs_for(
     input: &ScriptStartWorkflow,
     bundle: &WorkflowBundle,
@@ -665,7 +674,7 @@ pub(super) fn inputs_for(
         .map(|d| d.input_defaults.clone())
         .unwrap_or_default();
     merge_fields(&mut data, &input.inputs, schema);
-    let executor = input.executor_id.as_deref().unwrap_or(chat_executor);
+    let executor = script_executor(input, bundle, chat_executor);
     for name in input.inputs.keys() {
         let Some(obj) = data.get_mut(name).and_then(Value::as_object_mut) else {
             continue;
@@ -721,22 +730,22 @@ pub(super) fn merge_fields(
                     "project"
                 }),
             );
-            for (from, to) in [
-                ("executor_id", "executorId"),
-                ("project_path", "projectPath"),
-                ("agent_id", "agentId"),
-                ("provider_id", "apiProviderId"),
-                ("endpoint_id", "modelEndpointId"),
-                ("reasoning_effort", "thinkingMode"),
-            ] {
-                if let Some(v) = obj.remove(from) {
-                    obj.insert(to.into(), v);
+            let mut rename = |from: &str, to: &str| {
+                if let Some(value) = obj.remove(from) {
+                    obj.insert(to.into(), value);
                 }
-            }
+            };
+            rename("executor_id", "executorId");
             if *kind == WorkflowFieldType::Model {
+                rename("agent_id", "agentId");
+                rename("provider_id", "apiProviderId");
+                rename("endpoint_id", "modelEndpointId");
+                rename("reasoning_effort", "thinkingMode");
                 for key in ["apiProviderId", "modelEndpointId", "thinkingMode"] {
                     obj.entry(key).or_insert(Value::Null);
                 }
+            } else {
+                rename("project_path", "projectPath");
             }
         }
         data.insert(name.clone(), value);

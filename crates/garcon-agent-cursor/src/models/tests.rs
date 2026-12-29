@@ -32,11 +32,7 @@ fn scripted_service(
                 .borrow_mut()
                 .pop_front()
                 .unwrap_or_else(|| Err("unexpected Cursor discovery".into()));
-            async move {
-                tokio::task::yield_now().await;
-                result
-            }
-            .boxed_local()
+            async move { result }.boxed_local()
         }
     });
     let clock = Rc::new(ManualClock::new(0));
@@ -111,26 +107,20 @@ async fn warm_stale_reads_refresh_once_and_failed_refreshes_keep_healthy_models(
 }
 
 #[tokio::test(start_paused = true)]
-async fn cold_failures_cool_down_and_forced_reads_stay_fresh() {
+async fn normal_load_after_login_waits_for_models_and_forced_reads_stay_fresh() {
     LocalSet::new()
         .run_until(async {
             let (service, clock, calls, logger) = scripted_service([
-                Err("missing cursor".into()),
+                Err("login required".into()),
                 Ok("first\n".into()),
                 Ok("forced\n".into()),
             ]);
-            let mut first = Box::pin(ordinary_values(&service));
-            assert!(first.as_mut().now_or_never().is_none());
-            assert!(first.await.is_empty());
+            assert!(ordinary_values(&service).await.is_empty());
             clock.set(FAILURE_COOLDOWN_MS - 1);
             assert!(ordinary_values(&service).await.is_empty());
             assert_eq!(calls.get(), 1);
             assert_eq!(logger.warnings().len(), 1);
             clock.set(FAILURE_COOLDOWN_MS);
-            assert!(ordinary_values(&service).now_or_never().unwrap().is_empty());
-            assert!(ordinary_values(&service).now_or_never().unwrap().is_empty());
-            assert_eq!(calls.get(), 2);
-            running(&service).await.unwrap();
             assert_eq!(ordinary_values(&service).await, ["first"]);
             assert_eq!(
                 values(
@@ -197,8 +187,6 @@ async fn strict_failures_and_long_idle_reads_do_not_return_stale_success() {
                     .is_err()
             );
             clock.set(MODEL_CACHE_TTL_MS + MAX_STALE_AGE_MS);
-            assert!(ordinary_values(&service).now_or_never().unwrap().is_empty());
-            running(&service).await.unwrap();
             assert_eq!(ordinary_values(&service).await, ["long-idle"]);
             assert_eq!(calls.get(), 3);
         })

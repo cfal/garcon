@@ -79,7 +79,7 @@ examples, select `Script: all calls` as described in the
 and closing tags on separate lines outside Markdown fences.
 Put the block at the end of the response, after the last tool call.
 If the block comes first, Garcon runs it and displays any following text
-as the message, even when it starts on the same line as the closing tag.
+as the message. Only a multiline block allows text on the closing line.
 Garcon rejects text on both sides of the block. Some providers condense text written before a tool call, and a
 block inside that text never reaches Garcon. Keep legacy command directives
 out of that message. Garcon ignores fenced examples and assistant messages

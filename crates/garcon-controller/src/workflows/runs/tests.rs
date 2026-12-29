@@ -3192,6 +3192,12 @@ fn script_workflow_inputs_default_only_missing_executors_and_name_bad_fields() {
     assert_eq!(resolve(&input).unwrap()["reviewer"]["executorId"], "chosen");
     for (key, value, field) in [
         ("folder", json!({}), "project_path"),
+        ("folder", json!({"agent_id":"test"}), "agent_id"),
+        (
+            "reviewer",
+            json!({"project_path":"/project"}),
+            "project_path",
+        ),
         ("reviewer", json!({"model":"example"}), "agent_id"),
         (
             "folder",
@@ -3207,6 +3213,40 @@ fn script_workflow_inputs_default_only_missing_executors_and_name_bad_fields() {
     args["inputs"]["folder"]["executor_id"] = "explicit".into();
     let data = resolve(&serde_json::from_value(args).unwrap()).unwrap();
     assert_eq!(data["folder"]["executorId"], "explicit");
+}
+
+#[test]
+fn workflow_inputs_follow_saved_destinations_unless_the_call_overrides_them() {
+    use garcon_contract::{
+        script::ScriptStartWorkflow,
+        workflows::{WorkflowModelSpec, WorkflowProjectSpec, WorkflowRunDefaults},
+    };
+    let mut bundle = revision_bundle(1);
+    let mut input: ScriptStartWorkflow =
+        serde_json::from_value(json!({"inputs":{"folder":{"project_path":"/project"}}})).unwrap();
+    let schema = BTreeMap::from([("folder".into(), WorkflowFieldType::ProjectAllowNew)]);
+    let executor = |input: &ScriptStartWorkflow, bundle: &WorkflowBundle| {
+        script::inputs_for(input, bundle, &schema, "chat").unwrap()["folder"]["executorId"].clone()
+    };
+    bundle.run_defaults = Some(WorkflowRunDefaults {
+        model_spec: Some(WorkflowModelSpec {
+            executor_id: "model".into(),
+            agent_id: "test".into(),
+            model: "example".into(),
+            api_provider_id: None,
+            model_endpoint_id: None,
+            thinking_mode: None,
+        }),
+        ..Default::default()
+    });
+    assert_eq!(executor(&input, &bundle), "model");
+    bundle.run_defaults.as_mut().unwrap().project_spec = Some(WorkflowProjectSpec {
+        executor_id: "project".into(),
+        project_path: "/project".into(),
+    });
+    assert_eq!(executor(&input, &bundle), "project");
+    input.executor_id = Some("call".into());
+    assert_eq!(executor(&input, &bundle), "call");
 }
 
 #[tokio::test]

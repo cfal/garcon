@@ -85,7 +85,7 @@ Look first with list_saved_workflows(). Both lists return items, total and optio
 
 Create rejects duplicate names. Update with ID, complete source and expected_revision from the version read. Report dropped_defaults for removed or retyped inputs. On conflict reread. A validation refusal saves nothing. Correct the indicated line. Delete only on request with current revision and schedules paused.
 
-Use source= inline or workflow= for a saved ID (preferred) or exact unique name. Outer inputs={"folder":{"project_path":"/repo"}, "reviewer":{"agent_id":"codex","model":"..."}} use this chat's executor unless executor_id is given on the input or call. Outer model= takes a string and is required with agent_id or provider_id. Runs inherit this chat’s permission limits. Ticket writes and scheduling are unavailable.
+Use source= or workflow= (saved ID or exact unique name). For inputs={"folder":{"project_path":"/repo"}, "reviewer":{"agent_id":"codex","model":"..."}}, executor_id comes from the input, call, saved project, saved model or chat, in order. With agent_id or provider_id pass model= as text. Runs inherit this chat’s permission limits. Ticket writes and scheduling are unavailable.
 
 Ask before a costly or file-changing first run unless requested. Start with harmless inputs and low max_launches (default 100). Each start, resume, fork or command attempt counts, including retries. A ref labels a run without preventing duplicates. Keep run_id.
 

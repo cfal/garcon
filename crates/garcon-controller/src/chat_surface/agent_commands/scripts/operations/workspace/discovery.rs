@@ -470,7 +470,9 @@ impl Operations {
                 binding,
             )
             .await?;
-        authority.admit().map_err(|_| read_error(request.index))?;
+        authority
+            .admit()
+            .map_err(|_| read_failure(request.index, authority.deadline))?;
         authority
             .run_read(request.index, current, |_| async move {
                 let query = AgentModelQuery {

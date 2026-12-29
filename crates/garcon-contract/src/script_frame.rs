@@ -215,12 +215,15 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
         return Some(reject(ScriptFrameError::Invalid));
     };
     let before = text[..start].trim_end();
+    let mut trailing = after.lines();
+    let closing_line = trailing.next().unwrap_or_default();
     let mut suffix_fence = CodeFence::default();
     if mixed
         || raw.contains(OPEN)
         || raw.lines().any(other_markup)
-        || after
-            .lines()
+        || closing_line.contains("<garcon-")
+        || closing_line.contains(CLOSE)
+        || trailing
             .any(|line| !suffix_fence.accept(line) && (other_markup(line) || line.contains(CLOSE)))
     {
         return Some(reject(ScriptFrameError::Mixed));
@@ -240,8 +243,10 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
             .strip_suffix("\r\n")
             .or_else(|| lines.strip_suffix('\n'))
             .unwrap_or(lines)
-    } else {
+    } else if closing_line.trim().is_empty() {
         raw
+    } else {
+        return Some(reject(ScriptFrameError::Invalid));
     };
     let source = if source.len() > SCRIPT_MAX_SOURCE_BYTES {
         Err(ScriptFrameError::TooLarge)
@@ -304,6 +309,31 @@ mod tests {
             assert!(error.message().contains("both sides"));
             assert!(error.message().contains("at the end"));
         }
+    }
+
+    #[test]
+    fn closing_line_cannot_hide_commands_or_turn_a_sentence_into_a_script() {
+        let sentence = assistant("<garcon-script>f()</garcon-script> does X.");
+        assert_eq!(
+            extract_script(&sentence).unwrap().source,
+            Err(ScriptFrameError::Invalid)
+        );
+        let block = "<garcon-script>\nreturn 1\n</garcon-script>";
+        for tail in [
+            " text <garcon-get-chat-id />",
+            "```\n<garcon-script>return 2</garcon-script>",
+            " text </garcon-script>",
+        ] {
+            let message = assistant(&format!("{block}{tail}"));
+            assert_eq!(
+                extract_script(&message).unwrap().source,
+                Err(ScriptFrameError::Mixed)
+            );
+        }
+        let fenced = assistant(&format!(
+            "{block}\n```\n<garcon-script>return 2</garcon-script>\n```"
+        ));
+        assert_eq!(extract_script(&fenced).unwrap().source, Ok("return 1"));
     }
 
     #[test]

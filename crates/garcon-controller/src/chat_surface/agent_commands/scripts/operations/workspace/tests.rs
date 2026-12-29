@@ -504,6 +504,21 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 )
                 .await;
                 assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
+                rule.set(ScriptPermissionValue::Allow);
+                let mut expired = workspace_authority(rule.clone(), key, &request, &signal)
+                    .await
+                    .unwrap();
+                expired.admit().unwrap();
+                expired.deadline = Instant::now();
+                let outcome = run_search(
+                    &expired,
+                    0,
+                    (&registry, &projector, search.clone()),
+                    &request,
+                    &signal,
+                )
+                .await;
+                assert!(matches!(outcome, Err(error) if error.code == "DEADLINE_EXCEEDED"));
             }
             drop(search);
             registry.drain().await;

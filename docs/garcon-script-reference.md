@@ -35,8 +35,9 @@ Arguments and `chat_data` accept neither, so leave an optional argument out
 instead of passing `None`.
 
 An assistant message carries one complete block on its own lines outside
-Markdown fences. The block must be the last thing in the assistant's response,
-with no tool call after it. Some providers condense text written before a tool
+Markdown fences. Put it at the end, after the last tool call. If the block
+comes first, text may follow it on the next line. Only a multiline block
+allows text on the closing line. Some providers condense text written before a tool
 call, and a block inside that text never reaches Garcon. Keep legacy commands
 out of that response. Condensed progress updates never run commands.
 
@@ -501,7 +502,7 @@ The same call lists up to 16 `steps` needing attention with `step_id`, `status`,
 
 `get_child_workflow(run_id, offset=0, limit_bytes=32768)` returns the status, launch counts and up to 100 `chat_ids` with `total_chats`. While the chat retains ownership, its executor and script access, this includes pending questions, an error or a result. Otherwise the call returns only the name and status. If the JSON result comes as `text`, concatenate the pages in order, passing each `next_offset` as `offset` until absent. Do not pass run IDs to chat functions.
 
-`title` names a run and `ref` labels it for later lookup. The default `max_launches` is 100. Starts, resumes, forks and commands each count. A person can raise the limit in the run view. Use the same setting names as `start_child_chat` for the executor, project, agent, provider, endpoint, model, effort, permission mode and script permissions. A setting in a step takes precedence. In the outer block, use `inputs={"folder": {"project_path": "/repo"}, "reviewer": {"agent_id": "codex", "model": "..."}}`. Each project or model input uses its own `executor_id` if supplied, then the call’s `executor_id`, then the starting chat’s executor.
+`title` names a run and `ref` labels it for later lookup. The default `max_launches` is 100. Starts, resumes, forks and commands each count. A person can raise the limit in the run view. Use the same setting names as `start_child_chat` for the executor, project, agent, provider, endpoint, model, effort, permission mode and script permissions. A setting in a step takes precedence. In the outer block, use `inputs={"folder": {"project_path": "/repo"}, "reviewer": {"agent_id": "codex", "model": "..."}}`. Each project or model input uses its own `executor_id` if supplied, then the call’s `executor_id`, then the saved project’s executor, the saved model’s executor and finally the starting chat’s executor.
 
 ## Schedule prompts
 
@@ -643,7 +644,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 
 | Failure | Response |
 | --- | --- |
-| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. Text may follow the closing tag on the same or next line only if no text precedes the block. |
+| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. Keep text on one side of the block. After a one-line block, start text on a new line. |
 | `SYNTAX`, `INVALID_ARGUMENT`, `RUNTIME` | Check block placement, argument order, keyword names and types. |
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |
