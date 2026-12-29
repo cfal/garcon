@@ -6,6 +6,14 @@ export const COMPOSER_SETTING_BUTTON_CLASS =
 	'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 const COMPOSER_DEFAULT_TONE =
 	'bg-muted text-foreground border-border hover:bg-accent hover:text-accent-foreground';
+export const COMPOSER_SETTING_TONES = {
+	agent: 'border-composer-agent-setting-border bg-composer-agent-setting text-composer-agent-setting-foreground hover:bg-composer-agent-setting/80',
+	info: 'bg-status-info text-status-info-foreground border-status-info-border hover:bg-status-info/90',
+	success:
+		'bg-status-success text-status-success-foreground border-status-success-border hover:bg-status-success/90',
+	warning:
+		'bg-status-warning text-status-warning-foreground border-status-warning-border hover:bg-status-warning/90',
+};
 
 export type ComposerModeIconId =
 	| 'permission-default'
@@ -54,15 +62,13 @@ const PERMISSION_OPTION_METADATA: Record<
 		label: 'Manual Bypass',
 		description: 'Starts normally and auto-approves permission prompts.',
 		iconId: 'permission-manual-bypass',
-		toneClass:
-			'bg-status-info text-status-info-foreground border-status-info-border hover:bg-status-info/90',
+		toneClass: COMPOSER_SETTING_TONES.info,
 	},
 	bypassPermissions: {
 		label: 'Bypass Permissions',
 		description: 'Runs without permission prompts.',
 		iconId: 'permission-bypass',
-		toneClass:
-			'bg-status-warning text-status-warning-foreground border-status-warning-border hover:bg-status-warning/90',
+		toneClass: COMPOSER_SETTING_TONES.warning,
 	},
 	plan: {
 		label: 'Plan Mode',
@@ -82,18 +88,15 @@ const THINKING_ICON_METADATA: Record<
 	},
 	low: {
 		iconId: 'thinking-low',
-		toneClass:
-			'bg-status-info text-status-info-foreground border-status-info-border hover:bg-status-info/90',
+		toneClass: COMPOSER_SETTING_TONES.info,
 	},
 	medium: {
 		iconId: 'thinking-medium',
-		toneClass:
-			'bg-status-success text-status-success-foreground border-status-success-border hover:bg-status-success/90',
+		toneClass: COMPOSER_SETTING_TONES.success,
 	},
 	high: {
 		iconId: 'thinking-high',
-		toneClass:
-			'bg-status-warning text-status-warning-foreground border-status-warning-border hover:bg-status-warning/90',
+		toneClass: COMPOSER_SETTING_TONES.warning,
 	},
 	xhigh: {
 		iconId: 'thinking-xhigh',
@@ -109,7 +112,7 @@ const THINKING_ICON_METADATA: Record<
 	},
 	persistent: {
 		iconId: 'thinking-persistent',
-		toneClass: 'bg-status-warning text-status-warning-foreground border-status-warning-border hover:bg-status-warning/90',
+		toneClass: COMPOSER_SETTING_TONES.warning,
 	},
 };
 
