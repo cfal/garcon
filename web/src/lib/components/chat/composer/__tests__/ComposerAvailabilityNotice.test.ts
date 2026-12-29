@@ -10,29 +10,6 @@ function callbacks() {
 }
 
 describe('ComposerAvailabilityNotice', () => {
-	it('allows replacing a hung catalog refresh after the short cooldown', async () => {
-		vi.useFakeTimers();
-		try {
-			const actions = callbacks();
-			render(ComposerAvailabilityNotice, { notice: { kind: 'catalog-loading' }, ...actions });
-			expect(screen.getByText('Loading models...')).toBeTruthy();
-			const retry = screen.getByRole('button', { name: 'Retry' });
-			expect(retry.hasAttribute('aria-busy')).toBe(false);
-			await fireEvent.click(retry);
-			expect(screen.getByRole('button', { name: 'Retrying...' })).toBe(retry);
-			expect(retry.getAttribute('aria-busy')).toBe('true');
-			expect(retry).toHaveProperty('disabled', true);
-			await vi.advanceTimersByTimeAsync(2_000);
-			expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry);
-			expect(retry.hasAttribute('aria-busy')).toBe(false);
-			expect(retry).toHaveProperty('disabled', false);
-			await fireEvent.click(retry);
-			expect(actions.onRetry).toHaveBeenCalledTimes(2);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
 	it('offers Retry for a failed model catalog in the shared notice card', async () => {
 		const actions = callbacks();
 		const { container } = render(ComposerAvailabilityNotice, {

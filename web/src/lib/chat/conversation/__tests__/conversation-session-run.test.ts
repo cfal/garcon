@@ -1,6 +1,7 @@
 import {
 	mockGetChatExecutionControl,
 	mockRunChat,
+	mockSteerChat,
 	mockCreateQueuedInput,
 	flushPromises,
 	createRunningChat,
@@ -15,6 +16,103 @@ import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 
 describe('ConversationSessionController', () => {
+	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
+		'dispatches a hydrated native existing chat through %s while its replacement-instance catalog is unvalidated',
+		async submit => {
+			const { deps } = createDeps(createRunningChat({ executorId: 'remote' }));
+			deps.modelCatalog.isValidated = false;
+			deps.composerState.inputText = 'Synthetic hydrated native prompt';
+			mockRunChat.mockResolvedValue({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-hydrated',
+				chatId: 'chat-1',
+				turnId: 'turn-hydrated',
+				status: 'accepted',
+				acceptedAt: '2026-08-04T00:00:00.000Z',
+			});
+			const controller = new ConversationSessionController(deps);
+
+			await expect(controller[submit]('chat-1')).resolves.toBe('accepted');
+			expect(deps.hasExecutorSnapshot).toHaveBeenCalled();
+			expect(mockRunChat).toHaveBeenCalledOnce();
+			expect(mockRunChat.mock.calls[0][0]).toMatchObject({
+				chatId: 'chat-1', command: 'Synthetic hydrated native prompt',
+			});
+		},
+	);
+
+	it('steers a hydrated native active turn while its catalog is unvalidated', async () => {
+		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+		deps.modelCatalog.isValidated = false;
+		deps.composerState.inputText = 'Synthetic hydrated steer';
+		mockSteerChat.mockResolvedValue({
+			success: true,
+			commandType: 'steer',
+			clientRequestId: 'req-steer',
+			chatId: 'chat-1',
+			turnId: 'turn-steer',
+			status: 'accepted',
+			acceptedAt: '2026-08-04T00:00:00.000Z',
+		});
+		const controller = new ConversationSessionController(deps);
+
+		await expect(controller.submitComposerWithSteerPreference('chat-1')).resolves.toBe('accepted');
+		expect(mockSteerChat).toHaveBeenCalledOnce();
+		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+	});
+
+	it('queues a hydrated native active turn while its catalog is unvalidated', async () => {
+		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+		deps.modelCatalog.isValidated = false;
+		deps.composerState.inputText = 'Synthetic hydrated queue';
+		mockCreateQueuedInput.mockResolvedValue({
+			success: true,
+			commandType: 'queue-entry-create',
+			clientRequestId: 'req-queue',
+			chatId: 'chat-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-04T00:00:00.000Z',
+			entryId: 'entry-hydrated',
+			control: emptyControl(),
+		});
+		const controller = new ConversationSessionController(deps);
+
+		await expect(controller.submitForChat('chat-1')).resolves.toBe('accepted');
+		expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+		expect(mockRunChat).not.toHaveBeenCalled();
+	});
+
+	it.each(['cold-empty', 'missing-snapshot', 'pending-switch', 'custom-provider'] as const)(
+		'blocks %s submission identically through ordinary and steer-preferred dispatch',
+		async scenario => {
+			const custom = scenario === 'custom-provider';
+			const { deps } = createDeps(createRunningChat({
+				isProcessing: true,
+				...(custom ? { apiProviderId: 'provider', modelEndpointId: 'endpoint' } : {}),
+			}));
+			deps.modelCatalog.isValidated = false;
+			deps.hasExecutorSnapshot.mockReturnValue(scenario !== 'missing-snapshot');
+			if (scenario === 'cold-empty') deps.modelCatalog.getAgent.mockReturnValue(null);
+			if (custom) {
+				deps.agentState.apiProviderId = 'provider';
+				deps.agentState.modelEndpointId = 'endpoint';
+			}
+			deps.composerState.inputText = `Synthetic ${scenario} prompt`;
+			const controller = new ConversationSessionController(deps);
+			if (scenario === 'pending-switch') {
+				controller.handleChatSwitchIfChanged('chat-1');
+				deps.agentState.agentId = 'codex';
+			}
+
+			await expect(controller.submitForChat('chat-1')).resolves.toBe('no-op');
+			await expect(controller.submitComposerWithSteerPreference('chat-1')).resolves.toBe('no-op');
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(mockSteerChat).not.toHaveBeenCalled();
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		},
+	);
+
 	it('keeps an optimistic user message until the committed ledger echo arrives', async () => {
 		const accepted = Promise.withResolvers<{
 			success: true;

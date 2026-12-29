@@ -65,6 +65,14 @@ describe('ConversationSessionController', () => {
 			);
 
 			deps.canSubmitToExecutor.mockReturnValue(true);
+			deps.modelCatalog.isValidated = false;
+			controller.handleExitPlanModeForChat(
+				'chat-1', request.permissionOccurrenceId, choice, 'Synthetic plan',
+			);
+			await flushPromises();
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.conversationUi.pendingPermissionRequests).toEqual([request]);
+			deps.modelCatalog.isValidated = true;
 			mockRunChat.mockResolvedValueOnce({
 				success: true,
 				commandType: 'agent-run',

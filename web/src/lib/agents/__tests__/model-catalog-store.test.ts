@@ -286,6 +286,35 @@ describe('ModelCatalogStore', () => {
 		expect(createModelCatalogStore().forExecutor(remoteExecutor.id).isStale()).toBe(true);
 	});
 
+	it('revalidates a persisted remote catalog once when instantiated after inventory', async () => {
+		const initial = createModelCatalogStore();
+		const api = vi.mocked(clientApi.apiFetch);
+		api.mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample', {
+			models: [{ value: 'cached', label: 'Cached worker model' }],
+		})]), 200, { etag: 'v1', 'X-Garcon-Executor-Instance': remoteExecutor.instanceId }));
+		await initial.forExecutor(remoteExecutor.id).forceRefresh();
+		initial.dispose();
+
+		const restored = createModelCatalogStore();
+		restored.reconcileExecutors([localExecutor, remoteExecutor]);
+		const remote = restored.forExecutor(remoteExecutor.id);
+		expect(remote.isValidated).toBe(true);
+		expect(remote.isStale()).toBe(true);
+		api.mockResolvedValueOnce(mockResponse(null, 304, {
+			etag: 'v1', 'X-Garcon-Executor-Instance': remoteExecutor.instanceId,
+		}));
+		await remote.refreshIfStale();
+		await remote.refreshIfStale();
+
+		expect(api).toHaveBeenCalledTimes(2);
+		expect(api.mock.calls[1]?.[0]).toBe(`/api/v1/models?executorId=${remoteExecutor.id}`);
+		expect(api.mock.calls[1]?.[1]?.headers).toEqual({ 'If-None-Match': 'v1' });
+		expect(remote.getModels('sample')[0]?.label).toBe('Cached worker model');
+		expect(remote.isValidated).toBe(true);
+		expect(remote.isStale()).toBe(false);
+		restored.dispose();
+	});
+
 	it('retains the remote schema and literal policy through reconciliation and cold hydration', async () => {
 		const store = createModelCatalogStore();
 		vi.mocked(clientApi.apiFetch).mockResolvedValue(mockResponse(catalogBody([agentEntry('sample', {
@@ -516,7 +545,8 @@ describe('ModelCatalogStore', () => {
 		expect(store.isValidated).toBe(true);
 	});
 
-	it('skips validation while the catalog is inside the requested TTL', async () => {
+	it('revalidates on reload and then skips validation inside the requested TTL', async () => {
+		vi.useFakeTimers();
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
@@ -528,16 +558,21 @@ describe('ModelCatalogStore', () => {
 			}),
 		);
 		vi.mocked(clientApi.apiFetch).mockResolvedValue(
-			mockResponse(catalogBody([agentEntry('sample')])),
+			mockResponse(catalogBody([agentEntry('sample')]), 200, {
+				'X-Garcon-Executor-Instance': localExecutor.instanceId,
+			}),
 		);
 		const store = createModelCatalogStore();
 
 		store.reconcileExecutors([localExecutor]);
 		await store.refreshIfStale(60_000);
-		expect(clientApi.apiFetch).not.toHaveBeenCalled();
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(30_000);
+		await store.refreshIfStale(60_000);
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(1);
 
 		await store.refreshIfStale(0);
-		expect(clientApi.apiFetch).toHaveBeenCalledTimes(1);
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(2);
 	});
 
 	it('treats the server catalog as authoritative for integrations and capabilities', async () => {
@@ -841,12 +876,12 @@ describe('ModelCatalogStore', () => {
 		const remote = store.forExecutor(remoteExecutor.id);
 		store.reconcileExecutors([localExecutor, remoteExecutor]);
 		await remote.forceRefresh();
-		expect(readPersisted(remoteExecutor.id, 'test-owner').reconnectStale).not.toBe(true);
+		expect(readPersisted(remoteExecutor.id, 'test-owner').lastValidatedAt).toBe(remote.lastValidatedAt);
 		const restored = createModelCatalogStore();
 		restored.reconcileExecutors([localExecutor, remoteExecutor]);
 		restored.markAllReconnectStale();
 		expect(readPersisted(remoteExecutor.id, 'test-owner')).toMatchObject({
-			reconnectStale: true, etag: 'v1', lastValidatedAt: remote.lastValidatedAt,
+			etag: 'v1', lastValidatedAt: remote.lastValidatedAt,
 		});
 		api.mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample')]), 200, {
 			'X-Garcon-Executor-Instance': localExecutor.instanceId,
@@ -1037,7 +1072,7 @@ describe('ModelCatalogStore', () => {
 			expect(store.isStale()).toBe(true);
 			expect(store.lastValidatedAt).toBe(previousValidation);
 			expect(readPersisted('local', 'test-owner')).toMatchObject({
-				reconnectStale: true, lastValidatedAt: previousValidation,
+				lastValidatedAt: previousValidation,
 			});
 			const completion = recovery ?? store.recoverActive();
 			await vi.advanceTimersByTimeAsync(0);

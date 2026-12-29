@@ -13,6 +13,7 @@ interface RecoveryDependencies {
 export class ForegroundRecoveryCoordinator {
 	#supersedeStartedBefore = 0;
 	#pending: Promise<void> | null = null;
+	#connectionObserved = false;
 	#transcriptRecovery: (() => Promise<void>) | null = null;
 
 	constructor(private readonly dependencies: RecoveryDependencies) {}
@@ -22,6 +23,12 @@ export class ForegroundRecoveryCoordinator {
 		return () => {
 			if (this.#transcriptRecovery === recover) this.#transcriptRecovery = null;
 		};
+	}
+
+	connect(): Promise<void> {
+		if (this.#connectionObserved) return this.reconnect();
+		this.#connectionObserved = true;
+		return this.#recoverRequests();
 	}
 
 	#supersede(): void {
@@ -39,7 +46,13 @@ export class ForegroundRecoveryCoordinator {
 		return this.#recoverRequests();
 	}
 
+	pageshow(): Promise<void> {
+		this.#supersede();
+		return this.recover();
+	}
+
 	reconnect(): Promise<void> {
+		this.#connectionObserved = true;
 		this.#supersede();
 		this.dependencies.apiProviders.reconcileOnReconnect();
 		this.dependencies.modelCatalog.markAllReconnectStale();

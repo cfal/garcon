@@ -9,6 +9,7 @@
 	import type { ModelSelectorRecentOption } from './model-selector-types';
 	import VirtualModelList from './VirtualModelList.svelte';
 	import ModelSelectorExecutorPicker from './ModelSelectorExecutorPicker.svelte';
+	import ModelSelectorCatalogLoading from './ModelSelectorCatalogLoading.svelte';
 
 	type CompactPane = 'executor' | 'menu' | 'recent' | 'agent' | 'source' | 'model' | 'effort';
 
@@ -246,6 +247,8 @@
 	<div data-slot="model-selector-compact-pane" class="flex min-h-0 flex-1 flex-col">
 		{#if pane === 'executor'}
 			<ModelSelectorExecutorPicker {selector} onSelect={handleExecutorSelect} />
+		{:else if pane !== 'model' && selector.isCatalogCold}
+			<ModelSelectorCatalogLoading />
 		{:else if pane === 'menu'}
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
@@ -347,11 +350,15 @@
 				onKeydown={handleModelInputKeydown}
 			/>
 			{#if !hasFilteredModels}
-				<div class="px-3 py-8 text-center text-sm text-muted-foreground">
-					{selector.availableModels.length === 0
-						? m.model_selector_no_models()
-						: m.model_selector_no_results()}
-				</div>
+				{#if selector.isCatalogLoading && selector.availableModels.length === 0}
+					<ModelSelectorCatalogLoading />
+				{:else}
+					<div class="px-3 py-8 text-center text-sm text-muted-foreground">
+						{selector.availableModels.length === 0
+							? m.model_selector_no_models()
+							: m.model_selector_no_results()}
+					</div>
+				{/if}
 			{:else}
 				<VirtualModelList
 					listId={modelListId}

@@ -1258,6 +1258,21 @@ describe('ConversationSessionController', () => {
 			);
 		});
 
+		it('gates a pending return to the durable owner while the catalog is unvalidated', async () => {
+			const { deps, controller, showCodexSwitch } = busyController();
+			showCodexSwitch('queued');
+			await controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'sonnet' });
+			controller.reconcileDisplayedSelection();
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+			deps.modelCatalog.isValidated = false;
+			deps.composerState.inputText = 'Synthetic return to durable owner';
+
+			expect(await controller.submitForChat('chat-1')).toBe('no-op');
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Synthetic return to durable owner');
+		});
+
 		it('gates a queued message carrying a pick on the pick target executor', async () => {
 			const { deps, controller } = busyController();
 			await pickRemoteClaude(controller);
