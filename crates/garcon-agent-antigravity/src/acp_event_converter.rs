@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use garcon_agents_acp::event_converter::{
     AcpBlockingRequestToolUse, AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter,
-    AcpRuntimeBoundary, AcpSessionUpdateContext, MAX_TOOL_ENTRIES_PER_SESSION, acp_content_text,
-    as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
+    AcpProvisionalAnswerReason, AcpRuntimeBoundary, AcpSessionUpdateContext,
+    MAX_TOOL_ENTRIES_PER_SESSION, acp_content_text, as_object, evict_oldest_tool_entry,
+    is_acp_terminal_tool_status,
 };
 use garcon_agents_acp::in_band_failure::{AcpInBandFailure, AcpSplitChunk, acp_output_update_type};
 use garcon_contract::chat_types::{
@@ -32,6 +33,12 @@ struct DeferredCall {
     preceding: Vec<ChatMessage>,
 }
 
+#[derive(Default, Clone, Copy)]
+struct SteeringSegment {
+    provisional: bool,
+    restore_on_refusal: bool,
+}
+
 enum QuestionClaim {
     Waiting { named: bool, approvals: usize },
     Asked(String),
@@ -40,6 +47,7 @@ enum QuestionClaim {
 
 struct SessionState {
     assistant_text: String,
+    steering_segment: Option<SteeringSegment>,
     assistant_message_id: Option<String>,
     answer_started: bool,
     thinking_text: String,
@@ -57,6 +65,7 @@ impl Default for SessionState {
     fn default() -> Self {
         Self {
             assistant_text: String::new(),
+            steering_segment: None,
             assistant_message_id: None,
             answer_started: false,
             thinking_text: String::new(),
@@ -185,6 +194,7 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let mut sessions = self.sessions.borrow_mut();
         let session = sessions.entry(id.to_owned()).or_default();
         session.assistant_text.clear();
+        session.steering_segment = None;
         session.assistant_message_id = None;
         session.answer_started = false;
         session.thinking_text.clear();
@@ -283,6 +293,54 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
             .unwrap_or_default()
     }
 
+    fn compare_prompt_boundary(&self, context: &AcpSessionUpdateContext) {
+        let mut sessions = self.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(&context.session_id) else {
+            return;
+        };
+        if !session.assistant_text.is_empty() {
+            session
+                .steering_segment
+                .get_or_insert_default()
+                .restore_on_refusal = false;
+        }
+    }
+
+    fn defer_prompt_boundary(&self, context: &AcpSessionUpdateContext) -> bool {
+        let mut sessions = self.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(&context.session_id) else {
+            return false;
+        };
+        if session.assistant_text.is_empty() || session.assistant_message_id.is_none() {
+            return false;
+        }
+        let segment = session.steering_segment.get_or_insert_default();
+        segment.restore_on_refusal = !segment.provisional;
+        segment.provisional = true;
+        true
+    }
+
+    fn take_provisional_answer(
+        &self,
+        context: &AcpSessionUpdateContext,
+        reason: AcpProvisionalAnswerReason,
+    ) -> Vec<ChatMessage> {
+        let mut sessions = self.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(&context.session_id) else {
+            return Vec::new();
+        };
+        let take = session
+            .steering_segment
+            .is_some_and(|segment| match reason {
+                AcpProvisionalAnswerReason::Terminal => segment.provisional,
+                AcpProvisionalAnswerReason::RefusedAfterPredecessor => segment.restore_on_refusal,
+            });
+        if !take {
+            return Vec::new();
+        }
+        flush_segment(session, &context.timestamp)
+    }
+
     fn from_session_update(
         &self,
         notification: &Map<String, Value>,
@@ -304,20 +362,30 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
             append_answer(session, &restored, timestamp)
         };
         let content = || acp_content_text(update.get("content").unwrap_or(&Value::Null));
+        let message_id = || {
+            update
+                .get("messageId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+        };
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message" | "agent_message_chunk") => {
                 let raw = content();
                 if !raw.is_empty() {
-                    session.assistant_message_id = update
-                        .get("messageId")
-                        .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned);
+                    let message_id = message_id();
+                    messages.extend(compare_segment_update(session, message_id, timestamp));
+                    session.assistant_message_id = message_id.map(str::to_owned);
                 }
                 let text = session.failure.offer(&raw);
                 messages.extend(append_answer(session, &text, timestamp));
             }
-            Some("agent_thought_chunk") => session.thinking_text.push_str(&content()),
+            Some("agent_thought_chunk") => {
+                let raw = content();
+                if !raw.is_empty() {
+                    messages.extend(compare_segment_update(session, message_id(), timestamp));
+                }
+                session.thinking_text.push_str(&raw);
+            }
             Some("tool_call" | "tool_call_update") => {
                 messages.extend(tool_call_update(session, update, timestamp))
             }
@@ -332,8 +400,7 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
             return Vec::new();
         };
         let timestamp = &context.timestamp;
-        let mut rows = emit_deferred(session, timestamp, None);
-        rows.extend(flush(session, timestamp));
+        let mut rows = flush_segment(session, timestamp);
         if let Some(content) = session.failure.take().filter(|text| !text.is_empty()) {
             rows.push(ChatMessage::Error(ErrorMessage {
                 timestamp: timestamp.clone(),
@@ -409,6 +476,31 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
     }
 }
 
+fn compare_segment_update(
+    session: &mut SessionState,
+    next_id: Option<&str>,
+    timestamp: &str,
+) -> Vec<ChatMessage> {
+    let Some(segment) = session.steering_segment.as_mut() else {
+        return Vec::new();
+    };
+    let previous_id = session.assistant_message_id.as_deref();
+    let changed = previous_id
+        .zip(next_id)
+        .is_some_and(|(previous, next)| previous != next);
+    if changed || (segment.provisional && next_id.is_none()) {
+        return flush_segment(session, timestamp);
+    }
+    segment.provisional = false;
+    Vec::new()
+}
+
+fn flush_segment(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessage> {
+    let mut rows = emit_deferred(session, timestamp, None);
+    rows.extend(flush(session, timestamp));
+    rows
+}
+
 fn tool_call_update(
     session: &mut SessionState,
     update: &Map<String, Value>,
@@ -451,8 +543,7 @@ fn tool_call_update(
         remember_call(&mut session.calls, call);
         return messages;
     }
-    messages.extend(emit_deferred(session, timestamp, None));
-    messages.extend(flush(session, timestamp));
+    messages.extend(flush_segment(session, timestamp));
     remember(&mut session.completed_tool_ids, id.clone());
     session.calls.shift_remove(&id);
     let mut result = tool_call_result(timestamp, &call, update, status, previous.as_ref());
@@ -549,6 +640,7 @@ fn flush_thinking(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessag
 }
 
 fn flush(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessage> {
+    session.steering_segment = None;
     let mut messages = flush_thinking(session, timestamp);
     let content = mem::take(&mut session.assistant_text);
     session.assistant_message_id = None;
