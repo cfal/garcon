@@ -2132,6 +2132,10 @@ describe('ActiveTranscriptState', () => {
 		const epoch = chat.beginSnapshotLoad();
 		applyMessages(chat, 'chat-1', 'view-a', [entry(1, assistant('old view'))]);
 		chat.transcriptCache.replace('chat-1', 'view-b', [entry(1, assistant('new view one'))], 1, null);
+		applyMessages(chat, 'chat-1', 'view-b', [
+			entry(1, assistant('new view one')),
+			entry(2, assistant('new view two')),
+		]);
 		const retryPage = page({
 			transcriptViewId: 'view-b',
 			messages: [entry(1, assistant('new view one')), entry(2, assistant('new view two'))],
@@ -2140,10 +2144,7 @@ describe('ActiveTranscriptState', () => {
 		});
 
 		expect(chat.setFromPage('chat-1', retryPage, epoch)).toBe('view-changed');
-		applyMessages(chat, 'chat-1', 'view-b', [
-			entry(1, assistant('new view one')),
-			entry(2, assistant('new view two')),
-		]);
+		chat.abortSnapshotLoad(epoch);
 		const retryEpoch = chat.beginSnapshotLoad();
 		chat.abortSnapshotLoad(retryEpoch);
 
@@ -2182,6 +2183,27 @@ describe('ActiveTranscriptState', () => {
 
 		expect(chat.setFromPage('chat-1', page({ messages: [entry(1, assistant('existing'))] }), epoch)).toBe('gap-detected');
 		expect(chat.isLoadingMessages).toBe(false);
+		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('next live'))])).toBe('applied');
+		expect(chat.chatMessages.map(contentOf)).toEqual(['existing', 'next live']);
+	});
+
+	it('restores a prior non-clearable error after a buffered gap and aborted retry', () => {
+		const chat = new OverlayBackedTranscript();
+		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
+			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+		});
+		const failure = chat.beginSnapshotLoad();
+		chat.failSnapshotLoad('chat-1', failure, 'prior non-clearable error', false);
+		const epoch = chat.beginSnapshotLoad();
+		applyMessages(chat, 'chat-1', 'generation-1', [entry(5, assistant('gap'))]);
+
+		expect(chat.setFromPage('chat-1', page({ messages: [entry(1, assistant('existing'))] }), epoch)).toBe('gap-detected');
+		const retryEpoch = chat.beginSnapshotLoad();
+		chat.abortSnapshotLoad(retryEpoch);
+
+		expect(chat.loadStatus).toBe('error');
+		expect(chat.loadError).toBe('prior non-clearable error');
+		expect(chat.captureReconnectReplayError()).toBeNull();
 		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('next live'))])).toBe('applied');
 		expect(chat.chatMessages.map(contentOf)).toEqual(['existing', 'next live']);
 	});

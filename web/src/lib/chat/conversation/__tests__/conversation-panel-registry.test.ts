@@ -1580,6 +1580,78 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it.each(Array.from({ length: 11 }, (_, offset) => offset))('restarts a forced retry after attempt settlement at offset %i', async offset => {
+		for (const outcome of ['success', 'failure'] as const) {
+			const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+			const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
+			const { registry } = fixture({ cache, loadTranscriptSnapshot });
+			seed(cache);
+			switchPanel(registry, 'chat-1');
+			const initial = registry.loadChatSnapshot('chat-1', { minimumLimit: 1 });
+			let forced: Promise<boolean> | undefined;
+			if (outcome === 'success') attempts[0]?.succeed();
+			else attempts[0]?.fail(new Error('first attempt failed'));
+			afterMicrotasks(offset, () => {
+				forced = registry.loadChatSnapshot('chat-1', { minimumLimit: 2, force: true });
+			});
+			await vi.waitFor(() => expect(attempts).toHaveLength(2));
+			attempts[1]?.succeed();
+
+			await Promise.allSettled([initial, forced]);
+			expect(forced).toBeDefined();
+			await expect(forced).resolves.toBe(true);
+			expect(attempts).toHaveLength(2);
+			registry.destroy();
+			cache.flush();
+		}
+	});
+
+	it('leaves an in-flight sibling window navigation untouched during replay handoff', async () => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
+		const { registry } = fixture({ cache, loadTranscriptSnapshot });
+		const rows = Array.from({ length: 5 }, (_, index) => message(index + 1));
+		cache.replace('chat-1', 'view-1', rows, 5, null);
+		const left = presentation('chat-view:window-left', 'chat-1');
+		const right = presentation('chat-view:window-right', 'chat-1');
+		registry.reconcile([left, right]);
+		const sibling = registry.panel(right.surfaceId)!.transcript;
+		const handoff = vi.spyOn(sibling, 'snapshotHandoffGuard').mockReturnValue(() => false);
+		const install = vi.spyOn(sibling, 'installCachedSnapshot');
+		const navigationPage = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.getChatMessages>>();
+		const navigationRead = vi.spyOn(chatsApi, 'getChatMessages').mockReturnValue(navigationPage.promise);
+		const navigation = sibling.navigateToWindow('chat-1', 'initial');
+		const replay = registry.beginReconnectReplay('chat-1', 'view-1');
+		const pending = registry.loadChatSnapshot('chat-1');
+		registry.invalidateChatSnapshot('chat-1');
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
+		expect(registry.finishReconnectReplay(replay, 'chat-1')).toBe('applied');
+		cache.markValidated('chat-1');
+		await expect(pending).resolves.toBe(true);
+		expect(install).not.toHaveBeenCalled();
+		navigationPage.resolve({
+			chatId: 'chat-1',
+			historyState: { kind: 'complete' },
+			transcriptViewId: 'view-1',
+			messages: rows,
+			lastOrdinal: 5,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: 5,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+			limit: 5,
+			resendCandidates: [],
+		});
+
+		await expect(navigation).resolves.toBe('loaded');
+		expect(sibling.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3, 4, 5]);
+		navigationRead.mockRestore();
+		handoff.mockRestore();
+		install.mockRestore();
+		registry.destroy();
+		cache.flush();
+	});
+
 	it('forwards completed forced demand through regrouping to a stronger waiter', async () => {
 		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
 		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);

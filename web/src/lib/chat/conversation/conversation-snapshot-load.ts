@@ -30,13 +30,12 @@ export interface SnapshotLoadHandoff {
 	readonly options: ChatLoadMessagesOptions;
 	readonly refreshRequired: boolean;
 	readonly forceRequired: boolean;
-	readonly promise: Promise<boolean>;
 	readonly resolve: (result: boolean | PromiseLike<boolean>) => void;
 }
 
 type Attempt =
-	| { kind: 'ok'; aborted: boolean }
-	| { kind: 'error'; error: unknown; aborted: boolean };
+	| { kind: 'ok' }
+	| { kind: 'error'; error: unknown };
 
 export class SnapshotLoad {
 	options: ChatLoadMessagesOptions;
@@ -71,18 +70,21 @@ export class SnapshotLoad {
 	force(options: ChatSnapshotLoadOptions): void {
 		this.#mergeDemand(options);
 		this.forceRequired = true;
+		this.#completedDemand = null;
 		if (options.purpose === undefined) this.downgradeActivation();
 		this.cancel();
 	}
 
 	invalidate(): void {
 		this.refreshRequired = true;
+		this.#completedDemand = null;
 		this.downgradeActivation();
 		this.controller.abort();
 	}
 
 	requireRefresh(): void {
 		this.refreshRequired = true;
+		this.#completedDemand = null;
 	}
 
 	requireForcedRead(): void {
@@ -125,11 +127,7 @@ export class SnapshotLoad {
 	#terminalOperation(): SnapshotLoad {
 		if (!this.#handoffTarget) return this;
 		let current = this.#handoffTarget;
-		const visited = new Set<SnapshotLoad>([this]);
-		while (current.#handoffTarget && !visited.has(current.#handoffTarget)) {
-			visited.add(current);
-			current = current.#handoffTarget;
-		}
+		while (current.#handoffTarget) current = current.#handoffTarget;
 		return current;
 	}
 
@@ -226,7 +224,6 @@ export class ConversationSnapshotLoadCoordinator {
 				options: { ...operation.options },
 				refreshRequired: operation.refreshRequired,
 				forceRequired: operation.forceRequired,
-				promise: operation.promise,
 				resolve: operation.resolve,
 			};
 		});
@@ -272,13 +269,13 @@ export class ConversationSnapshotLoadCoordinator {
 				}
 				const attempt = await this.#readAttempt(loader, chatId, operation);
 				if (!this.#isCurrent(chatId, operation)) return false;
+				const refreshRequired = operation.refreshRequired || operation.controller.signal.aborted;
 				if (attempt.kind === 'error'
-					&& !operation.refreshRequired
-					&& !attempt.aborted
+					&& !refreshRequired
 					&& (retriedAfterRemoval || this.host.isPanelActive(loader))) {
 					throw attempt.error;
 				}
-				const refreshRequired = operation.refreshRequired || attempt.aborted;
+				const refreshRequired = operation.refreshRequired || operation.controller.signal.aborted;
 				if (refreshRequired) {
 					recoveringContinuity = true;
 					if (!operation.controller.signal.aborted) this.host.markChatStale(chatId);
@@ -313,9 +310,9 @@ export class ConversationSnapshotLoadCoordinator {
 		try {
 			await this.host.readSnapshot(loader, chatId, options);
 			operation.completeAttempt(options.signal?.aborted === true);
-			return { kind: 'ok', aborted: options.signal?.aborted === true };
+			return { kind: 'ok' };
 		} catch (error) {
-			return { kind: 'error', error, aborted: options.signal?.aborted === true };
+			return { kind: 'error', error };
 		}
 	}
 
@@ -329,12 +326,20 @@ export class ConversationSnapshotLoadCoordinator {
 		if (currentPanels.length === 0) return false;
 		if (settledByReplay) {
 			const cursor = this.host.readCursor(chatId);
-			for (const { transcript } of currentPanels) {
+			for (const panel of currentPanels) {
+				const acceptsHandoff = handoffs.get(panel);
+				if (!acceptsHandoff) {
+					panel.installInitialSnapshot();
+					continue;
+				}
+				const { transcript } = panel;
 				const behindCache = cursor !== null && !transcript.isLoadingMessages && (
 					transcript.transcriptViewId !== cursor.transcriptViewId
 					|| (!transcript.hasLaterMessages && transcript.lastOrdinal < cursor.lastOrdinal)
 				);
-				if (transcript.loadStatus === 'idle' || behindCache) transcript.installCachedSnapshot(chatId);
+				if ((transcript.loadStatus === 'idle' || behindCache) && acceptsHandoff()) {
+					transcript.installCachedSnapshot(chatId);
+				}
 			}
 			return true;
 		}

@@ -544,7 +544,14 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 			throw error;
 		}
 		const result = this.#replayBufferedBatches(chatId, buffered);
-		if (result !== 'applied') this.transcriptCache.markStale(chatId);
+		if (result !== 'applied') {
+			this.transcriptCache.markStale(chatId);
+			if (snapshotContinuation) {
+				this.loadStatus = snapshotContinuation.settled.loadStatus;
+				this.loadError = snapshotContinuation.settled.loadError;
+				this.#loadErrorReplayClearable = snapshotContinuation.settled.replayClearable;
+			}
+		}
 		return result;
 	}
 
