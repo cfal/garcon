@@ -12,6 +12,7 @@
 	import BrainCircuit from '@lucide/svelte/icons/brain-circuit';
 	import AgentThinkingIcon from './AgentThinkingIcon.svelte';
 	import ComposerSettingMenu from './ComposerSettingMenu.svelte';
+	import { COMPOSER_SETTING_TONES } from '$lib/chat/composer/composer-controls';
 	import type { ComposerControlPlacement } from '$lib/chat/composer/composer-toolbar-layout';
 	import type { ComposerAgentSettings } from './composer-toolbar-types';
 	import * as m from '$lib/paraglide/messages.js';
@@ -76,7 +77,7 @@
 	onOpenAutoFocus={descriptor.type === 'enum' || descriptor.type === 'boolean'
 		? undefined
 		: focusInput}
-	tone="border-composer-agent-setting-border bg-composer-agent-setting text-composer-agent-setting-foreground hover:bg-composer-agent-setting/80"
+	tone={COMPOSER_SETTING_TONES.agent}
 >
 	{#snippet icon()}
 		{#if descriptor.labelKey === 'thinking'}<AgentThinkingIcon />
@@ -113,8 +114,8 @@
 			>
 		</DropdownMenuRadioGroup>
 	{:else}
-		<label for={inputId} class="grid gap-1 p-2 text-sm"
-			>{label}
+		<label for={inputId} class="grid p-2 text-sm">
+			<span class="sr-only">{label}</span>
 			{#if descriptor.type === 'number'}
 				<input
 					id={inputId}

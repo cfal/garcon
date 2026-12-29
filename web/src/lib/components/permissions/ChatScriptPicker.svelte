@@ -4,6 +4,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as m from '$lib/paraglide/messages.js';
+	import { COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
 	import type { EffectiveScriptPolicy, ScriptPermissions } from '$shared/script-permissions';
 	import ChatScriptIcon from './ChatScriptIcon.svelte';
 	import ChatScriptPickerChoices from './ChatScriptPickerChoices.svelte';
@@ -11,10 +12,12 @@
 	import ChatScriptRetryNotice from './ChatScriptRetryNotice.svelte';
 	import {
 		chatScriptPickerChoice,
-			chatScriptTone,
+		chatScriptPickerStatus,
+		chatScriptTone,
 		sameChatScriptPermissions,
 		sameEffectiveScriptPolicy,
 		type ChatScriptPickerChoice,
+		type ChatScriptPickerLimits,
 	} from './chat-script-picker';
 	import { chatScriptChoiceLabel } from './chat-script-picker-labels';
 
@@ -31,7 +34,7 @@
 		variant = 'icon',
 		open,
 		onOpenChange,
-		anchor = null,
+		getAnchor,
 		align = 'end',
 		side = 'top',
 		resetKey,
@@ -39,28 +42,26 @@
 		onRetryLimits,
 		error = null,
 		onOpen,
-		presetsRequireLimits = true,
-	}: {
+		presetsRequireLimits,
+	}: ChatScriptPickerLimits & {
 		value: ScriptPermissions;
-		ceiling?: EffectiveScriptPolicy;
 		disabled?: boolean;
 		onChange: (value: ScriptPermissions) => void;
 		variant?: 'icon' | 'menu';
 		open?: boolean;
 		onOpenChange?: (open: boolean) => void;
-		anchor?: HTMLElement | null;
+		getAnchor?: () => HTMLElement | null;
 		align?: 'start' | 'center' | 'end';
 		side?: 'top' | 'right' | 'bottom' | 'left';
 		resetKey?: string | number;
-		limitsLoading?: boolean;
-		onRetryLimits?: () => void;
-		error?: string | null;
 		onOpen?: () => void;
-		presetsRequireLimits?: boolean;
 	} = $props();
 
 	const narrowViewport = new MediaQuery('(max-width: 640px)');
 	const choice = $derived(chatScriptPickerChoice(value));
+	const status = $derived(
+		chatScriptPickerStatus({ ceiling, limitsLoading, presetsRequireLimits, error, onRetryLimits }),
+	);
 	const selectionLabel = $derived(chatScriptChoiceLabel(choice));
 	const currentLabel = $derived(m.chat_script_picker_current({ selection: selectionLabel }));
 	const contentId = $props.id();
@@ -72,7 +73,10 @@
 	let trigger = $state<HTMLElement | null>(null);
 	let previousResetKey = untrack(() => resetKey);
 	const pickerOpen = $derived(open ?? internalOpen);
-	const pickerAnchor = $derived(anchor ?? trigger);
+
+	function pickerAnchor() {
+		return getAnchor?.() ?? trigger;
+	}
 
 	function updateOpen(next: boolean): void {
 		if (next) {
@@ -95,24 +99,22 @@
 		return { summary: selectionLabel, title: currentLabel };
 	}
 
+	export function openCustom(): void {
+		if (disabled || !ceiling || limitsLoading) return;
+		const request = ++customRequest;
+		updateOpen(false);
+		queueMicrotask(() => {
+			if (request !== customRequest || disabled || !ceiling || limitsLoading) return;
+			customSource = { value, ceiling };
+			customOpen = true;
+		});
+	}
+
 	function select(next: ChatScriptPickerChoice): void {
-		if (disabled) return;
-		if (next === 'custom') {
-			if (!ceiling || limitsLoading) return;
-			const request = ++customRequest;
-			updateOpen(false);
-			queueMicrotask(() => {
-				if (request !== customRequest || disabled || !ceiling || limitsLoading) return;
-				customSource = { value, ceiling };
-				customOpen = true;
-			});
-			return;
-		}
-		if (presetsRequireLimits && next !== 'executor' && next !== 'off' && (!ceiling || limitsLoading)) {
-			return;
-		}
+		if (disabled || !status.canSelect(next)) return;
+		if (next === 'custom') return openCustom();
 		pendingChange = {
-			commit: () => onChange(next === 'executor' ? 'executor' : next),
+			commit: () => onChange(next),
 			custom: false,
 		};
 		updateOpen(false);
@@ -129,8 +131,7 @@
 
 	function restoreFocus(event: Event): void {
 		event.preventDefault();
-		const target = pickerAnchor;
-		if (target?.isConnected) target.focus({ preventScroll: true });
+		pickerAnchor()?.focus({ preventScroll: true });
 		const change = pendingChange;
 		pendingChange = null;
 		customSource = null;
@@ -168,26 +169,23 @@
 {#snippet heading()}
 	<div class="border-b px-3 py-2.5">
 		<h2 class="text-sm font-semibold">{m.chat_script_picker_label()}</h2>
-		<p class="mt-0.5 text-xs wrap-anywhere text-muted-foreground">{currentLabel}</p>
-		{#if ceiling && !ceiling.enabled}
+		{#if status.offNotice}
 			<p role="status" class="mt-1 text-xs wrap-anywhere text-status-warning-muted-foreground">
-				{m.script_permissions_ceiling_off_notice()}
+				{status.offNotice}
 			</p>
 		{/if}
 		{#if error}
-			<ChatScriptRetryNotice {error} retrying={limitsLoading} onRetry={onRetryLimits} />
-		{:else if !ceiling}
+			<ChatScriptRetryNotice {error} retrying={limitsLoading} onRetry={status.retry} />
+		{:else if status.limitsNotice}
 			<div class="mt-2 flex flex-wrap items-center gap-2" role="status">
 				<span class="min-w-0 flex-1 text-xs wrap-anywhere text-status-warning-muted-foreground">
-					{limitsLoading
-						? m.chat_script_picker_limits_loading()
-						: m.chat_script_picker_limits_unavailable()}
+					{status.limitsNotice}
 				</span>
-				{#if !limitsLoading && onRetryLimits}
+				{#if status.retry}
 					<button
 						type="button"
 						class="min-h-8 shrink-0 rounded px-2 text-xs font-medium text-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						onclick={onRetryLimits}
+						onclick={status.retry}
 					>
 						{m.common_retry()}
 					</button>
@@ -197,11 +195,15 @@
 	</div>
 {/snippet}
 
+{#snippet choices()}
+	<ChatScriptPickerChoices selected={choice} {disabled} canSelect={status.canSelect} onSelect={select} />
+{/snippet}
+
 {#if variant === 'icon'}
 	<button
 		bind:this={trigger}
 		type="button"
-		class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+		class="{COMPOSER_SETTING_BUTTON_CLASS} {chatScriptTone[choice]} disabled:cursor-not-allowed"
 		aria-label={currentLabel}
 		title={currentLabel}
 		aria-haspopup="dialog"
@@ -212,9 +214,7 @@
 		{disabled}
 		onclick={() => updateOpen(!pickerOpen)}
 	>
-		<span class="grid size-6 place-items-center rounded-md {chatScriptTone[choice]}">
-			<ChatScriptIcon {choice} />
-		</span>
+		<ChatScriptIcon {choice} />
 	</button>
 {/if}
 
@@ -230,13 +230,7 @@
 			<Dialog.Description class="sr-only">{currentLabel}</Dialog.Description>
 			{@render heading()}
 			<div class="max-h-[min(34rem,calc(var(--app-height)-6rem))] overflow-y-auto p-2">
-				<ChatScriptPickerChoices
-					selected={choice}
-					{disabled}
-					limitsAvailable={!!ceiling && !limitsLoading}
-					{presetsRequireLimits}
-					onSelect={select}
-				/>
+				{@render choices()}
 			</div>
 		</Dialog.Content>
 	</Dialog.Root>
@@ -246,8 +240,8 @@
 			id={contentId}
 			data-slot="chat-script-picker-popover"
 			aria-label={m.chat_script_picker_label()}
-			customAnchor={pickerAnchor}
-			getFocusReturnTarget={() => pickerAnchor}
+			customAnchor={pickerAnchor()}
+			getFocusReturnTarget={pickerAnchor}
 			onCloseAutoFocus={restoreFocus}
 			{align}
 			{side}
@@ -257,13 +251,7 @@
 		>
 			{@render heading()}
 			<div class="p-2">
-				<ChatScriptPickerChoices
-					selected={choice}
-					{disabled}
-					limitsAvailable={!!ceiling && !limitsLoading}
-					{presetsRequireLimits}
-					onSelect={select}
-				/>
+				{@render choices()}
 			</div>
 		</Popover.Content>
 	</Popover.Root>
