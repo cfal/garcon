@@ -1631,6 +1631,7 @@ describe('ConversationPanelRegistry', () => {
 		const navigationRead = vi.spyOn(chatsApi, 'getChatMessages').mockReturnValue(navigationPage.promise);
 		const navigation = sibling.navigateToWindow('chat-1', 'initial');
 		expect(navigationRead).toHaveBeenCalledOnce();
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
 		expect(registry.applyReconnectReplayPage(replay, 'chat-1', {
 			transcriptViewId: 'view-1',
 			messages: [message(101)],
@@ -1642,6 +1643,7 @@ describe('ConversationPanelRegistry', () => {
 		expect(registry.finishReconnectReplay(replay, 'chat-1')).toBe('applied');
 		cache.markValidated('chat-1');
 		await expect(pending).resolves.toBe(true);
+		expect(registry.panel(left.surfaceId)?.transcript.lastOrdinal).toBe(101);
 		expect(sibling.lastOrdinal).toBe(100);
 		navigationPage.resolve({
 			chatId: 'chat-1',
