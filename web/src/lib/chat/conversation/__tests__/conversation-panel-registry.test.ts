@@ -1642,6 +1642,91 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it.each(['succeeds', 'fails'] as const)('falls through to fresh HTTP when a behind attached sibling fails during replay and recovery %s', async recovery => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const rows = Array.from({ length: 5 }, (_, index) => message(index + 1));
+		let reads = 0;
+		const { registry } = fixture({
+			cache,
+			loadTranscriptSnapshot: async (transcript, chatId, options) => {
+				reads += 1;
+				if (reads === 1 || (reads === 3 && recovery === 'succeeds')) {
+					const epoch = transcript.beginSnapshotLoad();
+					transcript.setFromPage(chatId, {
+						transcriptViewId: 'view-1',
+						messages: rows,
+						lastOrdinal: 5,
+						pageOldestOrdinal: 1,
+						pageNewestOrdinal: 5,
+						nextBeforeOrdinal: null,
+						hasMore: false,
+						resendCandidates: [],
+					}, epoch);
+					if (reads === 1) {
+						registry.applyCommittedBatch({
+							chatId,
+							transcriptViewId: 'view-1',
+							messages: [message(7)],
+							firstOrdinal: 7,
+							lastOrdinal: 7,
+							resendCandidates: [],
+							noticeRevision: 0,
+						});
+					}
+					return;
+				}
+				if (reads === 3) {
+					const epoch = transcript.beginSnapshotLoad();
+					transcript.failSnapshotLoad(chatId, epoch, 'Recovery failed', true);
+					throw new Error('Recovery failed');
+				}
+				const signal = options.signal;
+				if (!signal) throw new Error('Expected an attempt signal');
+				await new Promise<never>((_resolve, reject) => {
+					signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+				});
+			},
+		});
+		cache.replace('chat-1', 'view-1', rows.slice(0, 3), 3, null);
+		const left = presentation('chat-view:window-left', 'chat-1');
+		const right = presentation('chat-view:window-right', 'chat-1');
+		registry.reconcile([left, right]);
+		const sibling = registry.panel(right.surfaceId)!.transcript;
+
+		const pending = registry.loadChatSnapshot('chat-1');
+		await vi.waitFor(() => expect(reads).toBe(2));
+		const replay = registry.beginReconnectReplay('chat-1', 'view-1');
+		registry.invalidateChatSnapshot('chat-1');
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
+		const siblingFailure = sibling.beginSnapshotLoad();
+		sibling.failSnapshotLoad('chat-1', siblingFailure, 'Post-capture sibling failure', true);
+		expect(registry.applyReconnectReplayPage(replay, 'chat-1', {
+			transcriptViewId: 'view-1',
+			messages: [],
+			firstOrdinal: 6,
+			lastOrdinal: 5,
+			resendCandidates: [],
+			noticeRevision: 0,
+		})).toBe('applied');
+		expect(registry.finishReconnectReplay(replay, 'chat-1')).toBe('applied');
+		cache.markValidated('chat-1');
+
+		if (recovery === 'succeeds') {
+			await expect(pending).resolves.toBe(true);
+			expect(reads).toBe(3);
+			expect(sibling.loadStatus).toBe('loaded');
+			expect(sibling.loadError).toBeNull();
+			expect(sibling.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3, 4, 5]);
+		} else {
+			await expect(pending).rejects.toThrow('Recovery failed');
+			expect(reads).toBe(3);
+			expect(sibling.loadStatus).toBe('error');
+			expect(sibling.loadError).toBe('Post-capture sibling failure');
+		}
+		registry.destroy();
+		cache.flush();
+	});
+
 	it.each(Array.from({ length: 11 }, (_, offset) => offset))('restarts a forced retry after attempt settlement at offset %i', async offset => {
 		for (const outcome of ['success', 'failure'] as const) {
 			const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });

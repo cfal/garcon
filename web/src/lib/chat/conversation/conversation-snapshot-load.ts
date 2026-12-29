@@ -203,7 +203,7 @@ export class ConversationSnapshotLoadCoordinator {
 						await operation.waitForReplay(replay);
 						if (!this.#isCurrent(chatId, operation)) return false;
 						if (!this.host.isPanelActive(loader)) continue;
-						if (!operation.forceRequired && this.#snapshotDemandSatisfied(chatId, operation, loader)) {
+						if (!operation.forceRequired && this.#snapshotDemandSatisfied(chatId, operation, loader, handoffs)) {
 							settledByReplay = true;
 							break;
 						}
@@ -263,12 +263,24 @@ export class ConversationSnapshotLoadCoordinator {
 		chatId: string,
 		operation: SnapshotLoad,
 		loader: ConversationPanelRegistration,
+		handoffs: ReadonlyMap<ConversationPanelRegistration, PanelHandoff>,
 	): boolean {
 		if (loader.transcript.loadStatus === 'error') return false;
 		const snapshot = this.host.readSnapshotCache(chatId);
 		if (!snapshot || snapshot.stale) return false;
 		if (loader.transcript.loadStatus !== 'idle'
 			&& loader.transcript.transcriptViewId !== snapshot.transcriptViewId) return false;
+		for (const panel of this.host.panelsForChat(chatId)) {
+			const handoff = handoffs.get(panel);
+			if (
+				panel.transcript.loadStatus === 'error'
+				&& handoff?.wasAttached
+				&& handoff.acceptsHandoff()
+				&& needsReplayedSnapshot(panel.transcript, snapshot, handoff.wasAttached)
+			) {
+				return false;
+			}
+		}
 		return snapshot.nextBeforeOrdinal === null
 			|| this.host.combineMessages()
 			|| snapshot.messages.length >= (operation.options.minimumLimit ?? 0);
@@ -300,7 +312,7 @@ export class ConversationSnapshotLoadCoordinator {
 
 function needsReplayedSnapshot(
 	transcript: ConversationPanelRegistration['transcript'],
-	cursor: ChatTranscriptAppliedCursor,
+	cursor: Pick<ChatTranscriptAppliedCursor, 'transcriptViewId' | 'lastOrdinal'>,
 	wasAttached: boolean,
 ): boolean {
 	return transcript.loadStatus === 'idle'
