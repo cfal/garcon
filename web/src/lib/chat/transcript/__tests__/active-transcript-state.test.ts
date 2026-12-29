@@ -2139,6 +2139,7 @@ describe('ActiveTranscriptState', () => {
 				limit: 50,
 				...page({ messages: [entry(1, assistant('current'))] }),
 			});
+		chat.transcriptCache.markStale('chat-1');
 		const load = chat.loadMessages('chat-1');
 		const successor = chat.loadMessages('chat-1');
 		held.reject(new ApiError(409, 'Stale view', 'STALE_TRANSCRIPT_VIEW'));

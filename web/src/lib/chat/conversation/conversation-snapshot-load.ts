@@ -44,6 +44,7 @@ export class SnapshotLoad {
 	forceRequired: boolean;
 	readonly promise: Promise<boolean>;
 	readonly resolve: (result: boolean | PromiseLike<boolean>) => void;
+	readonly reject: (reason?: unknown) => void;
 	#wakeReplayWait: (() => void) | null = null;
 	#completedDemand: ChatLoadMessagesOptions | null = null;
 
@@ -53,9 +54,10 @@ export class SnapshotLoad {
 			...(options.purpose !== undefined ? { purpose: options.purpose } : {}),
 		};
 		this.forceRequired = forceRequired;
-		const { promise, resolve } = Promise.withResolvers<boolean>();
+		const { promise, resolve, reject } = Promise.withResolvers<boolean>();
 		this.promise = promise;
 		this.resolve = resolve;
+		this.reject = reject;
 	}
 
 	beginAttempt(): ChatLoadMessagesOptions {
@@ -166,7 +168,7 @@ export class ConversationSnapshotLoadCoordinator {
 		}
 		const operation = new SnapshotLoad(options, Boolean(options.force));
 		this.#loads.set(chatId, operation);
-		operation.resolve(this.#run(chatId, operation, loader));
+		void this.#run(chatId, operation, loader).then(operation.resolve, operation.reject);
 		return operation.promise;
 	}
 

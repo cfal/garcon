@@ -1032,12 +1032,10 @@ describe('ChatReconnectCoordinator', () => {
 		failTranscript(panels.panel(second.surfaceId)!.transcript, 'chat-b');
 
 		const secondRecovery = coordinator.recoverVisibleErroredPanels();
-		await secondRecovery;
-
-		expect(load).toHaveBeenCalledWith('chat-b', { force: true });
+		await vi.waitFor(() => expect(load).toHaveBeenCalledWith('chat-b', { force: true }));
 		expect(load.mock.calls.filter(([chatId]) => chatId === 'chat-1')).toHaveLength(1);
 		held.resolve(true);
-		await first;
+		await Promise.all([first, secondRecovery]);
 		panels.destroy();
 		cache.flush();
 	});
@@ -1056,13 +1054,15 @@ describe('ChatReconnectCoordinator', () => {
 			const epoch = panel.transcript.beginSnapshotLoad();
 			panel.transcript.failSnapshotLoad('chat-1', epoch, 'transient failure', true);
 		}
-		const load = vi.spyOn(panels, 'loadChatSnapshot').mockResolvedValue(true);
+		const held = Promise.withResolvers<boolean>();
+		const load = vi.spyOn(panels, 'loadChatSnapshot').mockImplementation(() => held.promise);
 		const coordinator = new ChatReconnectCoordinator({ ...createReconnectDeps(), panels });
 
 		const first = coordinator.recoverVisibleErroredPanels();
 		const duplicate = coordinator.recoverVisibleErroredPanels();
 
-		expect(duplicate).toBe(first);
+		expect(load).toHaveBeenCalledExactlyOnceWith('chat-1', { force: true });
+		held.resolve(true);
 		await Promise.all([first, duplicate]);
 		expect(load).toHaveBeenCalledExactlyOnceWith('chat-1', { force: true });
 		panels.destroy();
