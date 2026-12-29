@@ -1,18 +1,26 @@
 <script lang="ts">
+	import * as Dialog from '../dialog';
 	import * as Popover from '../popover';
 	import * as Select from '../select';
 	import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../dropdown-menu';
 	import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '../context-menu';
 
 	let { kind, onInteractOutside }: {
-		kind: 'popover' | 'dropdown-menu' | 'context-menu' | 'select';
+		kind: 'dialog' | 'popover' | 'dropdown-menu' | 'context-menu' | 'select';
 		onInteractOutside: (event: PointerEvent) => void;
 	} = $props();
 	let open = $state(true);
 </script>
 
 <button type="button">Outside</button>
-{#if kind === 'popover'}
+{#if kind === 'dialog'}
+	<Dialog.Root bind:open>
+		<Dialog.Content {onInteractOutside}>
+			<Dialog.Title>Preferences</Dialog.Title>
+			<label><input type="checkbox" /> Enable</label>
+		</Dialog.Content>
+	</Dialog.Root>
+{:else if kind === 'popover'}
 	<Popover.Root bind:open>
 		<Popover.Trigger>Trigger</Popover.Trigger>
 		<Popover.Content {onInteractOutside}>Inside</Popover.Content>

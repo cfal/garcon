@@ -30,9 +30,9 @@ use objc2_ui_kit::{
     UIKeyboardWillShowNotification, UIMenuAutoFill, UIMenuBuilder, UIMenuFind, UIMenuFormat,
     UIMenuLearn, UIMenuLookup, UIMenuReplace, UIMenuShare, UIMenuSpeech, UIMenuSpelling,
     UIMenuStandardEdit, UIMenuSubstitutions, UIMenuSystem, UIMenuTextStyle, UIMenuTransformations,
-    UIMenuUndoRedo, UIPressPhase, UIPressesEvent, UIScrollView, UITouch, UITouchPhase, UITouchType,
-    UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
-    UIWindow,
+    UIMenuUndoRedo, UIPressPhase, UIPressesEvent, UIScrollView, UITextInputAssistantItem, UITouch,
+    UITouchPhase, UITouchType, UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle,
+    UIView, UIViewController, UIWindow,
 };
 use objc2_ui_kit::{
     UIScene, UISceneActivationRequestOptions, UISceneConnectionOptions,
@@ -70,6 +70,7 @@ const STEER_EVENT: &str = "window.dispatchEvent(new CustomEvent('garcon-native-k
 
 static STEER_METHOD: OnceLock<()> = OnceLock::new();
 static WINDOW_METHOD: OnceLock<()> = OnceLock::new();
+static INPUT_ASSISTANT_SUPERCLASS: OnceLock<&'static AnyClass> = OnceLock::new();
 static MENU_SUPERCLASS: OnceLock<&'static AnyClass> = OnceLock::new();
 
 struct IosWindowState {
@@ -97,6 +98,7 @@ thread_local! {
 }
 
 pub(crate) fn bridge_script(dev_url: Option<&Url>, can_close_window: bool) -> String {
+    let hardware_keyboard = hardware_keyboard_connected();
     let dev_origin = if tauri::is_dev() {
         dev_url.map(|url| url.origin().ascii_serialization())
     } else {
@@ -104,7 +106,7 @@ pub(crate) fn bridge_script(dev_url: Option<&Url>, can_close_window: bool) -> St
     };
     let dev_origin = serde_json::to_string(&dev_origin).unwrap_or_else(|_| "null".into());
     format!(
-        "{}(false, true, {dev_origin}, {can_close_window});",
+        "{}(false, true, {dev_origin}, {can_close_window}, {hardware_keyboard});",
         include_str!("../../bridge.js")
     )
 }
@@ -194,9 +196,10 @@ pub(crate) fn install(
         NSLayoutConstraint::activateConstraints(&constraints, mtm);
     }
     install_menu_method(&webview);
+    install_input_assistant_method(&webview);
+    clear_input_assistant(&webview);
     install_window_method(ctx);
     defer_main(ctx, &app, |ctx, _| install_window_method(ctx));
-    clear_input_assistant(&webview);
     install_launcher_background(&webview);
     install_keyboard_message_handler(ctx, &webview, mtm);
     install_keyboard_observers();

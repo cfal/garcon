@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getNativeKeyboardEnvironment, subscribeNativeKeyboardEnvironment } from '$lib/native/native-keyboard.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { contentSizedTextarea } from '$lib/components/ui/textarea/content-sized-textarea.svelte.js';
 	import LazyContent from '$lib/components/shared/LazyContent.svelte';
@@ -11,7 +12,6 @@
 		busy,
 		sourceReadOnly,
 		visible,
-		disableAutocorrect = false,
 		pendingSwitch = false,
 		text,
 		textarea = $bindable(),
@@ -29,7 +29,6 @@
 		busy: boolean;
 		sourceReadOnly: boolean;
 		visible: boolean;
-		disableAutocorrect?: boolean;
 		pendingSwitch?: boolean;
 		text: string;
 		textarea: HTMLTextAreaElement | undefined;
@@ -42,6 +41,11 @@
 		placeholder?: string;
 		allowFileMentions?: boolean;
 	} = $props();
+	let disableAutocorrect = $state(getNativeKeyboardEnvironment()?.hardwareConnected ?? false);
+	$effect(() => subscribeNativeKeyboardEnvironment(window, (env) => {
+		disableAutocorrect = env.hardwareConnected;
+	}));
+
 	const sourceVisible = $derived(visible && !draft);
 	const contentSizing = contentSizedTextarea(
 		() => text,

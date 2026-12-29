@@ -3,13 +3,75 @@ pub(super) fn clear_input_assistant(webview: &UIView) {
     if !idiom_is_ipad(webview.mtm()) {
         return;
     }
-    let item = webview.inputAssistantItem();
+    clear_input_assistant_item(&webview.inputAssistantItem());
+}
+
+fn clear_input_assistant_item(item: &UITextInputAssistantItem) {
     if !item.leadingBarButtonGroups().is_empty() {
         item.setLeadingBarButtonGroups(&NSArray::new());
     }
     if !item.trailingBarButtonGroups().is_empty() {
         item.setTrailingBarButtonGroups(&NSArray::new());
     }
+}
+
+thread_local! {
+    static CLEARING_INPUT_ASSISTANT: Cell<bool> = const { Cell::new(false) };
+}
+
+struct AssistantClearGuard;
+
+impl Drop for AssistantClearGuard {
+    fn drop(&mut self) {
+        CLEARING_INPUT_ASSISTANT.set(false);
+    }
+}
+
+pub(super) fn install_input_assistant_method(view: &UIView) {
+    if !idiom_is_ipad(view.mtm()) {
+        return;
+    }
+    let class = view.class();
+    if std::ptr::eq(class, UIView::class()) || INPUT_ASSISTANT_SUPERCLASS.get().is_some() {
+        return;
+    }
+    let Some(parent) = class.superclass() else {
+        return;
+    };
+    let _ = INPUT_ASSISTANT_SUPERCLASS.set(parent);
+    // SAFETY: The main-thread WebView subclass inherits this public object getter with encoding @@:.
+    unsafe {
+        let implementation = std::mem::transmute::<
+            unsafe extern "C-unwind" fn(&UIView, Sel) -> *mut UITextInputAssistantItem,
+            Imp,
+        >(input_assistant_item);
+        class_addMethod(
+            class as *const AnyClass as *mut AnyClass,
+            Sel::register(c"inputAssistantItem"),
+            implementation,
+            c"@@:".as_ptr(),
+        );
+    }
+}
+
+unsafe extern "C-unwind" fn input_assistant_item(
+    this: &UIView,
+    _: Sel,
+) -> *mut UITextInputAssistantItem {
+    let Some(&parent) = INPUT_ASSISTANT_SUPERCLASS.get() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: The registered superclass getter returns a borrowed assistant item on the main thread.
+    let raw: *mut UITextInputAssistantItem =
+        unsafe { objc2::msg_send![super(this, parent), inputAssistantItem] };
+    if idiom_is_ipad(this.mtm()) && !CLEARING_INPUT_ASSISTANT.replace(true) {
+        let _guard = AssistantClearGuard;
+        // SAFETY: The getter result is live and retained only while its groups are updated.
+        if let Some(item) = unsafe { Retained::<UITextInputAssistantItem>::retain(raw) } {
+            clear_input_assistant_item(&item);
+        }
+    }
+    raw
 }
 
 pub(super) fn reset_input(ctx: &IosWindowState) {
@@ -178,13 +240,17 @@ fn software_height(ctx: &IosWindowState, notification: Option<&NSNotification>) 
     )
 }
 
-pub(super) fn publish_environment(ctx: &IosWindowState, height: Option<u32>, force: bool) {
-    let hardware = AnyClass::get(c"GCKeyboard").is_some_and(|cls| {
+pub(super) fn hardware_keyboard_connected() -> bool {
+    AnyClass::get(c"GCKeyboard").is_some_and(|cls| {
         // SAFETY: The linked GameController framework exposes this nullable GCKeyboard class property.
         let keyboard: Option<Retained<AnyObject>> =
             unsafe { objc2::msg_send![cls, coalescedKeyboard] };
         keyboard.is_some()
-    });
+    })
+}
+
+pub(super) fn publish_environment(ctx: &IosWindowState, height: Option<u32>, force: bool) {
+    let hardware = hardware_keyboard_connected();
     let previous = ctx.keyboard_env.get();
     let software = height.unwrap_or(previous.1);
     let current = (hardware, software);
@@ -280,9 +346,7 @@ pub(super) fn install_keyboard_observers() {
                                 software_height(ctx, Some(notification)),
                                 false,
                             );
-                            if matches!(kind, WillShow) {
-                                defer_main(ctx, app, |ctx, _| clear_input_assistant(&ctx.view));
-                            }
+                            defer_main(ctx, app, |ctx, _| clear_input_assistant(&ctx.view));
                         }
                         Hide => publish_environment(ctx, Some(0), false),
                         Resign => {
@@ -297,9 +361,6 @@ pub(super) fn install_keyboard_observers() {
                             publish_environment(ctx, software_height(ctx, None), false);
                         }
                         HardwareConnected | HardwareDisconnected => {
-                            if matches!(kind, HardwareConnected) {
-                                clear_input_assistant(&ctx.view);
-                            }
                             publish_environment(ctx, None, false);
                         }
                     }

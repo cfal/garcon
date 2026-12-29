@@ -537,15 +537,16 @@ physical device verification.
 
 ## iPadOS Keyboard And Multitasking
 
-Only iPad installs Tauri's input-accessory suppression. The host directly clears
-the public `UIResponder.inputAssistantItem` leading and trailing groups at
-setup, on committed page loads, after content process termination, on hardware
-keyboard connection and before and after keyboard frame changes. It checks the groups once more on the next
-main-thread turn after the keyboard presentation notification. Observer tokens and
-the script handler are retained on the main thread. iPhone retains its default
-accessory view, including the keyboard **Done** button. There is no
-`inputAssistantItem` override, class-name check, or private `WKContentView`
-lookup.
+The bridge seeds `keyboard.environment()` and immediate subscribers with the
+hardware keyboard state at window creation and a software keyboard height of
+zero. Each document requests current values and receives live changes.
+
+Only iPad installs Tauri's input-accessory suppression. The WebView subclass
+overrides the public `inputAssistantItem` getter to clear populated button
+groups in place and return the same item. A guard prevents recursive clearing.
+The host also clears groups at setup, before keyboard presentation and frame
+changes, again on the next main-thread turn, and after frame changes.
+iPhone keeps its default accessory view and keyboard **Done** button.
 
 A public Control+Return `UIKeyCommand` is created once with priority over system
 behavior, but is added to the hosting `UIViewController` only while a public

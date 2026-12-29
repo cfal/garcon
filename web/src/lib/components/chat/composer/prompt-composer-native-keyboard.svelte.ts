@@ -1,7 +1,5 @@
 import {
-	getNativeKeyboardEnvironment,
 	hasNativeKeyboardHost,
-	subscribeNativeKeyboardEnvironment,
 	nativeComposerInputContains,
 	nativeSteerOrSubmitAllowed,
 	setNativeSteerShortcutActive,
@@ -20,7 +18,6 @@ interface NativeComposerInteractionOptions {
 }
 
 export class NativeComposerInteraction {
-	hardwareKeyboardConnected = $state(getNativeKeyboardEnvironment()?.hardwareConnected ?? false);
 	#pending: { source: 'native' | 'dom'; at: number; chatId: string | null }[] = [];
 	focused = $state(false);
 	composing = $state(false);
@@ -92,16 +89,9 @@ export class NativeComposerInteraction {
 	}
 
 	subscribe(target: Window): () => void {
-		const environment = subscribeNativeKeyboardEnvironment(target, env => {
-			this.hardwareKeyboardConnected = env.hardwareConnected;
-		});
-		const shortcut = subscribeNativeKeyboard(target, () => {
+		return subscribeNativeKeyboard(target, () => {
 			if (this.steerAllowed()) this.options.onSteerOrSubmit();
 		});
-		return () => {
-			environment();
-			shortcut();
-		};
 	}
 
 	destroy(): void {
