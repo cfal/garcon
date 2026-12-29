@@ -487,8 +487,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		return 'applied';
 	}
 
-	installCachedSnapshot(chatId: string): PageApplyResult {
-		return this.#snapshots.installCachedSnapshot(chatId);
+	installCachedSnapshot(chatId: string, onEpoch?: (epoch: number) => void): PageApplyResult {
+		return this.#snapshots.installCachedSnapshot(chatId, onEpoch);
 	}
 
 	snapshotHandoffGuard(): () => boolean {

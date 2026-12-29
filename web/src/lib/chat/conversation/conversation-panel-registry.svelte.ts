@@ -167,7 +167,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			this.#pendingSurfaceTransfers.set(surfaceId, { ...transfer, target: regrouped(transfer.target) });
 		}
 		const pending = this.#snapshotLoads.takeAll();
-		const pendingOptions = new Map(pending.map(handoff => [handoff.chatId, handoff.options]);
+		const pendingOptions = new Map(pending.map(handoff => [handoff.chatId, handoff.options]));
 		this.#combineMessages = enabled;
 		if (!enabled) this.#inactiveWindows.clear();
 		const restores = targets.map(({ panel, target }) =>

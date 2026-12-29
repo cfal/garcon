@@ -339,7 +339,7 @@ export class ConversationSnapshotLoadCoordinator {
 	}
 
 	#handoffs(chatId: string): Map<ConversationPanelRegistration, () => boolean> {
-		return new Map(this.host.panelsForChat(chatId).map(panel => [panel, panel.transcript.snapshotHandoffGuard()]);
+		return new Map(this.host.panelsForChat(chatId).map(panel => [panel, panel.transcript.snapshotHandoffGuard()]));
 	}
 
 	#combineMinimum(options: ChatSnapshotLoadOptions): number {
