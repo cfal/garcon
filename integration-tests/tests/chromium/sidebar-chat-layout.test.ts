@@ -566,7 +566,9 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
         await integration.client.updateSessionName(chatId, title);
         chatIds.push(chatId);
       }
-      await page.addInitScript(seedLocalSettings, { sidebarHideIdleDelegatedChats: false });
+      await page.addInitScript(seedLocalSettings, {
+        sidebarHideIdleDelegatedChats: false, collapseDelegatedChatsByDefault: false,
+      });
       await page.goto(`${integration.garcon.baseUrl}/chat/${chatIds[0]}`);
       await openSidebar(page);
       const row = page.locator(`[data-sidebar-virtual-row="${chatIds[0]}"]`);
