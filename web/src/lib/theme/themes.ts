@@ -31,7 +31,7 @@ export const THEME_PROFILES = [
 	{
 		id: 'classic-dark',
 		colorScheme: 'dark',
-		browserThemeColor: '#0c1117',
+		browserThemeColor: '#1a1a1a',
 		rendererPalette: 'standard',
 	},
 	{
@@ -55,7 +55,7 @@ export const THEME_PROFILES = [
 	{
 		id: 'colorblind-dark',
 		colorScheme: 'dark',
-		browserThemeColor: '#0c1117',
+		browserThemeColor: '#1a1a1a',
 		rendererPalette: 'colorblind',
 	},
 	{

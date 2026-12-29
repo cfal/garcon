@@ -357,14 +357,6 @@
 		return geometry.windows.find((entry) => entry.workspaceWindow.id === presentedCurrentWindowId);
 	});
 
-	function hasLeftSeparator(rect: WorkspaceWindowRect): boolean {
-		return rect.left > WINDOW_EDGE_EPSILON;
-	}
-
-	function hasRightSeparator(rect: WorkspaceWindowRect): boolean {
-		return rect.left + rect.width < 1 - WINDOW_EDGE_EPSILON;
-	}
-
 	const composerPlacement = $derived.by(
 		(): {
 			surface: ChatViewSurfaceDescriptor;
@@ -424,12 +416,6 @@
 	const composerLayerBound = $derived(composerBound || bridge.active);
 	const liveLayerRectStyle = $derived(
 		composerPlacement?.rect ? rectStyle(composerPlacement.rect) : 'inset: 0;',
-	);
-	const composerHasLeftSeparator = $derived(
-		Boolean(composerPlacement?.rect && hasLeftSeparator(composerPlacement.rect)),
-	);
-	const composerHasRightSeparator = $derived(
-		Boolean(composerPlacement?.rect && hasRightSeparator(composerPlacement.rect)),
 	);
 	const fallbackChatSurfaceId = $derived(
 		Object.values(snapshot.surfaces).find(
@@ -642,8 +628,6 @@
 				isCurrent={presentedCurrentWindowId === workspaceWindow.id}
 				isVisible={!isMobile && (!projectedWindowId || projectedWindowId === workspaceWindow.id)}
 				retainFullscreenChats={!isMobile && snapshot.fullscreenWindowId !== null}
-				hasLeftSeparator={hasLeftSeparator(renderedRect)}
-				hasRightSeparator={hasRightSeparator(renderedRect)}
 				presentations={renderedPresentations}
 				style={rectStyle(renderedRect)}
 				labelFor={surfaceCatalog.label}
@@ -718,8 +702,6 @@
 		visible={liveChatLayerVisible}
 		style={liveLayerRectStyle}
 		topPx={composerPlacement && !isMobile ? titlebarMetrics.heightPx : undefined}
-		leftSeparator={composerHasLeftSeparator}
-		rightSeparator={composerHasRightSeparator}
 	>
 		<ChatSurface
 			{isMobile}
@@ -745,7 +727,7 @@
 			class="pointer-events-none absolute z-40 border border-workspace-window-active-border"
 			style:left={`${rect.left * 100}%`}
 			style:top={`${rect.top * 100}%`}
-			style:width={`calc(${rect.width * 100}% + ${hasRightSeparator(rect) ? 1 : 0}px)`}
+			style:width={`calc(${rect.width * 100}% + ${rect.left + rect.width < 1 - WINDOW_EDGE_EPSILON ? 1 : 0}px)`}
 			style:height={`calc(${rect.height * 100}% + ${rect.top + rect.height < 1 - WINDOW_EDGE_EPSILON ? 1 : 0}px)`}
 		></div>
 	{/if}

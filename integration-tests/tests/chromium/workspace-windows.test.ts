@@ -772,7 +772,6 @@ async function verifyChatFilesSeparatorGeometry(
   page: Page,
   chatWindowId: string,
   filesWindowId: string,
-  pointerMode: 'fine-only' | 'hybrid',
 ): Promise<void> {
   const resizeHitArea = page
     .getByRole('separator', { name: 'Resize windows' })
@@ -802,17 +801,10 @@ async function verifyChatFilesSeparatorGeometry(
 
   const chatContentRight = chatContentBox.x + chatContentBox.width;
   const hitAreaRight = hitAreaBox.x + hitAreaBox.width;
-  if (pointerMode === 'fine-only') {
-    expect(Math.abs(chatContentRight - filesContentBox.x)).toBeLessThanOrEqual(1);
-    expect(hitAreaBox.width).toBeLessThanOrEqual(6);
-    expect(hitAreaBox.x).toBeLessThan(chatContentRight);
-    expect(hitAreaRight).toBeGreaterThan(chatContentRight);
-  } else {
-    expect(Math.abs(filesContentBox.x - chatContentRight - 24)).toBeLessThanOrEqual(1);
-    expect(hitAreaBox.width).toBeGreaterThanOrEqual(24);
-    expect(Math.abs(hitAreaBox.x - chatContentRight)).toBeLessThanOrEqual(1);
-    expect(Math.abs(hitAreaRight - filesContentBox.x)).toBeLessThanOrEqual(1);
-  }
+  expect(Math.abs(chatContentRight - filesContentBox.x)).toBeLessThanOrEqual(1);
+  expect(hitAreaBox.width).toBeLessThanOrEqual(6);
+  expect(hitAreaBox.x).toBeLessThan(chatContentRight);
+  expect(hitAreaRight).toBeGreaterThan(chatContentRight);
   expect(hitAreaRight).toBeLessThan(disclosureBox.x);
   expect(Math.abs(composerBodyBox.x - chatContentBox.x)).toBeLessThanOrEqual(1);
   expect(
@@ -1621,12 +1613,7 @@ describe('Chromium workspace windows', () => {
       markPhase('keeping the composer visible during a sidebar drag');
       await verifyComposerDragLayers(fixture.page, chatB);
       markPhase('verifying canonical separator geometry');
-      await verifyChatFilesSeparatorGeometry(
-        fixture.page,
-        chatWindowId,
-        filesWindowId,
-        'fine-only',
-      );
+      await verifyChatFilesSeparatorGeometry(fixture.page, chatWindowId, filesWindowId);
       expect(await fixture.page.locator('[data-workspace-window-focus-ring]').count()).toBe(0);
       expect(
         await fixture.page
@@ -2159,12 +2146,7 @@ describe('Chromium workspace windows', () => {
           ).toEqual({ primaryFine: true, availableFine: true, availableCoarse: true });
 
           markPhase('verifying protected separator and scrollbar drag');
-          await verifyChatFilesSeparatorGeometry(
-            fixture.page,
-            chatWindowId,
-            filesWindowId,
-            'hybrid',
-          );
+          await verifyChatFilesSeparatorGeometry(fixture.page, chatWindowId, filesWindowId);
           await verifyChatScrollbarDragDoesNotResizePartition(fixture.page, chatWindowId);
           fixture.assertNoBrowserErrors();
         },

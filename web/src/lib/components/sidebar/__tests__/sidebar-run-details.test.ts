@@ -11,6 +11,7 @@ import type { WorkflowRunResponse, WorkflowSidebarRun } from '$shared/workflow-t
 import type { SidebarVirtualWorkflowRunRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 import type { Confirmation } from '../sidebar-run-confirmation';
+import SidebarWorkflowRunItem from '../SidebarWorkflowRunItem.svelte';
 import SidebarRunDetailsHost from './SidebarRunDetailsHost.svelte';
 import SidebarRunRenameHost from './SidebarRunRenameHost.svelte';
 
@@ -487,11 +488,34 @@ describe('SidebarRunMenu right-click and icons', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
+	it('hides the desktop status slot while the run actions button is open', async () => {
+		const run = makeRun({ status: 'completed' });
+		const view = render(SidebarWorkflowRunItem, {
+			row: makeRow(run),
+			controls: makeControls([run]),
+			layout: 'single-line',
+			isMobile: false,
+			listWidth: 360,
+		});
+		const slot = view.container.querySelector('[data-slot="sidebar-workflow-run-status-slot"]')!;
+		expect(slot.classList).toContain(
+			'[@media(hover:hover)_and_(pointer:fine)]:group-has-[.sidebar-item-menu-anchor_[data-state=open]]:opacity-0',
+		);
+		expect(slot.classList).toContain(
+			'[@media(hover:hover)_and_(pointer:fine)]:group-has-[.sidebar-item-menu-anchor_[data-state=open]]:pointer-events-none',
+		);
+		const trigger = await openMenu(renderHost(run));
+		await screen.findByRole('menu');
+		expect(trigger.matches('.sidebar-item-menu-anchor [data-state="open"]')).toBe(true);
+	});
+
 	it('dismisses right-click menu on Escape and restores the mobile ellipsis trigger after right-click', async () => {
 		const desktop = renderHost(makeRun());
 		const desktopTrigger = desktop.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
 		await fireEvent.contextMenu(desktopTrigger, { clientX: 50, clientY: 30 });
 		const menu = await screen.findByRole('menu');
+		expect(desktopTrigger.getAttribute('data-state')).toBe('open');
+		expect(desktopTrigger.closest('.sidebar-item-menu-anchor')).toBeNull();
 		desktopTrigger.focus();
 		await fireEvent.keyDown(menu, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
