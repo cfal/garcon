@@ -114,7 +114,6 @@
 	});
 	const sidebarProjection = $derived(sidebarWorkflows.projection);
 	const displayedSidebarChatIds = $derived(sidebarProjection.rowModel.visibleChatIds);
-	let drawerContent = $state<HTMLElement | null>(null);
 	const mobileDrawer = createAppShellMobileDrawer(handleChatSelect);
 	const archiveUndo = new ArchiveUndoController(sessions, notifications);
 	$effect(() => archiveUndo.reconcile());
@@ -821,8 +820,7 @@
 			onclick={mobileDrawer.close}
 		/>
 		<DialogPrimitive.Content
-			bind:ref={drawerContent}
-			onInteractOutside={guardInteractOutside(() => drawerContent)}
+			onInteractOutside={guardInteractOutside()}
 			data-mobile-sidebar-drawer
 			data-workspace-chat-list
 			aria-label={m.layout_chat_list()}

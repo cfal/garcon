@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shouldIgnoreInteractOutside } from '$lib/components/ui/interact-outside-guard.js';
+	import { isOffViewportRootPointerEvent } from '$lib/components/ui/interact-outside-guard.js';
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import { getAppShell } from '$lib/context';
@@ -131,8 +131,15 @@
 		}, MESSAGE_CONTEXT_MENU_LONG_PRESS_MS);
 	}
 
+	function eventTargetsMenuContent(event: PointerEvent): boolean {
+		const content = messageMenuContentRef;
+		if (!content) return false;
+		if (event.composedPath().includes(content)) return true;
+		return event.target instanceof Node && content.contains(event.target);
+	}
+
 	function closeMessageMenuFromOutsidePointer(event: PointerEvent): void {
-		if (shouldIgnoreInteractOutside(event, messageMenuContentRef)) return;
+		if (isOffViewportRootPointerEvent(event) || eventTargetsMenuContent(event)) return;
 		if (event.pointerType === 'touch') event.preventDefault();
 		suppressNextMenuButtonClick =
 			event.target instanceof Element &&

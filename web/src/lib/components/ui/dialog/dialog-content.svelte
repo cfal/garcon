@@ -36,7 +36,7 @@
 		transientModality?: TransientLayerModality;
 	} = $props();
 
-	const handleInteractOutside = guardInteractOutside(() => ref, () => onInteractOutside);
+	const handleInteractOutside = guardInteractOutside(() => onInteractOutside);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getDialogLayerControl();
 	const layerId = allocateTransientLayerId('dialog');

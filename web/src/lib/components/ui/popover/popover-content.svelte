@@ -22,7 +22,7 @@
 		getFocusReturnTarget?: () => HTMLElement | null;
 	} = $props();
 
-	const handleInteractOutside = guardInteractOutside(() => ref, () => onInteractOutside);
+	const handleInteractOutside = guardInteractOutside(() => onInteractOutside);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
 	const layerId = allocateTransientLayerId('popover');

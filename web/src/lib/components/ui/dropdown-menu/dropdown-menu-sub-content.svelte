@@ -10,7 +10,7 @@
 		...restProps
 	}: DropdownMenuPrimitive.SubContentProps = $props();
 
-	const handleInteractOutside = guardInteractOutside(() => ref, () => onInteractOutside);
+	const handleInteractOutside = guardInteractOutside(() => onInteractOutside);
 </script>
 
 <DropdownMenuPrimitive.SubContent

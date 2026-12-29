@@ -1,8 +1,9 @@
+import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import InteractOutsideWrappersHost from './InteractOutsideWrappersHost.svelte';
 import { expect, it, vi } from 'vitest';
 import {
 	guardInteractOutside,
 	isOffViewportRootPointerEvent,
-	shouldIgnoreInteractOutside,
 } from '../interact-outside-guard.js';
 
 function pointer(target: Element, clientX = -1, clientY = -1) {
@@ -23,7 +24,6 @@ it.each(['html', 'body'])('only filters invalid pointer coordinates on %s', (tag
 	expect(isOffViewportRootPointerEvent(pointer(root, 0, 0))).toBe(false);
 	expect(isOffViewportRootPointerEvent(pointer(root, 12, 24))).toBe(false);
 	expect(isOffViewportRootPointerEvent(new Event('focus'))).toBe(false);
-	expect(shouldIgnoreInteractOutside(pointer(root), null)).toBe(true);
 });
 
 it('keeps overlay and button hits even at negative coordinates', () => {
@@ -33,33 +33,28 @@ it('keeps overlay and button hits even at negative coordinates', () => {
 	expect(isOffViewportRootPointerEvent(pointer(document.createElement('button')))).toBe(false);
 });
 
-it('rejects stale clicks inside content or retargeted through its composed path', () => {
+it('forwards live content clicks without cancelling native checkbox activation', () => {
 	const content = document.createElement('div');
-	const child = document.createElement('button');
-	content.append(child);
-	child.addEventListener('click', (event) => {
-		expect(shouldIgnoreInteractOutside(event, content)).toBe(true);
-	}, { once: true });
-	child.click();
-	const event = pointer(document.body, 10, 10);
-	vi.spyOn(event, 'composedPath').mockReturnValue([child, content, document.body]);
-	expect(shouldIgnoreInteractOutside(event, content)).toBe(true);
-	expect(shouldIgnoreInteractOutside(event, null)).toBe(false);
+	const checkbox = document.createElement('input');
+	checkbox.type = 'checkbox';
+	content.append(checkbox);
+	const handler = vi.fn();
+	const guard = guardInteractOutside(() => handler);
+	const click = new PointerEvent('click', { bubbles: true, cancelable: true });
+	content.addEventListener('click', () => guard(click));
+	checkbox.dispatchEvent(click);
+	expect(handler).toHaveBeenCalledWith(click);
+	expect(click.defaultPrevented).toBe(false);
+	expect(checkbox.checked).toBe(true);
 });
 
-it('reads current content and callbacks and prevents only ignored interactions', () => {
+it('reads the current callback and prevents only missed root hits', () => {
 	const first = vi.fn();
 	let handler = first;
-	let content: HTMLElement | null = null;
-	const guard = guardInteractOutside(() => content, () => handler);
+	const guard = guardInteractOutside(() => handler);
 	const miss = pointer(document.documentElement);
 	guard(miss);
 	expect(miss.defaultPrevented).toBe(true);
-	expect(first).not.toHaveBeenCalled();
-	content = document.createElement('div');
-	const inside = pointer(content, 1, 1);
-	guard(inside);
-	expect(inside.defaultPrevented).toBe(true);
 	expect(first).not.toHaveBeenCalled();
 	handler = vi.fn();
 	const outside = pointer(document.body, 1, 1);
@@ -67,3 +62,22 @@ it('reads current content and callbacks and prevents only ignored interactions',
 	expect(handler).toHaveBeenCalledWith(outside);
 	expect(outside.defaultPrevented).toBe(false);
 });
+
+it.each(['popover', 'dropdown-menu', 'context-menu', 'select'] as const)(
+	'%s ignores a missed root hit and dismisses on a real outside press',
+	async (kind) => {
+		const onInteractOutside = vi.fn();
+		const { container } = render(InteractOutsideWrappersHost, { kind, onInteractOutside });
+		const content = () => document.querySelector(`[data-slot="${kind}-content"]`);
+		await waitFor(() => expect(content()).toBeTruthy());
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const mouse = { button: 0, pointerType: 'mouse' };
+		await fireEvent.pointerDown(document.documentElement, { ...mouse, clientX: -1, clientY: -1 });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(content()).toBeTruthy();
+		expect(onInteractOutside).not.toHaveBeenCalled();
+		await fireEvent.pointerDown(container.querySelector('button')!, { ...mouse, clientX: 100, clientY: 100 });
+		await waitFor(() => expect(content()).toBeNull());
+		expect(onInteractOutside).toHaveBeenCalledOnce();
+	},
+);

@@ -25,7 +25,7 @@
 		usePointerBackdrop?: boolean;
 	} = $props();
 
-	const handleInteractOutside = guardInteractOutside(() => ref, () => onInteractOutside);
+	const handleInteractOutside = guardInteractOutside(() => onInteractOutside);
 	const blockWithBackdrop = $derived(usePointerBackdrop && !restProps.forceMount);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
