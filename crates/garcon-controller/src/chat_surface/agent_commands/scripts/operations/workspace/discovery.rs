@@ -18,20 +18,18 @@ use garcon_interface::{
     errors::{AgentIntegrationErrorCode, executor_disconnect::as_agent_integration_error},
 };
 
-async fn agent_defaults(
-    agents: impl Iterator<Item = ScriptAgentItem>,
+async fn agent_defaults<'a>(
+    ids: impl Iterator<Item = &'a str>,
     signal: &CancellationToken,
-    lookup: impl AsyncFn(&str) -> Option<String>,
-) -> ExecutorResult<Vec<ScriptAgentItem>> {
+    lookup: impl AsyncFn(&'a str) -> Option<String>,
+) -> ExecutorResult<Vec<String>> {
     let lookup = &lookup;
-    try_join_all(agents.map(|mut agent| async move {
-        match tokio::time::timeout(std::time::Duration::from_secs(5), lookup(&agent.agent_id)).await
-        {
-            Ok(Some(model)) => agent.default_model = model,
-            _ if signal.is_cancelled() => return Err(LockAborted.into()),
-            _ => {}
+    try_join_all(ids.map(|id| async move {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), lookup(id)).await {
+            Ok(Some(model)) => Ok(model),
+            _ if signal.is_cancelled() => Err(LockAborted.into()),
+            _ => Ok(String::new()),
         }
-        Ok(agent)
     }))
     .await
 }
@@ -322,43 +320,59 @@ impl Operations {
                 Rc::new(move || executors.is_ready(&id)),
                 move |_| async move {
                     let agents = self.directory.list(Some(&executor_id))?;
-                    let agents = agents.iter().map(|integration| ScriptAgentItem {
-                        agent_id: integration.descriptor.id.clone(),
-                        label: integration.descriptor.label.clone(),
-                        permission_modes: integration.descriptor.supported_permission_modes.clone(),
-                        reasoning_efforts: integration.descriptor.supported_thinking_modes.clone(),
-                        default_model: String::new(),
-                        supports_steering: integration.steering.is_some(),
-                        supports_fork: integration.forking.is_some(),
-                    });
-                    let items = agent_defaults(agents, request.signal, async |id| {
-                        let query = AgentModelQuery {
-                            executor_id: Some(&executor_id),
-                            signal: Some(CatalogQuerySignal {
-                                token: request.signal,
-                                reason: &|| Box::new(LockAborted),
-                            }),
-                            ..Default::default()
-                        };
-                        let entry = self
-                            .selection
-                            .agents
-                            .get_agent_catalog_entry(id, query)
-                            .await
-                            .ok()??;
-                        Some(
-                            entry
-                                .models
-                                .iter()
-                                .find(|model| model.value == entry.default_model)
-                                .and_then(|model| model.raw_model.clone())
-                                .unwrap_or(entry.default_model),
-                        )
-                    })
+                    let agents = agents
+                        .iter()
+                        .map(|integration| ScriptAgentItem {
+                            agent_id: integration.descriptor.id.clone(),
+                            label: integration.descriptor.label.clone(),
+                            permission_modes: integration
+                                .descriptor
+                                .supported_permission_modes
+                                .clone(),
+                            reasoning_efforts: integration
+                                .descriptor
+                                .supported_thinking_modes
+                                .clone(),
+                            default_model: String::new(),
+                            supports_steering: integration.steering.is_some(),
+                            supports_fork: integration.forking.is_some(),
+                        })
+                        .collect::<Vec<_>>();
+                    let total = agents.len();
+                    let (mut items, next_offset) =
+                        page(agents.into_iter(), input.limit, input.offset, &executor_id)?;
+                    let models = agent_defaults(
+                        items.iter().map(|item| item.agent_id.as_str()),
+                        request.signal,
+                        async |id| {
+                            let query = AgentModelQuery {
+                                executor_id: Some(&executor_id),
+                                signal: Some(CatalogQuerySignal {
+                                    token: request.signal,
+                                    reason: &|| Box::new(LockAborted),
+                                }),
+                                ..Default::default()
+                            };
+                            let entry = self
+                                .selection
+                                .agents
+                                .get_agent_catalog_entry(id, query)
+                                .await
+                                .ok()??;
+                            Some(
+                                entry
+                                    .models
+                                    .iter()
+                                    .find(|model| model.value == entry.default_model)
+                                    .and_then(|model| model.raw_model.clone())
+                                    .unwrap_or(entry.default_model),
+                            )
+                        },
+                    )
                     .await?;
-                    let total = items.len();
-                    let (items, next_offset) =
-                        page(items.into_iter(), input.limit, input.offset, &executor_id)?;
+                    for (item, default_model) in items.iter_mut().zip(models) {
+                        item.default_model = default_model;
+                    }
                     Ok(ScriptCallResult::ListAgents(ScriptListAgentsResult {
                         executor_id,
                         items,
@@ -535,35 +549,22 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn list_agents_keeps_agents_with_slow_catalogs() {
-        let agents = ["fast", "slow", "also-slow"]
-            .into_iter()
-            .map(|id| ScriptAgentItem {
-                agent_id: id.into(),
-                label: id.into(),
-                permission_modes: vec![],
-                reasoning_efforts: vec![],
-                supports_steering: false,
-                supports_fork: false,
-                default_model: String::new(),
-            });
         let start = Instant::now();
-        let items = agent_defaults(agents, &CancellationToken::new(), async |id| {
-            if id == "fast" {
-                Some("example".into())
-            } else {
-                std::future::pending().await
-            }
-        })
+        let models = agent_defaults(
+            ["fast", "slow", "also-slow"].into_iter(),
+            &CancellationToken::new(),
+            async |id| {
+                if id == "fast" {
+                    Some("example".into())
+                } else {
+                    std::future::pending().await
+                }
+            },
+        )
         .await
         .unwrap();
         assert_eq!(start.elapsed(), std::time::Duration::from_secs(5));
-        assert_eq!(
-            items
-                .iter()
-                .map(|a| (a.agent_id.as_str(), a.default_model.as_str()))
-                .collect::<Vec<_>>(),
-            [("fast", "example"), ("slow", ""), ("also-slow", "")]
-        );
+        assert_eq!(models, ["example", "", ""]);
     }
 
     #[test]
