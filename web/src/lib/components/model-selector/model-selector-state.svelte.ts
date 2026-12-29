@@ -192,14 +192,19 @@ export class ModelSelectorState {
 		this.query = '';
 		this.#rowsCache.clear();
 		this.showBrowsePane();
+		const wasEmpty = this.selectableAgentIds.length === 0;
+		this.resetActiveModelIndex();
 		const catalog = this.modelCatalog;
 		await catalog.refreshIfStale();
 		const latestDraft = this.#draft;
 		if (!latestDraft || latestDraft.executorId !== executorId) return;
-		if (!this.selectableAgentIds.includes(latestDraft.agentId)) {
-			this.#draft = { ...latestDraft, agentId: this.selectableAgentIds[0] ?? latestDraft.agentId };
+		const fallbackAgentId = this.selectableAgentIds[0];
+		let resetIndex = wasEmpty && this.selectableAgentIds.length > 0;
+		if (fallbackAgentId && !this.selectableAgentIds.includes(latestDraft.agentId)) {
+			this.#draft = { executorId, agentId: fallbackAgentId, modelValue: '', sourceKey: null };
+			resetIndex = true;
 		}
-		this.resetActiveModelIndex();
+		if (resetIndex) this.resetActiveModelIndex();
 	}
 
 	reconcileExecutor(): void {
@@ -570,7 +575,6 @@ export class ModelSelectorState {
 				recent.agentId,
 				recent.modelValue,
 				this.#sourceKeyForModel(recent.agentId, recent.modelValue, recent.modelEndpointId),
-				this.executorId,
 			);
 			this.showBrowsePane();
 			return;
@@ -649,9 +653,8 @@ export class ModelSelectorState {
 		agentId: SessionAgentId,
 		modelValue: string | null,
 		sourceKey: string | null,
-		executorId = this.executorId,
 	): void {
-		this.#draft = { executorId, agentId, modelValue: modelValue ?? '', sourceKey };
+		this.#draft = { executorId: this.executorId, agentId, modelValue: modelValue ?? '', sourceKey };
 	}
 
 	#committedModelValueFor(agentId: SessionAgentId, sourceKey: string | null): string | null {
