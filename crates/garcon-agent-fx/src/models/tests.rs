@@ -37,7 +37,6 @@ struct Gated<T> {
     started: RefCell<Option<mpsc::UnboundedReceiver<usize>>>,
     hold: Rc<Cell<bool>>,
     values: Rc<RefCell<VecDeque<T>>>,
-    runners: Rc<RefCell<VecDeque<oneshot::Receiver<T>>>>,
     releases: Rc<RefCell<VecDeque<(oneshot::Sender<T>, T)>>>,
 }
 
@@ -76,32 +75,26 @@ fn gated<T: 'static>(
 ) {
     let (started, receive) = mpsc::unbounded_channel();
     let calls = Rc::new(Cell::new(0));
-    let mut runners = VecDeque::new();
-    let mut releases = VecDeque::new();
-    for value in values {
-        let (release, held) = oneshot::channel();
-        runners.push_back(held);
-        releases.push_back((release, value));
-    }
-    let runners = Rc::new(RefCell::new(runners));
-    let releases = Rc::new(RefCell::new(releases));
+    let releases = Rc::new(RefCell::new(VecDeque::new()));
     let values = Rc::new(RefCell::new(values.into_iter().collect::<VecDeque<_>>()));
     let hold = Rc::new(Cell::new(false));
     let runner = Rc::new({
         let calls = calls.clone();
-        let runners = runners.clone();
+        let releases = releases.clone();
         let values = values.clone();
         let hold = hold.clone();
         move |_| {
             let attempt = calls.replace(calls.get() + 1);
             started.send(attempt).unwrap();
             let value = values.borrow_mut().pop_front().unwrap();
-            let release = hold
-                .get()
-                .then(|| runners.borrow_mut().pop_front().unwrap());
+            let held = hold.get().then(|| {
+                let (release, held) = oneshot::channel();
+                releases.borrow_mut().push_back((release, value));
+                held
+            });
             async move {
-                if let Some(release) = release {
-                    Ok(release.await?)
+                if let Some(held) = held {
+                    Ok(held.await?)
                 } else {
                     Ok(value)
                 }
@@ -116,7 +109,6 @@ fn gated<T: 'static>(
             started: RefCell::new(Some(receive)),
             hold,
             values,
-            runners,
             releases,
         }),
     )
