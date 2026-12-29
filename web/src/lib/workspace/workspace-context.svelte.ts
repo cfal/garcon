@@ -96,7 +96,7 @@ export class WorkspaceContextStore {
 			return {
 				kind: 'request-failed',
 				context: current,
-				message: m.workspace_files_unavailable_on_executor(),
+				message: m.file_command_executor_unavailable(),
 			};
 		}
 		return this.#resolvedProjectState;

@@ -226,7 +226,7 @@ describe('Sidebar dialogs', () => {
 		}
 	});
 
-	it('submits a validated project path and keeps server errors inline', async () => {
+	it('submits a validated project path, ignores composing Enter and keeps server errors inline', async () => {
 		vi.useFakeTimers();
 		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });
 		const onClose = vi.fn();
@@ -262,7 +262,10 @@ describe('Sidebar dialogs', () => {
 			});
 
 			const updateButton = await screen.findByRole('button', { name: 'Update path' });
-			await fireEvent.click(updateButton);
+			await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+			await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+			expect(onConfirm).not.toHaveBeenCalled();
+			await fireEvent.keyDown(input, { key: 'Enter' });
 
 			await screen.findByText(/wait for the active turn/i);
 			expect(onClose).not.toHaveBeenCalled();
@@ -275,45 +278,6 @@ describe('Sidebar dialogs', () => {
 			await waitFor(() => {
 				expect(onClose).toHaveBeenCalledTimes(1);
 			});
-		} finally {
-			rendered.unmount();
-			await vi.runAllTimersAsync();
-			vi.useRealTimers();
-		}
-	});
-
-	it('leaves Enter in the project path dialog to an active input method', async () => {
-		vi.useFakeTimers();
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });
-		const onConfirm = vi.fn();
-		const rendered = render(ChatProjectPathDialog, {
-			projectPathDialog: {
-				chatId: 'chat-1',
-				chatTitle: 'Feature chat',
-				status: 'running' as const,
-				agentOwnershipEpoch: 'epoch-1',
-				currentProjectPath: '/workspace/repo',
-			},
-			projectBasePath: '/workspace',
-			isMobile: false,
-			onClose: vi.fn(),
-			onConfirm,
-		});
-		try {
-			const input = screen.getByRole('textbox', { name: /new path/i });
-			await fireEvent.input(input, { target: { value: '/workspace/repo-worktree' } });
-			await vi.advanceTimersByTimeAsync(250);
-			await waitFor(() => expect(chatsApi.validateStart).toHaveBeenCalled());
-			await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
-			await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
-			expect(onConfirm).not.toHaveBeenCalled();
-			await fireEvent.keyDown(input, { key: 'Enter' });
-			await vi.waitFor(() =>
-				expect(onConfirm).toHaveBeenCalledWith(
-					expect.objectContaining({ chatId: 'chat-1', agentOwnershipEpoch: 'epoch-1' }),
-					'/workspace/repo-worktree',
-				),
-			);
 		} finally {
 			rendered.unmount();
 			await vi.runAllTimersAsync();

@@ -18,32 +18,19 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
     page.setDefaultTimeout(20_000);
     page.setDefaultNavigationTimeout(20_000);
     await page.addInitScript(() => {
-      const record = () => {
-        const root = document.documentElement;
-        const text = document.querySelector('h1')?.textContent?.trim();
-        if (!text || root.dataset.signInHeading !== undefined) return;
-        root.dataset.signInHeading = text;
-        root.dataset.signInLang = root.lang;
-      };
-      new MutationObserver(record).observe(document, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-        attributes: true,
-        attributeFilter: ['lang'],
-      });
-      record();
+      new MutationObserver((_records, observer) => {
+        const { dataset, lang } = document.documentElement;
+        const heading = document.querySelector('h1')?.textContent?.trim();
+        if (!heading) return;
+        dataset.firstHeading = `${lang}: ${heading}`;
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true, characterData: true });
     });
-    const firstSignIn = () => page.evaluate(() => ({
-      heading: document.documentElement.dataset.signInHeading ?? null,
-      lang: document.documentElement.dataset.signInLang ?? null,
-    }));
+    const html = page.locator('html');
     try {
       const base = integration.garcon.baseUrl;
       await page.goto(`${base}/login`);
-      await browserExpect.poll(async () => (await firstSignIn()).heading).toBe(ja.auth_login_title);
-      await browserExpect.poll(async () => (await firstSignIn()).lang).toBe('ja');
-      await browserExpect(page.locator('html')).toHaveAttribute('lang', 'ja');
+      await browserExpect(html).toHaveAttribute('data-first-heading', `ja: ${ja.auth_login_title}`);
       await browserExpect(page.getByRole('heading', { name: ja.auth_login_title, exact: true })).toBeVisible();
 
       const language = page.getByRole('combobox', { name: ja.settings_language, exact: true });
@@ -51,9 +38,7 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
       const reloaded = page.waitForEvent('load');
       await language.selectOption('es');
       await reloaded;
-      await browserExpect.poll(async () => (await firstSignIn()).heading).toBe(es.auth_login_title);
-      await browserExpect.poll(async () => (await firstSignIn()).lang).toBe('es');
-      await browserExpect(page.locator('html')).toHaveAttribute('lang', 'es');
+      await browserExpect(html).toHaveAttribute('data-first-heading', `es: ${es.auth_login_title}`);
       await browserExpect(page.getByRole('heading', { name: es.auth_login_title, exact: true })).toBeVisible();
 
       await page.getByLabel(es.auth_login_username, { exact: true }).fill(integration.garcon.credentials!.username);
@@ -66,7 +51,7 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
       await browserExpect(page.getByRole('button', { name: es.sidebar_actions_more, exact: true })).toBeVisible();
 
       await page.reload();
-      await browserExpect(page.locator('html')).toHaveAttribute('lang', 'es');
+      await browserExpect(html).toHaveAttribute('lang', 'es');
       await browserExpect(page.getByRole('button', { name: es.sidebar_actions_more, exact: true })).toBeVisible();
       await browserExpect(page.getByRole('dialog')).toHaveCount(0);
 
@@ -78,7 +63,7 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
       await page.getByRole('dialog', { name: es.auth_logout_title, exact: true })
         .getByRole('button', { name: es.auth_logout, exact: true }).click();
 
-      await browserExpect(page.locator('html')).toHaveAttribute('lang', 'ja');
+      await browserExpect(html).toHaveAttribute('lang', 'ja');
       await browserExpect(page.getByRole('heading', { name: ja.auth_login_title, exact: true })).toBeVisible();
       await browserExpect(page.getByRole('combobox', { name: ja.settings_language, exact: true })).toHaveValue('auto');
       assertNoBrowserErrors();

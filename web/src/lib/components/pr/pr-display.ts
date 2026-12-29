@@ -43,19 +43,6 @@ export function checksStateClass(state: PullRequestChecksState): string {
 	}
 }
 
-export function fileStatusLabel(status: string): string {
-	switch (status) {
-		case 'A':
-			return m.git_diff_document_status_added();
-		case 'D':
-			return m.git_diff_document_status_deleted();
-		case 'R':
-			return m.git_diff_document_status_renamed();
-		default:
-			return m.git_diff_document_status_modified();
-	}
-}
-
 export function fileStatusClass(status: string): string {
 	switch (status) {
 		case 'A':

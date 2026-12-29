@@ -6,7 +6,8 @@
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import type { GitVirtualFileHeaderRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
 	import { cn } from '$lib/utils/cn.js';
-	import { fileStatusClass, fileStatusLabel } from './pr-display.js';
+	import { gitFileStatusLabel } from '$lib/components/git/git-file-labels';
+	import { fileStatusClass } from './pr-display.js';
 
 	interface PullRequestVirtualFileHeaderProps {
 		row: GitVirtualFileHeaderRow;
@@ -50,7 +51,7 @@
 				'flex-shrink-0 text-[10px] font-semibold uppercase',
 				fileStatusClass(row.file.workTreeStatus),
 			)}
-			title={fileStatusLabel(row.file.workTreeStatus)}
+			title={gitFileStatusLabel(row.file.workTreeStatus)}
 		>
 			{row.file.workTreeStatus}
 		</span>

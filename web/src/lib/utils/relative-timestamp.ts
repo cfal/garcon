@@ -1,31 +1,15 @@
-import { formatLocale } from './format-locale';
+import { perFormatLocale } from './format-locale';
 
 export interface RelativeTimestamp {
 	label: string;
 	tooltip: string;
 }
 
-interface TimestampFormatters {
-	readonly dateTime: Intl.DateTimeFormat;
-	readonly relative: Intl.RelativeTimeFormat;
-	readonly now: Intl.RelativeTimeFormat;
-}
-
-const formattersByLocale = new Map<string | undefined, TimestampFormatters>();
-
-function formatters(): TimestampFormatters {
-	const locale = formatLocale();
-	let cached = formattersByLocale.get(locale);
-	if (!cached) {
-		cached = {
-			dateTime: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
-			relative: new Intl.RelativeTimeFormat(locale, { numeric: 'always', style: 'narrow' }),
-			now: new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' }),
-		};
-		formattersByLocale.set(locale, cached);
-	}
-	return cached;
-}
+const formatters = perFormatLocale((locale) => ({
+	dateTime: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
+	relative: new Intl.RelativeTimeFormat(locale, { numeric: 'always', style: 'narrow' }),
+	now: new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' }),
+}));
 
 const SECOND_MS = 1_000;
 const MINUTE_MS = 60 * SECOND_MS;

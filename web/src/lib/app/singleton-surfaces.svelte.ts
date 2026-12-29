@@ -15,7 +15,6 @@ import { GitCompareSurfaceController } from '$lib/git/review/git-compare-surface
 import type { GitComparisonPreferences } from '$lib/git/review/git-comparison-preferences.js';
 import type { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
-import { CommitExitGuard } from '$lib/git/commit/commit-exit-guard.js';
 import { ChatMapController } from '$lib/chat-map/chat-map-controller.svelte.js';
 import { CanvasController } from '$lib/chat-canvas/canvas-controller.svelte.js';
 import { CanvasExitGuard } from '$lib/chat-canvas/canvas-exit-guard.js';
@@ -24,6 +23,7 @@ import type { ChatBoardController } from '$lib/chat-board/catalog/chat-board-con
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import { UsageController } from '$lib/usage/usage-controller.svelte.js';
 import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
+import { attachExitGuard } from '$lib/utils/exit-guard';
 
 export interface SingletonSurfaceRegistryDeps extends GitSurfaceControllerDeps {
 	createCommit(): CommitController;
@@ -80,13 +80,12 @@ export class SingletonSurfaceRegistry {
 		browserCanvasRecovery,
 		() => this.chatCanvasIfPresent()?.session ?? null,
 	);
-	readonly #commitExitGuard = new CommitExitGuard(
-		() => this.commitIfPresent()?.retainedDraftCount ?? 0,
+	readonly #releaseCommitExitGuard = attachExitGuard(
+		() => Boolean(this.commitIfPresent()?.retainedDraftCount),
 	);
 
 	constructor(private readonly deps: SingletonSurfaceRegistryDeps) {
 		this.#canvasExitGuard.activate();
-		this.#commitExitGuard.activate();
 		this.#factories = {
 			tickets: () => this.deps.createTickets(),
 			git: () => new GitWorkbenchSurfaceController(this.deps),
@@ -222,7 +221,7 @@ export class SingletonSurfaceRegistry {
 	destroy(): void {
 		for (const kind of [...this.#controllers.keys()]) this.#destroySurface(kind);
 		this.#canvasExitGuard.dispose();
-		this.#commitExitGuard.dispose();
+		this.#releaseCommitExitGuard();
 	}
 
 	#controller<K extends keyof SingletonControllerByKind>(kind: K): SingletonControllerByKind[K] {

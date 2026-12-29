@@ -8,7 +8,6 @@
 	} from '$lib/i18n/language';
 	import * as m from '$lib/paraglide/messages.js';
 	import { locales } from '$lib/paraglide/runtime.js';
-	import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 
 	let {
 		id,
@@ -20,16 +19,6 @@
 	let saved = $state(savedLanguage());
 	let error = $state<string | null>(null);
 
-	$effect(() => {
-		const sync = (event: StorageEvent) => {
-			if (event.key === null || event.key === LOCAL_STORAGE_KEYS.language) {
-				saved = savedLanguage();
-			}
-		};
-		window.addEventListener('storage', sync);
-		return () => window.removeEventListener('storage', sync);
-	});
-
 	function handleChange(event: Event & { currentTarget: HTMLSelectElement }): void {
 		const select = event.currentTarget;
 		error = null;
@@ -39,6 +28,8 @@
 		if (!kept) error = m.settings_language_save_failed();
 	}
 </script>
+
+<svelte:window onstorage={() => (saved = savedLanguage())} />
 
 <div class="flex min-w-0 flex-col gap-1 {className}">
 	<select

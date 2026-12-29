@@ -1,7 +1,6 @@
 <script lang="ts">
 	import WorkflowSavingChat from './WorkflowSavingChat.svelte';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
-	import MessageSlot from '$lib/components/shared/MessageSlot.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let { prepared }: { prepared: WorkflowPreparedRevision } = $props();
@@ -9,7 +8,7 @@
 </script>
 
 {#if chat}
-	<p><MessageSlot message={(chat) => m.workflow_saved_by({ chat })}><WorkflowSavingChat id={chat} /></MessageSlot></p>
+	<p><WorkflowSavingChat id={chat} /></p>
 {/if}
 <details>
 	<summary class="cursor-pointer font-medium">{m.workflow_source_label()}</summary>

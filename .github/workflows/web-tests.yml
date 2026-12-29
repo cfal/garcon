@@ -40,10 +40,6 @@ jobs:
         working-directory: web
         run: bun run check:translations
 
-      - name: Compile Paraglide messages
-        working-directory: web
-        run: bun run i18n:compile
-
       # Svelte checks and ESLint run under Bun; Vitest stays on Node.
       - name: Run web checks
         working-directory: web

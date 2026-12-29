@@ -133,17 +133,15 @@ export function buildThinkingOptions(
 	modes: readonly ThinkingMode[],
 	model?: string,
 ): ComposerModeOption<ThinkingMode>[] {
-	const options = buildThinkingModeOptions();
-	return modes.map((modeId) => {
-		const mode = options.find((candidate) => candidate.id === modeId);
-		const iconMeta = THINKING_ICON_METADATA[modeId] ?? THINKING_ICON_METADATA.none;
-		const rainbow = modeId === 'ultra' && isCodexSolModel(model);
+	return buildThinkingModeOptions(modes).map(({ id, label, description }) => {
+		const { iconId, toneClass } = THINKING_ICON_METADATA[id];
+		const rainbow = id === 'ultra' && isCodexSolModel(model);
 		return {
-			value: modeId,
-			label: mode?.label ?? modeId,
-			description: mode?.description ?? '',
-			iconId: iconMeta.iconId,
-			toneClass: rainbow ? 'rainbow-ultra-surface' : iconMeta.toneClass,
+			value: id,
+			label,
+			description,
+			iconId,
+			toneClass: rainbow ? 'rainbow-ultra-surface' : toneClass,
 			...(rainbow ? { rainbow: true } : {}),
 		};
 	});

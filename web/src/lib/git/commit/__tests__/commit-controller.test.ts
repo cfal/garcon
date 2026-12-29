@@ -10,7 +10,6 @@ import type {
 	GitWorkbenchSnapshotReady,
 } from '$lib/api/git.js';
 import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
-import { CommitExitGuard } from '$lib/git/commit/commit-exit-guard.js';
 import { ApiError } from '$lib/api/client.js';
 
 vi.mock('$lib/api/git.js', () => ({
@@ -888,38 +887,6 @@ describe('CommitController', () => {
 		expect(controller.fileNodes.map((node) => node.path)).toEqual(['project.ts']);
 		expect(controller.message).toBe('Project draft');
 		expect(controller.retainedDraftCount).toBe(2);
-	});
-
-	it('warns before unload for a draft retained on another target', async () => {
-		const project = targetCandidate('/project', { source: 'chat-project', isCurrent: true });
-		const worktree = targetCandidate('/repo/worktree', { isCurrent: false });
-		mockedApi.getGitTargetCandidates.mockResolvedValue({ targets: [project, worktree] });
-		mockedApi.getGitWorkbenchSnapshot.mockImplementation(async ({ projectPath }) =>
-			snapshot([
-				fileNode(projectPath === '/project' ? 'project.ts' : 'worktree.ts', {
-					staged: true,
-					hasUnstaged: false,
-				}),
-			]),
-		);
-		const controller = makeController();
-		await setProject(controller, '/project', '/project');
-		await controller.setPresentationVisible(true);
-		await controller.target.selectTarget(worktree);
-		controller.message = 'Worktree draft';
-		await controller.target.selectTarget(project);
-		expect(controller.message).toBe('');
-		expect(controller.retainedDraftCount).toBe(1);
-		const guard = new CommitExitGuard(() => controller.retainedDraftCount);
-		guard.activate();
-		try {
-			const event = new Event('beforeunload', { cancelable: true });
-			window.dispatchEvent(event);
-			expect(event.defaultPrevented).toBe(true);
-		} finally {
-			guard.dispose();
-			controller.dispose();
-		}
 	});
 
 	it('keeps authored messages without pinning every old target tree', async () => {

@@ -19,7 +19,7 @@ import { TicketDetailState } from '../detail/ticket-detail-state.svelte.js';
 import { TicketMutationFeedback } from '../commands/ticket-mutation-feedback.svelte.js';
 import { TicketCreateState } from '../commands/ticket-create-state.svelte.js';
 import { TicketDraftStore } from '../drafts/ticket-draft-store.svelte.js';
-import { attachTicketDraftExitGuard } from '../drafts/ticket-draft-exit-guard.js';
+import { attachExitGuard } from '$lib/utils/exit-guard';
 import {
 	browserTicketRecovery,
 	type TicketDraftPartition,
@@ -128,7 +128,10 @@ export class TicketsController implements PortableSingletonController {
 			},
 		});
 		this.mutations = new TicketMutationFeedback(() => this.drafts.active);
-		this.#releaseExitGuard = attachTicketDraftExitGuard(this.drafts);
+		this.#releaseExitGuard = attachExitGuard(
+			() => this.drafts.needsExitGuard,
+			() => this.drafts.flush(),
+		);
 		this.#authenticated = deps.invalidations.authenticationAvailable !== false;
 		this.drafts.setAvailable(this.#authenticated);
 		this.#unsubscribe = deps.invalidations.subscribe((event) => {

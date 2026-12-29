@@ -38,20 +38,20 @@ function matchLanguage(tag: string): Locale | undefined {
 }
 
 export function resolveLanguage(
-	saved: string | null,
+	preference: LanguagePreference,
 	browserLanguages: readonly string[],
 ): { locale: Locale; formatLocale: string | undefined } {
 	const matches = browserLanguages.map((tag) => ({ tag, locale: matchLanguage(tag) }));
-	const chosen = isLocale(saved) ? saved : matches.find((match) => match.locale)?.locale;
+	const chosen =
+		preference === AUTOMATIC_LANGUAGE ? matches.find(({ locale }) => locale)?.locale : preference;
 	if (!chosen) return { locale: baseLocale, formatLocale: undefined };
 	const regional = matches.find((match) => match.locale === chosen);
 	return { locale: chosen, formatLocale: regional?.tag ?? chosen };
 }
 
 export function startLanguage(): void {
-	const saved = getLocalStorageItem(LOCAL_STORAGE_KEYS.language);
-	const { locale, formatLocale } = resolveLanguage(saved, navigator.languages);
-	appliedPreference = isLocale(saved) ? saved : AUTOMATIC_LANGUAGE;
+	appliedPreference = savedLanguage();
+	const { locale, formatLocale } = resolveLanguage(appliedPreference, navigator.languages);
 	overwriteGetLocale(() => locale);
 	setFormatLocale(formatLocale);
 	document.documentElement.lang = locale;
@@ -66,14 +66,10 @@ export function savedLanguage(): LanguagePreference {
 	return isLocale(saved) ? saved : AUTOMATIC_LANGUAGE;
 }
 
-function writeLanguage(preference: LanguagePreference): void {
-	if (preference === AUTOMATIC_LANGUAGE) removeLocalStorageItem(LOCAL_STORAGE_KEYS.language);
-	else setLocalStorageItem(LOCAL_STORAGE_KEYS.language, preference);
-}
-
 export function changeLanguage(preference: string): boolean {
 	const target = isLocale(preference) ? preference : AUTOMATIC_LANGUAGE;
-	writeLanguage(target);
+	if (target === AUTOMATIC_LANGUAGE) removeLocalStorageItem(LOCAL_STORAGE_KEYS.language);
+	else setLocalStorageItem(LOCAL_STORAGE_KEYS.language, target);
 	if (savedLanguage() !== target) return false;
 	if (target !== appliedPreference) window.location.reload();
 	return true;

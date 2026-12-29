@@ -42,8 +42,10 @@ const presentation = {
 	},
 } satisfies Record<ThinkingMode, { label: () => string; description: () => string }>;
 
-export function buildThinkingModeOptions(): ThinkingModeOption[] {
-	return THINKING_MODE_VALUES.map((id) => ({
+export function buildThinkingModeOptions(
+	ids: readonly ThinkingMode[] = THINKING_MODE_VALUES,
+): ThinkingModeOption[] {
+	return ids.map((id) => ({
 		id,
 		label: presentation[id].label(),
 		description: presentation[id].description(),

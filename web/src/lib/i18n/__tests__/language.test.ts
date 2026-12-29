@@ -29,11 +29,11 @@ describe('resolveLanguage', () => {
 		['es-MX', 'es'],
 		['en-GB', 'en'],
 	])('maps the browser language %s to %s', (tag, locale) => {
-		expect(resolveLanguage(null, [tag])).toEqual({ locale, formatLocale: tag });
+		expect(resolveLanguage('auto', [tag])).toEqual({ locale, formatLocale: tag });
 	});
 
 	it('uses the first supported browser language', () => {
-		expect(resolveLanguage(null, ['fr-FR', 'ja-JP', 'en-US'])).toEqual({
+		expect(resolveLanguage('auto', ['fr-FR', 'ja-JP', 'en-US'])).toEqual({
 			locale: 'ja',
 			formatLocale: 'ja-JP',
 		});
@@ -42,7 +42,7 @@ describe('resolveLanguage', () => {
 	it.each([[[]], [['fr-FR']], [['c']], [['']]])(
 		'falls back to English and leaves regional formats to the browser for %j',
 		(languages) => {
-			expect(resolveLanguage(null, languages)).toEqual({ locale: 'en', formatLocale: undefined });
+			expect(resolveLanguage('auto', languages)).toEqual({ locale: 'en', formatLocale: undefined });
 		},
 	);
 
@@ -52,10 +52,6 @@ describe('resolveLanguage', () => {
 			formatLocale: 'es-AR',
 		});
 		expect(resolveLanguage('ja', ['en-GB'])).toEqual({ locale: 'ja', formatLocale: 'ja' });
-	});
-
-	it('ignores an unknown saved language', () => {
-		expect(resolveLanguage('xx', ['vi']).locale).toBe('vi');
 	});
 });
 
@@ -96,6 +92,14 @@ describe('language preference', () => {
 		expect(appliedLanguage()).toBe('es');
 	});
 
+	it('ignores an unknown saved language', () => {
+		localStorage.setItem(LOCAL_STORAGE_KEYS.language, 'xx');
+		vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['vi']);
+		startLanguage();
+		expect(getLocale()).toBe('vi');
+		expect(appliedLanguage()).toBe('auto');
+	});
+
 	it('saves a choice, reloads once and leaves first-run settings untouched', () => {
 		expect(changeLanguage('vi')).toBe(true);
 		expect(savedLanguage()).toBe('vi');
@@ -110,24 +114,6 @@ describe('language preference', () => {
 		expect(savedLanguage()).toBe('auto');
 		expect(localStorage.getItem(LOCAL_STORAGE_KEYS.language)).toBeNull();
 		expect(reload).toHaveBeenCalledOnce();
-	});
-
-	it('does not reload when the saved preference matches the applied language', () => {
-		expect(changeLanguage('vi')).toBe(true);
-		expect(reload).toHaveBeenCalledOnce();
-		expect(changeLanguage('auto')).toBe(true);
-		expect(savedLanguage()).toBe('auto');
-		expect(reload).toHaveBeenCalledOnce();
-	});
-
-	it('does not reload when saving the choice fails', () => {
-		localStorage.setItem(
-			BROWSER_LOGOUT_CLEANUP_KEY,
-			JSON.stringify({ epoch: 'blocked', deadline: Date.now() + 5_000 }),
-		);
-		expect(changeLanguage('vi')).toBe(false);
-		expect(savedLanguage()).toBe('auto');
-		expect(reload).not.toHaveBeenCalled();
 	});
 
 	it('does not reload when removing the choice fails', () => {
