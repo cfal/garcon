@@ -1078,7 +1078,6 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             )
             .into());
         }
-        let reply = reply?;
         if performance_now_ms() >= deadline {
             return Err(AgentCallError::with_code(
                 AgentDeliveryOutcome::Unknown,
@@ -1087,6 +1086,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             )
             .into());
         }
+        let reply = reply?;
         reply
             .as_ref()
             .and_then(|reply| decode_reply(&request, reply).ok())

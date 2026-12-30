@@ -6,6 +6,7 @@ use garcon_contract::{
     script::{ScriptObject, ScriptValue},
     script_result::ScriptResultStatus,
 };
+use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_ledger::{
     contracts::transcript_view_id,
     store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
@@ -35,6 +36,7 @@ struct Fake {
     next: Notify,
     pause: Cell<bool>,
     unavailable_on_step: Cell<Option<usize>>,
+    step_timed_out: Cell<bool>,
     stale: Cell<bool>,
     gate: Notify,
     signal: RefCell<Option<CancellationToken>>,
@@ -115,7 +117,16 @@ impl ScriptInvocationPorts for Fake {
             self.gate.notified().await;
         }
         if self.unavailable_on_step.get() == Some(self.requests.borrow().len()) {
-            return Err("Script evaluator unavailable".into());
+            return Err(if self.step_timed_out.get() {
+                AgentCallError::with_code(
+                    AgentDeliveryOutcome::Rejected,
+                    "Script step timed out",
+                    AgentIntegrationErrorCode::TIMEOUT,
+                )
+                .into()
+            } else {
+                "Script evaluator unavailable".into()
+            });
         }
         Ok(self
             .replies
@@ -612,6 +623,26 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             assert_eq!(ports.requests.borrow().len(), 2);
             assert!(!fixture.path.exists());
             fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_step_timeout_differs_from_an_unavailable_executor() {
+    LocalSet::new()
+        .run_until(async {
+            for (timed_out, code) in [(true, "DEADLINE_EXCEEDED"), (false, "STEP_UNAVAILABLE")] {
+                let ports = Rc::new(Fake::default());
+                ports.unavailable_on_step.set(Some(1));
+                ports.step_timed_out.set(timed_out);
+                let scripts = ScriptInvocations::new(ports.clone());
+                assert!(scripts.enqueue(&origin("run"), 1, "", Ok("return 1")));
+                wait_for(&ports, || ports.results.borrow().len() == 1).await;
+                assert_eq!(
+                    ports.results.borrow()[0].1.error.as_ref().unwrap().code,
+                    code
+                );
+            }
         })
         .await;
 }
