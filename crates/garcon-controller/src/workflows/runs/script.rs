@@ -713,22 +713,20 @@ pub(super) fn merge_fields(
                 }
             }
             for (from, to, required) in table {
-                if let Some(v) = obj.remove(*from) {
-                    obj.insert((*to).into(), v);
-                }
-                if !required && *to != "executorId" {
-                    obj.entry((*to).to_owned()).or_insert(Value::Null);
-                }
+                let value = match obj.remove(*from) {
+                    Some(value) => value,
+                    None if *required => {
+                        return Err(format!("Input {name:?} is missing field {from:?}."));
+                    }
+                    None if *to == "executorId" => continue,
+                    None => Value::Null,
+                };
+                obj.insert((*to).into(), value);
             }
             if let Some(executor) = executor {
                 obj.entry("executorId").or_insert_with(|| executor.into());
             }
             obj.insert("kind".into(), Value::from(tag));
-            for (from, to, required) in table {
-                if *required && !obj.contains_key(*to) {
-                    return Err(format!("Input {name:?} is missing field {from:?}."));
-                }
-            }
         }
         data.insert(name.clone(), value);
     }
