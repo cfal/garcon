@@ -31,7 +31,7 @@ use super::super::operation_context::{
 };
 use super::super::run::{
     GitOutputLimitError, assert_git_repository, git_command_env, read_git_blob_prefix,
-    read_only_git_options, resolve_path_within_project, run_git, run_git_traced,
+    read_only_git_options, resolve_path_within_project, run_git, run_git_bytes, run_git_traced,
     run_git_with_stdin, strip_diff_headers,
 };
 use super::super::types::{GitCommandOptions, GitProcessError};
@@ -403,6 +403,17 @@ async fn missing_and_non_executable_git_match_bun() {
 
 const LOCK_FAILURE: &str =
     "echo attempt >> attempts; echo 'fatal: index.lock exists' >&2; exit 128";
+
+#[tokio::test]
+async fn invalid_stdout_does_not_mask_a_git_failure() {
+    locally(async {
+        let git = FakeGit::new(r"printf '\303'; echo failure >&2; exit 128");
+        let error = process_error(run_git_bytes(git.cwd(), args("status"), git.options()).await);
+        assert_eq!(error.code, Some(128));
+        assert_eq!(error.stderr, "failure\n");
+    })
+    .await;
+}
 
 #[tokio::test]
 async fn budget_expiring_between_attempts_preserves_the_last_lock_failure() {

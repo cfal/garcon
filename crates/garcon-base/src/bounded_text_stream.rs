@@ -1,16 +1,16 @@
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
 
-pub async fn read_text_stream_prefix<S, E>(
+pub async fn read_byte_stream_prefix<S, E>(
     stream: Option<&mut S>,
     max_bytes: usize,
     mut on_truncate: Option<impl FnOnce() -> Result<(), E>>,
-) -> Result<String, E>
+) -> Result<Vec<u8>, E>
 where
     S: Stream<Item = Result<Bytes, E>> + Unpin,
 {
     let Some(stream) = stream else {
-        return Ok(String::new());
+        return Ok(Vec::new());
     };
     let mut prefix = Vec::new();
     while let Some(chunk) = stream.next().await {
@@ -23,8 +23,24 @@ where
         }
         prefix.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
     }
-    let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&prefix);
-    Ok(String::from_utf8_lossy(prefix).into_owned())
+    Ok(prefix)
+}
+
+pub async fn read_text_stream_prefix<S, E>(
+    stream: Option<&mut S>,
+    max_bytes: usize,
+    on_truncate: Option<impl FnOnce() -> Result<(), E>>,
+) -> Result<String, E>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+{
+    let prefix = read_byte_stream_prefix(stream, max_bytes, on_truncate).await?;
+    Ok(decode_text_prefix(&prefix))
+}
+
+pub fn decode_text_prefix(prefix: &[u8]) -> String {
+    let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix);
+    String::from_utf8_lossy(prefix).into_owned()
 }
 
 pub async fn read_text_stream_with_limit<S, E>(
