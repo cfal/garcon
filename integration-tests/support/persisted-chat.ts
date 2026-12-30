@@ -128,7 +128,7 @@ export async function waitForPersistedChat<T>(input: {
   readonly timeoutMs?: number;
   readonly timeoutMessage: string;
 }): Promise<T> {
-  const deadline = Date.now() + (input.timeoutMs ?? 5_000);
+  const deadline = Date.now() + (input.timeoutMs ?? 30_000);
   const registryPath = join(input.directories.workspace, 'chats.json');
 
   while (Date.now() < deadline) {

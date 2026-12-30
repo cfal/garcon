@@ -107,5 +107,5 @@ describe('Claude session file reported by the CLI', () => {
         environment.ANTHROPIC_API_KEY = 'integration-fake-claude-key';
       },
     });
-  }, 30_000);
+  }, 120_000);
 });

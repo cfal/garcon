@@ -7,7 +7,9 @@ use garcon_contract::script::{
     ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
     ScriptStepRequest, ScriptValue,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::errors::executor_disconnect::{
+    as_agent_call_error, as_agent_integration_error,
+};
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution_runtime::ExecutorAvailability,
@@ -234,6 +236,7 @@ async fn script_bulk_loss_does_not_replay_or_interrupt_primary() {
         let (failed, ()) = tokio::join!(call, loss);
         let error = failed.unwrap_err();
         assert_eq!(as_agent_call_error(error.as_ref()).unwrap().outcome, AgentDeliveryOutcome::Unknown);
+        assert_eq!(as_agent_integration_error(error.as_ref()).unwrap().code.as_str(), "OUTCOME_UNKNOWN");
         drop(replies);
         fixture.ready_after(None).await;
         fixture.round_trip().await;
@@ -297,6 +300,24 @@ async fn cancellation_drops_the_step_even_when_a_reply_is_in_flight() {
             reply.release();
         };
         assert!(tokio::join!(call, cancel).0.is_err());
+        fixture.round_trip().await;
+    }).await;
+}
+}
+
+remote_fault_test! {
+async fn a_held_script_step_reports_the_transport_timeout() {
+    in_both_directions(async |fixture| {
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
+        let primary = fixture.controller.current().unwrap();
+        let replies = fixture.from_worker.hold_bulk("result", "script.step");
+        let error = fixture.client.step_script(&instance_id, request("return 1"), Some(ExecutorCallOptions {
+            timeout_ms: Some(1_000.0),
+            ..Default::default()
+        })).await.unwrap_err();
+        assert_eq!(as_agent_integration_error(error.as_ref()).unwrap().code.as_str(), "TIMEOUT");
+        assert_eq!(fixture.controller.current().unwrap().id, primary.id);
+        drop(replies);
         fixture.round_trip().await;
     }).await;
 }

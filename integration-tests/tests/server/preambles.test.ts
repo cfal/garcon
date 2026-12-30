@@ -16,6 +16,7 @@ import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
+import { completeScript, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import type { ChatMessagesPage } from '../../support/garcon-client.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
@@ -205,25 +206,24 @@ describe('preambles', () => {
       const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
       const deleted = preambleByTitle(catalog, 'Script: garcon-captain');
       const chatId = fixture.newChatId();
-      const held = fixture.fakeProviders.openAi.holdNext({
-        model: fixture.directAgents.openAi.provider.model,
-      });
-      const started = await fixture.client.startDirectChat({
-        chatId,
-        content: 'Synthetic restore selection prompt',
-        projectPath: fixture.dirs.project,
-        agent: fixture.directAgents.openAi,
-        orderedPreambleIds: [deleted.id],
-      });
-      await held.received;
-      expect(held.releaseText('Synthetic restore response')).toBeTrue();
-      await fixture.client.waitForTurnTerminal(chatId, started.turnId);
+      const selection = selectionApi(fixture, chatId);
+      const turn = async (source: string, orderedPreambleIds?: string[]) => {
+        const content = `Synthetic restore turn ${orderedPreambleIds ? 'first' : 'after restore'}`;
+        const request = fixture.fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.endsWith(content) });
+        const input = { chatId, content, agent: fixture.directAgents.openAi };
+        const started = orderedPreambleIds
+          ? await fixture.client.startDirectChat({ ...input, projectPath: fixture.dirs.project, orderedPreambleIds })
+          : await fixture.client.runDirectChat(input);
+        const received = await withTimeout(request.received, 15_000, () => 'Restore turn prompt missing');
+        return { lastUserText: received.lastUserText, result: await completeScript(fixture, chatId, started.turnId, request, source) };
+      };
+      expect((await turn('return 1', [])).result).toMatchObject({ status: 'ok' });
+      await selection.save([deleted.id]);
 
       const removed = await fixture.client.delete<PreamblesMutationResponse>('/api/v1/preambles', {
         expectedRevision: catalog.revision,
         id: deleted.id,
       });
-      const selection = selectionApi(fixture, chatId);
       expect((await selection.target()).projection.unavailable)
         .toEqual([{ id: deleted.id, reason: 'missing' }]);
 
@@ -235,7 +235,11 @@ describe('preambles', () => {
       expect(revived.projection.unavailable).toEqual([]);
       expect(revived.projection.eligiblePreambles)
         .toEqual([{ id: deleted.id, title: deleted.title }]);
-    });
+
+      const after = await turn('return catalog()');
+      expect(after.result).toMatchObject({ status: 'ok' });
+      expect(after.lastUserText).toContain("Act as the user's Garcon control room");
+    }, { prepareControllerWorkspace: prepareScriptWorkspace() });
   });
 
   test('backfills partial workspaces without restoring deletions or replacing edits', async () => {

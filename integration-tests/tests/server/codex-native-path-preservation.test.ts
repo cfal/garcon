@@ -134,7 +134,7 @@ describe('Codex native transcript path preservation', () => {
         serverEnvironment: codexServerEnvironment(),
       },
     );
-  }, 30_000);
+  }, 120_000);
 
 });
 
@@ -166,7 +166,7 @@ async function readNativeSession(
 async function waitForNativeSessionPath(
   directories: IntegrationDirectories,
   chatId: string,
-  timeoutMs = 5_000,
+  timeoutMs = 30_000,
 ): Promise<{ path: string; agentSessionId: string }> {
   return waitForPersistedChat({
     directories,

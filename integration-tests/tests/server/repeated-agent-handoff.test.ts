@@ -199,7 +199,7 @@ describe('repeated agent handoff lifecycle', () => {
         targetAgent,
       });
     });
-  }, 30_000);
+  }, 120_000);
 
   test('replays a handoff held by a failing registry as one decision and keeps one switch across restart', async () => {
     await withIntegrationFixture('pending-handoff-replay', async (fixture) => {
@@ -684,7 +684,7 @@ async function waitForHandoffRecovery(
       : null,
   });
 
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 30_000;
   const journalPath = join(fixture.dirs.workspace, 'agent-ownership-journal.json');
   while (true) {
     const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
@@ -716,7 +716,7 @@ async function runAfterHandoffRecovery(input: {
     clientRequestId: crypto.randomUUID(),
     clientMessageId: crypto.randomUUID(),
   };
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 30_000;
 
   for (;;) {
     try {

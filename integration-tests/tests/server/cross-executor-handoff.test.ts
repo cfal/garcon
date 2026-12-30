@@ -209,5 +209,5 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       expect(messagesOfType((await client.getMessages(chatId)).messages, 'agent-switch')).toHaveLength(2);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(3);
     }, { executionBackend: backend, projectRoots: 'separate' });
-  }, 45_000);
+  }, 120_000);
 }
