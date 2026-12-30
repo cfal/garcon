@@ -7,7 +7,7 @@ Preambles are reusable instructions applied at conversation boundaries. Use them
 
 ## Create and scope
 
-Open **Preambles** from the sidebar's More actions menu. Give an entry a descriptive title and instruction text. Set it globally or restrict it to project paths. Path rules include an executor, because the same directory name on different machines is not the same project.
+Open **Preambles** from the sidebar's More actions menu. Choose **New > Markdown** for text or **New > Python** for a script. Enter a title and write the instructions in **Editor**. In **Settings**, choose the scope and turn on automatic use in new chats to see the agent and tag filters. Path rules include an executor, because the same directory name on different machines is not the same project.
 
 Agent and tag filters narrow automatic defaults. Manual selections still respect project and executor scope. Include nested directories only when the rule should cover them. Reorder entries when instruction order matters. Keep each preamble focused so readers can understand its effect before selecting it.
 
@@ -40,7 +40,7 @@ Shipped entries have a **Built in** mark and follow the installed Garcon version
 
 Prefer these for new assistant requests. The older `Garcon:` text preambles for identity, messages, delegated agents, schedules, tickets and Captain remain available for existing XML integrations. XML commands and Python calls use the same [Script rules](/permissions/#script-rules).
 
-To share your own functions, choose **Import .py** in Preambles. Inspect the source and save; saving checks the script. **Preview groups** optionally shows each role’s instructions and callable functions first. Select the intended group for each chat. A group grants no permissions. See the [Python preamble guide](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
+To share your own functions, choose **New > Import .py**. Garcon checks the script as you edit. Review the source and open **Preview groups** to see each role’s instructions and callable functions before saving. Select the intended group for each chat. A group grants no permissions. See the [Python preamble guide](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
 
 ## Variables and limits
 

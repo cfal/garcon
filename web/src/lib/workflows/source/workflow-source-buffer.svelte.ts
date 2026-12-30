@@ -59,12 +59,11 @@ export class WorkflowSourceBuffer implements CodeEditorDocument, CodeEditorViewS
 		this.notifyChanged();
 	}
 
-	markBaseline(): void {
-		const content = this.content;
+	markBaseline(content = this.content): void {
 		if (this.editorRuntime) this.editorRuntime.acceptBaseline(content);
 		else {
 			this.baseline = content;
-			this.dirty = false;
+			this.dirty = this.content !== content;
 		}
 	}
 

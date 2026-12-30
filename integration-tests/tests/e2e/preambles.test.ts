@@ -7,31 +7,8 @@ import {
   type E2eFixture,
   withE2eFixture,
 } from '../../support/e2e-fixture.js';
+import { newMarkdownPreamble, openPreambleMenu, openPreambleSettings, savePreamble } from '../../support/lightpanda-preambles.js';
 import { SpaDriver } from '../../support/spa-driver.js';
-
-async function clickPreambleRowAction(
-  fixture: E2eFixture,
-  title: string,
-  action: string,
-): Promise<void> {
-  await fixture.page.waitForFunction(({ title, action }) => {
-    const row = [...document.querySelectorAll<HTMLElement>('[data-slot="preamble-row"]')]
-      .find((element) => element
-        .querySelector('[data-slot="preamble-row-title"]')?.textContent?.trim() === title);
-    const button = [...(row?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
-      .find((element) => element.getAttribute('aria-label') === action);
-    return Boolean(button && !button.disabled);
-  }, { timeout: 20_000 }, { title, action });
-  await fixture.page.evaluate(({ title, action }) => {
-    const row = [...document.querySelectorAll<HTMLElement>('[data-slot="preamble-row"]')]
-      .find((element) => element
-        .querySelector('[data-slot="preamble-row-title"]')?.textContent?.trim() === title);
-    const button = [...(row?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
-      .find((element) => element.getAttribute('aria-label') === action);
-    if (!button) throw new Error(`Missing ${action} action for ${title}.`);
-    button.click();
-  }, { title, action });
-}
 
 async function exposeLightpandaTranscript(fixture: E2eFixture): Promise<void> {
   await fixture.page.waitForFunction(
@@ -115,29 +92,13 @@ describe('Lightpanda preambles', () => {
       await app.clickButton('More actions');
       await app.waitForMenuItemEnabled('Preambles');
       await app.clickMenuItem('Preambles');
-      await app.waitForButtonEnabled('Add preamble');
-
-      await app.clickButton('Add preamble');
-      await app.fill('#preamble-title', 'Global UI rules');
-      await app.fill(
-        'textarea[placeholder="Write preamble instructions..."]',
-        'SYNTHETIC_GLOBAL_UI_BODY',
-      );
-      await app.waitForButton('Save Preamble');
-      await app.clickButton('Save Preamble');
+      await newMarkdownPreamble(fixture, app, 'Global UI rules', 'SYNTHETIC_GLOBAL_UI_BODY');
+      await savePreamble(app);
       await app.waitForText('Global UI rules');
 
-      await clickPreambleRowAction(
-        fixture,
-        'Global UI rules',
-        'Exclude Global UI rules from defaults',
-      );
-      await fixture.page.waitForFunction(
-        () => [...document.querySelectorAll<HTMLElement>('[data-slot="preamble-row"]')]
-          .some((element) => element.querySelector('[data-slot="preamble-row-title"]')
-            ?.textContent?.trim() === 'Global UI rules' && element.textContent?.includes('Manual only')),
-        { timeout: 20_000 },
-      );
+      await app.waitForButtonEnabled('Exclude Global UI rules from defaults');
+      await app.clickButton('Exclude Global UI rules from defaults');
+      await app.waitForButtonEnabled('Include Global UI rules by default');
       await fixture.page.evaluate(() => {
         const originalFetch = globalThis.fetch.bind(globalThis);
         const released = new Promise<void>((resolve) => {
@@ -154,28 +115,12 @@ describe('Lightpanda preambles', () => {
         };
         Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: gatedFetch });
       });
-      await clickPreambleRowAction(
-        fixture,
-        'Global UI rules',
-        'Include Global UI rules by default',
-      );
-      await fixture.page.waitForFunction(
-        () => [...document.querySelectorAll<HTMLElement>('[data-slot="preamble-row"]')]
-          .some((element) => element.querySelector('[data-slot="preamble-row-title"]')
-            ?.textContent?.trim() === 'Global UI rules' && !element.textContent?.includes('Manual only')),
-        { timeout: 20_000 },
-      );
+      await app.clickButton('Include Global UI rules by default');
       await fixture.page.waitForFunction(() => document.documentElement.dataset.preambleSavePending === 'true');
-      expect(await fixture.page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent?.trim() === 'Add preamble')?.disabled)).toBe(true);
+      expect(await fixture.page.$eval('#new-preamble', element => (element as HTMLButtonElement).disabled)).toBe(true);
       await fixture.page.evaluate(() => document.dispatchEvent(new Event('release-preamble-save')));
-      await app.waitForButtonEnabled('Add preamble');
-      await app.clickButton('Add preamble');
-      await app.fill('#preamble-title', 'Project UI rules');
-      await app.fill(
-        'textarea[placeholder="Write preamble instructions..."]',
-        'SYNTHETIC_PROJECT_UI_BODY',
-      );
+      await newMarkdownPreamble(fixture, app, 'Project UI rules', 'SYNTHETIC_PROJECT_UI_BODY');
+      await openPreambleSettings(fixture);
       await fixture.page.$$eval(
         'input[type="radio"][name="preamble-scope"]',
         (elements) => (elements[1] as HTMLInputElement | undefined)?.click(),
@@ -191,8 +136,7 @@ describe('Lightpanda preambles', () => {
       });
       await app.clickButton('Add project path');
       await selectDirectory(fixture, 'secondary', secondaryProjectPath);
-      await app.waitForButton('Save Preamble');
-      await app.clickButton('Save Preamble');
+      await savePreamble(app);
       await app.waitForText('Project UI rules');
 
       const scopedCatalog = await fixture.integration.client.get<PreamblesSnapshot>(
@@ -214,17 +158,19 @@ describe('Lightpanda preambles', () => {
       );
       await app.waitForText('Project UI rules');
       expect(await app.exactTextCount('Global UI rules')).toBe(0);
-      expect(await fixture.page.$eval(
-        '[data-slot="preamble-row"] button[aria-label="Move Project UI rules up"]',
-        (element) => (element as HTMLButtonElement).disabled,
-      )).toBeTrue();
-      await app.clickButton('Clear preamble filter');
+      const actions = 'button[aria-label="More actions for Project UI rules"]';
+      await openPreambleMenu(fixture, actions);
+      expect(await fixture.page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
+        .find(element => element.textContent?.trim() === 'Move up')?.getAttribute('aria-disabled'))).toBe('true');
+      await fixture.page.keyboard.press('Escape');
+      await app.fill('input[placeholder="Filter by title, text, or project path"]', '');
       await app.waitForText('Global UI rules');
-
+      await openPreambleMenu(fixture, actions);
+      await app.waitForMenuItemEnabled('Move up');
       const [reordered] = await Promise.all([
         fixture.page.waitForResponse((response) => response.request().method() === 'PUT'
           && new URL(response.url()).pathname === '/api/v1/preambles/reorder', { timeout: 20_000 }),
-        clickPreambleRowAction(fixture, 'Project UI rules', 'Move Project UI rules up'),
+        app.clickMenuItem('Move up'),
       ]);
       expect(reordered.status()).toBe(200);
       await fixture.page.waitForFunction(
@@ -277,12 +223,14 @@ describe('Lightpanda preambles', () => {
       await app.waitForMenuItemEnabled('Preambles');
       await app.clickMenuItem('Preambles');
       await app.waitForText('Global UI rules');
-      await clickPreambleRowAction(fixture, 'Global UI rules', 'Edit Global UI rules');
+      await app.waitForButtonEnabled('Edit Global UI rules');
+      await app.clickButton('Edit Global UI rules');
       await app.fill('#preamble-title', 'Global UI rules renamed');
-      await app.clickButton('Save Preamble');
+      await savePreamble(app);
       await app.waitForText('Global UI rules renamed');
 
-      await clickPreambleRowAction(fixture, 'Project UI rules', 'Remove Project UI rules');
+      await openPreambleMenu(fixture, actions);
+      await app.clickMenuItem('Remove preamble');
       await app.waitForButton('Remove preamble');
       await app.clickButton('Remove preamble', { last: true });
       await fixture.page.waitForFunction(
@@ -307,24 +255,15 @@ describe('Lightpanda preambles', () => {
       await fixture.page.reload({ waitUntil: [] });
       await fixture.waitForSpaWebSocket({ afterConnectionCount: beforeReloadConnections });
       await exposeLightpandaTranscript(fixture);
-      expect(await fixture.page.evaluate(() => {
+      const reloadedNotice = await fixture.page.evaluate(() => {
         const notice = [...document.querySelectorAll<HTMLElement>(
           '[data-chat-message-type="transcript-notice"]',
         )].find((element) => element.textContent?.includes('Preambles applied'));
         return notice?.innerText ?? '';
-      })).toContain('Project UI rules');
-      expect(await fixture.page.evaluate(() => {
-        const notice = [...document.querySelectorAll<HTMLElement>(
-          '[data-chat-message-type="transcript-notice"]',
-        )].find((element) => element.textContent?.includes('Preambles applied'));
-        return notice?.innerText ?? '';
-      })).toContain('Global UI rules');
-      expect(await fixture.page.evaluate(() => {
-        const notice = [...document.querySelectorAll<HTMLElement>(
-          '[data-chat-message-type="transcript-notice"]',
-        )].find((element) => element.textContent?.includes('Preambles applied'));
-        return notice?.innerText ?? '';
-      })).not.toContain('Global UI rules renamed');
+      });
+      expect(reloadedNotice).toContain('Project UI rules');
+      expect(reloadedNotice).toContain('Global UI rules');
+      expect(reloadedNotice).not.toContain('Global UI rules renamed');
 
       const chatId = await fixture.page.evaluate(() =>
         decodeURIComponent(globalThis.location.pathname.slice('/chat/'.length)),

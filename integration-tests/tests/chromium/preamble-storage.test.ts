@@ -86,20 +86,21 @@ for (const viewport of viewports) {
 
       markPhase('opening the stored data from both places');
       const { dialog: manager } = await openPreambles(page, integration.garcon.baseUrl);
-      await manager.getByRole('heading', { name: 'Team', exact: true }).waitFor();
+      await manager.getByRole('button', { name: 'Edit Team' }).waitFor();
       const row = manager.locator('[data-slot="preamble-row"]').filter({ hasText: 'Team' });
       await expectFits(row, viewport.width);
-      expect(await manager.getByRole('button', { name: 'Stored data of Notes' }).count()).toBe(0);
+      await manager.getByRole('button', { name: 'More actions for Notes' }).click();
+      await page.getByRole('menuitem', { name: 'Move up' }).waitFor();
+      expect(await page.getByRole('menuitem', { name: 'Stored data' }).count()).toBe(0);
+      await page.keyboard.press('Escape');
       await manager.getByRole('button', { name: 'Edit Team' }).click();
       const form = page.getByRole('dialog', { name: 'Edit Preamble', exact: true });
-      const storage = page.getByRole('dialog', { name: 'Stored data of Team', exact: true });
-      await form.getByRole('button', { name: 'Stored data', exact: true }).click();
+      const storage = form;
+      await form.getByRole('tab', { name: viewport.touch ? 'Data' : 'Stored data', exact: true }).click();
       await storage.getByText('origin', { exact: true }).waitFor();
-      await storage.getByRole('button', { name: 'Close', exact: true }).click();
-      await storage.waitFor({ state: 'detached' });
-      await form.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await form.waitFor({ state: 'detached' });
-      await manager.getByRole('button', { name: 'Stored data of Team' }).click();
+      await form.getByRole('button', { name: 'Back to preambles' }).click();
+      await manager.getByRole('button', { name: 'More actions for Team' }).click();
+      await page.getByRole('menuitem', { name: 'Stored data' }).click();
       await storage.getByText('origin', { exact: true }).waitFor();
       await expectFits(storage, viewport.width);
 
@@ -109,14 +110,25 @@ for (const viewport of viewports) {
       await storage.getByRole('radio', { name: 'JSON' }).check();
       const value = storage.getByRole('textbox', { name: 'Value', exact: true });
       await value.fill('9007199254740993');
+      await value.press('Escape');
+      const question = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+      await question.getByRole('button', { name: 'Discard', exact: true }).click();
+      await storage.getByRole('button', { name: 'Add key' }).click();
+      await storage.getByRole('textbox', { name: 'Key' }).fill('item  limit');
+      await storage.getByRole('radio', { name: 'JSON' }).check();
+      await value.fill('9007199254740993');
+      await form.getByRole('textbox', { name: 'Title' }).fill('Renamed');
+      await form.getByRole('button', { name: 'Save', exact: true }).click();
+      await form.getByRole('button', { name: 'Save', exact: true }).waitFor();
+      expect(await value.inputValue()).toBe('9007199254740993');
       if (!viewport.touch) {
         await page.mouse.click(2, 2);
         const discard = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
-        await discard.getByRole('button', { name: 'Cancel' }).click();
+        await discard.getByRole('button', { name: 'Keep editing' }).click();
         expect(await value.inputValue()).toBe('9007199254740993');
       }
       if (viewport.touch) expect(await value.evaluate((node) => getComputedStyle(node).fontSize)).toBe('16px');
-      await storage.getByRole('button', { name: 'Save', exact: true }).click();
+      await storage.getByRole('button', { name: 'Save value', exact: true }).click();
       await storage.getByText('9007199254740993', { exact: true }).waitFor();
 
       markPhase('editing a key that changed meanwhile');
@@ -126,7 +138,7 @@ for (const viewport of viewports) {
       await set('models', { type: 'json', text: theirs }, models);
       const current = storage.getByRole('alert');
       await fixture.withExpectedConsoleErrors([/Failed to load resource: .* 409 .*/], async () => {
-        await storage.getByRole('button', { name: 'Save', exact: true }).click();
+        await storage.getByRole('button', { name: 'Save value', exact: true }).click();
         await current.waitFor();
       });
       expect(await isInsideScrollBody(current)).toBeTrue();
@@ -134,7 +146,7 @@ for (const viewport of viewports) {
       expect(await current.evaluate((node) => node.scrollHeight > node.clientHeight)).toBeTrue();
       expect(await value.inputValue()).toBe('{"review":"mine"}');
       await expectFits(storage, viewport.width);
-      await storage.getByRole('button', { name: 'Save', exact: true }).click();
+      await storage.getByRole('button', { name: 'Save value', exact: true }).click();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Edit models');
       const saved = await client.post<PreambleDataResponse>(dataRoute, { id });
       if (saved.state !== 'ready') throw new Error(saved.error);
@@ -157,7 +169,8 @@ for (const viewport of viewports) {
 
       markPhase('clearing everything');
       const { dialog: again } = await openPreambles(page, integration.garcon.baseUrl);
-      await again.getByRole('button', { name: 'Stored data of Team' }).click();
+      await again.getByRole('button', { name: 'More actions for Renamed' }).click();
+      await page.getByRole('menuitem', { name: 'Stored data' }).click();
       await storage.getByRole('button', { name: 'Clear everything' }).click();
       await page.getByRole('dialog', { name: 'Clear Stored Data' })
         .getByRole('button', { name: 'Clear everything' }).click();

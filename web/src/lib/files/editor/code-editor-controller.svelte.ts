@@ -297,6 +297,10 @@ export class CodeEditorController {
 		return this.#view !== null;
 	}
 
+	get contentElement(): HTMLElement | null {
+		return this.#view?.contentDOM ?? null;
+	}
+
 	get scrollElement(): HTMLElement | null {
 		return this.#view?.scrollDOM ?? null;
 	}

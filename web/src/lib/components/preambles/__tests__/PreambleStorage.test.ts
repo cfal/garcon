@@ -30,8 +30,9 @@ function show(): WsConnection {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 
 async function openStorage(): Promise<HTMLElement> {
-	await fireEvent.click(button('Stored data of Team'));
-	return screen.findByRole('dialog', { name: 'Stored data of Team' });
+	await fireEvent.keyDown(button('More actions for Team'), { key: 'Enter' });
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Stored data' }));
+	return screen.findByRole('dialog', { name: 'Edit Preamble' });
 }
 
 describe('stored data of a preamble', () => {
@@ -49,7 +50,6 @@ describe('stored data of a preamble', () => {
 
 	it('opens from the row of a script and lists its entries', async () => {
 		show();
-		expect(screen.queryByRole('button', { name: 'Stored data of Notes' })).toBeNull();
 		const dialog = await openStorage();
 
 		expect(await within(dialog).findByText('Hello world')).toBeTruthy();
@@ -64,18 +64,18 @@ describe('stored data of a preamble', () => {
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
 			target: { value: 'Renamed' },
 		});
-		await fireEvent.click(button('Stored data'));
+		await fireEvent.click(screen.getByRole('tab', { name: /Stored data/ }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Changed by Synthetic chat' }));
 		expect(navigation.gotoChat).not.toHaveBeenCalled();
 
-		await fireEvent.click(button('Discard and open chat'));
+		await fireEvent.click(button('Discard'));
 		expect(navigation.gotoChat).toHaveBeenCalledWith('chat-1');
 	});
 
 	it('has no stored data in the edit dialog of a text preamble', async () => {
 		show();
 		await fireEvent.click(button('Edit Notes'));
-		expect(screen.queryByRole('button', { name: 'Stored data' })).toBeNull();
+		expect(screen.queryByRole('tab', { name: /Stored data/ })).toBeNull();
 	});
 
 	it('edits a value and returns the focus to its row', async () => {
@@ -92,34 +92,37 @@ describe('stored data of a preamble', () => {
 		await waitFor(() => expect(document.activeElement).toBe(button('Edit greeting')));
 	});
 
-	for (const action of ['Cancel', 'Escape']) {
-		it(`keeps a draft until discard is confirmed via ${action}`, async () => {
-			show();
-			await openStorage();
-			await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
-			const input = screen.getByRole('textbox', { name: 'Value' });
-			await fireEvent.input(input, { target: { value: 'Mine' } });
-			if (action === 'Cancel') await fireEvent.click(button('Cancel'));
-			else await fireEvent.keyDown(input, { key: 'Escape' });
-			const dialog = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' });
-			await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-			expect((input as HTMLTextAreaElement).value).toBe('Mine');
-			await fireEvent.click(button('Cancel'));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
-			expect(await screen.findByRole('button', { name: 'Edit greeting' })).toBeTruthy();
-		});
-	}
+	it('returns to stored data on Escape without closing the preamble', async () => {
+		show();
+		await openStorage();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
+		await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Value' }), { key: 'Escape' });
+		expect(await screen.findByRole('button', { name: 'Edit greeting' })).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Edit Preamble' })).toBeTruthy();
+	});
+
+	it('keeps a draft until discard is confirmed', async () => {
+		show();
+		await openStorage();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Value' });
+		await fireEvent.input(input, { target: { value: 'Mine' } });
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		const dialog = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' });
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		expect(input.value).toBe('Mine');
+		await fireEvent.click(button('Cancel'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+		expect(await screen.findByRole('button', { name: 'Edit greeting' })).toBeTruthy();
+	});
 
 	it('offers only to clear an unreadable file', async () => {
 		server.unreadable = 'Unknown version 9';
 		show();
 		const dialog = await openStorage();
 		expect((await within(dialog).findByRole('alert')).textContent).toContain('Unknown version 9');
-		expect(
-			within(dialog)
-				.getAllByRole('button')
-				.map((entry) => entry.textContent?.trim()),
-		).toEqual(['Clear everything', 'Close']);
+		expect(within(dialog).getByRole('button', { name: 'Clear everything' })).toBeTruthy();
+		expect(within(dialog).queryByRole('button', { name: 'Add key' })).toBeNull();
 	});
 
 	it('shows a failed load and tries again', async () => {
@@ -141,10 +144,10 @@ describe('stored data of a preamble', () => {
 		expect(await screen.findByText(/^Disconnected from the controller/)).toBeTruthy();
 		await fireEvent.keyDown(value, { key: 'Enter', ctrlKey: true });
 		expect(server.set).not.toHaveBeenCalled();
-		expect(button('Save').disabled).toBe(true);
+		expect(button('Save value').disabled).toBe(true);
 		expect(value.value).toBe('Mine');
 
 		ws.isConnected = true;
-		await waitFor(() => expect(button('Save').disabled).toBe(false));
+		await waitFor(() => expect(button('Save value').disabled).toBe(false));
 	});
 });

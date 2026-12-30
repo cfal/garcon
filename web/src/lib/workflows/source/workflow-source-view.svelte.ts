@@ -1,3 +1,4 @@
+import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import type {
 	CodeEditorController,
 	EditorPresentationSettings,
@@ -7,6 +8,21 @@ import type {
 	WorkflowEditorRuntimeModule,
 } from './workflow-editor-runtime.js';
 import type { WorkflowSourceBuffer } from './workflow-source-buffer.svelte.js';
+
+export type SourceEditorSettings = Pick<LocalSettingsStore,
+	'codeEditorVimMode' | 'codeEditorWordWrap' | 'codeEditorLineNumbers' | 'codeEditorFontSize'>;
+
+export function sourceEditorSettings(
+	settings: SourceEditorSettings,
+	forceWrap = false,
+): Omit<EditorPresentationSettings, 'editorThemeId'> {
+	return {
+		wordWrap: forceWrap || settings.codeEditorWordWrap,
+		showLineNumbers: settings.codeEditorLineNumbers,
+		fontSize: Number.parseInt(settings.codeEditorFontSize, 10) || 12,
+		vimMode: settings.codeEditorVimMode,
+	};
+}
 
 export interface WorkflowSourceViewDeps {
 	loadEditorRuntime(): Promise<WorkflowEditorRuntimeModule>;

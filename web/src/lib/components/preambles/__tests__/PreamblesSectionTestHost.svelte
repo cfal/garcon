@@ -2,6 +2,17 @@
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import PreamblesSection from '../PreamblesSection.svelte';
+	import { getThemeProfile } from '$lib/theme/themes.js';
+	import { setThemeRuntime, setWorkspaceShortcuts } from '$lib/context';
+	import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts';
+	setThemeRuntime({ profile: getThemeProfile('phosphor-light') });
+	setWorkspaceShortcuts({
+		matchesGlobalShortcut: () => false,
+		registerLocalShortcutOwner: (element: HTMLElement, owner: (event: KeyboardEvent) => void) => {
+			element.addEventListener('keydown', owner);
+			return () => element.removeEventListener('keydown', owner);
+		},
+	} as unknown as WorkspaceShortcutDispatcher);
 	import {
 		setAppShell,
 		setChatSessions,
@@ -24,7 +35,7 @@
 		type AgentMetadata,
 	} from '$lib/agents/model-catalog-store.svelte';
 	import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
-	import { createEmptyAgentSettings } from '$shared/agent-settings';
+	import { nativeCatalogAgent } from '../../../../test/model-catalog';
 	import {
 		DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
 		DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
@@ -34,29 +45,7 @@
 	import { onDestroy, untrack } from 'svelte';
 
 	function agentMetadata(id: string, label: string): AgentMetadata {
-		return {
-			executionPolicy: 'conversation',
-			selectionLabel: 'Model',
-			inputFormatByModel: {},
-			id,
-			label,
-			supportsCompact: false,
-			supportsFork: false,
-			supportsForkAtMessage: false,
-			supportsForkWhileRunning: false,
-			supportsUpdateProjectPath: false,
-			supportsSteering: false, supportsSingleQuery: true,
-			supportsImages: false,
-			fileAttachmentMimeTypes: [],
-			acceptsApiProviderEndpoints: false,
-			supportedProtocols: [],
-			authLoginSupported: false,
-			supportedPermissionModes: [],
-			supportedThinkingModes: [],
-			settings: [],
-			defaultSettings: createEmptyAgentSettings(id),
-			defaultModel: '',
-		};
+		return { ...nativeCatalogAgent(id), label };
 	}
 
 	let {
@@ -79,6 +68,7 @@
 	untrack(() => onStore?.(preambles));
 	const appShell = createAppShellStore();
 	setAppShell(appShell);
+	appShell.showPreambles = true;
 	const sessions = new ChatSessionsStore();
 	sessions.upsertFromServer(untrack(() => chats));
 	setChatSessions(sessions);
@@ -126,4 +116,4 @@
 	);
 </script>
 
-<PreamblesSection active={true} />
+{#if appShell.showPreambles}<PreamblesSection />{/if}

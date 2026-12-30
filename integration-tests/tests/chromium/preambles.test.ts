@@ -300,7 +300,72 @@ describe('Chromium preambles', () => {
     });
   });
 
-  test('keeps nested catalog dialogs usable and restores focus across desktop and touch layouts', async () => {
+  test('keeps typing after Ctrl+S and preserves the editor across tabs', async () => {
+    await withChromiumFixture('preamble-save-focus', async ({ page, integration }) => {
+      const { dialog, trigger } = await openPreambles(page, integration.garcon.baseUrl);
+      await dialog.getByRole('button', { name: 'New', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Markdown' }).click();
+      await page.getByRole('textbox', { name: 'Title' }).fill('Draft');
+      const content = page.locator('.cm-content');
+      await content.click();
+      await page.keyboard.insertText('one');
+      const release = new Deferred<void>();
+      await page.route('**/api/v1/preambles', async route => {
+        await release.promise;
+        await route.continue();
+      }, { times: 1 });
+      const pending = page.waitForRequest('**/api/v1/preambles');
+      try {
+        await page.keyboard.press('Control+s');
+        expect((await pending).postDataJSON().preamble.content).toBe('one');
+        await page.keyboard.insertText('two');
+        expect(await content.textContent()).toBe('onetwo');
+      } finally {
+        release.resolve(undefined);
+      }
+      await page.getByRole('heading', { name: 'Edit Preamble' }).waitFor();
+      await page.getByText('Unsaved changes', { exact: true }).waitFor();
+      expect(await content.textContent()).toBe('onetwo');
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await page.evaluate(() => navigator.clipboard.writeText('\nline'.repeat(140)));
+      await page.keyboard.press('Control+v');
+      await page.waitForFunction(() => document.querySelector('.cm-content')?.textContent?.includes('line'));
+      await page.keyboard.press('ArrowLeft');
+      const scroll = page.locator('.cm-scroller');
+      await page.waitForFunction(() => (document.querySelector('.cm-scroller')?.scrollTop ?? 0) > 0);
+      const top = await scroll.evaluate(el => el.scrollTop);
+      await page.getByRole('tab', { name: 'Settings' }).click();
+      await page.getByRole('tab', { name: 'Editor' }).click();
+      expect(Math.abs(await scroll.evaluate(el => el.scrollTop) - top)).toBeLessThanOrEqual(1);
+      await page.getByRole('button', { name: 'Insert variable' }).click();
+      await page.getByRole('menuitem', { name: '{{chat_id}}' }).click();
+      await content.focus();
+      expect(await content.textContent()).toContain('lin{{chat_id}}e');
+      await page.keyboard.press('Control+z');
+      expect(await content.textContent()).not.toContain('lin{{chat_id}}e');
+      await page.keyboard.press('Control+z');
+      expect(await content.textContent()).toBe('onetwo');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.insertText('one');
+      await page.getByText('Saved', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Back to preambles' }).click();
+      await dialog.getByRole('button', { name: 'New', exact: true }).click();
+      const picking = page.waitForEvent('filechooser');
+      await page.getByRole('menuitem', { name: 'Import .py' }).click();
+      await (await picking).setFiles({
+        name: 'team.py', mimeType: 'text/x-python',
+        buffer: Buffer.from('# team\r\npreamble(name="Team", groups={"default":{"guidance":"Hello"}})\n'),
+      });
+      await page.getByText('No problems', { exact: true }).waitFor();
+      expect(await page.getByRole('textbox', { name: 'Title' }).inputValue()).toBe('team');
+      expect(await page.getByRole('textbox', { name: 'Python' }).isEditable()).toBeTrue();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Discard', exact: true }).click();
+      await expectFocused(page, trigger);
+    });
+  });
+
+  test('keeps both preamble screens usable and restores focus across desktop and touch layouts', async () => {
     for (const scenario of viewportScenarios) {
       const fixtureName = `preambles-dialog-layout-focus-${scenario.name.replaceAll(' ', '-')}`;
       await withChromiumFixture(fixtureName, async (fixture, markPhase) => {
@@ -317,18 +382,17 @@ describe('Chromium preambles', () => {
         await expectFocusWithin(fixture.page, manager);
         await fixture.page.keyboard.press('Shift+Tab');
         await expectFocusWithin(fixture.page, manager);
-        if (scenario.touch) {
+        if (scenario.width < 640) {
           expect(managerLayout.rect.width).toBeGreaterThanOrEqual(scenario.width - 1);
           expect(managerLayout.rect.height).toBeGreaterThanOrEqual(scenario.height - 1);
+          expect(await manager.getByRole('button', { name: 'Maximize dialog' }).isVisible()).toBeFalse();
         } else {
-          expect(managerLayout.rect.width).toBeLessThanOrEqual(768);
-          expect(managerLayout.rect.height).toBeLessThanOrEqual(704);
+          await manager.getByRole('button', { name: 'Maximize dialog' }).click();
+          expect((await dialogLayout(manager)).rect.width).toBeGreaterThanOrEqual(scenario.width - 1);
         }
-
-        const addPreamble = manager.getByRole('button', {
-          name: 'Add preamble',
-        });
+        const addPreamble = manager.getByRole('button', { name: 'New', exact: true });
         await addPreamble.click();
+        await fixture.page.getByRole('menuitem', { name: 'Markdown' }).click();
         const form = fixture.page.getByRole('dialog', {
           name: 'Add Preamble',
           exact: true,
@@ -338,67 +402,29 @@ describe('Chromium preambles', () => {
         await expectFocusWithin(fixture.page, form);
 
         const title = form.getByRole('textbox', { name: 'Title', exact: true });
-        const content = form.getByRole('textbox', {
-          name: 'Preamble text',
-          exact: true,
-        });
+        const content = form.locator('.cm-content');
         await title.fill('Chromium layout preamble');
-        await content.fill(
-          Array.from({ length: 20 }, (_, index) => `Preamble line ${String(index + 1)}`).join('\n'),
-        );
-        const formLayout = await dialogLayout(form, ['Title', 'Preamble text']);
+        await content.click();
+        if (scenario.touch) expect(await content.evaluate(el => getComputedStyle(el).fontSize)).toBe('16px');
+        await fixture.page.keyboard.insertText('Preamble instructions');
+        const settings = form.getByRole('tab', { name: 'Settings' });
+        await settings.click();
+        const formLayout = await dialogLayout(form, ['Title']);
         expectContainedDialog(formLayout, scenario);
-        expect(formLayout.fieldFontSizes).toEqual({
-          Title: scenario.touch ? '16px' : '14px',
-          'Preamble text': scenario.touch ? '16px' : '14px',
-        });
-        if (scenario.touch) {
-          expect(formLayout.rect.width).toBeGreaterThanOrEqual(scenario.width - 1);
-          expect(formLayout.rect.height).toBeGreaterThanOrEqual(scenario.height - 1);
-        } else {
-          expect(formLayout.rect.width).toBeLessThanOrEqual(768);
-          expect(formLayout.rect.height).toBeLessThanOrEqual(768);
-        }
         if (scenario.name === 'mobile keyboard') {
           expect(formLayout.bodyScrollHeight).toBeGreaterThan(formLayout.bodyClientHeight);
         }
-
-        await content.evaluate((element) => {
-          const textarea = element as HTMLTextAreaElement;
-          textarea.focus({ preventScroll: true });
-          textarea.setSelectionRange(2, 8);
-        });
-        const formBody = form.locator('[data-slot="preambles-scroll-body"]');
-        const scrollBeforeEditor = await formBody.evaluate((element) => element.scrollTop);
-        await form
-          .getByRole('button', { name: 'Expand preamble editor' })
-          .evaluate((element) => (element as HTMLButtonElement).click());
-        const editor = fixture.page.getByRole('dialog', {
-          name: 'Edit Preamble Text',
-          exact: true,
-        });
-        await editor.waitFor();
-        const editorContent = editor.locator('.cm-content[aria-label="Preamble text"]');
-        await editorContent.waitFor();
-        await fixture.page.waitForFunction(
-          () => document.activeElement?.matches('.cm-content[aria-label="Preamble text"]') === true,
-        );
-        await editor.getByRole('button', { name: 'Close expanded editor' }).click();
-        await editor.waitFor({ state: 'detached' });
-        expect(
-          await content.evaluate((element) => {
-            const textarea = element as HTMLTextAreaElement;
-            return {
-              focused: document.activeElement === textarea,
-              selectionStart: textarea.selectionStart,
-              selectionEnd: textarea.selectionEnd,
-            };
-          }),
-        ).toEqual({ focused: true, selectionStart: 2, selectionEnd: 8 });
-        expect(
-          Math.abs((await formBody.evaluate((element) => element.scrollTop)) - scrollBeforeEditor),
-        ).toBeLessThanOrEqual(1);
-
+        expect(formLayout.fieldFontSizes.Title).toBe(scenario.touch ? '16px' : '14px');
+        expect(formLayout.rect.width).toBeGreaterThanOrEqual(scenario.width - 1);
+        if (scenario.width >= 640) await form.getByRole('button', { name: 'Restore dialog' }).click();
+        await form.getByRole('tab', { name: 'Editor' }).click();
+        expect(await content.textContent()).toContain('Preamble instructions');
+        await content.focus();
+        await fixture.page.keyboard.press('Control+f');
+        await form.locator('.cm-panel').first().waitFor();
+        await fixture.page.keyboard.press('Escape');
+        await form.locator('.cm-panel').first().waitFor({ state: 'hidden' });
+        await settings.click();
         await form.getByRole('radio', { name: /Project paths/ }).click();
         const addPath = form.getByRole('button', { name: 'Add project path' });
         await addPath.click();
@@ -441,7 +467,11 @@ describe('Chromium preambles', () => {
         expect(projectPathLayout.fieldFontSizes['Project path']).toBe(
           scenario.touch ? '16px' : '14px',
         );
-        await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await fixture.page.keyboard.press('Escape');
+        const discard = fixture.page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+        await discard.getByRole('button', { name: 'Keep editing' }).click();
+        await form.getByRole('button', { name: 'Back to preambles' }).click();
+        await discard.getByRole('button', { name: 'Discard', exact: true }).click();
         await form.waitFor({ state: 'detached' });
         await expectFocused(fixture.page, addPreamble);
 
@@ -482,6 +512,15 @@ describe('Chromium preambles', () => {
         });
         await setViewport(fixture.page, cdp, scenario);
         const { dialog: manager } = await openPreambles(fixture.page, fixture.integration.garcon.baseUrl);
+        const custom = manager.getByRole('button', { name: 'Edit Custom browser edit' });
+        await custom.waitFor();
+        expect((await custom.innerText()).includes('Yours')).toBe(scenario.touch);
+        const builtIn = manager.getByRole('button', { name: 'Edit Script: garcon-amp' });
+        const title = await builtIn.locator('[data-slot="preamble-row-title"]').boundingBox();
+        const badge = await builtIn.locator('[data-slot="preamble-built-in"]').boundingBox();
+        if (!title || !badge) throw new Error('Missing built-in name or badge.');
+        if (scenario.touch) expect(badge.y).toBeGreaterThan(title.y);
+        else expect(badge.x - title.x - title.width).toBeCloseTo(8, 0);
         await manager.getByRole('button', { name: 'Restore built-in preambles' }).click();
         const restore = fixture.page.getByRole('dialog', {
           name: 'Restore built-in preambles', exact: true,
@@ -508,7 +547,6 @@ describe('Chromium preambles', () => {
         await restore.waitFor({ state: 'detached' });
         await manager.getByText('Script: garcon-agent', { exact: true }).waitFor();
         expect(await manager.locator('[data-slot="preamble-built-in"]').count()).toBe(catalog.preambles.filter(entry => entry.builtIn).length);
-        await manager.getByText('No deleted or edited built-in preambles to restore.').waitFor();
         expect(await manager.getByRole('button', { name: 'Restore built-in preambles' }).isDisabled()).toBeTrue();
         expect(bounds.left).toBeGreaterThanOrEqual(-1);
         expect(bounds.top).toBeGreaterThanOrEqual(-1);

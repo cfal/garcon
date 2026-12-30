@@ -29,7 +29,7 @@
 	const lazySettings = () => import('../settings/Settings.svelte');
 	const lazyScheduledEditor = () => import('../settings/ScheduledPromptEditorHost.svelte');
 	const lazyScheduledPrompts = () => import('../settings/ScheduledPromptsDialog.svelte');
-	const lazyPreambles = () => import('../preambles/PreamblesDialog.svelte');
+	const lazyPreambles = () => import('../preambles/PreamblesSection.svelte');
 	const lazyChatPreambleSelection = () => import('../preambles/ChatPreambleSelectionDialog.svelte');
 	const lazySnippets = () => import('../snippets/SnippetsDialog.svelte');
 	const lazyOnboardingWizard = () => import('../onboarding/OnboardingWizard.svelte');
@@ -894,8 +894,8 @@
 		label={m.preambles_title()}
 		onClose={() => appShell.closePreambles()}
 	>
-		{#snippet children({ default: PreamblesDialog })}
-			<PreamblesDialog />
+		{#snippet children({ default: PreamblesSection })}
+			<PreamblesSection />
 		{/snippet}
 	</LazyDialog>
 {/if}

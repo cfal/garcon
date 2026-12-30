@@ -6,7 +6,7 @@ describe('PreambleFormState', () => {
 	it('builds global definitions without hidden path drafts', () => {
 		const form = new PreambleFormState();
 		form.title = '  Repository conventions  ';
-		form.content = 'Keep exact whitespace.\n';
+		form.buffer.replaceContent('Keep exact whitespace.\n');
 		form.scopeType = 'project-paths';
 		form.addPath('/workspace/project');
 		form.scopeType = 'global';
@@ -22,11 +22,10 @@ describe('PreambleFormState', () => {
 	});
 
 	it('defaults new preambles to enabled and preserves an edited disabled value', () => {
-		const form = new PreambleFormState();
-		form.reset(null);
-		expect(form.enabled).toBe(true);
+		expect(new PreambleFormState().enabled).toBe(true);
+		expect(new PreambleFormState(null, true).enabled).toBe(false);
 
-		form.reset({
+		const form = new PreambleFormState({
 			id: 'disabled',
 			enabled: false,
 			title: 'Disabled preamble',
@@ -41,8 +40,7 @@ describe('PreambleFormState', () => {
 	});
 
 	it('round-trips optional snippet short names and validates their syntax', () => {
-		const form = new PreambleFormState();
-		form.reset({
+		const form = new PreambleFormState({
 			id: 'named',
 			enabled: false,
 			title: 'Named preamble',
@@ -58,14 +56,13 @@ describe('PreambleFormState', () => {
 		expect(form.buildDefinition()).toMatchObject({ snippetShortName: 'manual_context' });
 		form.snippetShortName = 'Invalid name';
 		expect(form.snippetShortNameError).toContain('lowercase');
-		expect(form.buildDefinition()).toBeNull();
+		expect(form.canSave).toBe(false);
 		form.snippetShortName = '';
 		expect(form.buildDefinition()).not.toHaveProperty('snippetShortName');
 	});
 
 	it('round-trips agent and tag filters and normalizes newly entered tags', () => {
-		const form = new PreambleFormState();
-		form.reset({
+		const form = new PreambleFormState({
 			id: 'filtered',
 			enabled: true,
 			title: 'Filtered preamble',
@@ -92,7 +89,7 @@ describe('PreambleFormState', () => {
 	it('preserves independent nested choices across multiple path rules', () => {
 		const form = new PreambleFormState();
 		form.title = 'Scoped instructions';
-		form.content = 'Use scoped instructions.';
+		form.buffer.replaceContent('Use scoped instructions.');
 		form.scopeType = 'project-paths';
 		const first = form.addPath('/workspace/first');
 		const second = form.addPath('/workspace/second');
@@ -102,7 +99,7 @@ describe('PreambleFormState', () => {
 		firstRule.includeNested = true;
 		secondRule.includeNested = false;
 
-		expect(form.buildDefinition()?.scope).toEqual({
+		expect(form.buildDefinition().scope).toEqual({
 			type: 'project-paths',
 			rules: [
 				{ projectPath: '/workspace/first', includeNested: true },
@@ -114,7 +111,7 @@ describe('PreambleFormState', () => {
 	it('rejects duplicate paths and reserved file-context text', () => {
 		const form = new PreambleFormState();
 		form.title = 'Scoped instructions';
-		form.content = `Before${PREAMBLE_FILE_CONTEXT_SEPARATOR}after`;
+		form.buffer.replaceContent(`Before${PREAMBLE_FILE_CONTEXT_SEPARATOR}after`);
 		form.scopeType = 'project-paths';
 		form.addPath('/workspace/project');
 		form.addPath('/workspace/project');
@@ -144,7 +141,7 @@ describe('PreambleFormState', () => {
 	it('does not conflate backslashes with path separators', () => {
 		const form = new PreambleFormState();
 		form.title = 'Scoped instructions';
-		form.content = 'Use scoped instructions.';
+		form.buffer.replaceContent('Use scoped instructions.');
 		form.scopeType = 'project-paths';
 		form.addPath('/workspace/a\\b');
 		form.addPath('/workspace/a/b');
@@ -155,15 +152,18 @@ describe('PreambleFormState', () => {
 	it('preserves distinct spaced and unspaced scope paths', () => {
 		const form = new PreambleFormState();
 		form.title = 'Scoped instructions';
-		form.content = 'Synthetic instructions';
+		form.buffer.replaceContent('Synthetic instructions');
 		form.scopeType = 'project-paths';
 		form.addPath('/workspace/project');
 		form.addPath('/workspace/project ');
 		expect(form.canSave).toBe(true);
-		expect(form.buildDefinition()?.scope).toEqual({ type: 'project-paths', rules: [
-			{ projectPath: '/workspace/project', includeNested: false },
-			{ projectPath: '/workspace/project ', includeNested: false },
-		] });
+		expect(form.buildDefinition().scope).toEqual({
+			type: 'project-paths',
+			rules: [
+				{ projectPath: '/workspace/project', includeNested: false },
+				{ projectPath: '/workspace/project ', includeNested: false },
+			],
+		});
 	});
 
 	it('creates path-row identities without randomUUID', () => {
@@ -194,31 +194,27 @@ describe('PreambleFormState', () => {
 	});
 });
 
-it('imports manual-only source and builds definitions without a preview', () => {
-	const form = new PreambleFormState();
-	form.content = 'Hidden Markdown';
+it('builds script definitions without a snippet name', () => {
+	const form = new PreambleFormState(null, true);
+	form.title = 'example';
 	form.snippetShortName = 'example';
-	form.importScript('source\n', 'example.py');
+	form.buffer.replaceContent('source\n');
 	expect(form.canSave).toBe(true);
 	expect(form.buildDefinition()).toEqual({
-		enabled: false, title: 'example', content: '', script: 'source\n',
-		scope: { type: 'global' }, agentIds: [], tagFilter: { mode: 'any', tags: [] },
+		enabled: false,
+		title: 'example',
+		content: '',
+		script: 'source\n',
+		scope: { type: 'global' },
+		agentIds: [],
+		tagFilter: { mode: 'any', tags: [] },
 	});
-	form.script = 'updated';
-	expect(form.buildDefinition()).toMatchObject({ script: 'updated' });
-	form.reset(null);
-	expect(form.script).toBeUndefined();
 });
 
 it('measures the Python source limit in UTF-8 bytes', () => {
-	const form = new PreambleFormState();
-	form.importScript('é'.repeat(128 * 1024), 'example.py');
+	const form = new PreambleFormState(null, true);
+	form.buffer.replaceContent('é'.repeat(128 * 1024));
 	expect(form.contentError).toBeNull();
-	form.script += 'x';
+	form.buffer.replaceContent(form.buffer.content + 'x');
 	expect(form.contentError).toContain('256 KiB');
-	form.content = 'Valid Markdown';
-	form.script = undefined;
-	expect(form.contentError).toBeNull();
-	form.content = '';
-	expect(form.contentError).not.toBeNull();
 });

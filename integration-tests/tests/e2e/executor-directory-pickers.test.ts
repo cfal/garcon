@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { selectExecutor } from '../../support/executor-ui.js';
+import { newMarkdownPreamble, openPreambleSettings, savePreamble } from '../../support/lightpanda-preambles.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
 test('scheduled chat and preamble directory pickers browse the selected worker', async () => {
@@ -33,10 +34,8 @@ test('scheduled chat and preamble directory pickers browse the selected worker',
 
     await app.clickButton('More actions');
     await app.clickMenuItem('Preambles');
-    await app.waitForButtonEnabled('Add preamble');
-    await app.clickButton('Add preamble');
-    await app.fill('#preamble-title', 'Synthetic worker rules');
-    await app.fill('textarea[placeholder="Write preamble instructions..."]', 'Synthetic worker instructions');
+    await newMarkdownPreamble(fixture, app, 'Synthetic worker rules', 'Synthetic worker instructions');
+    await openPreambleSettings(fixture);
     await fixture.page.$$eval('input[type="radio"][name="preamble-scope"]', elements => (elements[1] as HTMLInputElement).click());
     await app.clickButton('Add project path');
     await fixture.page.$eval('[data-slot="directory-browser-dismiss"]', element => (element as HTMLElement).click());
@@ -49,7 +48,7 @@ test('scheduled chat and preamble directory pickers browse the selected worker',
     await app.waitForText('worker-only');
     await app.clickButton('worker-only');
     await fixture.page.$eval('[data-slot="directory-browser-dismiss"]', element => (element as HTMLElement).click());
-    await app.clickButton('Save Preamble');
+    await savePreamble(app);
     await app.waitForText('Synthetic worker rules');
     const snapshot = await client.get<PreamblesSnapshot>('/api/v1/preambles');
     expect(snapshot.preambles.find(item => item.title === 'Synthetic worker rules')?.scope)

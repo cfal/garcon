@@ -446,8 +446,15 @@ fn rejects_recursive_expression_shapes_before_ast_construction() {
         format!("{}1{}", "(".repeat(15000), ")".repeat(15000)),
     ] {
         let source = format!("def unused(): return {expression}\n{FILE}");
-        assert!(parse_library(&source).unwrap_err().contains("too complex"));
+        assert_eq!(
+            parse_library(&source).unwrap_err(),
+            "Line 1: Preamble statement too complex"
+        );
     }
+    assert_eq!(
+        parse_library("value = 1\nother = ]").unwrap_err(),
+        "Line 2: Unexpected closing delimiter"
+    );
 }
 
 #[test]

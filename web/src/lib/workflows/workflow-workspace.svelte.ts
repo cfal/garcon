@@ -566,24 +566,6 @@ export class WorkflowWorkspace {
 	}
 
 	#editorSettings(): EditorPresentationSettings {
-		const getThemeId = () => this.#editorThemeId;
-		const settings = this.deps.editorSettings();
-		return {
-			get editorThemeId() {
-				return getThemeId();
-			},
-			get wordWrap() {
-				return settings.wordWrap;
-			},
-			get vimMode() {
-				return settings.vimMode;
-			},
-			get showLineNumbers() {
-				return settings.showLineNumbers;
-			},
-			get fontSize() {
-				return settings.fontSize;
-			},
-		};
+		return { ...this.deps.editorSettings(), editorThemeId: this.#editorThemeId };
 	}
 }
