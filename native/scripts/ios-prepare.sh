@@ -15,7 +15,8 @@ add_path() {
   export PATH="$1:$PATH"
   if [[ -n "${GITHUB_PATH:-}" ]]; then printf '%s\n' "$1" >> "$GITHUB_PATH"; fi
 }
-unset APP_STORE_CONNECT_PRIVATE_KEY APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID CERTIFICATE_PRIVATE_KEY APPLE_DEVELOPMENT_TEAM ALLOW_SIGNING_CREATE
+unset "${!APP_STORE_CONNECT_@}" CERTIFICATE_PRIVATE_KEY APPLE_DEVELOPMENT_TEAM
+unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION
 xcode=$(xcodebuild -version)
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
 printf '%s\nSDK %s\n' "$xcode" "$sdk"
@@ -24,7 +25,7 @@ sdk_re='^([0-9]+)([.][0-9]+)*$'
 xcode_line=${xcode%%$'\n'*}
 if [[ ! "$xcode_line" =~ $xcode_re || "${BASH_REMATCH[1]:-0}" -lt 27 ]]; then fail XCODE; fi
 if [[ ! "$sdk" =~ $sdk_re || "${BASH_REMATCH[1]:-0}" -lt 27 ]]; then fail IPHONEOS_SDK; fi
-tools=$(mktemp -d "${TMPDIR:-/tmp}/garcon-ios-release-tools.XXXXXX")
+tools=$(mktemp -d "${TMPDIR:-/var/tmp}/garcon-ios-release-tools.XXXXXX")
 mkdir -p "$tools/downloads"
 if [[ "$(bun --version 2>/dev/null || true)" != 1.4.3 ]]; then
   mkdir -p "$tools/bun"
@@ -43,7 +44,7 @@ if [[ "$rust" != "rustc $channel "* ]]; then
   chmod 755 "$tools/rustup-init"
   "$tools/rustup-init" -y --no-modify-path --profile minimal --default-toolchain "$channel" >/dev/null
   add_path "$CARGO_HOME/bin"
-  if [[ -n "${CM_ENV:-}" ]]; then printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$CM_ENV"; fi
+  if [[ -n "${RELEASE_ENV:-}" ]]; then printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$RELEASE_ENV"; fi
   if [[ -n "${GITHUB_ENV:-}" ]]; then printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$GITHUB_ENV"; fi
   sysroot=$(rustc --print sysroot 2>/dev/null) || fail RUST_SYSROOT
   if [[ -z "$sysroot" ]]; then fail RUST_SYSROOT; fi
@@ -55,7 +56,7 @@ if [[ "$(xcodegen --version 2>/dev/null || true)" != 'Version: 2.49.1' ]]; then
   ditto -x -k "$tools/downloads/xcodegen.zip" "$tools/xcodegen"
   add_path "$tools/xcodegen/xcodegen/bin"
 fi
-if [[ -n "${CM_ENV:-}" ]]; then printf 'PATH=%s\n' "$PATH" >> "$CM_ENV"; fi
+if [[ -n "${RELEASE_ENV:-}" ]]; then printf 'PATH=%s\n' "$PATH" >> "$RELEASE_ENV"; fi
 if [[ "$(bun --version 2>/dev/null || true)" != 1.4.3 ]]; then fail BUN_VERSION; fi
 if [[ "$(xcodegen --version 2>/dev/null || true)" != 'Version: 2.49.1' ]]; then fail XCODEGEN_VERSION; fi
 rust=$(rustc --version 2>/dev/null || true)

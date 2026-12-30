@@ -15,7 +15,6 @@ on:
       - 'bun.lock'
       - '.github/workflows/native-app.yml'
       - 'scripts/check-cargo-test-names.ts'
-      - 'codemagic.yaml'
       - 'docs/brand/garcon-jade.svg'
   pull_request:
     paths:
@@ -30,7 +29,6 @@ on:
       - 'bun.lock'
       - '.github/workflows/native-app.yml'
       - 'scripts/check-cargo-test-names.ts'
-      - 'codemagic.yaml'
       - 'docs/brand/garcon-jade.svg'
   workflow_dispatch:
   workflow_call:
