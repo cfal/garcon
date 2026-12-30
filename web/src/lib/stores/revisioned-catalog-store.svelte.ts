@@ -67,8 +67,9 @@ export abstract class RevisionedCatalogStore<T extends { revision: number }> {
 
 	protected async change(run: () => Promise<{ snapshot: T }>): Promise<T> {
 		try {
-			const result = await run();
-			return this.applySnapshot(result.snapshot);
+			const { snapshot } = await run();
+			this.applySnapshot(snapshot);
+			return snapshot;
 		} catch (error) {
 			await this.refreshAfterConflict(error);
 			throw error;

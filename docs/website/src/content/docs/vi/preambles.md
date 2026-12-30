@@ -7,7 +7,7 @@ Chỉ dẫn mở đầu là các chỉ dẫn dùng lại được, áp dụng �
 
 ## Tạo và phạm vi áp dụng {#create-and-scope}
 
-Mở **Chỉ dẫn mở đầu** từ menu Thao tác khác của thanh bên. Đặt cho mỗi mục một tiêu đề mô tả và nội dung chỉ dẫn. Đặt nó ở phạm vi toàn cục hoặc giới hạn theo đường dẫn dự án. Quy tắc đường dẫn bao gồm trình thực thi, vì cùng tên thư mục trên hai máy tính khác nhau không phải cùng một dự án.
+Mở **Chỉ dẫn mở đầu** từ menu Thao tác khác của thanh bên. Chọn **Tạo mới > Markdown** cho văn bản hoặc **Tạo mới > Python** cho tập lệnh. Nhập tiêu đề và viết chỉ dẫn trong trình soạn thảo. Trong **Cài đặt**, chọn phạm vi rồi bật chế độ tự động dùng trong cuộc trò chuyện mới để xem bộ lọc tác nhân và thẻ. Quy tắc đường dẫn bao gồm trình thực thi, vì cùng tên thư mục trên hai máy tính khác nhau không phải cùng một dự án.
 
 Bộ lọc tác nhân và thẻ thu hẹp các mặc định tự động. Lựa chọn thủ công vẫn tuân theo phạm vi dự án và trình thực thi. Chỉ bao gồm thư mục con khi quy tắc thật sự cần áp dụng cho chúng. Sắp xếp lại các mục khi thứ tự chỉ dẫn quan trọng. Hãy giữ mỗi chỉ dẫn mở đầu tập trung vào một mục đích để người đọc hiểu tác dụng của nó trước khi chọn.
 
@@ -40,7 +40,7 @@ Các mục kèm theo có dấu **Tích hợp sẵn** và theo phiên bản Garco
 
 Hãy ưu tiên những chỉ dẫn này cho yêu cầu mới của trợ lý. Các chỉ dẫn mở đầu dạng văn bản `Garcon:` cũ hơn cho danh tính, tin nhắn, tác nhân được ủy quyền, lịch chạy, ticket và Captain vẫn có sẵn cho các tích hợp XML hiện có. Lệnh XML và lệnh gọi Python dùng chung [quy tắc Script](/vi/permissions/#script-rules).
 
-Để chia sẻ hàm của riêng bạn, chọn **Nhập tệp .py** trong Chỉ dẫn mở đầu. Kiểm tra mã nguồn rồi lưu; bước lưu sẽ kiểm tra script. **Xem trước các nhóm** tùy chọn hiện trước chỉ dẫn và các hàm gọi được của từng vai trò. Hãy chọn đúng nhóm cho từng cuộc trò chuyện. Một nhóm không cấp bất kỳ quyền nào. Xem [hướng dẫn chỉ dẫn mở đầu Python](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
+Để chia sẻ hàm của bạn, chọn **Tạo mới > Nhập tệp .py**. Garcon kiểm tra tập lệnh khi bạn chỉnh sửa. Kiểm tra mã nguồn và mở **Xem trước các nhóm** để xem chỉ dẫn và các hàm có thể gọi của từng vai trò trước khi lưu. Hãy chọn đúng nhóm cho từng cuộc trò chuyện. Một nhóm không cấp bất kỳ quyền nào. Xem [hướng dẫn chỉ dẫn mở đầu Python](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
 
 ## Biến và giới hạn {#variables-and-limits}
 

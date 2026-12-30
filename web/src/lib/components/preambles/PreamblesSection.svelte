@@ -1,90 +1,100 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import Maximize from '@lucide/svelte/icons/maximize-2';
+	import Minimize from '@lucide/svelte/icons/minimize-2';
+	import PreambleRow from './PreambleRow.svelte';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import { onMount, tick } from 'svelte';
 	import { ApiError } from '$lib/api/client.js';
-	import { Button } from '$lib/components/ui/button';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
 	import { getAppShell, getPreambles } from '$lib/context';
 	import { filterPreambles } from '$lib/preambles/preamble-filter.js';
 	import {
 		PREAMBLE_ERROR_CODES,
 		type Preamble,
+		type PreamblesSnapshot,
 		type PreambleDefinitionInput,
 		type RestorablePreamble,
 	} from '$shared/preambles';
-	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import Plus from '@lucide/svelte/icons/plus';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
-	import X from '@lucide/svelte/icons/x';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import FileCode from '@lucide/svelte/icons/file-code';
+	import FileUp from '@lucide/svelte/icons/file-up';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import {
+		DropdownMenu,
+		DropdownMenuContent,
+		DropdownMenuItem,
+		DropdownMenuSeparator,
+		DropdownMenuTrigger,
+	} from '$lib/components/ui/dropdown-menu';
 	import * as m from '$lib/paraglide/messages.js';
-	import PreambleFormDialog from './PreambleFormDialog.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
-	import PreambleStorageDialog from './PreambleStorageDialog.svelte';
-	import PreambleRow from './PreambleRow.svelte';
+	import PreambleEditorScreen from './PreambleEditorScreen.svelte';
 	import RestoreBuiltInPreamblesDialog from './RestoreBuiltInPreamblesDialog.svelte';
-
-	interface Props {
-		active: boolean;
-	}
 
 	type PreambleFormTarget =
 		| { kind: 'closed' }
-		| { kind: 'create' }
-		| { kind: 'edit'; preamble: Preamble; revision: number };
+		| { kind: 'create'; format: 'text' | 'python'; file?: File }
+		| { kind: 'edit'; preamble: Preamble; revision: number; data?: boolean };
 
-	let { active }: Props = $props();
+	let maximized = $state(false);
 	const appShell = getAppShell();
 	const preambles = getPreambles();
 	let query = $state('');
 	let form = $state<PreambleFormTarget>({ kind: 'closed' });
 	let removeTarget = $state<{ preamble: Preamble; revision: number } | null>(null);
-	let restoreTarget = $state<{ entries: readonly RestorablePreamble[]; revision: number } | null>(null);
+	let restoreTarget = $state<{ entries: readonly RestorablePreamble[]; revision: number } | null>(
+		null,
+	);
+	let restoreGeneration = $state(0);
 	let restoreError = $state<string | null>(null);
-	let storageTarget = $state<Preamble | null>(null);
-	let removing = $state(false);
 	let removeError = $state<string | null>(null);
 	let catalogMutationBusy = $state(false);
-	let editConflict = $state(false);
 	let operationError = $state<string | null>(null);
 	let operationLocked = $derived(catalogMutationBusy || preambles.isRefreshing);
-	let normalizedQuery = $derived(query.trim());
-	let visiblePreambles = $derived(filterPreambles(preambles.snapshot?.preambles ?? [], query));
+	const filters = {
+		all: m.sidebar_select_all,
+		yours: m.preambles_yours,
+		builtIn: m.preambles_built_in_badge,
+		project: m.tickets_project,
+	};
+	let filter = $state('all');
+	const filtered = $derived(Boolean(query.trim()) || filter !== 'all');
+	let importer = $state<HTMLInputElement>();
+	const visiblePreambles = $derived(
+		filterPreambles(preambles.snapshot?.preambles ?? [], query, filter),
+	);
 	let formIsStale = $derived(
-		form.kind === 'edit' &&
-			(editConflict ||
-				(preambles.snapshot !== null && preambles.snapshot.revision !== form.revision)),
+		form.kind === 'edit' && preambles.snapshot?.revision !== form.revision,
 	);
 
-	$effect(() => {
-		if (!active) return;
-		untrack(() => void preambles.loadInBackground());
-	});
+	onMount(() => void preambles.loadInBackground());
 
-	function openCreate(): void {
+	function openCreate(format: 'text' | 'python', file?: File): void {
 		if (operationLocked) return;
-		form = { kind: 'create' };
-		editConflict = false;
+		form = { kind: 'create', format, file };
 		operationError = null;
 	}
 
-	function openEdit(preamble: Preamble): void {
+	function openEdit(preamble: Preamble, data = false): void {
 		const revision = preambles.snapshot?.revision;
 		if (operationLocked || revision === undefined) return;
-		form = { kind: 'edit', preamble, revision };
-		editConflict = false;
+		form = { kind: 'edit', preamble, revision, data };
 		operationError = null;
 	}
 
 	function closeForm(): void {
-		form = { kind: 'closed' };
-		editConflict = false;
-	}
+		const id = form.kind === 'edit' ? form.preamble.id : null;
+		void tick().then(() => {
+			const target = id ? document.getElementById('preamble-' + id) : null;
+			(target ?? document.getElementById('new-preamble'))?.focus();
+		});
 
-	function openChat(chatId: string): void {
-		appShell.dismissPreambles();
-		void gotoChat(chatId);
+		form = { kind: 'closed' };
 	}
 
 	function openRemove(preamble: Preamble): void {
@@ -105,33 +115,32 @@
 		operationError = m.preambles_already_removed({ title });
 	}
 
-	async function save(definition: PreambleDefinitionInput): Promise<void> {
-		if (form.kind === 'edit' && formIsStale) {
-			editConflict = true;
-			throw new Error(m.preambles_edit_stale());
-		}
+	async function save(definition: PreambleDefinitionInput): Promise<Preamble | undefined> {
+		if (formIsStale) throw new Error(m.preambles_edit_stale());
 		if (operationLocked) {
 			throw new Error(m.preambles_changed_before_write());
 		}
 		catalogMutationBusy = true;
 		try {
 			if (form.kind === 'edit') {
-				await preambles.update(form.preamble.id, definition, form.revision);
+				const id = form.preamble.id;
+				const saved = await preambles.update(id, definition, form.revision);
+				return showSaved(saved, id);
 			} else if (form.kind === 'create') {
-				await preambles.create(definition);
+				const existing = new Set(preambles.snapshot?.preambles.map((p) => p.id));
+				const saved = await preambles.create(definition);
+				return showSaved(saved, saved.preambles.find((p) => !existing.has(p.id))?.id);
 			}
 		} catch (error) {
-			if (form.kind === 'edit' && error instanceof ApiError) {
-				if (error.errorCode === PREAMBLE_ERROR_CODES.revisionConflict) {
-					editConflict = true;
-				} else if (error.errorCode === PREAMBLE_ERROR_CODES.notFound) {
-					editConflict = true;
-					throw new Error(m.preambles_already_removed({ title: form.preamble.title }), {
-						cause: error,
-					});
-				}
-			}
-			throw error;
+			const code = error instanceof ApiError ? error.errorCode : null;
+			const removed = code === PREAMBLE_ERROR_CODES.notFound;
+			if (form.kind !== 'edit' || !(removed || code === PREAMBLE_ERROR_CODES.revisionConflict))
+				throw error;
+			form.revision = -1;
+			const { title } = form.preamble;
+			throw new Error(removed ? m.preambles_already_removed({ title }) : m.preambles_edit_stale(), {
+				cause: error,
+			});
 		} finally {
 			catalogMutationBusy = false;
 		}
@@ -141,7 +150,6 @@
 		if (!removeTarget || operationLocked) return;
 		const target = removeTarget;
 		catalogMutationBusy = true;
-		removing = true;
 		removeError = null;
 		try {
 			await preambles.remove(target.preamble.id, target.revision);
@@ -168,19 +176,22 @@
 			}
 			removeError = error instanceof Error ? error.message : m.preambles_remove_error();
 		} finally {
-			removing = false;
 			catalogMutationBusy = false;
 		}
 	}
 
 	async function move(preamble: Preamble, direction: 'up' | 'down'): Promise<void> {
-		if (operationLocked || normalizedQuery) return;
+		if (operationLocked) return;
+		await changeRow(() => preambles.move(preamble.id, direction), m.preambles_reorder_error);
+	}
+
+	async function changeRow(run: () => Promise<unknown>, failure: () => string): Promise<void> {
 		catalogMutationBusy = true;
 		operationError = null;
 		try {
-			await preambles.move(preamble.id, direction);
+			await run();
 		} catch (error) {
-			operationError = error instanceof Error ? error.message : m.preambles_reorder_error();
+			operationError = error instanceof Error ? error.message : failure();
 		} finally {
 			catalogMutationBusy = false;
 		}
@@ -190,30 +201,17 @@
 		if (operationLocked || preamble.enabled === enabled) return;
 		const revision = preambles.snapshot?.revision;
 		if (revision === undefined) return;
-		catalogMutationBusy = true;
-		operationError = null;
-		try {
-			await preambles.update(
-				preamble.id,
-				{
-					enabled,
-					title: preamble.title,
-					...(preamble.snippetShortName
-						? { snippetShortName: preamble.snippetShortName }
-						: {}),
-					content: preamble.content,
-					...(preamble.script ? { script: preamble.script } : {}),
-					scope: preamble.scope,
-					agentIds: preamble.agentIds,
-					tagFilter: preamble.tagFilter,
-				},
-				revision,
-			);
-		} catch (error) {
-			operationError = error instanceof Error ? error.message : m.preambles_toggle_error();
-		} finally {
-			catalogMutationBusy = false;
-		}
+		const { title, snippetShortName, content, script, scope, agentIds, tagFilter } = preamble;
+		const next = { enabled, title, snippetShortName, content, script, scope, agentIds, tagFilter };
+		await changeRow(() => preambles.update(preamble.id, next, revision), m.preambles_toggle_error);
+	}
+
+	function showSaved(snapshot: PreamblesSnapshot, id?: string) {
+		const preamble = snapshot.preambles.find((p) => p.id === id);
+		if (preamble) {
+			form = { kind: 'edit', preamble, revision: snapshot.revision };
+		} else closeForm();
+		return preamble;
 	}
 
 	async function refresh(): Promise<void> {
@@ -222,9 +220,11 @@
 		await preambles.refreshInBackground();
 	}
 
-	function openRestore(): void {
+	function openRestore(id?: string): void {
 		const revision = preambles.snapshot?.revision;
-		const entries = preambles.snapshot?.restorablePreambles ?? [];
+		const entries = (preambles.snapshot?.restorablePreambles ?? []).filter(
+			(p) => !id || p.id === id,
+		);
 		if (operationLocked || revision === undefined || entries.length === 0) return;
 		restoreTarget = { entries, revision };
 		restoreError = null;
@@ -235,7 +235,11 @@
 		catalogMutationBusy = true;
 		restoreError = null;
 		try {
-			await preambles.restore(ids, restoreTarget.revision);
+			const saved = await preambles.restore(ids, restoreTarget.revision);
+			if (form.kind === 'edit') {
+				restoreGeneration++;
+				showSaved(saved, form.preamble.id);
+			}
 			restoreTarget = null;
 		} catch (error) {
 			restoreError = error instanceof Error ? error.message : m.preambles_restore_error();
@@ -243,186 +247,245 @@
 			catalogMutationBusy = false;
 		}
 	}
+
+	let screen = $state<ReturnType<typeof PreambleEditorScreen>>();
+	let pendingLeave = $state<(() => void) | null>(null);
+	function requestLeave(leave: () => void) {
+		if (catalogMutationBusy || screen?.writing()) return;
+		if (screen?.hasChanges()) pendingLeave = leave;
+		else leave();
+	}
 </script>
 
-<div class="space-y-4">
-	<div class="flex flex-wrap items-center justify-between gap-2">
-		<Button
-			onclick={openCreate}
-			disabled={!preambles.hasLoaded || operationLocked}
-		>
-			<Plus class="mr-2 h-4 w-4" />
-			{m.preambles_add()}
-		</Button>
-		{#if preambles.hasLoaded}
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				onclick={() => void refresh()}
-				disabled={operationLocked}
-				title={m.preambles_refresh()}
-				aria-label={m.preambles_refresh()}
+<Dialog.Root open requestClose={() => requestLeave(() => appShell.closePreambles())}>
+	<Dialog.Content
+		transientKind="file-dialog"
+		layout={maximized ? 'sheet' : 'modal'}
+		class={maximized
+			? undefined
+			: 'flex flex-col gap-0 overflow-hidden p-0 max-sm:h-[var(--app-height,100dvh)] max-sm:max-h-[var(--app-height,100dvh)] max-sm:w-[var(--app-width,100%)] max-sm:max-w-full max-sm:rounded-none h-[calc(var(--app-height,100dvh)*0.86)] sm:w-[var(--app-width,100%)] sm:max-w-[min(calc(var(--app-width,100vw)*0.94),76rem)]'}
+	>
+		<Dialog.Description class="sr-only">{m.preambles_description()}</Dialog.Description>
+		{#if form.kind !== 'closed'}
+			{@const entry = form.kind === 'edit' ? form.preamble : null}
+			{#key restoreGeneration}
+				<PreambleEditorScreen
+					bind:this={screen}
+					preamble={entry}
+					textError={entry ? preambles.snapshot?.textErrors?.[entry.id] : undefined}
+					python={form.kind === 'create' && form.format === 'python'}
+					file={form.kind === 'create' ? form.file : undefined}
+					data={form.kind === 'edit' && form.data}
+					restorable={preambles.snapshot?.restorablePreambles?.some((p) => p.id === entry?.id) ??
+						false}
+					stale={formIsStale}
+					disabled={operationLocked}
+					onBack={() => requestLeave(closeForm)}
+					onSave={save}
+					onRestore={() => requestLeave(() => openRestore(entry?.id))}
+					onOpenChat={(id) =>
+						requestLeave(() => {
+							appShell.dismissPreambles();
+							void gotoChat(id);
+						})}
+				/>
+			{/key}
+		{:else}
+			<Dialog.Header
+				class="min-h-12 shrink-0 flex-row items-center gap-3 border-b py-2 ps-4 pe-12 sm:pe-19"
 			>
-				<RefreshCw class={preambles.isRefreshing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
-			</Button>
-		{/if}
-	</div>
-
-	{#if preambles.hasLoaded && preambles.preambles.length > 0}
-		<div class="space-y-1.5">
-			<label for="preambles-filter" class="sr-only">{m.preambles_filter_label()}</label>
-			<div class="relative">
-				<Search
-					class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-				/>
+				<Dialog.Title class="min-w-0 flex-1 truncate text-start text-base"
+					>{m.preambles_title()}</Dialog.Title
+				>
 				<input
-					id="preambles-filter"
-					type="search"
-					bind:value={query}
-					placeholder={m.preambles_filter_placeholder()}
-					class="h-10 w-full rounded-md border border-input bg-background py-2 pl-9 pr-10 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
+					hidden
+					type="file"
+					accept=".py"
+					bind:this={importer}
+					onchange={({ currentTarget }) => {
+						const file = currentTarget.files?.[0];
+						currentTarget.value = '';
+						if (file) openCreate('python', file);
+					}}
 				/>
-				{#if query}
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-sm"
-						class="absolute right-1 top-1/2 -translate-y-1/2"
-						onclick={() => (query = '')}
-						aria-label={m.preambles_clear_filter()}
-						title={m.preambles_clear_filter()}
+				<DropdownMenu>
+					<DropdownMenuTrigger
+						id="new-preamble"
+						class="flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+						disabled={!preambles.hasLoaded || operationLocked}
+						><Plus class="size-4" />{m.workflow_library_action_new()}<ChevronDown
+							class="size-3"
+						/></DropdownMenuTrigger
 					>
-						<X class="h-4 w-4" />
-					</Button>
-				{/if}
-			</div>
-			{#if normalizedQuery}
-				<p class="text-xs text-muted-foreground">{m.preambles_filter_reorder_help()}</p>
-			{/if}
-		</div>
-	{/if}
-
-	{#if operationError}
-		<p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-			{operationError}
-		</p>
-	{/if}
-	{#if preambles.hasLoaded && preambles.error}
-		<p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-			{preambles.error}
-		</p>
-	{/if}
-
-	{#if preambles.status === 'loading' || preambles.status === 'idle'}
-		<div class="flex min-h-48 items-center justify-center text-muted-foreground" role="status">
-			<Loader2 class="mr-2 h-5 w-5 animate-spin" />
-			{m.preambles_loading()}
-		</div>
-	{:else if preambles.status === 'error' && !preambles.hasLoaded}
-		<div class="flex min-h-48 flex-col items-center justify-center gap-3 text-center">
-			<CircleAlert class="h-6 w-6 text-destructive" />
-			<p class="max-w-md text-sm text-muted-foreground">
-				{preambles.error ?? m.preambles_load_error()}
-			</p>
-			<Button variant="secondary" onclick={() => void preambles.loadInBackground()}>
-				{m.preambles_retry()}
-			</Button>
-		</div>
-	{:else if preambles.preambles.length === 0}
-		<div class="flex min-h-48 flex-col items-center justify-center gap-2 text-center">
-			<FileText class="h-7 w-7 text-muted-foreground" />
-			<p class="text-sm font-medium text-foreground">{m.preambles_empty()}</p>
-			<p class="max-w-md text-xs text-muted-foreground">{m.preambles_empty_description()}</p>
-		</div>
-	{:else if visiblePreambles.length === 0}
-		<div class="flex min-h-48 flex-col items-center justify-center gap-2 text-center">
-			<Search class="h-7 w-7 text-muted-foreground" />
-			<p class="text-sm font-medium text-foreground">{m.preambles_no_matches()}</p>
-			<p class="max-w-md text-xs text-muted-foreground">{m.preambles_no_matches_description()}</p>
-		</div>
-	{:else}
-		<div class="space-y-2">
-			{#each visiblePreambles as preamble, index (preamble.id)}
-				<svelte:boundary>
-					<PreambleRow
-						{preamble}
-						{index}
-						total={preambles.preambles.length}
-						textError={preambles.snapshot?.textErrors?.[preamble.id]}
-						scriptError={preambles.snapshot?.scriptErrors?.[preamble.id]}
-						disabled={operationLocked}
-						reorderDisabled={Boolean(normalizedQuery)}
-						onEdit={() => openEdit(preamble)}
-						onOpenStorage={() => (storageTarget = preamble)}
-						onRemove={() => openRemove(preamble)}
-						onMoveUp={() => void move(preamble, 'up')}
-						onMoveDown={() => void move(preamble, 'down')}
-						onEnabledChange={(enabled) => void setEnabled(preamble, enabled)}
+					<DropdownMenuContent align="end">
+						<DropdownMenuItem onSelect={() => openCreate('text')}
+							><FileText />{m.preambles_script_markdown()}</DropdownMenuItem
+						>
+						<DropdownMenuItem onSelect={() => openCreate('python')}
+							><FileCode />{m.preambles_script_python()}</DropdownMenuItem
+						>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem onSelect={() => importer?.click()}
+							><FileUp />{m.preambles_script_import()}</DropdownMenuItem
+						>
+					</DropdownMenuContent></DropdownMenu
+				>
+			</Dialog.Header>
+			<div
+				class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5 sm:py-4"
+			>
+				<label
+					class="flex h-9 min-w-0 flex-[1_1_14rem] items-center gap-2 rounded-md border bg-background px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring sm:max-w-md"
+				>
+					<Search class="size-4 shrink-0" /><input
+						type="search"
+						aria-label={m.preambles_filter_label()}
+						class="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none sm:pointer-fine:text-sm"
+						placeholder={m.preambles_filter_placeholder()}
+						bind:value={query}
 					/>
-					{#snippet failed()}
-						<div class="rounded-md border border-destructive/50 p-3 text-sm text-destructive">
-							{m.preambles_row_error()}
-						</div>
-					{/snippet}
-				</svelte:boundary>
-			{/each}
-		</div>
-	{/if}
-	<div class="border-t border-border pt-3">
-		<Button
-			variant="outline"
-			disabled={operationLocked || !preambles.snapshot?.restorablePreambles?.length}
-			title={preambles.snapshot?.restorablePreambles?.length ? undefined : m.preambles_restore_none()}
-			onclick={openRestore}
-		>
-			{m.preambles_restore_built_in()}
-		</Button>
-		{#if !preambles.snapshot?.restorablePreambles?.length}
-			<p class="mt-2 text-xs text-muted-foreground">{m.preambles_restore_none()}</p>
+				</label>
+				<div class="flex rounded-lg bg-muted p-1 max-sm:w-full">
+					{#each Object.entries(filters) as [key, label] (key)}
+						<button
+							class={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium sm:flex-none sm:whitespace-nowrap sm:px-3 ' +
+								(filter === key
+									? 'bg-background text-foreground shadow-sm'
+									: 'text-muted-foreground')}
+							onclick={() => (filter = key)}
+							aria-pressed={filter === key}>{label()}</button
+						>
+					{/each}
+				</div>
+			</div>
+			<div
+				class="rows shrink-0 border-b bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground sm:px-5"
+			>
+				<span>{m.filetree_name()}</span><span class="hidden sm:block"
+					>{m.preambles_scope_label()}</span
+				><span class="text-center">{m.preambles_new_chats()}</span><span></span>
+			</div>
+			<div data-slot="preambles-scroll-body" class="min-h-0 flex-1 overflow-y-auto">
+				{#if operationError ?? preambles.error}<p class="p-4 text-sm text-destructive" role="alert">
+						{operationError ?? preambles.error}
+					</p>{/if}
+				{#if !preambles.hasLoaded && !preambles.error}<p class="flex gap-2 p-4 text-sm">
+						<Loader2 class="size-4 animate-spin" />{m.preambles_loading()}
+					</p>
+				{:else if preambles.hasLoaded && !visiblePreambles.length}<p
+						class="p-4 text-sm text-muted-foreground"
+					>
+						{filtered ? m.preambles_no_matches() : m.preambles_empty()}
+					</p>{/if}
+				{#each visiblePreambles as preamble, index (preamble.id)}
+					<svelte:boundary>
+						<PreambleRow
+							{preamble}
+							canMoveUp={!filtered && index > 0}
+							canMoveDown={!filtered && index < visiblePreambles.length - 1}
+							textError={preambles.snapshot?.textErrors?.[preamble.id]}
+							scriptError={preambles.snapshot?.scriptErrors?.[preamble.id]}
+							disabled={operationLocked}
+							onEdit={() => openEdit(preamble)}
+							onOpenStorage={() => openEdit(preamble, true)}
+							onRemove={() => openRemove(preamble)}
+							onMove={(direction) => void move(preamble, direction)}
+							onEnabledChange={(enabled) => void setEnabled(preamble, enabled)}
+						/>
+						{#snippet failed()}
+							<div class="rounded-md border border-destructive/50 p-3 text-sm text-destructive">
+								{m.preambles_row_error()}
+							</div>
+						{/snippet}
+					</svelte:boundary>
+				{/each}
+			</div>
+			<footer
+				class="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground"
+			>
+				<span>{m.preambles_title()} · {visiblePreambles.length}</span>
+				<button
+					class="ms-auto flex items-center gap-2 disabled:opacity-60"
+					disabled={operationLocked || !preambles.snapshot?.restorablePreambles?.length}
+					title={preambles.snapshot?.restorablePreambles?.length
+						? undefined
+						: m.preambles_restore_none()}
+					onclick={() => openRestore()}
+					><RotateCcw class="size-4" />{m.preambles_restore_built_in()}</button
+				>
+				<button
+					aria-label={m.preambles_refresh()}
+					disabled={operationLocked}
+					onclick={() => void refresh()}><RefreshCw class="size-4" /></button
+				>
+			</footer>
 		{/if}
-	</div>
-</div>
+		<button
+			type="button"
+			class="absolute end-12 top-4 hidden sm:block"
+			aria-label={maximized ? m.file_session_restore_dialog() : m.file_session_maximize_dialog()}
+			onclick={() => (maximized = !maximized)}
+		>
+			{#if maximized}<Minimize class="size-4" />{:else}<Maximize class="size-4" />{/if}
+		</button>
+		{#if pendingLeave}
+			<ConfirmDialog
+				open
+				compact
+				title={m.preambles_discard_title()}
+				description={m.preambles_discard_description()}
+				cancelLabel={m.tickets_keep()}
+				cancelVariant="secondary"
+				confirmLabel={m.preamble_storage_discard()}
+				onConfirm={() => {
+					const leave = pendingLeave;
+					pendingLeave = null;
+					leave?.();
+				}}
+				onCancel={() => (pendingLeave = null)}
+			/>
+		{/if}
+		{#if removeTarget}
+			<ConfirmDialog
+				open
+				compact
+				title={m.preambles_remove_title()}
+				description={m.preambles_remove_confirmation({ title: removeTarget.preamble.title })}
+				cancelLabel={m.preambles_cancel()}
+				cancelVariant="secondary"
+				confirmLabel={catalogMutationBusy ? m.preambles_removing() : m.preambles_remove()}
+				pending={catalogMutationBusy}
+				confirmDisabled={operationLocked}
+				error={removeError}
+				onConfirm={() => void confirmRemove()}
+				onCancel={closeRemove}
+			/>
+		{/if}
+		{#if restoreTarget}
+			<RestoreBuiltInPreamblesDialog
+				preambles={restoreTarget.entries}
+				pending={catalogMutationBusy}
+				error={restoreError}
+				onRestore={(ids) => void restoreBuiltIns(ids)}
+				onClose={() => (restoreTarget = null)}
+			/>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
-{#if form.kind !== 'closed'}
-	<PreambleFormDialog
-		open
-		preamble={form.kind === 'edit' ? form.preamble : null}
-		isStale={formIsStale}
-		disabled={operationLocked}
-		onSave={save}
-		onOpenChat={openChat}
-		onClose={closeForm}
-	/>
-{/if}
-{#if storageTarget}
-	<PreambleStorageDialog
-		preamble={storageTarget}
-		onOpenChat={openChat}
-		onClose={() => (storageTarget = null)}
-	/>
-{/if}
-{#if removeTarget}
-	<ConfirmDialog
-		open
-		compact
-		title={m.preambles_remove_title()}
-		description={m.preambles_remove_confirmation({ title: removeTarget.preamble.title })}
-		cancelLabel={m.preambles_cancel()}
-		cancelVariant="secondary"
-		confirmLabel={removing ? m.preambles_removing() : m.preambles_remove()}
-		pending={removing}
-		confirmDisabled={operationLocked}
-		error={removeError}
-		onConfirm={() => void confirmRemove()}
-		onCancel={closeRemove}
-	/>
-{/if}
-{#if restoreTarget}
-	<RestoreBuiltInPreamblesDialog
-		preambles={restoreTarget.entries}
-		pending={catalogMutationBusy}
-		error={restoreError}
-		onRestore={(ids) => void restoreBuiltIns(ids)}
-		onClose={() => (restoreTarget = null)}
-	/>
-{/if}
+<style>
+	.rows,
+	[data-slot='preambles-scroll-body'] :global(article.row) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 24% 5.25rem 2rem;
+		align-items: center;
+		column-gap: 0.75rem;
+	}
+	@media (width < 40rem) {
+		.rows,
+		[data-slot='preambles-scroll-body'] :global(article.row) {
+			grid-template-columns: minmax(0, 1fr) 4rem 1.5rem;
+			column-gap: 0.5rem;
+		}
+	}
+</style>

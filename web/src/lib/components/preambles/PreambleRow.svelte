@@ -1,228 +1,179 @@
 <script lang="ts">
-	import { Button } from '$lib/components/ui/button';
+	import { getLocalSettings } from '$lib/context';
 	import { Switch } from '$lib/components/ui/switch';
-	import AgentPill from '$lib/components/shared/AgentPill.svelte';
-	import ColoredTag from '$lib/components/shared/ColoredTag.svelte';
+	import {
+		DropdownMenu,
+		DropdownMenuContent,
+		DropdownMenuItem,
+		DropdownMenuSeparator,
+		DropdownMenuTrigger,
+	} from '$lib/components/ui/dropdown-menu';
 	import type { Preamble } from '$shared/preambles';
-	import ArrowDown from '@lucide/svelte/icons/arrow-down';
-	import ArrowUp from '@lucide/svelte/icons/arrow-up';
-	import Database from '@lucide/svelte/icons/database';
-	import Pencil from '@lucide/svelte/icons/pencil';
-	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Code from '@lucide/svelte/icons/code';
+	import FileText from '@lucide/svelte/icons/file-text';
+	import Scissors from '@lucide/svelte/icons/scissors';
+	import Folder from '@lucide/svelte/icons/folder';
 	import * as m from '$lib/paraglide/messages.js';
-
+	import { isManualOnly } from './preamble-form-state.svelte.js';
+	const settings = getLocalSettings();
 	interface Props {
 		preamble: Preamble;
-		index: number;
-		total: number;
+		canMoveUp: boolean;
+		canMoveDown: boolean;
 		textError?: string;
 		scriptError?: string;
-		disabled?: boolean;
-		reorderDisabled?: boolean;
+		disabled: boolean;
 		onEdit: () => void;
 		onOpenStorage: () => void;
 		onRemove: () => void;
-		onMoveUp: () => void;
-		onMoveDown: () => void;
+		onMove: (direction: 'up' | 'down') => void;
 		onEnabledChange: (enabled: boolean) => void;
 	}
 
 	let {
 		preamble,
-		index,
-		total,
+		canMoveUp,
+		canMoveDown,
 		textError,
 		scriptError,
-		disabled = false,
-		reorderDisabled = false,
+		disabled,
 		onEdit,
 		onOpenStorage,
 		onRemove,
-		onMoveUp,
-		onMoveDown,
+		onMove,
 		onEnabledChange,
 	}: Props = $props();
 
+	const descriptionId = $props.id();
 	const active = $derived(preamble.enabled && !textError && !scriptError);
 
-	function projectPathBadgeLabel(count: number): string {
-		if (count === 1) return m.preambles_project_path_badge_singular();
-		return m.preambles_project_path_badge_plural({ count });
-	}
-
-	function tagFilterTitle(): string {
-		if (preamble.tagFilter.mode === 'all') return m.preambles_tag_filter_all();
-		return m.preambles_tag_filter_any();
-	}
+	const scope = $derived(
+		preamble.scope.type === 'global'
+			? m.preambles_global_badge()
+			: preamble.scope.rules.map((rule) => rule.projectPath).join(', '),
+	);
+	const shortScope = $derived.by(() => {
+		if (preamble.scope.type === 'global') return scope;
+		const { rules } = preamble.scope;
+		const path = rules[0]?.projectPath ?? '';
+		const label = path.split(/[\\/]/u).filter(Boolean).slice(-2).join('/') || path;
+		return rules.length > 1 ? label + ' +' + (rules.length - 1) : label;
+	});
+	const error = $derived(textError ?? scriptError);
 </script>
 
 <article
 	data-slot="preamble-row"
-	class="rounded-md border border-border p-3 transition-colors {active
-		? 'bg-card'
-		: 'bg-muted/30'}"
+	class="row border-b border-border/65 px-4 hover:bg-muted/40 sm:px-5"
 >
-	<div class="flex min-w-0 items-start gap-3">
-		<div class="min-w-0 flex-1 space-y-2">
-			<div class="flex min-w-0 flex-wrap items-center gap-2">
-				<h3
-					data-slot="preamble-row-title"
-					class="min-w-0 truncate text-sm font-medium text-foreground"
-					title={preamble.title}
-				>
-					{preamble.title}
-				</h3>
-				{#if preamble.builtIn}
+	<button
+		id={'preamble-' + preamble.id}
+		class="row col-span-1 min-w-0 py-2 text-start sm:col-span-2 sm:grid-cols-subgrid"
+		{disabled}
+		aria-label={m.preambles_edit_named({ title: preamble.title })}
+		aria-describedby={descriptionId}
+		onclick={onEdit}
+	>
+		<span
+			class="grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 sm:flex sm:min-h-8 sm:gap-3"
+		>
+			{#if preamble.script !== undefined}<Code
+					class="row-span-2 size-4 shrink-0 text-muted-foreground"
+				/>{:else}<FileText class="row-span-2 size-4 shrink-0 text-muted-foreground" />{/if}
+			<span class="min-w-0 max-sm:contents">
+				<span class="contents sm:flex sm:items-center sm:gap-2">
 					<span
-						data-slot="preamble-built-in"
-						class="rounded-full bg-tag-purple px-2 py-0.5 text-xs text-tag-purple-foreground"
+						data-slot="preamble-row-title"
+						class="col-span-2 block truncate text-sm font-medium"
+						title={preamble.title}>{preamble.title}</span
 					>
-						{m.preambles_built_in_badge()}
+					<span
+						class={[
+							'col-start-2 block shrink-0 max-sm:truncate text-xs text-muted-foreground',
+							!preamble.builtIn && 'sm:hidden',
+						]}
+					>
+						{#if preamble.builtIn}<span
+								data-slot="preamble-built-in"
+								class="rounded-full bg-tag-purple px-2 py-0.5 text-tag-purple-foreground"
+								>{m.preambles_built_in_badge()}</span
+							>{:else}{m.preambles_yours()}{/if}<span class="sm:hidden">&nbsp;· {shortScope}</span>
 					</span>
-				{/if}
-				{#if preamble.scope.type === 'global'}
-					<span class="rounded-full bg-accent px-2 py-0.5 text-xs text-accent-foreground">
-						{m.preambles_global_badge()}
-					</span>
-				{:else}
-					<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-						{projectPathBadgeLabel(preamble.scope.rules.length)}
-					</span>
-				{/if}
-				{#if !preamble.enabled && !textError && !scriptError}
-					<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-						{m.preambles_manual_only_badge()}
-					</span>
-				{/if}
-			</div>
-			<p class="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-				{preamble.script !== undefined ? m.preambles_script_python() : preamble.content}
-			</p>
-			{#if textError}
-				<p data-slot="preamble-row-error" class="break-words text-xs text-destructive">
-					{textError}
-				</p>
-			{:else if scriptError}
-				<p data-slot="preamble-row-error" class="break-words text-xs text-destructive">
-					{scriptError}
-				</p>
-				<p data-slot="preamble-row-edit-hint" class="break-words text-xs text-destructive">
-					{m.preambles_script_outdated()}
-				</p>
-			{/if}
-			{#if preamble.agentIds.length > 0 || preamble.tagFilter.tags.length > 0}
-				<div
-					class="flex flex-wrap items-center gap-1"
-					data-slot="preamble-row-filters"
-					title={preamble.tagFilter.tags.length > 0 ? tagFilterTitle() : undefined}
+				</span>
+				{#if error}<span
+						class="col-span-2 col-start-2 block text-xs break-words text-destructive"
+						data-slot="preamble-row-error">{error}</span
+					>{#if scriptError}<span class="col-span-2 col-start-2 block text-xs text-destructive"
+							>{m.preambles_script_outdated()}</span
+						>{/if}{/if}
+			</span>
+			{#if preamble.snippetShortName}
+				{@const name = preamble.snippetShortName}
+				<span
+					class="col-start-3 row-start-2 flex max-w-20 items-center sm:max-w-1/3 gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+					title={m.preambles_snippet_short_name_help({ name, trigger: settings.snippetTrigger })}
+					><Scissors class="size-3 shrink-0" /><span class="truncate">{name}</span></span
 				>
-					{#each preamble.agentIds as agentId (agentId)}
-						<svelte:boundary>
-							<span data-slot="preamble-row-agent-filter">
-								<AgentPill {agentId} />
-							</span>
-							{#snippet failed()}
-								<span class="text-xs text-muted-foreground">
-									{m.preamble_selection_row_unavailable()}
-								</span>
-							{/snippet}
-						</svelte:boundary>
-					{/each}
-					{#if preamble.tagFilter.tags.length > 0}
-						<span class="contents" data-slot="preamble-row-tag-filters">
-							{#each preamble.tagFilter.tags as tag (tag)}
-								<svelte:boundary>
-									<ColoredTag label={tag} autoColor />
-									{#snippet failed()}
-										<span class="text-xs text-muted-foreground">
-											{m.preamble_selection_row_unavailable()}
-										</span>
-									{/snippet}
-								</svelte:boundary>
-							{/each}
-						</span>
-					{/if}
-				</div>
 			{/if}
-			{#if preamble.scope.type === 'project-paths'}
-				<ul class="space-y-1">
-					{#each preamble.scope.rules as rule (rule.projectPath)}
-						<li class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-							<span class="min-w-0 truncate" title={rule.projectPath}>{rule.projectPath}</span>
-							<span class="shrink-0 rounded bg-muted px-1.5 py-0.5">
-								{rule.includeNested ? m.preambles_nested_badge() : m.preambles_exact_badge()}
-							</span>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		</div>
-		<div class="grid shrink-0 grid-cols-2 gap-1 sm:flex sm:items-center">
-			<Switch
-				class={[
-					'mx-auto mb-1 sm:col-span-1 sm:mb-0 sm:mr-1',
-					preamble.script === undefined ? 'col-span-2' : 'self-center',
-				]}
+		</span>
+		<span
+			title={scope}
+			class="hidden min-w-0 items-center gap-2 text-xs text-muted-foreground sm:flex"
+			>{#if preamble.scope.type !== 'global'}<Folder class="size-4 shrink-0" />{/if}<span
+				class="truncate">{shortScope}</span
+			></span
+		>
+	</button>
+	<div class="flex justify-center">
+		{#if isManualOnly(preamble)}<span class="text-xs text-muted-foreground"
+				>{m.preambles_manual()}</span
+			>
+		{:else}<Switch
 				checked={active}
-				disabled={disabled || Boolean(textError || scriptError)}
+				disabled={disabled || !!error}
 				onCheckedChange={onEnabledChange}
 				aria-label={active
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })
 					: m.preambles_include_by_default_toggle({ title: preamble.title })}
-			/>
-			{#if preamble.script !== undefined}
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					onclick={onOpenStorage}
-					{disabled}
-					title={m.preamble_storage_title({ title: preamble.title })}
-					aria-label={m.preamble_storage_title({ title: preamble.title })}
-				>
-					<Database class="h-4 w-4" />
-				</Button>
-			{/if}
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				onclick={onMoveUp}
-				disabled={disabled || reorderDisabled || index === 0}
-				title={m.preambles_move_up_named({ title: preamble.title })}
-				aria-label={m.preambles_move_up_named({ title: preamble.title })}
-			>
-				<ArrowUp class="h-4 w-4" />
-			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				onclick={onMoveDown}
-				disabled={disabled || reorderDisabled || index === total - 1}
-				title={m.preambles_move_down_named({ title: preamble.title })}
-				aria-label={m.preambles_move_down_named({ title: preamble.title })}
-			>
-				<ArrowDown class="h-4 w-4" />
-			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				onclick={onEdit}
-				{disabled}
-				title={m.preambles_edit_named({ title: preamble.title })}
-				aria-label={m.preambles_edit_named({ title: preamble.title })}
-			>
-				<Pencil class="h-4 w-4" />
-			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				class="text-destructive hover:text-destructive"
-				onclick={onRemove}
-				{disabled}
-				title={m.preambles_remove_named({ title: preamble.title })}
-				aria-label={m.preambles_remove_named({ title: preamble.title })}
-			>
-				<Trash2 class="h-4 w-4" />
-			</Button>
-		</div>
+			/>{/if}
 	</div>
+	<DropdownMenu>
+		<DropdownMenuTrigger
+			{disabled}
+			class="grid h-9 place-items-center rounded hover:bg-accent"
+			aria-label={m.preambles_more({ title: preamble.title })}
+			><Ellipsis class="size-4" /></DropdownMenuTrigger
+		>
+		<DropdownMenuContent align="end">
+			<DropdownMenuItem disabled={!canMoveUp} onSelect={() => onMove('up')}
+				>{m.sidebar_move_up()}</DropdownMenuItem
+			>
+			<DropdownMenuItem disabled={!canMoveDown} onSelect={() => onMove('down')}
+				>{m.sidebar_move_down()}</DropdownMenuItem
+			>
+			{#if preamble.script !== undefined}<DropdownMenuItem onSelect={onOpenStorage}
+					>{m.preamble_storage_open()}</DropdownMenuItem
+				>{/if}
+			<DropdownMenuSeparator />
+			<DropdownMenuItem class="text-destructive" onSelect={onRemove}
+				>{m.preambles_remove()}</DropdownMenuItem
+			>
+		</DropdownMenuContent></DropdownMenu
+	>
+	<span id={descriptionId} class="sr-only">
+		{preamble.builtIn ? m.preambles_built_in_badge() : m.preambles_yours()} · {scope}
+		{#if preamble.snippetShortName}{m.preambles_snippet_short_name_help({
+				name: preamble.snippetShortName,
+				trigger: settings.snippetTrigger,
+			})}{/if}
+		{error ?? ''}
+	</span>
 </article>
+
+<style>
+	button.row {
+		display: grid;
+		align-items: center;
+	}
+</style>

@@ -7,7 +7,7 @@ Los preámbulos son instrucciones reutilizables que se aplican en momentos concr
 
 ## Crear y definir el ámbito {#create-and-scope}
 
-Abre **Preámbulos** desde el menú Más acciones de la barra lateral. Dale a la entrada un título descriptivo y un texto de instrucción. Establécelo como global o restríngelo a rutas de proyecto. Las reglas de ruta incluyen un ejecutor, porque el mismo nombre de directorio en equipos distintos no es el mismo proyecto.
+Abre **Preámbulos** desde el menú Más acciones de la barra lateral. Elige **Nuevo > Markdown** para texto o **Nuevo > Python** para un script. Escribe el título y las instrucciones en el editor. En **Configuración**, elige el ámbito y activa el uso automático en chats nuevos para ver los filtros de agentes y etiquetas. Las reglas de ruta incluyen un ejecutor, porque el mismo nombre de directorio en equipos distintos no es el mismo proyecto.
 
 Los filtros de agente y de etiqueta restringen los valores predeterminados automáticos. Las selecciones manuales siguen respetando el ámbito de proyecto y ejecutor. Incluye directorios anidados solo cuando la regla deba cubrirlos. Reordena las entradas cuando el orden de las instrucciones importe. Mantén cada preámbulo centrado para que quien lo lea entienda su efecto antes de seleccionarlo.
 
@@ -40,7 +40,7 @@ Las entradas incluidas tienen la marca **Integrado** y siguen la versión instal
 
 Prefiere estos preámbulos para las solicitudes nuevas de los asistentes. Los preámbulos de texto `Garcon:` más antiguos para identidad, mensajes, agentes delegados, programaciones, tickets y Captain siguen disponibles para las integraciones XML existentes. Los comandos XML y las llamadas de Python usan las mismas [reglas de Script](/es/permissions/#script-rules).
 
-Para compartir tus propias funciones, elige **Importar .py** en Preámbulos. Inspecciona el código fuente y guarda; guardar comprueba el script. **Vista previa de grupos** muestra opcionalmente primero las instrucciones y las funciones invocables de cada rol. Selecciona el grupo previsto para cada chat. Un grupo no concede ningún permiso. Consulta la [guía de preámbulos de Python](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
+Para compartir tus funciones, elige **Nuevo > Importar .py**. Garcon comprueba el script mientras lo editas. Revisa el código y abre **Vista previa de grupos** para ver las instrucciones y funciones de cada rol antes de guardar. Selecciona el grupo previsto para cada chat. Un grupo no concede ningún permiso. Consulta la [guía de preámbulos de Python](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
 
 ## Variables y límites {#variables-and-limits}
 

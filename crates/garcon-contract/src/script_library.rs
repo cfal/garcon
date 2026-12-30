@@ -152,9 +152,11 @@ impl ExpressionCost {
     }
 }
 
-fn check_complexity(source: &str) -> Result<(), String> {
+fn check_complexity(
+    source: &str,
+    lexer: &mut ruff_python_parser::lexer::Lexer,
+) -> Result<(), String> {
     use TokenKind as T;
-    let mut lexer = ruff_python_parser::lexer::lex(source, ruff_python_parser::Mode::Module);
     let mut indentation = 0usize;
     let mut cost = ExpressionCost::default();
     let mut delimiters = Vec::new();
@@ -232,7 +234,9 @@ pub fn parse_library(source: &str) -> Result<Library, String> {
     {
         return Err("Invalid preamble source".into());
     }
-    check_complexity(source)?;
+    let mut lexer = ruff_python_parser::lexer::lex(source, ruff_python_parser::Mode::Module);
+    check_complexity(source, &mut lexer)
+        .map_err(|e| located(source, lexer.current_range().start().to_usize(), e))?;
     let parsed = ruff_python_parser::parse_module(source)
         .map_err(|e| located(source, e.location.start().to_usize(), e))?;
     if !parsed.unsupported_syntax_errors().is_empty() {

@@ -15,7 +15,7 @@ import {
 	stopWorkflowRun,
 	validateWorkflow,
 } from '$lib/api/workflows.js';
-import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+import { sourceEditorSettings, type SourceEditorSettings } from './source/workflow-source-view.svelte.js';
 import { resolveFileIdentity } from '$lib/api/files.js';
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import {
@@ -78,10 +78,7 @@ const browserIntentReceiptStorage: WorkflowIntentReceiptStorage = {
 };
 
 export function createWorkflowWorkspace(
-	settings: Pick<
-		LocalSettingsStore,
-		'codeEditorVimMode' | 'codeEditorWordWrap' | 'codeEditorLineNumbers' | 'codeEditorFontSize'
-	>,
+	settings: SourceEditorSettings,
 	files: Pick<FileSessionRegistry, 'documents' | 'open'>,
 ): WorkflowWorkspace {
 	return new WorkflowWorkspace({
@@ -124,19 +121,6 @@ export function createWorkflowWorkspace(
 			previewBudget: previewWorkflowBudget,
 			extendBudget: extendWorkflowBudget,
 		},
-		editorSettings: () => ({
-			get vimMode() {
-				return settings.codeEditorVimMode;
-			},
-			get wordWrap() {
-				return settings.codeEditorWordWrap;
-			},
-			get showLineNumbers() {
-				return settings.codeEditorLineNumbers;
-			},
-			get fontSize() {
-				return Number.parseInt(settings.codeEditorFontSize, 10) || 12;
-			},
-		}),
+		editorSettings: () => sourceEditorSettings(settings),
 	});
 }

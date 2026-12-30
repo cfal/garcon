@@ -5,7 +5,7 @@
 	import { isDirectAgentId } from '$lib/agents/direct-agents.js';
 	import { getTagColorClasses } from '$lib/utils/tag-colors';
 	import type { AgentId } from '$shared/agents';
-	import type { PreambleTagMatchMode } from '$shared/preambles';
+	import type { PreambleFormState } from './preamble-form-state.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	interface AgentOption {
@@ -13,33 +13,17 @@
 		readonly label: string;
 	}
 
-	interface Props {
-		agents: readonly AgentOption[];
-		selectedAgentIds: readonly AgentId[];
-		tags: readonly string[];
-		tagMatchMode: PreambleTagMatchMode;
-		knownTags: readonly string[];
-		allowDirectChats: boolean;
-		disabled?: boolean;
-		onToggleAgent: (agentId: AgentId) => boolean;
-		onAddTag: (tag: string) => boolean;
-		onRemoveTag: (tag: string) => void;
-		onTagMatchModeChange: (mode: PreambleTagMatchMode) => void;
-	}
-
 	let {
+		form,
 		agents,
-		selectedAgentIds,
-		tags,
-		tagMatchMode,
 		knownTags,
 		allowDirectChats,
-		disabled = false,
-		onToggleAgent,
-		onAddTag,
-		onRemoveTag,
-		onTagMatchModeChange,
-	}: Props = $props();
+	}: {
+		form: PreambleFormState;
+		agents: readonly AgentOption[];
+		knownTags: readonly string[];
+		allowDirectChats: boolean;
+	} = $props();
 
 	let tagInput = $state('');
 	let agentError = $state<string | null>(null);
@@ -48,11 +32,11 @@
 
 	const agentOptions = $derived.by(() => {
 		const byId = new Map(agents.map((agent) => [agent.id, agent]));
-		for (const agentId of selectedAgentIds) {
+		for (const agentId of form.agentIds) {
 			if (!byId.has(agentId)) byId.set(agentId, { id: agentId, label: agentId });
 		}
 
-		const selected = new Set(selectedAgentIds);
+		const selected = new Set(form.agentIds);
 		const standardAgents: AgentOption[] = [];
 		const directAgents: AgentOption[] = [];
 		for (const agent of byId.values()) {
@@ -66,7 +50,7 @@
 	});
 
 	function handleAgentToggle(agentId: AgentId): void {
-		if (onToggleAgent(agentId)) {
+		if (form.toggleAgent(agentId)) {
 			agentError = null;
 			return;
 		}
@@ -75,7 +59,7 @@
 
 	function handleAddTag(): void {
 		if (!tagInput.trim()) return;
-		if (!onAddTag(tagInput)) {
+		if (!form.addTag(tagInput)) {
 			tagError = m.preambles_tag_filter_invalid();
 			return;
 		}
@@ -109,8 +93,7 @@
 						agentId={agent.id}
 						label={agent.label}
 						appearance="neutral"
-						selected={selectedAgentIds.includes(agent.id)}
-						{disabled}
+						selected={form.agentIds.includes(agent.id)}
 						ariaLabel={m.preambles_agent_filter_toggle({ agent: agent.label })}
 						onclick={() => handleAgentToggle(agent.id)}
 						class="px-2 py-1 text-xs transition-opacity hover:opacity-80 disabled:opacity-50"
@@ -136,9 +119,8 @@
 				<input
 					type="radio"
 					name={`${componentId}-tag-match-mode`}
-					checked={tagMatchMode === 'any'}
-					{disabled}
-					onchange={() => onTagMatchModeChange('any')}
+					value="any"
+					bind:group={form.tagFilterMode}
 				/>
 				{m.preambles_tag_filter_any()}
 			</label>
@@ -146,23 +128,21 @@
 				<input
 					type="radio"
 					name={`${componentId}-tag-match-mode`}
-					checked={tagMatchMode === 'all'}
-					{disabled}
-					onchange={() => onTagMatchModeChange('all')}
+					value="all"
+					bind:group={form.tagFilterMode}
 				/>
 				{m.preambles_tag_filter_all()}
 			</label>
 		</div>
 		<div class="flex flex-wrap items-center gap-1.5">
-			{#each tags as tag (tag)}
+			{#each form.tagFilterTags as tag (tag)}
 				<svelte:boundary>
 					<button
 						type="button"
 						class="inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-sm font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 {getTagColorClasses(
 							tag,
 						)}"
-						{disabled}
-						onclick={() => onRemoveTag(tag)}
+						onclick={() => form.removeTag(tag)}
 						aria-label={m.preambles_tag_filter_remove({ tag })}
 					>
 						{tag}
@@ -181,7 +161,6 @@
 				type="text"
 				list={`${componentId}-known-tags`}
 				bind:value={tagInput}
-				{disabled}
 				onkeydown={handleTagKeydown}
 				placeholder={m.preambles_tag_filter_placeholder()}
 				aria-label={m.preambles_tag_filter_add_label()}
@@ -194,12 +173,7 @@
 					<option value={tag}></option>
 				{/each}
 			</datalist>
-			<Button
-				type="button"
-				variant="secondary"
-				onclick={handleAddTag}
-				disabled={disabled || !tagInput.trim()}
-			>
+			<Button type="button" variant="secondary" onclick={handleAddTag} disabled={!tagInput.trim()}>
 				{m.preambles_tag_filter_add()}
 			</Button>
 		</div>

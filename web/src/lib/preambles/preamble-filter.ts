@@ -13,6 +13,11 @@ export function matchesPreambleFilter(preamble: Preamble, query: string): boolea
 export function filterPreambles(
 	preambles: readonly Preamble[],
 	query: string,
+	category = 'all',
 ): readonly Preamble[] {
-	return preambles.filter((preamble) => matchesPreambleFilter(preamble, query));
+	return preambles.filter((entry) => {
+		if (!matchesPreambleFilter(entry, query)) return false;
+		if (category === 'project') return entry.scope.type === 'project-paths';
+		return category === 'all' || Boolean(entry.builtIn) === (category === 'builtIn');
+	});
 }

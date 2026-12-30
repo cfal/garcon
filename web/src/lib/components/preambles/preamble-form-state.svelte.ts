@@ -7,11 +7,16 @@ import {
 	PREAMBLE_TAG_FILTER_MAX_COUNT,
 	PREAMBLE_TAG_MAX_CODE_POINTS,
 	PREAMBLE_TITLE_MAX_CODE_POINTS,
+	type ScriptPreamblePreview,
 	type Preamble,
 	type PreambleDefinitionInput,
 	type PreambleScope,
 	type PreambleTagMatchMode,
 } from '$shared/preambles';
+import { WorkflowSourceBuffer } from '$lib/workflows/source/workflow-source-buffer.svelte.js';
+import { canonicalLfText } from '$lib/workflows/source/workflow-source-offsets.js';
+import { ApiError } from '$lib/api/client.js';
+import { previewScriptPreamble } from '$lib/api/preambles.js';
 import type { AgentId } from '$shared/agents';
 import { SNIPPET_SHORT_NAME_PATTERN } from '$shared/snippets';
 import { normalizeTagSlug } from '$lib/utils/tags.js';
@@ -32,17 +37,8 @@ export class PreambleFormState {
 	enabled = $state(true);
 	title = $state('');
 	snippetShortName = $state('');
-	content = $state('');
-	script = $state<string | undefined>();
 	readingFile = $state(false);
-	#editingInstalledScript = false;
-	#unchanged = '';
-
-	importScript(source: string, filename: string): void {
-		this.script = source;
-		if (!this.#editingInstalledScript) this.enabled = false;
-		if (!this.title.trim()) this.title = filename.replace(/\.py$/iu, '');
-	}
+	#unchanged = $state('');
 	scopeType = $state<'global' | 'project-paths'>('global');
 	pathRules = $state<PreamblePathRuleDraft[]>([]);
 	agentIds = $state<AgentId[]>([]);
@@ -50,6 +46,17 @@ export class PreambleFormState {
 	tagFilterTags = $state<string[]>([]);
 	saving = $state(false);
 	error = $state<string | null>(null);
+	readonly isScript: boolean;
+	readonly buffer: WorkflowSourceBuffer;
+
+	constructor(preamble: Preamble | null = null, python = false) {
+		this.isScript = preamble ? preamble.script !== undefined : python;
+		this.buffer = new WorkflowSourceBuffer(
+			this.isScript ? 'preamble.py' : 'preamble.md',
+			canonicalLfText(preamble?.script ?? preamble?.content ?? ''),
+		);
+		this.reset(preamble);
+	}
 
 	get titleError(): string | null {
 		const title = this.title.trim();
@@ -62,32 +69,30 @@ export class PreambleFormState {
 	}
 
 	readonly contentError = $derived.by((): string | null => {
-		if (this.script !== undefined) {
-			if (this.script.length > PREAMBLE_SCRIPT_MAX_BYTES ||
-				utf8Encoder.encode(this.script).length > PREAMBLE_SCRIPT_MAX_BYTES) {
-				return m.preambles_script_size_limit();
-			}
-			return this.script.trim() ? null : m.preambles_content_required();
+		const text = this.buffer.content;
+		if (!text.trim()) return m.preambles_content_required();
+		if (this.isScript) {
+			return text.length > PREAMBLE_SCRIPT_MAX_BYTES ||
+				utf8Encoder.encode(text).length > PREAMBLE_SCRIPT_MAX_BYTES
+				? m.preambles_script_size_limit()
+				: null;
 		}
-		if (!this.content.trim()) return m.preambles_content_required();
-		if (this.content.length > PREAMBLE_CONTENT_MAX_LENGTH) {
-			return m.preambles_content_too_long();
-		}
-		if (this.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)) {
+		if (text.length > PREAMBLE_CONTENT_MAX_LENGTH) return m.preambles_content_too_long();
+		if (text.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)) {
 			return m.preambles_content_reserved_separator();
 		}
 		return null;
 	});
 
 	get snippetShortNameError(): string | null {
-		if (this.script !== undefined || !this.snippetShortName) return null;
+		if (this.isScript || !this.snippetShortName) return null;
 		if (!SNIPPET_SHORT_NAME_PATTERN.test(this.snippetShortName)) {
 			return m.preambles_snippet_short_name_invalid();
 		}
 		return null;
 	}
 
-	private get scopeError(): string | null {
+	get scopeError(): string | null {
 		return (
 			this.scopeGroupError ??
 			this.pathRules.map((rule) => this.pathRuleError(rule.key)).find(Boolean) ??
@@ -104,20 +109,17 @@ export class PreambleFormState {
 		return null;
 	}
 
-	get canSave(): boolean {
-		return (
-			!this.saving &&
-			!this.readingFile &&
-			!this.titleError &&
-			!this.snippetShortNameError &&
-			!this.contentError &&
-			!this.scopeError
-		);
+	get problem(): string | null {
+		return this.titleError ?? this.contentError ?? this.snippetShortNameError ?? this.scopeError;
 	}
 
-	get hasChanges(): boolean {
-		return this.#contents() !== this.#unchanged;
+	get canSave(): boolean {
+		return !this.saving && !this.readingFile && !this.problem;
 	}
+
+	readonly hasChanges = $derived.by(
+		() => this.buffer.dirty || this.#settings() !== this.#unchanged,
+	);
 
 	get canAddPath(): boolean {
 		return this.pathRules.length < PREAMBLE_PATH_RULE_MAX_COUNT;
@@ -129,20 +131,18 @@ export class PreambleFormState {
 		const projectPath = rule?.projectPath ?? '';
 		if (!projectPath.trim()) return m.preambles_path_required();
 		const matchingPathCount = this.pathRules.filter(
-			(candidate) => candidate.projectPath === projectPath && effectiveExecutorId(candidate.executorId) === effectiveExecutorId(rule?.executorId),
+			(candidate) =>
+				candidate.projectPath === projectPath &&
+				effectiveExecutorId(candidate.executorId) === effectiveExecutorId(rule?.executorId),
 		).length;
 		if (matchingPathCount > 1) return m.preambles_duplicate_path();
 		return null;
 	}
 
 	reset(preamble: Preamble | null): void {
-		this.enabled = preamble?.enabled ?? true;
+		this.enabled = preamble?.enabled ?? !this.isScript;
 		this.title = preamble?.title ?? '';
 		this.snippetShortName = preamble?.snippetShortName ?? '';
-		this.#editingInstalledScript = preamble?.script !== undefined;
-		this.script = preamble?.script;
-		this.readingFile = false;
-		this.content = preamble?.content ?? '';
 		this.scopeType = preamble?.scope.type ?? 'global';
 		this.pathRules =
 			preamble?.scope.type === 'project-paths'
@@ -151,18 +151,14 @@ export class PreambleFormState {
 		this.agentIds = preamble ? [...preamble.agentIds] : [];
 		this.tagFilterMode = preamble?.tagFilter.mode ?? 'any';
 		this.tagFilterTags = preamble ? [...preamble.tagFilter.tags] : [];
-		this.saving = false;
-		this.error = null;
-		this.#unchanged = this.#contents();
+		this.#unchanged = this.#settings();
 	}
 
-	#contents(): string {
+	#settings(): string {
 		return JSON.stringify([
 			this.enabled,
 			this.title,
 			this.snippetShortName,
-			this.content,
-			this.script,
 			this.scopeType,
 			this.pathRules,
 			this.agentIds,
@@ -180,11 +176,6 @@ export class PreambleFormState {
 
 	removePath(key: string): void {
 		this.pathRules = this.pathRules.filter((rule) => rule.key !== key);
-	}
-
-	setPath(key: string, projectPath: string): void {
-		const rule = this.pathRules.find((candidate) => candidate.key === key);
-		if (rule) rule.projectPath = projectPath;
 	}
 
 	toggleAgent(agentId: AgentId): boolean {
@@ -213,14 +204,17 @@ export class PreambleFormState {
 		this.tagFilterTags = this.tagFilterTags.filter((candidate) => candidate !== tag);
 	}
 
-	buildDefinition(): PreambleDefinitionInput | null {
-		if (!this.canSave) return null;
+	buildDefinition(): PreambleDefinitionInput {
+		const text = this.buffer.content;
 		return {
 			enabled: this.enabled,
 			title: this.title.trim(),
-			...(this.script === undefined && this.snippetShortName ? { snippetShortName: this.snippetShortName } : {}),
-			content: this.script === undefined ? this.content : '',
-			...(this.script === undefined ? {} : { script: this.script }),
+			...(this.isScript
+				? { content: '', script: text }
+				: {
+						content: text,
+						...(this.snippetShortName && { snippetShortName: this.snippetShortName }),
+					}),
 			agentIds: [...this.agentIds],
 			tagFilter: { mode: this.tagFilterMode, tags: [...this.tagFilterTags] },
 			scope: this.#buildScope(),
@@ -232,10 +226,49 @@ export class PreambleFormState {
 		return {
 			type: 'project-paths',
 			rules: this.pathRules.map((rule) => ({
-				...(effectiveExecutorId(rule.executorId) === 'local' ? {} : { executorId: rule.executorId }),
+				...(effectiveExecutorId(rule.executorId) === 'local'
+					? {}
+					: { executorId: rule.executorId }),
 				projectPath: rule.projectPath,
 				includeNested: rule.includeNested,
 			})),
 		};
+	}
+}
+
+export function isManualOnly(preamble: Preamble | null): boolean {
+	return (
+		preamble?.id === '5bdf6aa6-6abe-4e97-8e40-be733a45c340' &&
+		(preamble.builtIn === true ||
+			preamble.content ===
+				'Garcon supplies current Script capabilities when applying this explicitly selected preamble. Editing this text converts it to an ordinary custom preamble.')
+	);
+}
+
+export class ScriptCheck {
+	preview = $state.raw<ScriptPreamblePreview | null>(null);
+	problem = $state<string | null>(null);
+	checking = $state(true);
+	#pending?: Promise<boolean>;
+
+	constructor(private readonly source: string) {}
+
+	run(): Promise<boolean> {
+		return (this.#pending ??= this.#check());
+	}
+
+	async #check(): Promise<boolean> {
+		try {
+			this.preview = await previewScriptPreamble(this.source);
+		} catch (error) {
+			if (error instanceof ApiError && error.status === 400) {
+				this.problem = error.message;
+				return false;
+			}
+			this.#pending = undefined;
+		} finally {
+			this.checking = false;
+		}
+		return true;
 	}
 }

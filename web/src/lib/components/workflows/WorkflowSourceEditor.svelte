@@ -13,12 +13,14 @@
 		view,
 		host,
 		label,
+		describedBy,
 		primary = false,
 		wrapNarrow = false,
 	}: {
 		view: WorkflowSourceView;
 		host: CompositeRendererProvider;
 		label: string;
+		describedBy?: string;
 		primary?: boolean;
 		wrapNarrow?: boolean;
 	} = $props();
@@ -66,6 +68,9 @@
 					const controller = sourceView.editor;
 					if (!controller) return;
 					attached = { controller, lease: controller.attach(element) };
+					const textbox = controller.contentElement;
+					textbox?.setAttribute('aria-label', label);
+					if (describedBy) textbox?.setAttribute('aria-describedby', describedBy);
 					const scrollElement = controller.scrollElement;
 					if (scrollElement) {
 						unregisterScroll = registerNativeWorkspaceScrollRegion(scrollElement, 'primary');

@@ -4,6 +4,7 @@ import ChatActionDialogs from '../chat/ChatActionDialogs.svelte';
 import ChatTagEditor from '../chat/ChatTagEditor.svelte';
 import GitRevisionInput from '../git/GitRevisionInput.svelte';
 import GitVirtualCommentComposer from '../git/GitVirtualCommentComposer.svelte';
+import { PreambleFormState } from '../preambles/preamble-form-state.svelte.js';
 import PreambleAutomaticFilters from '../preambles/PreambleAutomaticFilters.svelte';
 import SavedSearchEditorDialog from '../sidebar/search/SavedSearchEditorDialog.svelte';
 import SidebarTagDialog from '../sidebar/SidebarTagDialog.svelte';
@@ -56,12 +57,10 @@ describe('Enter while composing text', () => {
 	});
 
 	it('does not add a preamble tag', async () => {
-		const onAddTag = vi.fn(() => true);
-		render(PreambleAutomaticFilters, {
-			agents: [], selectedAgentIds: [], tags: [], tagMatchMode: 'any', knownTags: [], allowDirectChats: false,
-			onToggleAgent: vi.fn(() => true), onAddTag, onRemoveTag: vi.fn(), onTagMatchModeChange: vi.fn(),
-		});
-		await expectEnterWaits(screen.getByLabelText('Add a preamble tag filter'), () => onAddTag.mock.calls.length > 0);
+		const form = new PreambleFormState();
+		const add = vi.spyOn(form, 'addTag');
+		render(PreambleAutomaticFilters, { form, agents: [], knownTags: [], allowDirectChats: false });
+		await expectEnterWaits(screen.getByLabelText('Add a preamble tag filter'), () => add.mock.calls.length > 0);
 	});
 
 	it('does not submit a Git comment', async () => {
