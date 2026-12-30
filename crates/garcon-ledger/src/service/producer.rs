@@ -883,7 +883,7 @@ fn project_final_response(response: AgentFinalResponse) -> AgentFinalResponse {
                 && let Some(frame) = extract_script(assistant)
             {
                 return AgentFinalResponse::Text {
-                    text: frame.remainder.into(),
+                    text: frame.final_text(),
                 };
             }
             if let Some(projected) = extract_garcon_commands(&message) {
@@ -918,21 +918,23 @@ mod tests {
             let literal = AgentFinalResponse::LiteralText { text: text.into() };
             assert_eq!(project_final_response(literal.clone()), literal);
         }
-        assert_eq!(
-            project_final_response(AgentFinalResponse::Text {
-                text: "Answer.\n<garcon-script>return 1</garcon-script>".into()
-            }),
-            AgentFinalResponse::Text {
-                text: "Answer.".into()
-            }
-        );
-        assert_eq!(
-            project_final_response(AgentFinalResponse::Text {
-                text: "<garcon-get-chat-id />".into(),
-            }),
-            AgentFinalResponse::Text {
-                text: String::new(),
-            },
-        );
+        for (input, expected) in [
+            (
+                "Answer.\n<garcon-script>return 1</garcon-script>\nMore.",
+                "Answer.\n\nMore.",
+            ),
+            (
+                "Answer.\n<garcon-script>return 1</garcon-script>",
+                "Answer.",
+            ),
+            ("<garcon-get-chat-id />", ""),
+        ] {
+            assert_eq!(
+                project_final_response(AgentFinalResponse::Text { text: input.into() }),
+                AgentFinalResponse::Text {
+                    text: expected.into()
+                }
+            );
+        }
     }
 }

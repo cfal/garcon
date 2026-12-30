@@ -7,7 +7,7 @@ use garcon_contract::{
         GarconCommandTransform, GarconEdgeCommand, INTER_AGENT_MESSAGE_NOTICE_TITLE,
         extract_garcon_commands,
     },
-    script_frame::{ScriptFrameError, ScriptKind, ScriptSource, extract_script},
+    script_frame::{ScriptFrameError, ScriptKind, extract_script},
 };
 use garcon_interface::producer::AgentProducedRow;
 use garcon_js::json::Opaque;
@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::{
     contracts::{LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId},
-    garcon_command_request::{notice, request_notice, script_request_notice},
+    garcon_command_request::{notice, request_notice, script_drafts},
     sqlite_operations::LedgerResult,
 };
 
@@ -168,37 +168,26 @@ fn canonicalize(
         {
             publication.workflow_signal_rejected |=
                 accepts_workflow_signals && matches!(frame.source, Err(ScriptFrameError::Mixed));
-            if let Some(remaining) = frame.remaining_message(assistant) {
-                publication.drafts.push(LedgerRowDraft {
-                    at: at.clone(),
-                    data: LedgerRowData::ProviderRow {
-                        message: ChatMessage::Assistant(remaining),
-                    },
-                    provider_meta,
-                });
-            }
             let invocation_id = new_id();
             let kind = if accepts_workflow_signals {
                 ScriptKind::Signal
             } else {
                 ScriptKind::Ordinary
             };
-            let source = match frame.source {
-                Ok(code) => ScriptSource::Code(code.to_owned()),
-                Err(error) => ScriptSource::rejected(error),
-            };
             publication.scripts.push(PendingScript {
-                index: publication.drafts.len(),
+                index: publication.drafts.len() + usize::from(!frame.before.is_empty()),
                 invocation_id: invocation_id.clone(),
-                source: match frame.source {
-                    Ok(code) => Ok(code.to_owned()),
-                    Err(error) => Err(error),
-                },
+                source: frame.source.map(str::to_owned),
                 kind,
             });
-            publication
-                .drafts
-                .push(script_request_notice(&at, &invocation_id, &source, kind));
+            publication.drafts.extend(script_drafts(
+                &at,
+                assistant,
+                &frame,
+                provider_meta,
+                &invocation_id,
+                kind,
+            ));
             continue;
         }
         canonicalize_message(&mut publication, message, provider_meta)?;

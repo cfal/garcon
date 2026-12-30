@@ -1127,8 +1127,8 @@ Script results report changes to the chat dictionary in `chatDataStatus`.
 The result reader also accepts the previous field name in saved transcripts.
 
 A committed assistant script frame becomes one ledger-private `script-request`
-notice in the same batch, with surrounding prose retained on the cleaned
-assistant row. The controller allocates a UUID `invocationId` once at
+notice in the same batch, with surrounding prose retained as separate rows in
+the order written: text before the block, the script notice, then text after it. The controller allocates a UUID `invocationId` once at
 publication or import and records the committed notice row's ordinal as
 `requestOrdinal`. Provider-supplied script tool identities, result tags,
 updates and nested script permission tools are rejected at publication and

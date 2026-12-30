@@ -373,7 +373,7 @@ async fn script_source_is_available_only_at_live_commit() {
                     .service
                     .subscribe_provider_rows_committed(Rc::new(move |event| {
                         assert!(!event.emit_only);
-                        assert_eq!(event.rows.len(), 2);
+                        assert_eq!(event.rows.len(), 3);
                         assert_eq!(event.scripts.len(), 1);
                         let request = &event.scripts[0];
                         assert_eq!(request.source, Ok("return chat_id()"));
@@ -396,11 +396,44 @@ async fn script_source_is_available_only_at_live_commit() {
                         seen.set(seen.get() + 1);
                         Ok(())
                     }));
-            let text = "Report.\n<garcon-script>return chat_id()</garcon-script>";
+            let text = "Before.\n<garcon-script>return chat_id()</garcon-script>\nAfter.";
             ledger.publish(command_assistant(text));
             assert_eq!(calls.get(), 1);
-            let drafts = import_commands([command_assistant(text)]).await;
-            assert_eq!(drafts.len(), 2);
+            let live_visible = ledger.project_after_reopen().await;
+            assert_eq!(live_visible.len(), 3);
+            assert_eq!(
+                live_visible
+                    .iter()
+                    .map(|row| row.ordinal.0)
+                    .collect::<Vec<_>>(),
+                [1.0, 2.0, 3.0]
+            );
+            assert!(matches!(
+                &live_visible[0].message,
+                ChatMessage::Assistant(message) if message.content == "Before."
+            ));
+            assert!(matches!(
+                &live_visible[2].message,
+                ChatMessage::Assistant(message) if message.content == "After."
+            ));
+            let drafts = imported_drafts(
+                [ImportedRow {
+                    message: command_assistant(text),
+                    provider_meta: Some(json!({"position":"last-text"}).into()),
+                    preamble_application: None,
+                }],
+                &|| Ok(AT.into()),
+                &mut EventLoopSteps::new("test:import-command-evidence"),
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(drafts.len(), 3);
+            assert!(drafts[0].provider_meta.is_none());
+            assert_eq!(
+                drafts[2].provider_meta.as_ref().unwrap()["position"],
+                "last-text"
+            );
             let imported = notice_detail(&drafts[1].data);
             assert_eq!(imported["type"], "script-request");
             assert_eq!(imported["source"], json!({"code":"return chat_id()"}));
@@ -408,20 +441,45 @@ async fn script_source_is_available_only_at_live_commit() {
             assert!(uuid::Uuid::parse_str(imported["invocationId"].as_str().unwrap()).is_ok());
             ledger.replace_with_imported(&drafts).await;
             let visible = ledger.project_after_reopen().await;
-            assert_eq!(visible.len(), 2);
-            assert!(
-                !serde_json::to_string(&visible)
-                    .unwrap()
-                    .contains("chat_id()")
-            );
+            let normalize = |rows: &[garcon_contract::chat_view::TranscriptMessage]| {
+                let mut value = serde_json::to_value(rows).unwrap();
+                value[1]["message"]["toolId"] = "synthetic-tool".into();
+                value
+            };
+            let visible = normalize(&visible);
+            assert_eq!(visible, normalize(&live_visible));
+            assert!(!visible.to_string().contains("chat_id()"));
             assert_eq!(
-                serde_json::to_value(&visible[1].message).unwrap()["source"],
+                visible[1]["message"]["source"],
                 json!({"unavailable":"redacted"})
             );
             assert_eq!(calls.get(), 1);
             assert_eq!(ledger.dispatched.get(), 0);
         })
         .await;
+}
+
+#[test]
+fn only_the_last_text_around_a_script_keeps_the_native_position() {
+    let script = "<garcon-script>return 1</garcon-script>";
+    for (text, positions) in [
+        (format!("Before.\n{script}"), &[true, false][..]),
+        (format!("Before.\n{script}\nAfter."), &[false, false, true]),
+    ] {
+        let publication =
+            crate::garcon_command_publication::canonicalize_garcon_producer_rows(vec![
+                AgentProducedRow {
+                    message: command_assistant(&text),
+                    provider_meta: Some(json!({"position":"last-text"}).into()),
+                },
+            ])
+            .unwrap();
+        let kept = publication
+            .drafts
+            .iter()
+            .map(|draft| draft.provider_meta.is_some());
+        assert!(kept.eq(positions.iter().copied()), "{text}");
+    }
 }
 
 #[test]
