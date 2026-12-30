@@ -1,3 +1,4 @@
+import { ApiError } from '$lib/api/client.js';
 import { getFileRevision, readContent, readText } from '$lib/api/files.js';
 import type {
 	CodeEditorController,
@@ -9,7 +10,8 @@ import type { FileViewSession } from '$lib/files/sessions/file-view-session.svel
 import { fileTextMetadata } from '$lib/files/documents/file-text-metadata.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 import { ModuleImportError } from '$lib/utils/module-import-error.js';
-import type { FileRevision } from '$shared/file-contracts';
+import { isFileRevision, type FileRevision } from '$shared/file-contracts';
+import { isRecord } from '$shared/json';
 
 export interface FileEditorRuntimeModule {
 	CodeEditorController: new (
@@ -39,6 +41,17 @@ interface FileDocumentIoOptions {
 	loadEditorRuntime?: () => Promise<FileEditorRuntimeModule>;
 	reloadApplication?: () => void;
 	isDocumentVisible(documentId: string): boolean;
+}
+
+function rememberInvalidUtf8(document: FileDocumentState, error: unknown): void {
+	if (
+		error instanceof ApiError &&
+		error.errorCode === 'FILE_INVALID_UTF8' &&
+		isRecord(error.payload) &&
+		isFileRevision(error.payload.revision)
+	) {
+		document.invalidUtf8 = { revision: error.payload.revision, message: error.message };
+	}
 }
 
 async function loadEditorRuntime(): Promise<FileEditorRuntimeModule> {
@@ -219,6 +232,7 @@ export class FileDocumentIoCoordinator {
 			this.commitLoadedContent(session, loaded);
 		} catch (error) {
 			if (isAbortError(error) || !this.#isCurrentRefresh(session, controller, generation)) return;
+			rememberInvalidUtf8(session.document, error);
 			session.refreshError = error instanceof Error ? error.message : String(error);
 		} finally {
 			if (session.refreshController === controller) {
@@ -259,15 +273,9 @@ export class FileDocumentIoCoordinator {
 
 	async checkFreshness(sessionId: string): Promise<void> {
 		const session = this.options.getSession(sessionId);
-		if (session && !session.document.executorAvailable) return;
-		const loadedRevision = session?.loadedRevision;
-		if (
-			!session ||
-			!loadedRevision ||
-			session.loading ||
-			session.refreshing ||
-			session.isCheckingFreshness
-		) {
+		if (!session?.document.executorAvailable) return;
+		const loadedRevision = session.loadedRevision;
+		if (!loadedRevision || session.loading || session.refreshing || session.isCheckingFreshness) {
 			return;
 		}
 		const generation = ++session.freshnessGeneration;
@@ -285,7 +293,11 @@ export class FileDocumentIoCoordinator {
 				{ signal: controller.signal },
 			);
 			if (!this.#isCurrentFreshness(session, controller, generation, loadedRevision)) return;
-			session.freshnessError = null;
+			const invalid = session.document.invalidUtf8;
+			if (invalid && (result.status === 'missing' || result.revision !== invalid.revision)) {
+				session.document.invalidUtf8 = null;
+			}
+			session.freshnessError = session.document.invalidUtf8?.message ?? null;
 			if (result.status === 'missing') {
 				session.document.missing = true;
 				session.isExternallyStale = true;
@@ -296,6 +308,7 @@ export class FileDocumentIoCoordinator {
 				return;
 			}
 			if (!session.dirty && !session.saving && session.contentKind !== 'image') {
+				if (session.document.invalidUtf8) return;
 				const bufferVersion = session.document.bufferVersion;
 				const loaded = await this.#readLatest(session, controller.signal);
 				if (!this.#isCurrentFreshness(session, controller, generation, loadedRevision)) return;
@@ -314,6 +327,7 @@ export class FileDocumentIoCoordinator {
 				!this.#isCurrentFreshness(session, controller, generation, loadedRevision)
 			)
 				return;
+			rememberInvalidUtf8(session.document, error);
 			session.freshnessError = error instanceof Error ? error.message : String(error);
 		} finally {
 			if (session.freshnessController === controller) {
@@ -372,6 +386,7 @@ export class FileDocumentIoCoordinator {
 			session.document.notifyChanged();
 		}
 		session.loadedRevision = loaded.revision;
+		session.document.invalidUtf8 = null;
 		if (!session.document.editorInitializationFailed) {
 			session.loadError = null;
 			session.loadErrorRequiresPageReload = false;
