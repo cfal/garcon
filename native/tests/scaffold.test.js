@@ -276,10 +276,13 @@ test('iOS simulator fixture exercises bridge denial and timeout recovery without
   expect(tests).toContain('cancel.tap()');
   expect(tests).toContain('XCTWaiter.wait(for: [ready], timeout: timeout)');
   expect(tests).toContain('app.buttons["Open server"]');
-  expect(tests).toContain('enterURL(fixtureURL, into: input, clearWith: addServer, tapFirst: true)');
-  expect(tests).toContain('enterURL(stalledURL, into: input, clearWith: addServer, tapFirst: false)');
-  expect(tests).toMatch(/let placeholder = field\.placeholderValue[\s\S]*!current\.isEmpty, current != placeholder[\s\S]*reset\.tap\(\)/);
-  expect(tests).not.toContain('input.typeText(');
+  expect(tests).toContain('enterInitialURL(fixtureURL, into: input, clearWith: addServer)');
+  expect(tests).not.toContain('input.typeText(fixtureURL)');
+  const initial = tests.match(/func enterInitialURL\([\s\S]*?\n    }/)?.[0] ?? '';
+  expect(initial).toContain('reset.tap()');
+  expect(initial).toMatch(/XCTAssertEqual\(field.value as\? String, url\)\s*}$/);
+  expect(tests).toMatch(/addServer\.tap\(\)\s*waitForEnabled\(input, timeout: 15\)\s*input\.typeText\(stalledURL\)\s*let stalledTyped = XCTNSPredicateExpectation\(predicate: NSPredicate\(format: "value == %@", stalledURL\), object: input\)/);
+  expect(tests).toContain('XCTAssertEqual(XCTWaiter.wait(for: [stalledTyped], timeout: 5), .completed)');
   expect(tests).toContain('rotate(to: .landscapeLeft, settling: submit)');
   expect(tests).toContain('rotate(to: .portrait, settling: submit)');
   expect(tests).toContain('XCTAssertEqual(input.value as? String, fixtureURL)');
