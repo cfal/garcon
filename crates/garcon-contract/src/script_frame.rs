@@ -129,7 +129,6 @@ impl Serialize for ScriptKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptFrameError {
     Invalid,
-    Surrounded,
     Mixed,
     TooLarge,
 }
@@ -137,7 +136,7 @@ pub enum ScriptFrameError {
 impl ScriptFrameError {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Invalid | Self::Surrounded => "INVALID_SCRIPT_FRAME",
+            Self::Invalid => "INVALID_SCRIPT_FRAME",
             Self::Mixed => "MIXED_SCRIPT_COMMANDS",
             Self::TooLarge => "SCRIPT_TOO_LARGE",
         }
@@ -148,9 +147,6 @@ impl ScriptFrameError {
             Self::Invalid => {
                 "Place one complete <garcon-script> block at the end of the response, tags on their own lines, outside Markdown fences, no tool call after it."
             }
-            Self::Surrounded => {
-                "There is text on both sides of the <garcon-script> block. Put the block at the end of the response."
-            }
             Self::Mixed => "Do not combine a script with other commands in one message.",
             Self::TooLarge => "Script source exceeds 64 KiB.",
         }
@@ -159,17 +155,19 @@ impl ScriptFrameError {
 
 #[derive(Debug)]
 pub struct ScriptFrame<'a> {
-    pub remainder: &'a str,
+    pub before: &'a str,
+    pub after: &'a str,
     pub source: Result<&'a str, ScriptFrameError>,
 }
 
 impl ScriptFrame<'_> {
-    pub fn remaining_message(&self, original: &AssistantMessage) -> Option<AssistantMessage> {
-        (!self.remainder.is_empty()).then(|| AssistantMessage {
-            timestamp: original.timestamp.clone(),
-            content: self.remainder.to_owned(),
-            questions: None,
-        })
+    pub fn final_text(&self) -> String {
+        match (self.before.is_empty(), self.after.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => self.before.to_owned(),
+            (true, false) => self.after.to_owned(),
+            (false, false) => format!("{}\n\n{}", self.before, self.after),
+        }
     }
 }
 
@@ -205,7 +203,8 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
         return None;
     }
     let reject = |reason| ScriptFrame {
-        remainder: "",
+        before: "",
+        after: "",
         source: Err(reason),
     };
     let Some(body) = tail.strip_prefix(OPEN) else {
@@ -228,10 +227,13 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
     {
         return Some(reject(ScriptFrameError::Mixed));
     }
-    let suffix = after.trim_start();
-    if !before.is_empty() && !suffix.is_empty() {
-        return Some(reject(ScriptFrameError::Surrounded));
-    }
+    let text_after = after.trim_start();
+    let blank = &after[..after.len() - text_after.len()];
+    let after = match blank.rfind('\n') {
+        Some(end) if !text_after.is_empty() => &after[end + 1..],
+        None if !text_after.is_empty() => after.trim_start_matches([' ', '\t', '\r']),
+        _ => "",
+    };
     let source = if raw.contains('\n') {
         let Some(lines) = raw.strip_prefix("\r\n").or_else(|| raw.strip_prefix('\n')) else {
             return Some(reject(ScriptFrameError::Invalid));
@@ -259,7 +261,8 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
         Ok(source)
     };
     Some(ScriptFrame {
-        remainder: if before.is_empty() { suffix } else { before },
+        before,
+        after,
         source,
     })
 }
@@ -280,11 +283,16 @@ mod tests {
     fn keeps_raw_python_and_line_numbers_at_either_edge() {
         let source = "if 2 < 3:\r\n  return '&amp;'";
         let script = format!("{OPEN}\r\n{source}\r\n{CLOSE}");
-        for text in [format!("{script}\nReport."), format!("Report.\n{script}")] {
+        for (text, before, after) in [
+            (format!("{script}\nReport."), "", "Report."),
+            (format!("{script} \u{a0}Report."), "", "\u{a0}Report."),
+            (format!("Report.\n{script}"), "Report.", ""),
+        ] {
             let message = assistant(&text);
             let frame = extract_script(&message).unwrap();
             assert_eq!(frame.source, Ok(source));
-            assert_eq!(frame.remainder, "Report.");
+            assert_eq!(frame.before, before);
+            assert_eq!(frame.after, after);
         }
         assert_eq!(
             extract_script(&assistant("<garcon-script>return None</garcon-script>"))
@@ -295,20 +303,25 @@ mod tests {
     }
 
     #[test]
-    fn trailing_text_is_allowed_only_when_the_script_comes_first() {
+    fn text_before_and_after_a_complete_block_is_preserved() {
         for separator in ["", "\n"] {
-            let text = format!("<garcon-script>\nreturn 1\n</garcon-script>{separator}Report.");
-            let leading = assistant(&text);
-            let frame = extract_script(&leading).unwrap();
+            let message = assistant(&format!(
+                "Intro\n<garcon-script>\nreturn 1\n</garcon-script>{separator}Report."
+            ));
+            let frame = extract_script(&message).unwrap();
             assert_eq!(frame.source, Ok("return 1"));
-            assert_eq!(frame.remainder, "Report.");
-
-            let surrounded = assistant(&format!("Intro\n{text}"));
-            let error = extract_script(&surrounded).unwrap().source.unwrap_err();
-            assert_eq!(error.code(), "INVALID_SCRIPT_FRAME");
-            assert!(error.message().contains("both sides"));
-            assert!(error.message().contains("at the end"));
+            assert_eq!(frame.before, "Intro");
+            assert_eq!(frame.after, "Report.");
+            assert_eq!(frame.final_text(), "Intro\n\nReport.");
         }
+    }
+
+    #[test]
+    fn preserves_the_first_content_lines_indentation_after_the_block() {
+        let message = assistant("<garcon-script>\nreturn 1\n</garcon-script> \t\n \n    # example");
+        let frame = extract_script(&message).unwrap();
+        assert_eq!(frame.source, Ok("return 1"));
+        assert_eq!(frame.after, "    # example");
     }
 
     #[test]

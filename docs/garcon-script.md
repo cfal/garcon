@@ -78,9 +78,10 @@ examples, select `Script: all calls` as described in the
 [preamble guide](garcon-script-preambles.md#choose-a-preamble-for-a-chat). Put the opening
 and closing tags on separate lines outside Markdown fences.
 Put the block at the end of the response, after the last tool call.
-If the block comes first, Garcon runs it and displays any following text
-as the message. Only a multiline block allows text on the closing line.
-Garcon rejects text on both sides of the block. Some providers condense text written before a tool call, and a
+A complete block runs with text before or after it. The chat shows the text in
+written order: before the block, the script, then after it. The final text of
+the turn joins the two parts with a blank line. Only a multiline block allows
+text on the closing line. Some providers condense text written before a tool call, and a
 block inside that text never reaches Garcon. Keep legacy command directives
 out of that message. Garcon ignores fenced examples and assistant messages
 with structured questions. Multiple blocks and mixed commands are rejected.

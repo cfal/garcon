@@ -1,8 +1,10 @@
 use garcon_contract::{
+    chat_types::{AssistantMessage, ChatMessage},
     garcon_commands::GarconEdgeCommand,
-    script_frame::{ScriptKind, ScriptSource},
+    script_frame::{ScriptFrame, ScriptKind, ScriptSource},
     script_result::{ScriptOutcomeStored, ScriptRequestStored},
 };
+use garcon_js::json::Opaque;
 use serde_json::{Value, json};
 
 use crate::{
@@ -84,19 +86,39 @@ pub(crate) fn request_notice(
     ))
 }
 
-pub(crate) fn script_request_notice(
+pub(crate) fn script_drafts(
     at: &str,
+    assistant: &AssistantMessage,
+    frame: &ScriptFrame,
+    mut provider_meta: Option<Opaque>,
     invocation_id: &str,
-    source: &ScriptSource,
     kind: ScriptKind,
-) -> LedgerRowDraft {
-    let detail = ScriptRequestStored::Current {
+) -> impl Iterator<Item = LedgerRowDraft> {
+    let mut text = |content: &str| {
+        (!content.is_empty()).then(|| LedgerRowDraft {
+            at: at.to_owned(),
+            data: LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(AssistantMessage {
+                    timestamp: assistant.timestamp.clone(),
+                    content: content.to_owned(),
+                    questions: None,
+                }),
+            },
+            provider_meta: provider_meta.take(),
+        })
+    };
+    let after = text(frame.after);
+    let before = text(frame.before);
+    let source = frame.source.map_or_else(ScriptSource::rejected, |code| {
+        ScriptSource::Code(code.to_owned())
+    });
+    let request = ScriptRequestStored::Current {
         invocation_id: invocation_id.to_owned(),
-        source: source.clone(),
+        source,
         kind,
-    }
-    .to_detail_value();
-    notice(at, "Agent requested a script", detail)
+    };
+    let request = notice(at, "Agent requested a script", request.to_detail_value());
+    before.into_iter().chain([request]).chain(after)
 }
 
 pub(crate) fn script_outcome_notice(

@@ -670,7 +670,8 @@ fn companion_checkout_examples_and_results_match_the_contract() {
                 questions: None,
             };
             let extracted = extract_script(&message).unwrap();
-            assert!(extracted.remainder.is_empty());
+            assert!(extracted.before.is_empty());
+            assert!(extracted.after.is_empty());
             extracted.source.unwrap().to_owned()
         })
         .collect::<Vec<_>>();

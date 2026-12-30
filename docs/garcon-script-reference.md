@@ -35,9 +35,10 @@ Arguments and `chat_data` accept neither, so leave an optional argument out
 instead of passing `None`.
 
 An assistant message carries one complete block on its own lines outside
-Markdown fences. Put it at the end, after the last tool call. If the block
-comes first, text may follow it on the next line. Only a multiline block
-allows text on the closing line. Some providers condense text written before a tool
+Markdown fences. Put it at the end, after the last tool call. A complete block
+runs with text before or after it. The chat shows those parts in written order
+around the script row, and the turn's final text joins them with a blank line.
+Only a multiline block allows text on the closing line. Some providers condense text written before a tool
 call, and a block inside that text never reaches Garcon. Keep legacy commands
 out of that response. Condensed progress updates never run commands.
 
