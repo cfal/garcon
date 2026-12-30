@@ -526,9 +526,9 @@ describe('SidebarVirtualSortableChatList', () => {
 			const { drag } = await startNativeDrag(source);
 			expect(viewport.querySelector('[data-sidebar-drop-slot="origin"]')).not.toBeNull();
 			await drag('dragover', viewport, 60);
-			expect(
-				viewport.querySelector('[data-sidebar-drop-offscreen-cue="bottom"]')?.textContent?.trim(),
-			).toBe(title ? 'Drop after peer' : 'Drop after Untitled chat');
+			const cue = viewport.querySelector<HTMLElement>('[data-sidebar-drop-offscreen-cue="bottom"]');
+			expect(cue?.style.top).toBe('calc(120px - env(safe-area-inset-bottom, 0px))');
+			expect(cue?.textContent?.trim()).toBe(title ? 'Drop after peer' : 'Drop after Untitled chat');
 			viewport.scrollTop = 160;
 			await fireEvent.scroll(viewport);
 			expect(viewport.querySelector('[data-sidebar-drop-offscreen-cue]')).toBeNull();
@@ -2714,7 +2714,7 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		expect(list().style.height).toBe(`calc(${sizerHeight() + 16}px + env(safe-area-inset-bottom, 0px))`);
 		await view.rerender({ isMobile: true });
-		expect(list().style.height).toBe(`${sizerHeight() + 112}px`);
+		expect(list().style.height).toBe(`calc(${sizerHeight() + 112}px + env(safe-area-inset-bottom, 0px))`);
 	});
 
 	it('re-snaps separators to the device pixel ratio on resize and removes the listener on unmount', async () => {

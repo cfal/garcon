@@ -124,7 +124,7 @@
 {:else}
 	{#if hasListError && !hasVisibleRows}
 		<div
-			class="flex h-full items-center justify-center px-4"
+			class="flex min-h-full items-center justify-center px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
 			role="alert"
 			data-slot="sidebar-list-status"
 			data-sidebar-list-status="failed"
