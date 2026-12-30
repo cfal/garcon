@@ -10,12 +10,11 @@
 	} from '$lib/components/ui/dropdown-menu';
 	import type { Preamble } from '$shared/preambles';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import Code from '@lucide/svelte/icons/code';
-	import FileText from '@lucide/svelte/icons/file-text';
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import Folder from '@lucide/svelte/icons/folder';
 	import * as m from '$lib/paraglide/messages.js';
-	import { isManualOnly } from './preamble-form-state.svelte.js';
+	import { isManualOnly } from './preamble-kind.js';
+	import PreambleKindIcon from './PreambleKindIcon.svelte';
 	const settings = getLocalSettings();
 	interface Props {
 		preamble: Preamble;
@@ -78,9 +77,7 @@
 		<span
 			class="grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 sm:flex sm:min-h-8 sm:gap-3"
 		>
-			{#if preamble.script !== undefined}<Code
-					class="row-span-2 size-4 shrink-0 text-muted-foreground"
-				/>{:else}<FileText class="row-span-2 size-4 shrink-0 text-muted-foreground" />{/if}
+			<PreambleKindIcon id={preamble.id} class="row-span-2 size-4 text-muted-foreground" />
 			<span class="min-w-0 max-sm:contents">
 				<span class="contents sm:flex sm:items-center sm:gap-2">
 					<span

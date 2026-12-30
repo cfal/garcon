@@ -8,6 +8,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import { preambleSelectionGroup, type PreambleSelectionProjection } from '$shared/preambles';
+	import PreambleKindIcon from './PreambleKindIcon.svelte';
 
 	interface Props {
 		preview: PreambleSelectionProjection | null;
@@ -96,13 +97,13 @@
 							{@const group = preambleSelectionGroup(preamble.id)}
 							<span
 								class={[
-									'min-w-0 max-w-36 shrink items-center overflow-hidden rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-foreground',
+									'min-w-0 max-w-36 shrink items-center gap-1 overflow-hidden rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-foreground',
 									index === 0 ? 'inline-flex' : 'hidden sm:inline-flex',
 								]}
 								data-slot="new-chat-preamble-pill"
 								title={preamble.title}
 							>
-								<span class="min-w-0 truncate">{preamble.title}{group === 'default' ? '' : ' · ' + group}</span>
+								<PreambleKindIcon id={preamble.id} /><span class="min-w-0 truncate">{preamble.title}{group === 'default' ? '' : ' · ' + group}</span>
 							</span>
 							{#snippet failed()}
 								<span class="min-w-0 truncate text-xs text-muted-foreground">
