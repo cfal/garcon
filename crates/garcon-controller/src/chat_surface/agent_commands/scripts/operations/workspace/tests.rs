@@ -271,15 +271,9 @@ pub(super) async fn workspace_authority_with_details(
                 },
                 effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
                     enabled: true,
-                    rules: [(
-                        key,
-                        EffectiveScriptRule {
-                            value: rule.get(),
-                            constraint: None,
-                        },
-                    )]
-                    .into_iter()
-                    .collect(),
+                    rules: [(key, EffectiveScriptRule { value: rule.get() })]
+                        .into_iter()
+                        .collect(),
                 },
             })
         }),

@@ -83,7 +83,7 @@ export async function waitForApproval(read: () => Promise<ChatScriptPolicySnapsh
 export function workflowDecision(
   client: IntegrationFixture['client'], chatId: string,
   inspect?: (approval: NonNullable<ChatScriptPolicySnapshot['approval']>) => void | Promise<void>,
-  decision: 'allow-once' | 'deny' = 'allow-once',
+  decision: 'allow-once' | 'allow-session' | 'deny' = 'allow-once',
 ) {
   return async () => {
     const route = '/api/v1/chats/script-permissions';

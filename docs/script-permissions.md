@@ -79,7 +79,7 @@ Allow, Garcon asks unless the agent runs its own tools in Bypass Permissions.
 A chat saved in Bypass keeps that access when a single turn runs in Default mode.
 Direct API chats always need approval. Ask requires a person for every key,
 including in Bypass. The card shows the title, key and complete old and new
-values. There is no session grant. If nobody can answer, the write fails.
+values. There is no session grant.
 
 When Script is on, you can always get the current chat ID, use `chat_data`,
 add a row to this chat, list children, watch or read child turns, list agents
@@ -134,7 +134,7 @@ Switching agents or raising the mode of a chat whose agent cannot be compared
 with the caller's also needs one approval. Direct API agents in Default mode
 can switch among themselves under the normal rule. Only a caller that runs
 tools itself in bypass mode on the same executor can skip the extra approval.
-Without someone to approve a required request, the call is refused. Legacy XML commands
+Legacy XML commands
 require an interactive turn for such agent changes.
 Both starts with `copy_history=True` also need `fork_chat`.
 
@@ -148,8 +148,10 @@ approval even if the rule says Allow. Deny still blocks delivery. One decision
 covers the whole call. Garcon checks both sides again before delivery.
 Replies through `reply_parent` are exempt from this check.
 
-With Allow, session approval covers later messages using the same operation
-and recipients. With Ask, it covers only the same message. Approval applies
+In interactive turns, Allow lets a session approval cover later
+messages using the same operation and recipients. With Ask or in an
+automatic turn, it covers only the same message. The result of a script
+starts an automatic turn, so the next message asks again. Approval applies
 only while both chats have the same owner and the compared modes stay the
 same.
 Steering checks the saved mode even when a running turn uses a more permissive override.
@@ -158,8 +160,9 @@ mode also gives more permissions to work already in the queue.
 
 ### Turns
 
-Allow and Deny apply in every turn. Unattended turns refuse Ask because
-nobody can approve it. Emit-only turns offer only `emit_signal`.
+Every turn that can run scripts can ask for approval, including turns started
+by the CLI, a schedule, a report or a helper reply. Only a person using
+the browser can decide. When authentication is on, they must sign in first. Emit-only turns offer only `emit_signal`.
 
 ### Approvals
 
@@ -170,7 +173,7 @@ operation and target on that chat for the rest of the session. Delete has no
 session grant. One action has one decision, so an alias of the same operation
 reuses it.
 
-The card shows when the request was made. It stays open across turns without a time limit.
+The card shows when the request was made and whether Garcon treats the turn as automatic. A browser steer that arrives after the turn ends starts a new automatic turn. The card stays open across turns without a time limit.
 An archived chat cannot open a new card.
 An open card blocks other scripts in this chat, but workflow reports and helper notices still arrive.
 
@@ -207,7 +210,7 @@ A proven policy denial carries a plain-language cause in the outcome.
 | Cause | Meaning |
 | --- | --- |
 | `executor-limit` | The target is outside the executor's Script scope |
-| `turn-profile` | The turn is unattended or emit-only, so approval is unavailable |
+| `turn-profile` | An emit-only turn can only send signals |
 | `rule` | The rule is Deny |
 
 User denials, stale requests and uncertain failures carry
@@ -217,7 +220,7 @@ no cause.
 
 A custom rule set saved before the `workflows` rule existed denies these writes. Older builds that do not recognize the key can turn scripts off for an affected custom limit. Review executor and chat limits after a downgrade. The named presets retain their stored names.
 
-A chat with scripts enabled can list saved workflows and inspect its own runs. Starting, retrying or stopping one needs `run_child_chats`. This rule includes workflows with commands, and without Bypass Permissions on the same executor each command plan and retry needs its own approval. An agent may retry an eligible step twice. Answering a question needs `answer_requests`. The approval shows the question and proposed answer or the step and prompt. A command retry shows the full command, executor, folder and `GARCON_WORKFLOW_INPUT_JSON`. Approval applies only to this attempt, including when a person selects Retry in the run view. Stopping the chat cancels answers and retries still waiting to be saved. If `run_child_chats` changes from Allow to Ask, the run waits for a person to restore Allow. A retry refused before it is saved uses no attempt. A permission failure after the step starts counts as an attempt. If a card cannot show all the details, a person must act in the run view. The first answer wins. Bypass approvals and new model or project choices require a person. An approval covers a single plan, including the pinned source, resolved targets, inputs and launch limit. If an automatic turn needs approval, the workflow cannot start. The run keeps the original permission ceiling. Later steps must also satisfy current rules and any narrower permissions on the starting chat. Approval never expands executor scope. Only the original owner on the original executor with scripts enabled receives result text, errors and questions.
+A chat with scripts enabled can list saved workflows and inspect its own runs. Starting, retrying or stopping one needs `run_child_chats`. This rule includes workflows with commands, and without Bypass Permissions on the same executor each command plan and retry needs its own approval. An agent may retry an eligible step twice. Answering a question needs `answer_requests`. The approval shows the question and proposed answer or the step and prompt. A command retry shows the full command, executor, folder and `GARCON_WORKFLOW_INPUT_JSON`. Approval applies only to this attempt, including when a person selects Retry in the run view. Stopping the chat cancels answers and retries still waiting to be saved. If `run_child_chats` changes from Allow to Ask, the run waits for a person to restore Allow. A retry refused before it is saved uses no attempt. A permission failure after the step starts counts as an attempt. If a card cannot show all the details, a person must act in the run view. The first answer wins. Bypass approvals and new model or project choices require a person. An approval covers a single plan, including the pinned source, resolved targets, inputs and launch limit. The run keeps the original permission ceiling. Later steps must also satisfy current rules and any narrower permissions on the starting chat. Approval never expands executor scope. Only the original owner on the original executor with scripts enabled receives result text, errors and questions.
 
 ## Executor CLI Rules
 
@@ -351,8 +354,6 @@ run under the workspace write fence.
   `chatScriptPermissions`, the interactive `ceiling` allowed by the executor
   rules and launch restriction, the `effective` rules after applying the chat
   choice, pending `approval`, `sessionGrants` and Script `activities`.
-  Unattended turns can have stricter limits at execution time. These temporary
-  limits never become part of the saved choice.
 - `PUT /api/v1/chats/script-permissions` saves the chat's Script permissions
   and returns the same snapshot. It accepts `{chatId, transcriptViewId,
   agentOwnershipEpoch, policyRevision, chatScriptPermissions}`.

@@ -88,8 +88,7 @@ export function sameEffectiveScriptPolicy(
 	if (!left || !right || left.enabled !== right.enabled) return false;
 	return SCRIPT_PERMISSION_KEYS.every(
 		(key) =>
-			left.rules[key].value === right.rules[key].value &&
-			left.rules[key].constraint === right.rules[key].constraint,
+			left.rules[key].value === right.rules[key].value,
 	);
 }
 

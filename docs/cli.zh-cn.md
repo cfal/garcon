@@ -3,7 +3,7 @@ title: CLI 参考
 description: 控制器、执行器和 garcon-cli 的选项、命令语法与示例。
 ---
 
-`garcon-cli` 通过一个已经在运行的服务器来控制普通的 Garcon 聊天。从 CLI 启动或恢复的聊天在 SPA 界面中保持可见，带有工具调用、权限请求、对话记录、队列和停止控件。
+`garcon-cli` 通过一个已经在运行的服务器来控制普通的 Garcon 聊天。从 CLI 启动或恢复的聊天在 SPA 界面中保持可见，带有工具调用、权限请求、对话记录、队列和停止控件。在 CLI 启动的轮次中，脚本也可以请求审批。只有使用浏览器的人才能决定。启用身份验证后，必须先登录。
 
 示例按名称直接使用原生二进制文件：`garcon-controller`、`garcon-executor` 和 `garcon-cli`。发布版套件把它们放在 `bin/` 中；在源码检出目录中运行 `bun run rust:build` 会把它们放到 `target/release/` 下。它们的运行都不需要 Bun。`garcon-controller` 会把同目录下的 `garcon-executor` 作为自己的本地执行器运行；同一个二进制文件也可以作为远程工作进程使用。
 

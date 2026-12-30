@@ -411,12 +411,6 @@ pub enum ScriptTurnProfile {
     EmitOnly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ScriptRuleConstraint {
-    TurnProfile,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DenialCause {
@@ -426,13 +420,6 @@ pub enum DenialCause {
 }
 
 impl DenialCause {
-    pub fn from_constraint(constraint: Option<ScriptRuleConstraint>) -> Self {
-        match constraint {
-            Some(ScriptRuleConstraint::TurnProfile) => Self::TurnProfile,
-            None => Self::Rule,
-        }
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ExecutorLimit => "executor-limit",
@@ -472,8 +459,6 @@ pub struct ScriptActivity {
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveScriptRule {
     pub value: ScriptPermissionValue,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub constraint: Option<ScriptRuleConstraint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -486,7 +471,6 @@ pub struct EffectiveScriptPolicy {
 pub fn resolve_script_policy(
     executor: &ExecutorScriptRules,
     settings: &ScriptPermissions,
-    profile: ScriptTurnProfile,
 ) -> EffectiveScriptPolicy {
     EffectiveScriptPolicy {
         enabled: !executor.limit.is_off() && !settings.is_off(),
@@ -494,21 +478,7 @@ pub fn resolve_script_policy(
             .into_iter()
             .map(|key| {
                 let value = executor.limit.value(key).min(settings.narrowing(key));
-                let constraint = (profile == ScriptTurnProfile::EmitOnly
-                    || (profile == ScriptTurnProfile::Unattended
-                        && value == ScriptPermissionValue::Ask))
-                    .then_some(ScriptRuleConstraint::TurnProfile);
-                (
-                    key,
-                    EffectiveScriptRule {
-                        value: if constraint.is_some() {
-                            ScriptPermissionValue::Deny
-                        } else {
-                            value
-                        },
-                        constraint,
-                    },
-                )
+                (key, EffectiveScriptRule { value })
             })
             .collect(),
     }
@@ -527,7 +497,7 @@ pub fn script_policy_permission(
             return Err(DenialCause::Rule);
         };
         if effective.value == ScriptPermissionValue::Deny {
-            return Err(DenialCause::from_constraint(effective.constraint));
+            return Err(DenialCause::Rule);
         }
         permission = permission.min(effective.value);
     }
@@ -610,6 +580,7 @@ pub struct ScriptApprovalPresentation {
 pub struct PendingScriptApproval {
     pub approval_id: String,
     pub allows_session: bool,
+    pub automatic_turn: bool,
     pub requested_at: String,
     pub operation: ScriptApprovalPresentation,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -78,7 +78,6 @@ test('every rule takes Allow, Ask and Deny', () => {
 });
 
 const operation = { summary: 'Start a child', details: ['Executor: Synthetic host', 'Project: /fixture'] };
-const asking = new Set(SCRIPT_PERMISSION_KEYS.filter((key) => presets.standard[key] === 'ask'));
 const snapshot = {
 	chatId: '1700000000000001',
 	transcriptViewId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
@@ -86,10 +85,11 @@ const snapshot = {
 	policyRevision: 'revision-1',
 	chatScriptPermissions: 'executor',
 	ceiling: policy(true, () => ({ value: 'allow' })),
-	effective: policy(true, (key) => asking.has(key) ? { value: 'deny', constraint: 'turn-profile' } : { value: presets.standard[key] }),
+	effective: policy(true, (key) => ({ value: presets.standard[key] })),
 	approval: {
 		approvalId: 'approval-one',
 		allowsSession: false,
+		automaticTurn: false,
 		requestedAt: '2026-12-12T17:00:00.000Z',
 		operation,
 	},
@@ -192,7 +192,6 @@ test('refuses malformed policies and approval scopes rather than exposing a part
 		{ ...snapshot, ceiling: { rules: snapshot.ceiling.rules } },
 		{ ...snapshot, ceiling: { enabled: 'yes', rules: snapshot.ceiling.rules } },
 		{ ...snapshot, ceiling: { enabled: false, rules: snapshot.ceiling.rules } },
-		{ ...snapshot, ceiling: { enabled: true, rules: { ...snapshot.ceiling.rules, read_chats: { value: 'allow', constraint: 'turn-profile' } } } },
 		{ ...snapshot, ceiling: { enabled: true, rules: { ...snapshot.ceiling.rules, read_chat: denied } } },
 		{ ...snapshot, scriptPermissions: { mode: 'bypass', rules: {} } },
 		{ ...snapshot, effective: {} },

@@ -5,9 +5,7 @@ use garcon_contract::{
     chat_command_contracts::{AgentRunCommandRequest, CommandRoutingOverrides},
     chat_modes::PermissionMode,
     executors::{LOCAL_EXECUTOR_ID, effective_executor_id},
-    script_permissions::{
-        ExecutorScriptRules, ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
-    },
+    script_permissions::{ExecutorScriptRules, ScriptPermissions, resolve_script_policy},
     trimmed_string::NonEmptyTrimmedString,
     workflows::workflow_json_digest,
 };
@@ -140,7 +138,7 @@ fn workflow_prompt_policy(
 }
 
 fn prompt_policy_revision(rules: &ExecutorScriptRules, restriction: &ScriptPermissions) -> String {
-    let effective = resolve_script_policy(rules, restriction, ScriptTurnProfile::Unattended);
+    let effective = resolve_script_policy(rules, restriction);
     workflow_json_digest(serde_json::json!({"scope": rules.scope, "rules": effective}))
 }
 
@@ -299,9 +297,7 @@ impl LockedScheduledSend for ScheduledSendCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_contract::script_permissions::{
-        ExecutorScope, ScriptPermissionKey, ScriptPermissionValue,
-    };
+    use garcon_contract::script_permissions::ExecutorScope;
 
     #[test]
     fn saved_prompt_binds_effective_unattended_rules_and_scope() {
@@ -310,15 +306,6 @@ mod tests {
             garcon_contract::script_permissions::ScriptPreset::Standard,
         );
         let saved = prompt_policy_revision(&rules, &restriction);
-        let effective = resolve_script_policy(&rules, &restriction, ScriptTurnProfile::Unattended);
-        assert_eq!(
-            effective.rules[&ScriptPermissionKey::Schedules].value,
-            ScriptPermissionValue::Deny
-        );
-        assert_eq!(
-            effective.rules[&ScriptPermissionKey::ReadChats].value,
-            ScriptPermissionValue::Allow
-        );
         assert_ne!(
             saved,
             prompt_policy_revision(&rules, &ScriptPermissions::OFF)

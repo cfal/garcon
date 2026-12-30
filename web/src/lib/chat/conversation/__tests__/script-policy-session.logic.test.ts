@@ -23,6 +23,7 @@ function snapshot(policyRevision: string, approvalId?: string): ChatScriptPolicy
 		approval: approvalId ? {
 			approvalId,
 			allowsSession: false,
+			automaticTurn: false,
 			requestedAt: new Date(Date.now() + 60_000).toISOString(),
 			operation: { summary: 'Start a child', details: [] },
 		} : null,

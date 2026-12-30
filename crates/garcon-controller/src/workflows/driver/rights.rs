@@ -3,8 +3,8 @@ use garcon_contract::{
     executors::effective_executor_id,
     script_permissions::{
         ExecutorScope, ExecutorScriptRules, ScriptPermissionKey as Key,
-        ScriptPermissionValue as Value, ScriptPermissions, ScriptTurnProfile,
-        resolve_script_policy, script_policy_permission,
+        ScriptPermissionValue as Value, ScriptPermissions, resolve_script_policy,
+        script_policy_permission,
     },
     start_selection::DelegatingChat,
     workflow_workspace::WorkflowWorkspaceCall as Call,
@@ -279,11 +279,7 @@ impl Rights<'_> {
     }
 
     pub(crate) fn permission(&self, keys: &[Key]) -> Result<Value, &'static str> {
-        let policy = resolve_script_policy(
-            &self.rules,
-            &self.permissions,
-            ScriptTurnProfile::Interactive,
-        );
+        let policy = resolve_script_policy(&self.rules, &self.permissions);
         script_policy_permission(&policy, keys).map_err(|_| DENIED)
     }
 

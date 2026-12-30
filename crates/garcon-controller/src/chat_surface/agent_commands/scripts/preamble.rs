@@ -1,7 +1,7 @@
 use garcon_contract::{
     chat_search::TranscriptSearchPhase,
     script::preamble::render_script_preamble,
-    script_permissions::{EffectiveScriptPolicy, ScriptTurnProfile, resolve_script_policy},
+    script_permissions::{EffectiveScriptPolicy, resolve_script_policy},
 };
 
 use super::ChatScripts;
@@ -10,13 +10,11 @@ impl ChatScripts {
     pub(in crate::chat_surface::agent_commands) fn preamble(
         &self,
         chat_id: &str,
-        profile: ScriptTurnProfile,
     ) -> Option<String> {
         let operations = &self.ports.operations;
         let scope = &operations.scope;
         let chat = scope.chats.script_policy(chat_id)?;
         if chat.script_permissions.is_off()
-            || profile == ScriptTurnProfile::EmitOnly
             || scope.ownership.has_pending(chat_id)
             || !scope.executors.is_script_ready(&chat.executor_id)
         {
@@ -30,8 +28,7 @@ impl ChatScripts {
         )?;
         let features = scope.settings.feature_settings();
         render_interactive(
-            &resolve_script_policy(&limits, &chat.script_permissions, profile),
-            profile,
+            &resolve_script_policy(&limits, &chat.script_permissions),
             Availability {
                 search: features
                     .transcript_search
@@ -50,13 +47,11 @@ struct Availability {
 
 fn render_interactive(
     policy: &EffectiveScriptPolicy,
-    profile: ScriptTurnProfile,
     availability: Availability,
 ) -> Option<String> {
     use TranscriptSearchPhase as Search;
     render_script_preamble(
         policy,
-        profile,
         garcon_contract::script::preamble::ScriptAvailability {
             transcript_search: matches!(
                 availability.search,
@@ -92,9 +87,8 @@ mod tests {
             let effective = resolve_script_policy(
                 &ExecutorScriptRules::default(),
                 &limits.intersect(permissions),
-                ScriptTurnProfile::Interactive,
             );
-            render_interactive(&effective, ScriptTurnProfile::Interactive, availability)
+            render_interactive(&effective, availability)
         };
         let available = || Availability {
             search: Some(TranscriptSearchPhase::Ready),

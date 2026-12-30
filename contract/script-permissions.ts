@@ -23,7 +23,6 @@ export interface ExecutorScriptRules {
 
 export interface EffectiveScriptRule {
 	value: ScriptPermissionValue;
-	constraint?: 'turn-profile';
 }
 
 export interface EffectiveScriptPolicy {
@@ -109,6 +108,7 @@ export interface ScriptActivity {
 export interface PendingScriptApproval {
 	approvalId: string;
 	allowsSession: boolean;
+	automaticTurn: boolean;
 	requestedAt: string;
 	operation: ScriptApprovalPresentation;
 	toolId?: string;

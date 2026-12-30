@@ -12,7 +12,6 @@ use garcon_stores::workflows::{
 const MISSING: &str =
     "No child workflow with this ID. list_child_workflows() shows the ones of this chat.";
 const UNAVAILABLE: &str = "Workflows are unavailable.";
-const UNATTENDED: &str = "The plan needs an approval, and nobody can answer in this turn.";
 const CHANGED: &str = "The workflow or its inputs changed after the approval. Start it again.";
 
 enum Write<'a> {
@@ -44,24 +43,7 @@ impl Operations {
                 | Call::UpdateSavedWorkflow(_)
                 | Call::DeleteSavedWorkflow(_)
         );
-        let unattended = if saving {
-            "This change needs approval, and nobody can answer in this turn."
-        } else {
-            UNATTENDED
-        };
-        let caller = self.preflight(request, &rules).map_err(|e| {
-            if origin.profile == ScriptTurnProfile::Unattended
-                && request
-                    .denial
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|(_, cause)| *cause == DenialCause::TurnProfile)
-            {
-                fail(unattended)
-            } else {
-                e
-            }
-        })?;
+        let caller = self.preflight(request, &rules)?;
         let linked = |id: &ChatId| {
             if service.linked(chat, id) {
                 Ok(())
@@ -256,16 +238,6 @@ impl Operations {
                 match e.code.as_str() {
                     "USER_DENIED" if saving => e.message = "The change was not approved.".into(),
                     "USER_DENIED" => e.message = "The plan was not approved.".into(),
-                    "PERMISSION_DENIED"
-                        if caller.profile != ScriptTurnProfile::Interactive
-                            && request
-                                .denial
-                                .borrow()
-                                .as_ref()
-                                .is_some_and(|(_, cause)| *cause == DenialCause::TurnProfile) =>
-                    {
-                        e.message = unattended.into()
-                    }
                     _ => {}
                 }
                 e

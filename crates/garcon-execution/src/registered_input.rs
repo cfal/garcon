@@ -13,7 +13,6 @@ use garcon_contract::{
     error_codes::ErrorCode,
     input_format::{InputFormat, literal_input_format},
     preambles::{PendingPreambleBoundary, Preamble, same_preamble_boundary},
-    script_permissions::ScriptTurnProfile,
     ws_requests::AgentCommandImage,
 };
 use garcon_interface::domain_error::DomainError;
@@ -43,7 +42,7 @@ pub trait InputPreambleSelection {
         &self,
         _chat_id: &str,
         session: &ChatRegistryEntry,
-        _profile: ScriptTurnProfile,
+        _script_guidance: bool,
     ) -> Vec<Preamble> {
         self.resolve(session)
     }
@@ -270,11 +269,9 @@ impl RegisteredInputTranscript {
                 .has_matching_input_submission(chat_id, &view, &detail)
                 .map_err(map_input_submission_error)?;
         let preambles = if !duplicate && boundary.is_some() {
-            let eligible = self.preambles.resolve_for_input(
-                chat_id,
-                &session,
-                options.script_preamble_profile(),
-            );
+            let eligible =
+                self.preambles
+                    .resolve_for_input(chat_id, &session, options.script_guidance());
             if !eligible.is_empty() && trim_start(&detail.message.content).starts_with('/') {
                 return Err(DomainError::new(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED, "Matching preambles haven\u{2019}t been sent yet. Start with a regular message before using provider slash commands.", 422, false).into());
             }

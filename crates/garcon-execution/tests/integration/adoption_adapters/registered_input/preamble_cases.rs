@@ -273,14 +273,9 @@ preamble(name="Synthetic library", groups={"default": {"guidance": "Role guidanc
             f.adapter.preambles =
                 Rc::new(StoredPreambleSelection::new(store).with_script_guidance({
                     let allow = allow.clone();
-                    move |chat_id, profile| {
+                    move |chat_id| {
                         assert_eq!(chat_id, CHAT);
-                        let guidance = match profile {
-                            ScriptTurnProfile::Interactive => "return chat_id()",
-                            ScriptTurnProfile::Unattended => "Unattended guidance",
-                            ScriptTurnProfile::EmitOnly => panic!("unexpected script guidance"),
-                        };
-                        allow.get().then(|| guidance.to_owned())
+                        allow.get().then(|| "return chat_id()".to_owned())
                     }
                 }));
             f.arm(boundary(), 1, &[&marker.id]);
@@ -292,12 +287,11 @@ preamble(name="Synthetic library", groups={"default": {"guidance": "Role guidanc
             assert!(f.prefix("disabled").is_empty());
 
             allow.set(true);
-            for (index, (name, profile, managed, expected_profile)) in [
-                ("manual-workflow", Interactive, true, Interactive),
-                ("automatic-workflow", Unattended, true, EmitOnly),
-                ("cli", Interactive, false, Unattended),
-                ("unattended", Unattended, false, Unattended),
-                ("emit-only", EmitOnly, false, EmitOnly),
+            for (index, (name, profile, managed, expected)) in [
+                ("manual-workflow", Interactive, true, true),
+                ("automatic-workflow", Unattended, true, false),
+                ("unattended", Unattended, false, true),
+                ("emit-only", EmitOnly, false, false),
             ]
             .into_iter()
             .enumerate()
@@ -308,35 +302,24 @@ preamble(name="Synthetic library", groups={"default": {"guidance": "Role guidanc
                     f.admit_with(name, "Synthetic input", false, |options| {
                         options.script_profile = profile;
                         options.managed_script_origin = managed;
-                        if name == "cli" {
-                            options.cli_authority =
-                                Some(garcon_execution::types::CliInputAuthority(Rc::new(|| {
-                                    Ok(())
-                                })));
-                        }
                     })
                     .await
                     .unwrap()
                 );
                 let prefix = f.prefix(name);
                 assert!(prefix.contains("Ordinary text"), "{name}");
-                for (text, expected) in [
-                    ("return chat_id()", expected_profile == Interactive),
-                    ("Unattended guidance", expected_profile == Unattended),
-                    ("Role guidance", expected_profile != EmitOnly),
-                    ("example_role(body)", expected_profile != EmitOnly),
-                ] {
+                for text in ["return chat_id()", "Role guidance", "example_role(body)"] {
                     assert_eq!(prefix.contains(text), expected, "{name}: {text}");
                 }
             }
-            f.arm(selection(8), 8, &[]);
+            f.arm(selection(7), 7, &[]);
             assert!(
                 f.admit("not-selected", "Synthetic input", true)
                     .await
                     .unwrap()
             );
             assert!(f.prefix("not-selected").is_empty());
-            f.arm(selection(9), 9, &[&marker.id]);
+            f.arm(selection(8), 8, &[&marker.id]);
             assert!(
                 f.admit("selected-again", "Synthetic input", false)
                     .await

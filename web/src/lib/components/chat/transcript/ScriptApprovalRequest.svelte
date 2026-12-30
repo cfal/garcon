@@ -30,7 +30,7 @@
 	<ScriptApprovalCard
 		operation={approval.operation.summary}
 		requestedAt={approval.requestedAt}
-		details={approval.operation.details}
+		details={approval.automaticTurn ? [m.script_approval_automatic_turn(), ...approval.operation.details] : approval.operation.details}
 		workflow={approval.operation.workflow}
 		{decisions}
 		disabled={!session.canDecide(approval.approvalId)}

@@ -15,7 +15,7 @@ use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
     store::RegistryEvent,
 };
-use garcon_contract::{chat_id::ChatId, script_permissions::ScriptTurnProfile};
+use garcon_contract::chat_id::ChatId;
 use garcon_execution::{
     agent_command_ports::AgentCommandQueue,
     agent_handoff_service::AgentHandoffService,
@@ -72,15 +72,11 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
 }
 
 impl AgentCommandRuntime {
-    pub(super) fn script_guidance(
-        &self,
-        chat_id: &str,
-        profile: ScriptTurnProfile,
-    ) -> Option<String> {
+    pub(super) fn script_guidance(&self, chat_id: &str) -> Option<String> {
         if self.stopped.get() {
             return None;
         }
-        self.scripts.get()?.preamble(chat_id, profile)
+        self.scripts.get()?.preamble(chat_id)
     }
 
     pub(super) fn new(#[cfg(test)] workspace: &Path) -> Self {

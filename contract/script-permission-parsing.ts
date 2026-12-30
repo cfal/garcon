@@ -165,12 +165,7 @@ export function parseExecutorScriptPolicySnapshot(value: unknown): ExecutorScrip
 }
 
 function parseEffectiveRule(value: unknown): EffectiveScriptRule | null {
-	if (!isRecord(value) || !hasOnly(value, ['value', 'constraint'])) return null;
-	const { value: effective, constraint } = value;
-	if (!isValue(effective)) return null;
-	if (constraint === undefined) return { value: effective };
-	if (effective !== 'deny' || constraint !== 'turn-profile') return null;
-	return { value: effective, constraint };
+	return isRecord(value) && hasOnly(value, ['value']) && isValue(value.value) ? { value: value.value } : null;
 }
 
 function parseEffectivePolicy(value: unknown): EffectiveScriptPolicy | null {
@@ -250,9 +245,9 @@ function isScriptToolId(value: unknown): value is string {
 }
 
 function parseApproval(value: unknown): PendingScriptApproval | null {
-	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'requestedAt', 'operation', 'toolId'])) return null;
-	const { approvalId, allowsSession, requestedAt } = value;
-	if (!nonemptyString(approvalId) || typeof allowsSession !== 'boolean' ||
+	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'automaticTurn', 'requestedAt', 'operation', 'toolId'])) return null;
+	const { approvalId, allowsSession, automaticTurn, requestedAt } = value;
+	if (!nonemptyString(approvalId) || typeof allowsSession !== 'boolean' || typeof automaticTurn !== 'boolean' ||
 		typeof requestedAt !== 'string') return null;
 	const time = Date.parse(requestedAt);
 	if (!Number.isFinite(time) || new Date(time).toISOString() !== requestedAt) return null;
@@ -260,9 +255,9 @@ function parseApproval(value: unknown): PendingScriptApproval | null {
 	if (!operation || (operation.workflow && allowsSession)) return null;
 	if (Object.hasOwn(value, 'toolId')) {
 		if (!isScriptToolId(value.toolId)) return null;
-		return { approvalId, allowsSession, requestedAt, operation, toolId: value.toolId };
+		return { approvalId, allowsSession, automaticTurn, requestedAt, operation, toolId: value.toolId };
 	}
-	return { approvalId, allowsSession, requestedAt, operation };
+	return { approvalId, allowsSession, automaticTurn, requestedAt, operation };
 }
 
 function parseActivities(value: unknown): ScriptActivity[] | null {

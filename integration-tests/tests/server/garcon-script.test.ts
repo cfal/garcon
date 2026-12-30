@@ -432,7 +432,7 @@ test('Stop cancels an unanswered script approval after its provider turn finishe
   }, { prepareControllerWorkspace: scheduleWorkspace });
 }, 60_000);
 
-test('browser direct, queued and handoff prompts can Ask; private CLI prompts cannot', async () => {
+test('direct, queued, handoff and CLI prompts can all ask for approval', async () => {
   const claude = await startScriptedClaudeTestEnvironment();
   try {
     const codex = await startScriptedCodexTestEnvironment();
@@ -538,19 +538,18 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
           }
 
           const read = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
-          if (surface !== 'cli') {
-            const approval = await waitForApproval(read);
-            expect(approval.operation.summary).toBe('create_schedule');
-            expect(modelInput).toContain('return create_schedule(after=');
-            await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'deny' });
-          }
+          const approval = await waitForApproval(read);
+          expect(approval.automaticTurn).toBe(surface === 'cli');
+          expect(approval.operation.summary).toBe('create_schedule');
+          expect(modelInput).toContain('return create_schedule(after=');
+          await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'deny' });
           await client.waitForEvent(
             (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
               && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === finished),
             `${surface} model receives correlated refusal`, { afterIndex: cursor },
           );
           expect(result).toMatchObject({
-            status: 'error', error: { function: 'create_schedule', code: surface === 'cli' ? 'PERMISSION_DENIED' : 'USER_DENIED' },
+            status: 'error', error: { function: 'create_schedule', code: 'USER_DENIED' },
             effects: [],
           });
           expect(modelInput).toContain(prompt);
@@ -559,10 +558,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
             expect(queue.entries).toHaveLength(0);
             expect(queue.recentlyDispatched).toContainEqual(expect.objectContaining({ entryId: queued.entryId }));
           }
-          if (surface === 'cli') {
-            expect(modelInput).not.toContain('return create_schedule');
-            expect((await read()).approval ?? null).toBeNull();
-          }
+          expect((await read()).approval ?? null).toBeNull();
         }
         expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
         claude.model.assertSettled();

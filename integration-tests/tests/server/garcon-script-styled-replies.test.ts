@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { parseChatId } from '../../../contract/chat-id.js';
-import { parseGarconScriptResultContent, type ChatMessage, type UserMessage } from '../../../contract/chat-types.js';
-import { runCli, withCliFixture } from '../../support/cli-fixture.js';
+import { type ChatMessage, type UserMessage } from '../../../contract/chat-types.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
@@ -74,50 +73,6 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     expect(await parentReports(fixture.client, parent)()).toEqual(delivered);
   }, { prepareControllerWorkspace });
 }, 60_000);
-
-test('unattended add_row needs no rule locally and refuses Ask for another chat', async () => {
-  await withCliFixture('script-unattended-add-row', async fixture => {
-    const { client, fakeProviders: { openAi } } = fixture;
-    const agent = fixture.directAgents.openAi;
-    const parent = fixture.newChatId();
-    const other = fixture.newChatId();
-    for (const chatId of [parent, other]) {
-      const opening = openAi.holdNext({ lastUserText: 'Synthetic unattended chat' });
-      const turn = await client.startDirectChat({
-        chatId, content: 'Synthetic unattended chat', projectPath: fixture.executionDirs.project, agent,
-      });
-      await withTimeout(opening.received, 15_000, () => 'Missing the opening turn');
-      expect(opening.releaseText('Synthetic opening answer')).toBe(true);
-      expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
-    }
-    const source = [
-      '<garcon-script>',
-      'add_row("Synthetic unattended note")',
-      `return add_chat_row("${other}", "Synthetic cross-chat note")`,
-      '</garcon-script>',
-    ].join('\n');
-    const request = openAi.holdNext({ lastUserText: source });
-    const resumed = runCli(fixture, ['resume', parent, '--model', agent.provider.model, source]);
-    await withTimeout(request.received, 15_000, () => 'Missing the unattended turn');
-    expect(request.releaseText(source)).toBe(true);
-    expect((await resumed).exitCode).toBe(0);
-    await client.waitForProcessing(parent, false);
-    await client.waitForTurnTerminal(parent);
-    const rows = async (chatId: string) => (await client.getMessages(chatId)).messages
-      .map(({ message }) => message)
-      .filter(message => message.type === 'cli-row');
-    expect((await rows(parent)).map(message => message.content)).toEqual(['Synthetic unattended note']);
-    expect(await rows(other)).toEqual([]);
-    const result = (await client.getMessages(parent)).messages
-      .map(({ message }) => message)
-      .filter(message => message.type === 'tool-result')
-      .map(message => parseGarconScriptResultContent(message.content))
-      .find(content => content !== null);
-    expect(result).toMatchObject({
-      status: 'error', code: 'PERMISSION_DENIED', denialCause: 'turn-profile', effectCount: 1,
-    });
-  }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
-}, 90_000);
 
 test('a styled child report steers a running parent with its title, color and collapsed state', async () => {
   const environment = await startScriptedCodexTestEnvironment();

@@ -56,7 +56,6 @@ impl ForkSource {
             .permits_child(
                 &ceiling,
                 &origin.permissions,
-                origin.profile,
                 &launch_permissions.intersect(&origin.permissions),
             )
             .then_some(Self {

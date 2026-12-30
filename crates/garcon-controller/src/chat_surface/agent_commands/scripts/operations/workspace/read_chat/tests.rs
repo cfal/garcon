@@ -172,7 +172,6 @@ impl Approval {
                                 ScriptPermissionKey::ReadChats,
                                 EffectiveScriptRule {
                                     value: ScriptPermissionValue::Ask,
-                                    constraint: None,
                                 },
                             )]
                             .into_iter()

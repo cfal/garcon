@@ -213,14 +213,7 @@ impl Scope {
             &workspace,
             &authority.executor_id,
         )?;
-        Some(
-            resolve_script_policy(
-                &rules,
-                &authority.script_permissions,
-                ScriptTurnProfile::Interactive,
-            )
-            .enabled,
-        )
+        Some(resolve_script_policy(&rules, &authority.script_permissions).enabled)
     }
 
     fn policy_denial(&self, chat: &str) -> Option<DenialCause> {
@@ -240,7 +233,7 @@ impl Scope {
         ) else {
             return false;
         };
-        let effective = resolve_script_policy(&limits, &origin.permissions, origin.profile);
+        let effective = resolve_script_policy(&limits, &origin.permissions);
         effective.enabled && origin.profile != ScriptTurnProfile::EmitOnly
     }
 
@@ -257,7 +250,7 @@ impl Scope {
             &policy,
             &origin.scope.executor_id,
         )?;
-        let effective = resolve_script_policy(&rules, &origin.permissions, origin.profile);
+        let effective = resolve_script_policy(&rules, &origin.permissions);
         chat_id_policy_denial(&effective, origin.profile)
     }
     async fn publish<T>(
@@ -1186,7 +1179,7 @@ mod reply_chain_tests {
     #[test]
     fn emit_only_denies_chat_id_with_turn_profile() {
         let profile = ScriptTurnProfile::EmitOnly;
-        let effective = resolve_script_policy(&Default::default(), &Default::default(), profile);
+        let effective = resolve_script_policy(&Default::default(), &Default::default());
         assert_eq!(
             chat_id_policy_denial(&effective, profile),
             Some(DenialCause::TurnProfile)

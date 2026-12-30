@@ -15,8 +15,7 @@ use garcon_contract::{
     model_catalog::ModelCatalogResponse,
     script::ScriptStartChat,
     script_permissions::{
-        ExecutorScriptRules, ScriptPermissionKey, ScriptPermissions, ScriptTurnProfile,
-        WorkspaceScriptPolicySnapshot,
+        ExecutorScriptRules, ScriptPermissionKey, ScriptPermissions, WorkspaceScriptPolicySnapshot,
     },
     settings::RemoteExecutionDefaults,
     start_selection::{
@@ -371,7 +370,6 @@ impl DelegatedScriptCeiling {
         &self,
         destination: &Self,
         parent: &ScriptPermissions,
-        _parent_profile: ScriptTurnProfile,
         child: &ScriptPermissions,
     ) -> bool {
         Self::allows_child(&self.limits, &destination.limits, parent, child)
@@ -1039,12 +1037,7 @@ mod tests {
         let permits = |parent: &DelegatedScriptCeiling,
                        destination: &DelegatedScriptCeiling,
                        child: &ScriptPermissions| {
-            parent.permits_child(
-                destination,
-                &inherited,
-                ScriptTurnProfile::Interactive,
-                child,
-            )
+            parent.permits_child(destination, &inherited, child)
         };
         assert!(!permits(&parent, &destination, &requested));
         assert!(permits(&parent, &destination, &child));
@@ -1060,12 +1053,7 @@ mod tests {
     #[test]
     fn child_cannot_gain_workspace_reads_by_changing_executors() {
         let can_start = |source: bool, target: bool, child: &ScriptPermissions| {
-            ceiling(source).permits_child(
-                &ceiling(target),
-                &ScriptPermissions::default(),
-                ScriptTurnProfile::Unattended,
-                child,
-            )
+            ceiling(source).permits_child(&ceiling(target), &ScriptPermissions::default(), child)
         };
         assert!(!can_start(false, true, &ScriptPermissions::default()));
         assert!(can_start(true, false, &ScriptPermissions::default()));

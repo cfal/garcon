@@ -45,7 +45,7 @@ Kiểm tra trình thực thi đã chọn đã sẵn sàng và thư mục dự á
 
 ## Một yêu cầu Script bị từ chối {#a-script-request-is-refused}
 
-Mở **Cài đặt > Máy chủ > Trình thực thi**, chọn **Quyền** của trình thực thi và kiểm tra quy tắc cho thao tác đó. Một dòng Script bị từ chối trong cuộc trò chuyện liên kết tới các quyền đó. **Từ chối** là cuối cùng. **Hỏi** chờ một người trả lời trong cuộc trò chuyện, và một lượt không có người trông coi không thể làm vậy. Một yêu cầu nêu tên một cuộc trò chuyện hoặc trình thực thi trên máy khác cần phạm vi rộng hơn trong mục **Script được làm việc ở đâu?**. Một lệnh cũ dùng cùng quy tắc với hàm Script của nó.
+Mở **Cài đặt > Máy chủ > Trình thực thi**, chọn **Quyền** của trình thực thi và kiểm tra quy tắc cho thao tác đó. Một dòng Script bị từ chối trong cuộc trò chuyện liên kết tới các quyền đó. **Từ chối** là cuối cùng. **Hỏi** chờ một người trả lời trong cuộc trò chuyện. Một yêu cầu nêu tên một cuộc trò chuyện hoặc trình thực thi trên máy khác cần phạm vi rộng hơn trong mục **Script được làm việc ở đâu?**. Một lệnh cũ dùng cùng quy tắc với hàm Script của nó.
 
 ## Kết quả chưa chắc chắn {#a-result-is-unknown}
 

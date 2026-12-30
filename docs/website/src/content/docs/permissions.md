@@ -64,7 +64,7 @@ The built-in defaults are **Privileged** rules for Local and for a new remote ex
 
 An upgrade keeps Script on. Rules saved by an earlier version keep their level. An earlier custom set becomes the preset that matches its rule for starting chats: Allow becomes **Privileged**, Ask becomes **Standard** and Deny becomes **Read-only**. A chat follows its executor if that rule was Allow. After v0.5.1 every remote executor uses **Privileged**. Local and the defaults do too, unless the workspace rule for starting chats was Ask or Deny. The CLI defaults of v0.5.1 reset to Off. Rules that cannot be read are Off.
 
-Saved changes apply to new operations and to running scripts, including in existing sessions. A running script stops at its next step while the change is in place. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It can run only operations that need no approval. For preamble data, use Allow with an agent that runs tools in Bypass Permissions, or retry when someone can answer.
+Saved changes apply to new operations and to running scripts, including in existing sessions. A running script stops at its next step while the change is in place. Script can ask for approval in any turn, including one started by a schedule. Session approvals apply across turns in the same chat.
 
 ### Script permissions in a chat
 
@@ -92,9 +92,9 @@ the script selects when it resumes the chat. For example, a Default chat
 needs approval to message, resume or steer a Bypass Permissions chat. Check
 the chat, agent, modes and message before approving. Direct API agents have
 no tools and count as Default. Session approval applies only while both
-chats have the same owner and those modes stay the same. With **Allow** it covers later
-messages to the same chats using the same operation. With **Ask** it covers
-only the same message. Unattended turns cannot get approval.
+chats have the same owner and those modes stay the same. With **Allow** in interactive turns it covers later
+messages to the same chats using the same operation. With **Ask** or in automatic turns it covers
+only the same message.
 **Deny** always blocks the call. Replies to the parent through `reply_parent`
 do not trigger this extra question.
 

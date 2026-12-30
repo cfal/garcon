@@ -410,20 +410,6 @@ impl Operations {
             });
         }
         let function = function_name(&request.call);
-        if origin.profile != ScriptTurnProfile::Interactive {
-            let failure = error(
-                request.index,
-                function,
-                "PERMISSION_DENIED",
-                "This chat has fewer permissions than the target. Ask the user to approve the message in an attended turn or raise this chat's permission mode.",
-            );
-            record_denial(
-                request,
-                &failure,
-                ScriptPolicyError::PermissionDenied(Some(DenialCause::TurnProfile)),
-            );
-            return Err(failure);
-        }
         let refuse = || {
             error(
                 request.index,
@@ -463,11 +449,13 @@ impl Operations {
             let policy = self.approvals.snapshot(&source).map_err(|_| refuse())?;
             let permission = script_policy_permission(&policy.effective, &operation.rules)
                 .map_err(|_| refuse())?;
-            let exact = (permission == ScriptPermissionValue::Ask).then_some(scope);
+            let exact = (origin.profile == ScriptTurnProfile::Unattended
+                || permission == ScriptPermissionValue::Ask)
+                .then_some(scope);
             details.push(if exact.is_some() {
                 "Session approval covers only this same message from this chat to these chats.".into()
             } else {
-                "Session approval also covers later messages from this chat to these chats using this operation.".into()
+                "In interactive turns, session approval also covers later messages from this chat to these chats using this operation.".into()
             });
             let hide_sender =
                 matches!(&request.call, ScriptCall::SendMessage(message) if message.hide_sender);
@@ -840,7 +828,7 @@ impl Operations {
                 &child.script_permissions,
             )
             .ok_or_else(refuse)?;
-            if !policy.permits(&origin.permissions, origin.profile) {
+            if !policy.permits(&origin.permissions) {
                 return Err(fail(
                     "PERMISSION_DENIED",
                     "A child cannot have broader script permissions than its parent.",

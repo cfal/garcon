@@ -55,15 +55,7 @@ impl Fixture {
                                 (Key::ReadChats, Value::Deny),
                             ]
                             .into_iter()
-                            .map(|(key, value)| {
-                                (
-                                    key,
-                                    EffectiveScriptRule {
-                                        value,
-                                        constraint: None,
-                                    },
-                                )
-                            })
+                            .map(|(key, value)| (key, EffectiveScriptRule { value }))
                             .collect(),
                         },
                     })
@@ -258,12 +250,12 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
     );
     next_turn.profile = ScriptTurnProfile::Unattended;
     let unattended = f.broker.snapshot(&next_turn).unwrap();
-    assert!(matches!(
+    assert!(
         f.broker
             .authorize(&unattended, Fixture::operation(Key::SendMessage), &signal)
-            .await,
-        Err(ScriptPolicyError::PermissionDenied(_))
-    ));
+            .await
+            .is_ok()
+    );
     let grant = f.broker.views(&f.origin, &policy.stamp).1.pop().unwrap();
     f.broker
         .revoke(RevokeScriptGrantRequest {
@@ -574,16 +566,9 @@ async fn exact_target_ignores_an_existing_policy_grant() {
 }
 
 #[tokio::test]
-async fn exact_target_refuses_denied_legacy_and_unattended_starts() {
-    use ScriptTurnProfile::{Interactive, Unattended};
-    for (value, profile, legacy) in [
-        (Value::Deny, Interactive, false),
-        (Value::Allow, Interactive, true),
-        (Value::Allow, Unattended, false),
-        (Value::Ask, Unattended, false),
-    ] {
+async fn exact_target_refuses_denied_and_legacy_starts() {
+    for (value, legacy) in [(Value::Deny, false), (Value::Allow, true)] {
         let mut f = Fixture::with_start_chat(value);
-        f.origin.profile = profile;
         f.origin.legacy = legacy;
         let policy = f.broker.snapshot(&f.origin).unwrap();
         let signal = CancellationToken::new();
@@ -603,29 +588,14 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts() {
 
 #[tokio::test]
 async fn authorization_reports_exact_policy_denial_causes() {
-    use garcon_contract::script_permissions::ScriptRuleConstraint as Constraint;
-    for (rule, profile, expected) in [
+    for (value, profile, expected) in [
         (
-            EffectiveScriptRule {
-                value: Value::Deny,
-                constraint: None,
-            },
+            Value::Deny,
             ScriptTurnProfile::Interactive,
             Some(DenialCause::Rule),
         ),
         (
-            EffectiveScriptRule {
-                value: Value::Deny,
-                constraint: Some(Constraint::TurnProfile),
-            },
-            ScriptTurnProfile::Interactive,
-            Some(DenialCause::TurnProfile),
-        ),
-        (
-            EffectiveScriptRule {
-                value: Value::Allow,
-                constraint: None,
-            },
+            Value::Allow,
             ScriptTurnProfile::EmitOnly,
             Some(DenialCause::TurnProfile),
         ),
@@ -640,7 +610,9 @@ async fn authorization_reports_exact_policy_denial_causes() {
                     },
                     effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
                         enabled: true,
-                        rules: [(Key::ReadChats, rule)].into_iter().collect(),
+                        rules: [(Key::ReadChats, EffectiveScriptRule { value })]
+                            .into_iter()
+                            .collect(),
                     },
                 })
             }),
@@ -672,7 +644,7 @@ async fn authorization_reports_exact_policy_denial_causes() {
 }
 
 #[tokio::test]
-async fn preamble_writes_never_grant_a_session_and_only_bypass_allow_runs_unattended() {
+async fn preamble_writes_never_grant_a_session_and_only_bypass_allow_skips_approval() {
     for rule in [Value::Allow, Value::Ask] {
         for mode in [ScriptApprovalMode::Policy, ScriptApprovalMode::Ask] {
             for profile in [
@@ -693,13 +665,6 @@ async fn preamble_writes_never_grant_a_session_and_only_bypass_allow_runs_unatte
                     &signal,
                 ));
                 if rule != Value::Allow || mode != ScriptApprovalMode::Policy {
-                    if profile == ScriptTurnProfile::Unattended {
-                        assert!(matches!(
-                            pending.await,
-                            Err(ScriptPolicyError::PermissionDenied(_))
-                        ));
-                        continue;
-                    }
                     assert!(futures::poll!(&mut pending).is_pending());
                     let approval = f.pending(&policy.stamp);
                     assert!(!approval.allows_session);

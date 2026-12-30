@@ -142,11 +142,10 @@ the parent's outcome. The watch
 aggregate may steer the still-active originating turn as described in the
 [API reference](garcon-script-reference.md#child-turn-results).
 
-Interactive Ask rules display one approval for the resolved operation. A
+Ask rules display one approval for the resolved operation. A
 session approval matches the approved arguments and target.
 Stopping and deleting a direct child have independent permissions.
-Deletion never offers session approval. Unattended turns cannot open approval
-cards or use interactive session approvals.
+Deletion never offers session approval. Session approvals apply in every turn of the chat.
 
 Live legacy markup uses the same
 [executor Script rules](script-permissions.md) and approval checks as Python
