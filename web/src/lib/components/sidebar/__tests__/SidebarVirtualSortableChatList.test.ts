@@ -2714,7 +2714,7 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		expect(list().style.height).toBe(`calc(${sizerHeight() + 16}px + env(safe-area-inset-bottom, 0px))`);
 		await view.rerender({ isMobile: true });
-		expect(list().style.height).toBe(`${sizerHeight() + 112}px`);
+		expect(list().style.height).toBe(`calc(${sizerHeight() + 112}px + env(safe-area-inset-bottom, 0px))`);
 	});
 
 	it('re-snaps separators to the device pixel ratio on resize and removes the listener on unmount', async () => {

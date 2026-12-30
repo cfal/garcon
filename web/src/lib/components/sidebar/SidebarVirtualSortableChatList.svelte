@@ -48,7 +48,7 @@
 	{@attach list.touchAttachment}
 	bind:clientWidth={listWidth}
 	class="relative min-h-full"
-	style={isMobile ? `height:${list.totalHeight}px;` : `height:calc(${list.totalHeight}px + env(safe-area-inset-bottom, 0px));`}
+	style={`height:calc(${list.totalHeight}px + env(safe-area-inset-bottom, 0px));`}
 	data-sidebar-virtual-list
 	data-sidebar-drag-active={list.draggingChatId !== null ? 'true' : undefined}
 	data-sidebar-filtered={isFiltered ? 'true' : 'false'}
