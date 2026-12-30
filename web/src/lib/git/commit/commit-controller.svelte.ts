@@ -85,6 +85,7 @@ export class CommitController implements PortableSingletonController {
 	private treeRequestGeneration = 0;
 	private sessionGeneration = 0;
 	private treeValidated = $state(false);
+	private awaitingRenameRefresh = $state(false);
 	private loadedTargetIdentity: string | null = null;
 	private selectedChangeStats = $derived.by(() => {
 		let additions = 0;
@@ -138,6 +139,10 @@ export class CommitController implements PortableSingletonController {
 	}
 
 	get isRepositoryReady(): boolean {
+		return this.canRunQueuedMutation && !this.awaitingRenameRefresh;
+	}
+
+	private get canRunQueuedMutation(): boolean {
 		return !this.projectIdentityPending && this.treeValidated;
 	}
 
@@ -489,8 +494,15 @@ export class CommitController implements PortableSingletonController {
 		}));
 		this.pendingMutationCount += 1;
 		try {
-			if (!this.isRepositoryReady)
+			if (!this.canRunQueuedMutation)
 				throw new Error('Executor is unavailable. Inspect the repository before staging again.');
+			const paths = new Set(batch.paths);
+			if (batch.mode === 'unstage') {
+				this.awaitingRenameRefresh ||=
+					this.shouldRefreshAfterDrain ||
+					this.isRefreshingTree ||
+					this.fileNodes.some((node) => node.indexStatus === 'R' && paths.has(node.path));
+			}
 			const execute = () => gitStagePaths(project, batch.paths, batch.mode);
 			const result = this.deps.runMutation
 				? await this.deps.runMutation({
@@ -509,7 +521,7 @@ export class CommitController implements PortableSingletonController {
 				}
 				return;
 			}
-			this.reconcilePathsAfterStage(batch.paths, batch.mode === 'stage');
+			this.reconcilePathsAfterStage(paths, batch.mode === 'stage');
 			this.patchIntents(batch.paths, () => ({
 				actualSelected: batch.mode === 'stage',
 				error: null,
@@ -599,6 +611,7 @@ export class CommitController implements PortableSingletonController {
 			}
 			this.applyTree(snapshot.tree.root, options.preserveDesired);
 			this.treeValidated = true;
+			if (!this.isProcessingQueue) this.awaitingRenameRefresh = false;
 			this.lastError = null;
 		} catch (error) {
 			if (
@@ -696,8 +709,8 @@ export class CommitController implements PortableSingletonController {
 		if (queued) void this.drainQueue();
 	}
 
-	private reconcilePathsAfterStage(paths: string[], desiredSelected: boolean): void {
-		const result = reconcileCommitTreeAfterStage(this.tree, new Set(paths), desiredSelected);
+	private reconcilePathsAfterStage(paths: Set<string>, desiredSelected: boolean): void {
+		const result = reconcileCommitTreeAfterStage(this.tree, paths, desiredSelected);
 		if (result.changed) this.tree = result.nodes;
 	}
 
@@ -705,6 +718,7 @@ export class CommitController implements PortableSingletonController {
 		const message = preserveMessage ? this.message : '';
 		this.contextGeneration += 1;
 		this.treeValidated = false;
+		this.awaitingRenameRefresh = false;
 		this.queue.reset();
 		this.loadedTargetIdentity = identity;
 		this.tree = [];

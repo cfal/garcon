@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use garcon_base::log::{Logger, create_logger};
+use garcon_contract::executor_path::to_executor_path;
 use garcon_contract::git::{
     BranchOptions, CheckoutOptions, CommitIndexOptions, CommitMessageContextOptions, CommitOptions,
     FileOptions, GIT_REF_RESULT_LIMITS, GitBranchesResult, GitCommitMessageContextResult,
@@ -1043,14 +1044,41 @@ async fn pathspec_stdin(request: &StagePathsOptions) -> ExecutorResult<String> {
         input.push_str(&literal_git_pathspec(path));
         input.push('\0');
     };
+    let root = resolve_path_within_project(&request.project_path, ".")?;
+    let mut selected = IndexSet::new();
     for path in &request.paths {
-        append(path);
+        if path.is_empty() {
+            return Err(invalid("Pathspecs cannot be empty.").into());
+        }
+        if path.contains('\0') {
+            return Err(invalid("Pathspecs cannot contain NUL bytes.").into());
+        }
+        let resolved = resolve_path_within_project(&root, path)?;
+        if request.mode == GitStageMode::Stage {
+            append(path);
+            continue;
+        }
+        let mut relative = to_executor_path(&native::relative(&root, &root, &resolved), None);
+        if relative.is_empty() {
+            relative.push('.');
+        } else if matches!(
+            path.rsplit(std::path::is_separator).next(),
+            Some("" | "." | "..")
+        ) {
+            relative.push('/');
+        }
+        append(&relative);
+        selected.insert(relative);
     }
     if request.mode == GitStageMode::Stage {
         return Ok(input);
     }
 
-    let read = |argv| run_git(&request.project_path, argv, readonly(None));
+    let read = |argv| {
+        let mut options = readonly(None);
+        options.strict_stdout = true;
+        run_git(&request.project_path, argv, options)
+    };
     let status = read(args(["status", "--porcelain=v1", "-z", "-uno"])).await?;
     let entries = parse_porcelain_v1_z(&status.stdout);
     if !entries.iter().any(|entry| entry.index_status == 'R') {
@@ -1059,19 +1087,29 @@ async fn pathspec_stdin(request: &StagePathsOptions) -> ExecutorResult<String> {
 
     let prefix = read(args(["rev-parse", "--show-prefix"])).await?;
     let prefix = strip_git_line_ending(&prefix.stdout);
-    let selected: IndexSet<_> = request.paths.iter().map(Path::new).collect();
     let covers = |paths: &IndexSet<&Path>, path: &Path| path.ancestors().any(|p| paths.contains(p));
+    let is_selected = |path: &str| {
+        path.strip_prefix(prefix).is_some_and(|p| {
+            selected.contains(".")
+                || selected.contains(p)
+                || p.match_indices('/')
+                    .any(|(i, _)| selected.contains(&p[..i]) || selected.contains(&p[..=i]))
+        })
+    };
+    let overlap = || invalid("Cannot unstage this rename without unstaging other paths.");
     let mut renames = IndexSet::new();
     let mut other = IndexSet::new();
     for entry in &entries {
         let source = match entry.index_status {
-            ' ' => continue,
+            ' ' if entry.work_tree_status != 'A' => continue,
             'R' => entry.original_path.as_deref(),
             _ => None,
         };
         let path = Path::new(&entry.path);
-        let relative = entry.path.strip_prefix(prefix);
-        if !relative.is_some_and(|p| covers(&selected, Path::new(p))) {
+        if !is_selected(&entry.path) {
+            if source.is_some_and(is_selected) {
+                return Err(overlap().into());
+            }
             other.insert(path);
             other.extend(source.map(Path::new));
         } else if let Some(old) = source {
@@ -1085,7 +1123,7 @@ async fn pathspec_stdin(request: &StagePathsOptions) -> ExecutorResult<String> {
     if !renames.is_empty()
         && (renames.iter().any(|p| covers(&other, p)) || other.iter().any(|p| covers(&renames, p)))
     {
-        return Err(invalid("Cannot unstage this rename without unstaging other paths.").into());
+        return Err(overlap().into());
     }
     Ok(input)
 }
@@ -1095,15 +1133,6 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
     assert_git_repository(project, None).await?;
     if request.paths.is_empty() {
         return Err(invalid("At least one path is required.").into());
-    }
-    for path in &request.paths {
-        if path.is_empty() {
-            return Err(invalid("Pathspecs cannot be empty.").into());
-        }
-        if path.contains('\0') {
-            return Err(invalid("Pathspecs cannot contain NUL bytes.").into());
-        }
-        resolve_path_within_project(project, path)?;
     }
     let argv = match request.mode {
         GitStageMode::Stage => args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]),

@@ -321,6 +321,93 @@ async fn stages_and_unstages_multiple_pathspecs_in_one_service_call() {
 }
 
 #[tokio::test]
+#[cfg(unix)]
+async fn unstaging_rejects_a_non_utf8_rename_source_before_reset() {
+    let repo = GitFixture::with_commit().await;
+    let blob = repo.run(&["rev-parse", "HEAD:a.txt"]).await;
+    let mut entry = format!("100644 {}\told-", blob.trim()).into_bytes();
+    entry.extend_from_slice(b"\xff\0");
+    repo.git(&["update-index", "-z", "--index-info"], Some(&entry))
+        .await;
+    repo.run(&["commit", "-m", "raw name"]).await;
+    repo.run(&["read-tree", "HEAD^"]).await;
+    tokio::fs::copy(repo.path().join("a.txt"), repo.path().join("new"))
+        .await
+        .unwrap();
+    repo.run(&["add", "new"]).await;
+    assert!(
+        repo.run(&["status", "--porcelain", "-z"])
+            .await
+            .starts_with("R  new\0old-")
+    );
+    let before = repo.run(&["write-tree"]).await;
+    let request = StagePathsOptions {
+        project_path: repo.path().to_str().unwrap().into(),
+        paths: vec!["new".into()],
+        mode: GitStageMode::Unstage,
+    };
+    let error = LocalSet::new()
+        .run_until(stage_paths(&request))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("UTF-8"));
+    assert_eq!(repo.run(&["write-tree"]).await, before);
+}
+
+#[tokio::test]
+async fn unstaging_a_rename_matches_git_path_spellings() {
+    let repo = GitFixture::with_commit().await;
+    repo.run(&["mv", "a.txt", "new"]).await;
+    let local = LocalSet::new();
+    let unstage = |path: &str| StagePathsOptions {
+        project_path: repo.path().to_str().unwrap().into(),
+        paths: vec![path.into()],
+        mode: GitStageMode::Unstage,
+    };
+    let renamed = repo.run(&["write-tree"]).await;
+    for path in ["new/", "new/."] {
+        local.run_until(stage_paths(&unstage(path))).await.unwrap();
+        assert_eq!(repo.run(&["write-tree"]).await, renamed, "{path}");
+    }
+    let absolute = repo.path().join("new");
+    for path in ["./new", "d/../new", absolute.to_str().unwrap()] {
+        repo.run(&["add", "-A"]).await;
+        local.run_until(stage_paths(&unstage(path))).await.unwrap();
+        assert_eq!(
+            repo.run(&["diff", "--cached", "--name-status"]).await,
+            "",
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unstaging_a_directory_does_not_split_an_outgoing_rename() {
+    let repo = GitFixture::with_commit().await;
+    tokio::fs::create_dir(repo.path().join("d")).await.unwrap();
+    tokio::fs::write(repo.path().join("d/out"), "out")
+        .await
+        .unwrap();
+    repo.run(&["add", "d"]).await;
+    repo.run(&["commit", "-m", "outgoing"]).await;
+    repo.run(&["mv", "d/out", "other"]).await;
+    let request = StagePathsOptions {
+        project_path: repo.path().to_str().unwrap().into(),
+        paths: vec!["d".into()],
+        mode: GitStageMode::Unstage,
+    };
+    let local = LocalSet::new();
+    for incoming in [false, true] {
+        if incoming {
+            repo.run(&["mv", "a.txt", "d/in"]).await;
+        }
+        let before = repo.run(&["write-tree"]).await;
+        assert!(local.run_until(stage_paths(&request)).await.is_err());
+        assert_eq!(repo.run(&["write-tree"]).await, before);
+    }
+}
+
+#[tokio::test]
 async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_edits() {
     use tokio::fs;
 
@@ -333,7 +420,8 @@ async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_e
     fs::write(root.join("copy"), "staged\n").await.unwrap();
     fs::create_dir(root.join("a.txt")).await.unwrap();
     fs::write(root.join("a.txt/child"), "keep").await.unwrap();
-    repo.run(&["add", "added.txt", "copy", "a.txt/child"]).await;
+    repo.run(&["add", "added.txt", "copy"]).await;
+    repo.run(&["add", "-N", "a.txt/child"]).await;
 
     let local = LocalSet::new();
     let request = StagePathsOptions {
@@ -341,6 +429,12 @@ async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_e
         paths: vec!["moved".into(), "copy".into()],
         mode: GitStageMode::Unstage,
     };
+    let intent = repo.run(&["status", "--porcelain", "-z"]).await;
+    assert!(intent.contains(" A a.txt/child\0"));
+    assert!(local.run_until(stage_paths(&request)).await.is_err());
+    assert_eq!(repo.run(&["status", "--porcelain", "-z"]).await, intent);
+
+    repo.run(&["add", "a.txt/child"]).await;
     let before = repo.run(&["write-tree"]).await;
     assert!(local.run_until(stage_paths(&request)).await.is_err());
     assert_eq!(repo.run(&["write-tree"]).await, before);

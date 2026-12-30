@@ -8,7 +8,9 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use futures::TryStreamExt;
-use garcon_base::bounded_text_stream::{read_text_stream_prefix, read_text_stream_with_limit};
+use garcon_base::bounded_text_stream::{
+    decode_text_prefix, read_byte_stream_prefix, read_text_stream_prefix,
+};
 use garcon_base::errors::{NamedError, abort_error_with_message};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_interface::resources::ExecutorResult;
@@ -19,6 +21,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
+use super::git_domain_error::GitDomainError;
 use super::operation_context::{
     ScopedGitOptions, assert_git_working_path, git_operation_deadline, git_operation_options,
     is_git_cancellation, mark_git_mutation_dispatched, mark_git_output_truncated,
@@ -295,34 +298,35 @@ async fn output_attempt(
     let output_limit = RefCell::new(None);
     let capture = async {
         let read_stdout = async {
-            let result = if diagnostic {
-                read_text_stream_prefix(
-                    stdout.as_mut(),
-                    stdout_limit,
-                    Some(|| {
-                        mark_git_output_truncated();
-                        Ok(())
-                    }),
-                )
-                .await
-            } else {
-                read_text_stream_with_limit(stdout.as_mut(), stdout_limit, || {
-                    GitOutputLimitError {
+            let on_truncate = || {
+                if diagnostic {
+                    mark_git_output_truncated();
+                    Ok(())
+                } else {
+                    Err(GitOutputLimitError {
                         stream: "stdout",
                         max_bytes: stdout_limit,
                     }
-                    .into()
-                })
-                .await
+                    .into())
+                }
             };
+            let result =
+                read_byte_stream_prefix(stdout.as_mut(), stdout_limit, Some(on_truncate)).await;
             match result {
-                Ok(text) => text,
+                Ok(bytes) if options.options.strict_stdout => {
+                    String::from_utf8(bytes).map_err(|_| {
+                        GitDomainError::new("INVALID_INPUT", "Git paths must be valid UTF-8.")
+                            .into()
+                    })
+                }
+                Ok(bytes) => ExecutorResult::Ok(decode_text_prefix(&bytes)),
+                Err(OutputError::Io(error)) if options.options.strict_stdout => Err(error.into()),
                 Err(OutputError::Limit(error)) => {
                     *output_limit.borrow_mut() = Some(error);
                     limit_reached.cancel();
-                    String::new()
+                    Ok(String::new())
                 }
-                Err(OutputError::Io(_)) => String::new(),
+                Err(OutputError::Io(_)) => Ok(String::new()),
             }
         };
         let read_stderr = async {
@@ -342,8 +346,8 @@ async fn output_attempt(
         };
         let (stdout, stderr, status, ()) =
             tokio::join!(read_stdout, read_stderr, child.wait(), write_stdin);
-        Ok::<_, io::Error>(Attempt {
-            stdout,
+        ExecutorResult::Ok(Attempt {
+            stdout: stdout?,
             stderr,
             exit_code: exit_code(status?),
         })
