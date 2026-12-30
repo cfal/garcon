@@ -108,7 +108,6 @@ pub(crate) fn handle_content_process_terminate(webview: &tauri::Webview) {
             crate::switcher::Termination::ReturnToLauncher { .. }
         ),
     );
-    clear_input_assistant(&ctx.view);
     set_steer_shortcut_active(ctx, false);
     let (generation, document_generation) = match outcome {
         crate::switcher::Termination::ReloadActive { capture, target } => {
@@ -200,7 +199,6 @@ pub(crate) fn handle_page_load(
     }
     set_steer_shortcut_active(ctx, false);
     reset_document(ctx, local_launcher);
-    clear_input_assistant(&ctx.view);
     let Ok(mut host) = ctx.lock() else {
         return;
     };

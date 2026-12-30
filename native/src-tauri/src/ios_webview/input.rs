@@ -3,13 +3,75 @@ pub(super) fn clear_input_assistant(webview: &UIView) {
     if !idiom_is_ipad(webview.mtm()) {
         return;
     }
-    let item = webview.inputAssistantItem();
+    clear_input_assistant_item(&webview.inputAssistantItem());
+}
+
+fn clear_input_assistant_item(item: &UITextInputAssistantItem) {
     if !item.leadingBarButtonGroups().is_empty() {
         item.setLeadingBarButtonGroups(&NSArray::new());
     }
     if !item.trailingBarButtonGroups().is_empty() {
         item.setTrailingBarButtonGroups(&NSArray::new());
     }
+}
+
+thread_local! {
+    static CLEARING_INPUT_ASSISTANT: Cell<bool> = const { Cell::new(false) };
+}
+
+struct AssistantClearGuard;
+
+impl Drop for AssistantClearGuard {
+    fn drop(&mut self) {
+        CLEARING_INPUT_ASSISTANT.set(false);
+    }
+}
+
+pub(super) fn install_input_assistant_method(view: &UIView) {
+    if !idiom_is_ipad(view.mtm()) {
+        return;
+    }
+    let class = view.class();
+    if std::ptr::eq(class, UIView::class()) || INPUT_ASSISTANT_SUPERCLASS.get().is_some() {
+        return;
+    }
+    let Some(parent) = class.superclass() else {
+        return;
+    };
+    let _ = INPUT_ASSISTANT_SUPERCLASS.set(parent);
+    // SAFETY: The main-thread WebView subclass inherits this public object getter with encoding @@:.
+    unsafe {
+        let implementation = std::mem::transmute::<
+            unsafe extern "C-unwind" fn(&UIView, Sel) -> *mut UITextInputAssistantItem,
+            Imp,
+        >(input_assistant_item);
+        class_addMethod(
+            class as *const AnyClass as *mut AnyClass,
+            Sel::register(c"inputAssistantItem"),
+            implementation,
+            c"@@:".as_ptr(),
+        );
+    }
+}
+
+unsafe extern "C-unwind" fn input_assistant_item(
+    this: &UIView,
+    _: Sel,
+) -> *mut UITextInputAssistantItem {
+    let Some(&parent) = INPUT_ASSISTANT_SUPERCLASS.get() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: The registered superclass getter returns a borrowed assistant item on the main thread.
+    let raw: *mut UITextInputAssistantItem =
+        unsafe { objc2::msg_send![super(this, parent), inputAssistantItem] };
+    if !CLEARING_INPUT_ASSISTANT.replace(true) {
+        let _guard = AssistantClearGuard;
+        // SAFETY: The getter result is live and retained only while its groups are updated.
+        if let Some(item) = unsafe { Retained::<UITextInputAssistantItem>::retain(raw) } {
+            clear_input_assistant_item(&item);
+        }
+    }
+    raw
 }
 
 pub(super) fn reset_input(ctx: &IosWindowState) {
@@ -61,16 +123,20 @@ impl BridgeMessageHandler {
     }
 }
 
+fn user_content_controller(webview: &UIView) -> Retained<WKUserContentController> {
+    // SAFETY: On the main thread, the receiver is a WKWebView returning its configuration.
+    let configuration: Retained<WKWebViewConfiguration> =
+        unsafe { objc2::msg_send![webview, configuration] };
+    // SAFETY: The configuration returns its live user content controller on the main thread.
+    unsafe { configuration.userContentController() }
+}
+
 pub(super) fn install_keyboard_message_handler(
     ctx: &IosWindowState,
     webview: &UIView,
     mtm: MainThreadMarker,
 ) {
-    // SAFETY: On the main thread, the receiver is a WKWebView returning its configuration.
-    let configuration: Retained<WKWebViewConfiguration> =
-        unsafe { objc2::msg_send![webview, configuration] };
-    // SAFETY: The configuration returns its live user content controller on the main thread.
-    let controller = unsafe { configuration.userContentController() };
+    let controller = user_content_controller(webview);
     let handler = BridgeMessageHandler::new(ctx, mtm);
     for handler_name in [
         WINDOW_MESSAGE_HANDLER,
@@ -178,13 +244,63 @@ fn software_height(ctx: &IosWindowState, notification: Option<&NSNotification>) 
     )
 }
 
-pub(super) fn publish_environment(ctx: &IosWindowState, height: Option<u32>, force: bool) {
-    let hardware = AnyClass::get(c"GCKeyboard").is_some_and(|cls| {
+pub(super) fn hardware_keyboard_connected() -> bool {
+    AnyClass::get(c"GCKeyboard").is_some_and(|cls| {
         // SAFETY: The linked GameController framework exposes this nullable GCKeyboard class property.
         let keyboard: Option<Retained<AnyObject>> =
             unsafe { objc2::msg_send![cls, coalescedKeyboard] };
         keyboard.is_some()
-    });
+    })
+}
+
+fn refresh_bridge_script(ctx: &IosWindowState, hardware: bool) {
+    use crate::platform::BridgeScriptPlan;
+
+    let dev_url = ctx.dev_url();
+    let can_close = supports_multiple_scenes();
+    let expected = bridge_script_with_hardware(dev_url, can_close, hardware);
+    let stale = bridge_script_with_hardware(dev_url, can_close, !hardware);
+    let controller = user_content_controller(&ctx.view);
+    // SAFETY: The live controller returns its user scripts on the main thread.
+    let existing = unsafe { controller.userScripts() };
+    let mut kept = Vec::with_capacity(existing.count());
+    let mut sources = Vec::with_capacity(existing.count());
+    for index in 0..existing.count() {
+        let script = existing.objectAtIndex(index);
+        // SAFETY: The retained user script exposes its source on the main thread.
+        sources.push(unsafe { script.source() }.to_string());
+        kept.push(script);
+    }
+    match crate::platform::plan_bridge_script_refresh(&sources, &expected, &stale) {
+        BridgeScriptPlan::Current => {}
+        BridgeScriptPlan::Missing => return,
+        BridgeScriptPlan::Replace(index) => {
+            // SAFETY: The main-thread allocation and source are live throughout initialization.
+            kept[index] = unsafe {
+                WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(ctx.view.mtm()),
+                    &NSString::from_str(&expected),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                )
+            };
+            // SAFETY: All scripts remain retained while the main-thread controller restores their order.
+            unsafe {
+                controller.removeAllUserScripts();
+                for script in &kept {
+                    controller.addUserScript(script);
+                }
+            }
+        }
+    }
+    ctx.bridge_script_hardware.set(Some(hardware));
+}
+
+pub(super) fn publish_environment(ctx: &IosWindowState, height: Option<u32>, force: bool) {
+    let hardware = hardware_keyboard_connected();
+    if ctx.bridge_script_hardware.get() != Some(hardware) {
+        refresh_bridge_script(ctx, hardware);
+    }
     let previous = ctx.keyboard_env.get();
     let software = height.unwrap_or(previous.1);
     let current = (hardware, software);
@@ -197,17 +313,17 @@ pub(super) fn publish_environment(ctx: &IosWindowState, height: Option<u32>, for
 
 #[derive(Clone, Copy)]
 enum ObserverKind {
-    WillShow,
-    WillChange,
+    WillShowOrChangeFrame,
     DidChange,
     Hide,
     ActivateScene,
     Active,
     Resign,
-    HardwareConnected,
-    HardwareDisconnected,
+    HardwareChange,
 }
 pub(super) fn install_keyboard_observers() {
+    use ObserverKind::*;
+
     KEYBOARD_OBSERVERS.with(|observers| {
         if !observers.borrow().is_empty() {
             return;
@@ -217,34 +333,16 @@ pub(super) fn install_keyboard_observers() {
         // SAFETY: UIKit and GameController export immutable notification names for the application lifetime.
         let names = unsafe {
             [
-                (UIKeyboardWillShowNotification, ObserverKind::WillShow),
-                (
-                    UIKeyboardWillChangeFrameNotification,
-                    ObserverKind::WillChange,
-                ),
-                (
-                    UIKeyboardDidChangeFrameNotification,
-                    ObserverKind::DidChange,
-                ),
-                (UIKeyboardWillHideNotification, ObserverKind::Hide),
-                (UIKeyboardDidHideNotification, ObserverKind::Hide),
-                (UISceneDidActivateNotification, ObserverKind::ActivateScene),
-                (
-                    UIApplicationDidBecomeActiveNotification,
-                    ObserverKind::Active,
-                ),
-                (
-                    UIApplicationWillResignActiveNotification,
-                    ObserverKind::Resign,
-                ),
-                (
-                    GCKeyboardDidConnectNotification,
-                    ObserverKind::HardwareConnected,
-                ),
-                (
-                    GCKeyboardDidDisconnectNotification,
-                    ObserverKind::HardwareDisconnected,
-                ),
+                (UIKeyboardWillShowNotification, WillShowOrChangeFrame),
+                (UIKeyboardWillChangeFrameNotification, WillShowOrChangeFrame),
+                (UIKeyboardDidChangeFrameNotification, DidChange),
+                (UIKeyboardWillHideNotification, Hide),
+                (UIKeyboardDidHideNotification, Hide),
+                (UISceneDidActivateNotification, ActivateScene),
+                (UIApplicationDidBecomeActiveNotification, Active),
+                (UIApplicationWillResignActiveNotification, Resign),
+                (GCKeyboardDidConnectNotification, HardwareChange),
+                (GCKeyboardDidDisconnectNotification, HardwareChange),
             ]
         };
         for (name, kind) in names {
@@ -257,7 +355,6 @@ pub(super) fn install_keyboard_observers() {
                 for context in contexts() {
                     let ctx = &*context;
                     let app = &ctx.app;
-                    use ObserverKind::*;
                     match kind {
                         ActivateScene => defer_main(ctx, app, |ctx, app| {
                             if ctx.remote_document.get() {
@@ -273,16 +370,14 @@ pub(super) fn install_keyboard_observers() {
                                 attach_scene(ctx, &app);
                             }
                         }),
-                        WillShow | WillChange => {
+                        WillShowOrChangeFrame => {
                             clear_input_assistant(&ctx.view);
                             publish_environment(
                                 ctx,
                                 software_height(ctx, Some(notification)),
                                 false,
                             );
-                            if matches!(kind, WillShow) {
-                                defer_main(ctx, app, |ctx, _| clear_input_assistant(&ctx.view));
-                            }
+                            defer_main(ctx, app, |ctx, _| clear_input_assistant(&ctx.view));
                         }
                         Hide => publish_environment(ctx, Some(0), false),
                         Resign => {
@@ -296,12 +391,7 @@ pub(super) fn install_keyboard_observers() {
                             }
                             publish_environment(ctx, software_height(ctx, None), false);
                         }
-                        HardwareConnected | HardwareDisconnected => {
-                            if matches!(kind, HardwareConnected) {
-                                clear_input_assistant(&ctx.view);
-                            }
-                            publish_environment(ctx, None, false);
-                        }
+                        HardwareChange => publish_environment(ctx, None, false),
                     }
                 }
             });

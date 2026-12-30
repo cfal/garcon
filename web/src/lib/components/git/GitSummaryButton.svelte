@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { getAbortSignal, type Snippet } from 'svelte';
 	import { TRAY_ACTION_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
 	import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -27,6 +27,19 @@
 	let tooltipOpen = $state(false);
 	let tooltipTrigger = $state<HTMLButtonElement | null>(null);
 	let tooltipContent = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (!tooltipOpen) return;
+		window.addEventListener(
+			'keydown',
+			(event) => {
+				if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+					tooltipOpen = false;
+				}
+			},
+			{ signal: getAbortSignal() },
+		);
+	});
+
 	$effect(() => {
 		if (!transientLayers || !tooltipOpen || !tooltipContent) return;
 		return transientLayers.register({

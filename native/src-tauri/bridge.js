@@ -1,4 +1,4 @@
-((titlebarHidden, singleWebview = false, devOrigin = null, canCloseWindow = false) => {
+((titlebarHidden, singleWebview = false, devOrigin = null, canCloseWindow = false, hardwareKeyboardConnected = false) => {
   if (window.top !== window) return;
   const localLauncher = window.location.protocol === 'tauri:'
     ? window.location.hostname === 'localhost' && window.location.port === ''
@@ -38,7 +38,7 @@
   }
   if (singleWebview) {
     let steerShortcutActive = false;
-    let keyboardEnvSnapshot = Object.freeze({ hardwareConnected: false, softwareHeight: 0 });
+    let keyboardEnvSnapshot = Object.freeze({ hardwareConnected: Boolean(hardwareKeyboardConnected), softwareHeight: 0 });
     const keyboardEnvListeners = new Set();
     let lastRects;
     let lastColor;

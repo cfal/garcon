@@ -588,6 +588,7 @@ describe('NewChatForm', () => {
 	});
 
 	afterEach(() => {
+		delete window.__GARCON_NATIVE__;
 		localStorage.clear();
 		vi.unstubAllGlobals();
 		vi.mocked(filesApi.browseDirectory).mockReset().mockResolvedValue([]);
@@ -602,6 +603,31 @@ describe('NewChatForm', () => {
 			orderedPreambleIds: request.orderedPreambleIds ?? [],
 			projection: { catalogRevision: 0, eligiblePreambles: [], unavailable: [] },
 		}));
+	});
+
+	it('disables writing assistance from the initial keyboard environment until disconnect', async () => {
+		stubMatchMedia(false);
+		let disconnect!: () => void;
+		window.__GARCON_NATIVE__ = {
+			version: 1,
+			requestServerChooser() {},
+			keyboard: {
+				setSteerShortcutActive() {},
+				environment: () => ({ hardwareConnected: true, softwareHeight: 0 }),
+				subscribeEnvironment(listener) {
+					disconnect = () => listener({ hardwareConnected: false, softwareHeight: 0 });
+					return () => {};
+				},
+			},
+		};
+		await renderLoadedForm();
+		const input = screen.getByPlaceholderText('How can I help you today?');
+		const attributes = () =>
+			['autocorrect', 'autocapitalize', 'spellcheck', 'writingsuggestions'].map(key => input.getAttribute(key));
+		expect(attributes()).toEqual(['off', 'none', 'false', 'false']);
+		disconnect();
+		await tick();
+		expect(attributes()).toEqual([null, null, null, null]);
 	});
 
 	it('retains explicit helpers and submits literal slash source unchanged', async () => {

@@ -144,7 +144,41 @@ test('iOS webview enhancements use public extension points without private API s
   expect(termination).toContain('termination_recovery_is_current');
   expect(termination).not.toContain('emit_chooser_update');
   expect(termination).not.toContain('.url()');
-  expect(ios).toContain('clear_input_assistant');
+  expect(body('bridge_script')).toContain('bridge_script_with_hardware(dev_url, can_close_window, hardware_keyboard_connected())');
+  expect(body('bridge_script_with_hardware')).toContain('{can_close_window}, {hardware_keyboard}');
+  expect(body('publish_environment')).toMatch(/bridge_script_hardware\.get\(\) != Some\(hardware\)\s*\{\s*refresh_bridge_script\(ctx, hardware\)/);
+  const refresh = body('refresh_bridge_script');
+  expect(refresh).toContain('controller.userScripts()');
+  expect(refresh).toContain('bridge_script_with_hardware(dev_url, can_close, hardware)');
+  expect(refresh).toContain('bridge_script_with_hardware(dev_url, can_close, !hardware)');
+  expect(refresh).toContain('plan_bridge_script_refresh(&sources, &expected, &stale)');
+  expect(refresh).not.toContain('__GARCON_NATIVE__');
+  expect(refresh).toContain('BridgeScriptPlan::Missing => return');
+  expect(refresh).toMatch(/BridgeScriptPlan::Replace\(index\) => \{\s*[^}]*kept\[index\] = unsafe/);
+  expect(refresh).toMatch(/WKUserScriptInjectionTime::AtDocumentStart,\s*true/);
+  expect(refresh).toMatch(/controller\.removeAllUserScripts\(\);\s*for script in &kept \{\s*controller\.addUserScript\(script\)/);
+  expect(body('hardware_keyboard_connected')).toContain('coalescedKeyboard');
+  expect(body('publish_environment')).toContain('hardware_keyboard_connected()');
+  expect(body('install')).toMatch(/install_input_assistant_method\(&webview\);\s*clear_input_assistant\(&webview\)/);
+  const hook = body('install_input_assistant_method');
+  expect(hook).toContain('!idiom_is_ipad(view.mtm())');
+  expect(hook).toMatch(/INPUT_ASSISTANT_SUPERCLASS\.set\(parent\)[\s\S]*class_addMethod\(/);
+  expect(hook).toContain('Sel::register(c"inputAssistantItem")');
+  expect(hook).toContain('c"@@:"');
+  const getter = body('input_assistant_item');
+  expect(getter).toContain('super(this, parent), inputAssistantItem');
+  expect(getter).toContain('!CLEARING_INPUT_ASSISTANT.replace(true)');
+  expect(getter).toMatch(/retain\(raw\)[\s\S]*clear_input_assistant_item\(&item\)[\s\S]*\braw\s*}$/);
+  const observers = body('install_keyboard_observers');
+  expect(observers).toMatch(/WillShowOrChangeFrame => \{\s*clear_input_assistant[\s\S]*defer_main\(ctx, app, \|ctx, _\| clear_input_assistant/);
+  expect(observers).toMatch(/if matches!\(kind, DidChange\) \{\s*clear_input_assistant/);
+  expect(observers).toMatch(/HardwareChange => publish_environment\(ctx, None, false\)/);
+  expect(observers).toContain('(UIKeyboardWillShowNotification, WillShowOrChangeFrame)');
+  expect(observers).toContain('(UIKeyboardWillChangeFrameNotification, WillShowOrChangeFrame)');
+  expect(observers).toContain('(GCKeyboardDidConnectNotification, HardwareChange)');
+  expect(observers).toContain('(GCKeyboardDidDisconnectNotification, HardwareChange)');
+  expect(termination).not.toContain('clear_input_assistant');
+  expect(body('handle_page_load')).not.toContain('clear_input_assistant');
   expect(ios).toContain('webview.inputAssistantItem()');
   expect(ios).toContain('leadingBarButtonGroups().is_empty()');
   expect(ios).toContain('trailingBarButtonGroups().is_empty()');
@@ -166,8 +200,6 @@ test('iOS webview enhancements use public extension points without private API s
   expect(body('navigate_to_active')).toContain('mark_reload_dispatched');
   expect(body('handle_navigation')).toContain('note_in_mount_navigation');
   expect(body('arm_reload_timeout')).toContain('stop_view_loading');
-  expect(ios).toContain('UIKeyboardWillShowNotification');
-  expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidHideNotification');
   expect(ios).not.toContain('UIKeyboardDidShowNotification');
@@ -184,8 +216,8 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).not.toContain('reloadInputViews');
   for (const api of ['UIKeyboardWillHideNotification', 'keyboardLayoutGuide()', 'setUsesBottomSafeArea(false)',
     'setFollowsUndockedKeyboard(false)', 'setBounces(true)', 'sendEvent:', 'buildMenuWithBuilder:',
-    'garconAppearance', 'garconPointerPolicy', 'setUnderPageBackgroundColor:', 'GCKeyboardDidConnectNotification',
-    'GCKeyboardDidDisconnectNotification', 'garcon-native-keyboard-env', 'garcon-native-contextmenu']) {
+    'garconAppearance', 'garconPointerPolicy', 'setUnderPageBackgroundColor:',
+    'garcon-native-keyboard-env', 'garcon-native-contextmenu']) {
     expect(ios).toContain(api);
   }
   expect(ios).toContain('addObserverForName_object_queue_usingBlock');

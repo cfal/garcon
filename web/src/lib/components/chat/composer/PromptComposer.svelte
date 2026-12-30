@@ -841,7 +841,6 @@
 			/>
 
 			<ComposerInputSurface
-				disableAutocorrect={nativeInteraction.hardwareKeyboardConnected}
 				bind:textarea
 				text={composerState.inputText}
 				draft={formattedDraft}

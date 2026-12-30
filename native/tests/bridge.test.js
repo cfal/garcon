@@ -29,7 +29,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
     hostname: location.hostname,
     port: location.port,
   };
-  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview});`, { window });
+  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview}, ${JSON.stringify(options.hardwareKeyboardConnected)});`, { window });
   return {
     window, destinations, windowMessages, messages, policies, colors,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
@@ -168,6 +168,27 @@ test('titlebar subscriptions report host state, failures and cleanup without opt
   const current = [];
   titlebar.subscribe(value => current.push(value))();
   expect(current).toEqual([{ hidden: true, failed: false }]);
+});
+
+test.each([
+  [true, 280],
+  [false, 0],
+  [false, 280],
+])('iOS seeds hardwareConnected=%s before a live change with softwareHeight=%i', (connected, softwareHeight) => {
+  const { window, messages } = fixture(false, false, { singleWebview: true, hardwareKeyboardConnected: connected });
+  const { keyboard } = window.__GARCON_NATIVE__;
+  const initial = keyboard.environment();
+  expect(initial).toEqual({ hardwareConnected: connected, softwareHeight: 0 });
+  expect(Object.isFrozen(initial)).toBe(true);
+  const seen = [];
+  const unsubscribe = keyboard.subscribeEnvironment(snapshot => seen.push(snapshot));
+  expect(seen).toEqual([initial]);
+  expect(messages).toEqual(['environment']);
+  const detail = { hardwareConnected: !connected, softwareHeight };
+  window.dispatchEvent(Object.assign(new Event('garcon-native-keyboard-env'), { detail }));
+  expect(seen).toEqual([initial, detail]);
+  expect(keyboard.environment()).toBe(seen[1]);
+  unsubscribe();
 });
 
 test('iOS keyboard environment publishes frozen validated snapshots until unsubscribed', () => {
