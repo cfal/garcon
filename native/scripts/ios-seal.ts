@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createPublicKey, generateKeyPairSync, privateDecrypt, publicEncrypt, randomBytes, type KeyObject } from 'node:crypto';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
 export const artifacts = ['receipt.json', 'Garcon.ipa', 'Garcon.dSYM.zip', 'undefined-symbols.txt'];
 export const segmentSize = 61000;
@@ -23,15 +23,21 @@ export function unseal(privateKey: KeyObject, envelope: string) {
   return Buffer.concat([decipher.update(body), decipher.final()]);
 }
 
+async function signingInput() {
+  try {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
+    writeFileSync('../signing.pub.tmp', publicKey.export({ type: 'spki', format: 'pem' }), { flag: 'wx' });
+    renameSync('../signing.pub.tmp', '../signing.pub');
+    for (let i = 0; i < 180 && !existsSync('../sealed'); i++) await Bun.sleep(1000);
+    return unseal(privateKey, readFileSync('../sealed', 'utf8'));
+  } finally {
+    for (const path of ['../signing.pub', '../signing.pub.tmp', '../sealed']) rmSync(path, { force: true });
+  }
+}
+
 async function archive() {
-  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
-  writeFileSync('../signing.pub', publicKey.export({ type: 'spki', format: 'pem' }), { flag: 'wx' });
-  for (let i = 0; i < 180 && !existsSync('../sealed'); i++) await Bun.sleep(1000);
-  const envelope = readFileSync('../sealed', 'utf8');
-  unlinkSync('../sealed');
-  unlinkSync('../signing.pub');
   const result = Bun.spawnSync(['/usr/bin/python3', '-I', '-B', 'native/scripts/ios-signing.py'], {
-    stdin: unseal(privateKey, envelope), stdout: 'ignore', stderr: 'ignore',
+    stdin: await signingInput(), stdout: 'ignore', stderr: 'inherit',
   });
   if (result.exitCode !== 0) throw new Error('Signing failed');
   const counts = artifacts.map(name => {
@@ -44,4 +50,7 @@ async function archive() {
   console.log(JSON.stringify(counts));
 }
 
-if (import.meta.main) archive().catch(() => process.exit(1));
+if (import.meta.main) archive().catch(() => {
+  console.error('Failed: SIGNED_ARCHIVE');
+  process.exit(1);
+});

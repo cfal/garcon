@@ -6,12 +6,19 @@ import { artifacts, seal, segmentSize } from './ios-seal';
 
 type Session = { id: string; state: string; cleanup_confirmed?: boolean; drive?: unknown };
 type Allocation = { session: Session; reused?: boolean; attached?: boolean; request_key?: string; project?: { on_drive?: boolean } };
-type Job = { id: string; exit_code: number | null; stdout: string };
+type Job = { id: string; state?: string; stderr?: string; exit_code: number | null; stdout: string };
 type FileBody = { content: string; content_base64?: string; encoding?: string; truncated: boolean };
 type Release = { sha: string; build: string; output: string; allowAncestor: boolean };
 type Request = (url: string, init: RequestInit) => Promise<Response>;
 const limits = { max_duration_seconds: 2700, idle_timeout_seconds: 600, spend_cap_microunits: '1125000' };
 const validId = (id: string) => typeof id === 'string' && /^[a-zA-Z0-9_-]{5,120}$/.test(id);
+const ending = (session: Session) => ['stopping', 'stopped', 'failed'].includes(session.state);
+
+class NoMacError extends SafeReleaseError {
+  constructor(readonly status: number, readonly code: string) {
+    super('NoMac HTTP ' + status + (code ? ' ' + code : ''));
+  }
+}
 
 export class NoMac {
   constructor(private token: string, private request: Request = fetch, private pause = (ms: number) => Bun.sleep(ms)) {}
@@ -24,18 +31,23 @@ export class NoMac {
     });
     if (response.status === 404 && path.endsWith('?path=signing.pub')) return null as T;
     if (!response.ok) {
-      if (response.status >= 500 || response.status === 429) throw new Error();
-      throw new SafeReleaseError('NoMac HTTP ' + response.status);
+      const detail = await response.json().catch(() => null) as { error?: { code?: unknown }; code?: unknown } | null;
+      const value = detail?.error?.code ?? detail?.code;
+      const code = typeof value === 'string' && /^[a-z0-9_]{1,64}$/.test(value) ? value : '';
+      if (response.status >= 500 || response.status === 429 || code === 'guest_busy' || code === 'host_unavailable') throw new Error();
+      throw new NoMacError(response.status, code);
     }
     return response.json() as Promise<T>;
   }
 
-  private async retry<T>(action: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private async retry<T>(action: () => Promise<T>, signal?: AbortSignal, retries = 3): Promise<T> {
+    const deadline = Date.now() + 120_000;
     for (let i = 0; ; i++) {
       signal?.throwIfAborted();
       try { return await action(); } catch (error) {
-        if (error instanceof SafeReleaseError || i === 3) throw error;
-        await this.pause(500 * (i + 1));
+        if (error instanceof SafeReleaseError || i === retries || Date.now() >= deadline) throw error;
+        signal?.throwIfAborted();
+        await this.pause(Math.min(500 * (i + 1), 5000));
       }
     }
   }
@@ -45,14 +57,23 @@ export class NoMac {
     for (let i = 0; i < 20; i++) {
       if (i) await this.pause(1500);
       try {
-        if (!stopping) await this.request('https://api.nomac.app/api/v1' + path, {
-          method: 'DELETE', redirect: 'error', headers: { Authorization: 'Bearer ' + this.token }, signal: AbortSignal.timeout(10000),
-        }).catch(() => undefined);
+        if (!stopping) {
+          const response = await this.request('https://api.nomac.app/api/v1' + path, {
+            method: 'DELETE', redirect: 'error', headers: { Authorization: 'Bearer ' + this.token }, signal: AbortSignal.timeout(10000),
+          }).catch(() => undefined);
+          if (response?.ok) {
+            const result = await response.json().catch(() => null) as Allocation | null;
+            if (result?.session?.id === id) {
+              if (result.session.cleanup_confirmed === true) return;
+              stopping = ending(result.session);
+            }
+          }
+        }
         const { session } = await this.api<Allocation>(path + '?wait=5');
         if (session.id !== id) break;
         if (session.cleanup_confirmed === true) return;
-        stopping = ['stopping', 'stopped', 'failed'].includes(session.state);
-      } catch { stopping = false; }
+        stopping = ending(session);
+      } catch { continue; }
     }
     throw new SafeReleaseError('NoMac cleanup unconfirmed for ' + id + ' request ' + key);
   }
@@ -61,18 +82,23 @@ export class NoMac {
     const { sha, build } = release;
     if (!/^[0-9a-f]{40}$/.test(sha) || !/^[1-9]\d*$/.test(build)) throw new SafeReleaseError('Invalid release');
     const { secrets } = await this.api<{ secrets: unknown[] }>('/secrets', signal);
-    if (secrets.length) throw new SafeReleaseError('Use a NoMac account without stored secrets');
+    if (!Array.isArray(secrets) || secrets.length) throw new SafeReleaseError('Use a NoMac account without stored secrets');
     signal.throwIfAborted();
     const key = randomUUID();
     const body = { profile: 'standard', access: { drive: 'none' }, limits };
     let start: Allocation;
+    let attempts = 0;
     try {
-      start = await this.retry(() => this.api<Allocation>('/mac/sessions', signal.aborted ? undefined : signal, body, key));
+      start = await this.retry(() => {
+        attempts++;
+        return this.api<Allocation>('/mac/sessions', signal.aborted ? undefined : signal, body, key);
+      });
     } catch (error) {
-      if (error instanceof SafeReleaseError) throw error;
+      if (attempts === 1 && error instanceof NoMacError && error.status >= 400 && error.status < 500
+        && error.code !== 'operation_pending') throw error;
       throw new SafeReleaseError('Reconcile uncertain NoMac start for request ' + key);
     }
-    const id = start.session?.id;
+    const id = start?.session?.id;
     if (!validId(id) || start.attached || start.reused || (start.request_key && start.request_key !== key)) {
       throw new SafeReleaseError('Unexpected NoMac allocation for request ' + key);
     }
@@ -99,7 +125,7 @@ export class NoMac {
 
   private async runJobs(path: string, release: Release, material: object, key: string, signal: AbortSignal) {
     const { sha, build, output, allowAncestor } = release;
-    const get = <T>(suffix: string) => this.retry(() => this.api<T>(path + suffix, signal), signal);
+    const get = <T>(suffix: string, retries?: number) => this.retry(() => this.api<T>(path + suffix, signal), signal, retries);
     const read = async (name: string) => {
       const result = await get<(FileBody & { file?: FileBody }) | null>('/files?path=' + encodeURIComponent(name));
       const file = result?.file ?? result;
@@ -126,28 +152,41 @@ export class NoMac {
       if (!validId(id)) throw new SafeReleaseError('Invalid job');
       const deadline = Date.now() + body.timeout_seconds * 1000;
       let sent = false;
-      while (job.exit_code == null) {
+      while (job.exit_code == null && !['exited', 'unknown'].includes(job.state ?? '')) {
         if (Date.now() > deadline) throw new SafeReleaseError('Job timeout');
         if (phase === 'archive' && !sent) {
           const pem = await read('signing.pub');
           if (pem) {
-            await this.api(path + '/files', signal, { path: 'sealed', content: seal(pem, material) }, randomUUID());
+            const sealedKey = randomUUID();
+            const file = { path: 'sealed', content: seal(pem, material) };
+            await this.retry(() => this.api(path + '/files', signal, file, sealedKey), signal);
             sent = true;
           }
         }
-        job = await get<Job>('/jobs/' + id + '?wait=' + (phase === 'archive' && !sent ? 3 : 30));
+        job = await get<Job>('/jobs/' + id + '?wait=' + (phase === 'archive' && !sent ? 3 : 30), 29);
         if (job.id !== id) throw new SafeReleaseError('Unexpected job');
       }
-      if (job.exit_code !== 0 || (phase === 'archive' && !sent)) throw new SafeReleaseError('NoMac ' + phase + ' failed');
-      if (sent) counts = JSON.parse(job.stdout);
+      if (job.exit_code !== 0 || (phase === 'archive' && !sent)) {
+        let detail = job.stderr?.trim();
+        if (detail) {
+          for (const value of [this.token, ...Object.values(material)]) {
+            if (typeof value === 'string' && value) detail = detail.replaceAll(value, '[redacted]');
+          }
+          console.error(detail.slice(-2000).split('\n').slice(-20).join('\n'));
+        }
+        throw new SafeReleaseError('NoMac ' + phase + ' failed');
+      }
+      if (sent) {
+        try { counts = JSON.parse(job.stdout); } catch { throw new SafeReleaseError('Invalid artifact counts'); }
+      }
     }
     if (!Array.isArray(counts) || counts.length !== artifacts.length) throw new SafeReleaseError('Missing artifacts');
     for (const [index, name] of artifacts.entries()) {
       const count = counts[index];
       if (!Number.isInteger(count) || count < 1 || count > 4096) throw new SafeReleaseError('Invalid artifact size');
       const chunks = [];
-      for (let start = 0; start < count; start += 8) {
-        chunks.push(...await Promise.all(Array.from({ length: Math.min(count - start, 8) }, async (_, offset) => {
+      for (let start = 0; start < count; start += 4) {
+        chunks.push(...await Promise.all(Array.from({ length: Math.min(count - start, 4) }, async (_, offset) => {
           const part = await read(name + '.' + (start + offset));
           if (!part || part.length > segmentSize) throw new SafeReleaseError('Invalid segment');
           return Buffer.from(part, 'base64');

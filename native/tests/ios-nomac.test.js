@@ -149,6 +149,7 @@ test('release requires explicit build selection, output and opt-in for upload', 
   expect(() => options([...args, '--next-build-number'])).toThrow();
   expect(() => options(['--sha', sha])).toThrow();
   expect(() => options([...args, '--upload-only', '--upload'])).toThrow();
+  expect(() => options([...args, '--upload-only', '--allow-ancestor'])).toThrow();
   expect(() => options(['--sha', sha, '--output', 'release', '--next-build-number', '--upload-only'])).toThrow();
 });
 
@@ -190,6 +191,8 @@ test('isolated REST jobs seal once, assemble ordered segments and retry teardown
   const material = { privateKeyPem: 'synthetic-marker' };
   const files = [null, Buffer.alloc(50000, 42), Buffer.from('symbols'), Buffer.from('names')];
   const hashes = Object.fromEntries(files.slice(1).map((data, i) => [artifacts[i + 1], createHash('sha256').update(data).digest('hex')]));
+  const sealed = [], delays = [];
+  let polls = 0;
   let buildId, delivered, deletes = 0, confirmed = false;
   const mac = new NoMac('test', async (url, init) => {
     const { pathname, searchParams } = new URL(url);
@@ -213,10 +216,17 @@ test('isolated REST jobs seal once, assemble ordered segments and retry teardown
     }
     if (pathname.endsWith('/jobs')) {
       expect(body.argv.slice(-3)).toEqual([sha, release.build, buildId]);
-      return Response.json({ id: 'job01', exit_code: body.argv[2].includes('prepare') ? 0 : null });
+      const prepare = body.argv[2].includes('prepare');
+      return Response.json({ id: 'job01', state: prepare ? 'exited' : 'running', exit_code: prepare ? 0 : null });
     }
-    if (pathname.endsWith('/job01')) return Response.json({ id: 'job01', exit_code: 0, stdout: '[1,2,1,1]' });
+    if (pathname.endsWith('/job01')) {
+      if (++polls <= 28) return Response.json({ error: { code: 'guest_busy' } }, { status: polls % 2 ? 409 : 503 });
+      return Response.json({ id: 'job01', state: 'exited', exit_code: 0, stdout: '[1,2,1,1]' });
+    }
     if (body) {
+      sealed.push([init.headers['Idempotency-Key'], init.body]);
+      if (sealed.length === 1) return new Response(null, { status: 503 });
+      if (sealed.length === 2) return Response.json({ error: { code: 'host_unavailable' } }, { status: 409 });
       expect(delivered).toBeUndefined();
       delivered = JSON.parse(unseal(recipient.privateKey, body.content));
       return Response.json({});
@@ -226,10 +236,13 @@ test('isolated REST jobs seal once, assemble ordered segments and retry teardown
     const offset = Number(path.split('.').pop()) * segmentSize;
     const data = files[artifacts.findIndex(name => path.startsWith(name))];
     return Response.json({ file: { content: data.toString('base64').slice(offset, offset + segmentSize) } });
-  }, async () => {});
+  }, async ms => { delays.push(ms); });
   try {
     const key = await mac.build({ ...release, output }, material, new AbortController().signal);
     expect(confirmed).toBe(true);
+    expect(sealed[0][0]).toBeTruthy();
+    expect(sealed).toEqual([sealed[0], sealed[0], sealed[0]]);
+    expect(delays.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(115000);
     expect(delivered).toEqual(material);
     expect(key).toBe(buildId);
     expect(verifyArtifacts({ ...release, output, buildId: key })).toEqual(files[1]);
@@ -276,5 +289,45 @@ test('foreign sessions are untouched and drive rejection still requires confirme
     }, async () => {});
     await expect(mac.build(release, {}, new AbortController().signal)).rejects.toThrow(attached ? 'Unexpected' : 'cleanup unconfirmed');
     expect(deletes).toBe(attached ? 0 : 20);
+  }
+});
+
+test('terminal jobs without an exit code fail immediately and a confirmed DELETE ends cleanup', async () => {
+  const log = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const state of ['exited', 'unknown']) {
+      const methods = [];
+      const mac = new NoMac('test', async (url, init) => {
+        if (url.endsWith('/secrets')) return Response.json({ secrets: [] });
+        methods.push(init.method);
+        if (init.method === 'GET') throw new Error();
+        if (url.includes('/jobs')) {
+          return Response.json({ id: 'job01', state, exit_code: null, stderr: 'discard\n' + 'line\n'.repeat(19) + state + ' test' });
+        }
+        return Response.json({ session: { id: 'owned', state: 'ready', cleanup_confirmed: init.method === 'DELETE' } });
+      }, async () => {});
+      await expect(mac.build(release, {}, new AbortController().signal)).rejects.toThrow('NoMac prepare failed');
+      expect(methods).toEqual(['POST', 'POST', 'DELETE']);
+      expect(log).toHaveBeenLastCalledWith('line\n'.repeat(19) + state + ' [redacted]');
+    }
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('start preserves the request key after a lost response or pending operation and reports only safe refusals', async () => {
+  for (const code of ['conflict', 'operation_pending', 'insufficient_compute_credit', 'invalid code']) {
+    const keys = [];
+    const mac = new NoMac('test', async (url, init) => {
+      if (url.endsWith('/secrets')) return Response.json({ secrets: [] });
+      keys.push(init.headers['Idempotency-Key']);
+      if (code === 'conflict' && keys.length === 1) throw new TypeError();
+      return Response.json({ error: { code } }, { status: code === 'insufficient_compute_credit' ? 402 : 409 });
+    }, async () => {});
+    const failure = await mac.build(release, {}, new AbortController().signal).catch(error => error.message);
+    expect(keys).toEqual(code === 'conflict' ? [keys[0], keys[0]] : [keys[0]]);
+    if (code === 'insufficient_compute_credit') expect(failure).toBe('NoMac HTTP 402 insufficient_compute_credit');
+    else if (code === 'invalid code') expect(failure).toBe('NoMac HTTP 409');
+    else expect(failure).toBe('Reconcile uncertain NoMac start for request ' + keys[0]);
   }
 });

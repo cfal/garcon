@@ -7,8 +7,16 @@ import signal
 import subprocess
 import sys
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def stage(name):
+    try:
+        yield
+    except Exception:
+        sys.exit('Failed: ' + name)
 
 
 def run(*args, **options):
@@ -44,7 +52,7 @@ def export_identity(material, password):
 
 def archive(material, folder):
     password, uuid = material['password'], material['profileUuid']
-    if not re.fullmatch('[0-9a-f]{64}', password) or not re.fullmatch('[0-9a-fA-F-]{36}', uuid):
+    if not re.fullmatch('[0-9a-f]{64}', password) or not re.fullmatch('^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$', uuid):
         raise ValueError()
     profile = Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles' / (uuid + '.mobileprovision')
     profile.parent.mkdir(parents=True, exist_ok=True)
@@ -57,7 +65,7 @@ def archive(material, folder):
     except subprocess.CalledProcessError:
         previous = []
     with ExitStack() as cleanup:
-        private(f'create-keychain -p {password} {chain}')
+        private(f'create-keychain -p {password} {shlex.quote(chain)}')
         cleanup.callback(security, 'delete-keychain', chain)
         if original:
             cleanup.callback(security, 'list-keychains', '-d', 'user', '-s', *original)
@@ -66,22 +74,24 @@ def archive(material, folder):
         security('set-keychain-settings', '-lut', '2700', chain)
         security('list-keychains', '-d', 'user', '-s', chain)
         security('default-keychain', '-d', 'user', '-s', chain)
-        private(f'unlock-keychain -p {password} {chain}')
-        private(f'import {package} -k {chain} -P {password} -T /usr/bin/codesign')
+        private(f'unlock-keychain -p {password} {shlex.quote(chain)}')
+        private(f'import {shlex.quote(str(package))} -k {shlex.quote(chain)} -P {password} -T /usr/bin/codesign')
         package.unlink()
-        private(f'set-key-partition-list -S apple-tool:,apple:,codesign: -s -k {password} {chain}')
-        sample = folder / 'sample'
-        sample.write_bytes(b'Garcon')
-        run('/usr/bin/codesign', '--force', '--sign', 'Apple Distribution', '--keychain', chain, str(sample))
-        with profile.open('xb') as installed:
+        private(f'set-key-partition-list -S apple-tool:,apple:,codesign: -s -k {password} {shlex.quote(chain)}')
+        with stage('CODESIGN'):
+            sample = folder / 'sample'
+            sample.write_bytes(b'Garcon')
+            run('/usr/bin/codesign', '--force', '--sign', 'Apple Distribution', '--keychain', chain, str(sample))
+        with stage('PROFILE'), profile.open('xb') as installed:
             cleanup.callback(profile.unlink)
             installed.write(base64.b64decode(material['profileBase64'], validate=True))
         env = dict(os.environ, APPLE_DEVELOPMENT_TEAM=material['team'], IOS_PROVISIONING_PROFILE_UUID=uuid)
-        subprocess.run(['/bin/bash', 'native/scripts/ios-archive.sh'], env=env, check=True)
+        with stage('ARCHIVE'):
+            subprocess.run(['/bin/bash', 'native/scripts/ios-archive.sh'], env=env, check=True)
 
 
 if __name__ == '__main__':
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(1))
-    with tempfile.TemporaryDirectory(dir='/var/tmp') as directory:
+    with stage('KEYCHAIN'), tempfile.TemporaryDirectory(dir='/var/tmp') as directory:
         archive(json.load(sys.stdin), Path(directory))
