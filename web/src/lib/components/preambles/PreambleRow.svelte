@@ -75,7 +75,7 @@
 				{#if preamble.builtIn}
 					<span
 						data-slot="preamble-built-in"
-						class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+						class="rounded-full bg-tag-purple px-2 py-0.5 text-xs text-tag-purple-foreground"
 					>
 						{m.preambles_built_in_badge()}
 					</span>
