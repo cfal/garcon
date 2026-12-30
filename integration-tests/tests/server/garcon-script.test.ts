@@ -152,6 +152,7 @@ test('fail stops at the block line and keeps only the last saved chat data', asy
       status: 'error', error: { phase: 'runtime', code: 'SCRIPT_FAILED', line: 4, message: 'Unknown alias: opsu' },
       chatDataStatus: 'partlySaved', effects: [{ kind: 'ticket_write', status: 'accepted' }],
     });
+    expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [{ title: 'Saved' }] });
     expect(await run('return chat_data["n"]')).toMatchObject({ value: 1 });
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 60_000);

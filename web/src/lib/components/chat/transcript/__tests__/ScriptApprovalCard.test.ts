@@ -34,6 +34,7 @@ describe('ScriptApprovalCard', () => {
 		const { container, rerender } = render(ScriptApprovalCard, props);
 		expect(container.querySelector('details[open] pre')?.textContent).toBe('return 2');
 		await rerender({ ...props, workflow: { ...props.workflow, previousSource: 'return 1' } });
+		await import('../../../workflows/WorkflowSourceDiffView.svelte');
 		const diff = await screen.findByRole('group');
 		expect(diff.textContent).toContain('return 1');
 		expect(diff.textContent).toContain('return 2');

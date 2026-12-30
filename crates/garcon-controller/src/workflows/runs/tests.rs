@@ -3355,7 +3355,7 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                     request_id: "save-inherit".into(),
                     expected_revision: None,
                     name: "Inherit".into(),
-                    bundle: inherit_bundle,
+                    bundle: inherit_bundle.clone(),
                 }),
             )
             .await
@@ -3377,6 +3377,38 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
             serde_json::from_value(json!({"workflow":"inherit","executor_id":"local","inputs":{"folder":{"project_path":"/repo"}}})).unwrap();
         let called = service.plan_script(&chat, &called, &signal).await.unwrap();
         assert_eq!(folder_executor(&called), "local");
+        let mut model_only = inherit_bundle;
+        let model = model_only.run_defaults.take().unwrap().model_spec.unwrap();
+        model_only.run_defaults = Some(garcon_contract::workflows::WorkflowRunDefaults {
+            project_spec: None,
+            model_spec: Some(garcon_contract::workflows::WorkflowModelSpec {
+                executor_id: "other".into(),
+                ..model
+            }),
+            ..Default::default()
+        });
+        service
+            .publish(
+                &browser(),
+                intent(WorkflowPublishRequest {
+                    definition_id: "model-only".into(),
+                    request_id: "save-model-only".into(),
+                    expected_revision: None,
+                    name: "ModelOnly".into(),
+                    bundle: model_only,
+                }),
+            )
+            .await
+            .unwrap();
+        let model_named: ScriptStartWorkflow = serde_json::from_value(
+            json!({"workflow":"model-only","inputs":{"folder":{"project_path":"/repo"}}}),
+        )
+        .unwrap();
+        let model_named = service
+            .plan_script(&chat, &model_named, &signal)
+            .await
+            .unwrap();
+        assert_eq!(folder_executor(&model_named), "other");
         h.workspace.rules.borrow_mut().scope =
             garcon_contract::script_permissions::ExecutorScope::ThisExecutor;
         let unknown:ScriptStartWorkflow=serde_json::from_value(json!({"source":"async def run(wf, inputs):\n    await wf.start_chat('Review', model=inputs['answer'])\nworkflow(name='Unknown', inputs={'answer':'text'},run=run)","inputs":{"answer":"unavailable"},"project_path":"/outside"})).unwrap();
