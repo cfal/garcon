@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{BTreeMap, HashMap},
     rc::Rc,
 };
@@ -8,9 +8,6 @@ use garcon_contract::{
     chat_id::ChatId,
     script_permissions::{ScriptActivity, ScriptActivityPhase},
 };
-
-const MAX_ACTIVITIES_PER_CHAT: usize = 16;
-const MAX_ACTIVITIES: usize = 256;
 
 pub struct ScriptActivityUpdate<'a> {
     pub chat_id: &'a str,
@@ -31,7 +28,6 @@ struct ActivityEntry {
 
 pub struct ScriptActivityStore {
     entries: RefCell<HashMap<ChatId, BTreeMap<String, ActivityEntry>>>,
-    count: Cell<usize>,
     notify: Rc<dyn Fn(&ChatId)>,
 }
 
@@ -39,7 +35,6 @@ impl ScriptActivityStore {
     pub fn new(notify: Rc<dyn Fn(&ChatId)>) -> Rc<Self> {
         Rc::new(Self {
             entries: RefCell::default(),
-            count: Cell::default(),
             notify,
         })
     }
@@ -56,33 +51,28 @@ impl ScriptActivityStore {
             return false;
         }
         let mut entries = self.entries.borrow_mut();
-        if let Some(chat_entries) = entries.get_mut(&chat) {
-            if let Some(entry) = chat_entries.get_mut(update.tool_id) {
-                let changed = entry.activity.phase != update.phase
-                    || entry.activity.request_view_id != update.request_view_id
-                    || entry.activity.request_ordinal != update.request_ordinal
-                    || entry.ownership_epoch != update.ownership_epoch
-                    || entry.run_id != update.run_id;
-                if changed {
-                    entry.activity = ScriptActivity {
-                        request_view_id: update.request_view_id.to_owned(),
-                        request_ordinal: update.request_ordinal,
-                        tool_id: update.tool_id.to_owned(),
-                        phase: update.phase,
-                    };
-                    entry.ownership_epoch = update.ownership_epoch.to_owned();
-                    entry.run_id = update.run_id.to_owned();
-                    drop(entries);
-                    (self.notify)(&chat);
-                }
-                return true;
+        if let Some(entry) = entries
+            .get_mut(&chat)
+            .and_then(|chat| chat.get_mut(update.tool_id))
+        {
+            let changed = entry.activity.phase != update.phase
+                || entry.activity.request_view_id != update.request_view_id
+                || entry.activity.request_ordinal != update.request_ordinal
+                || entry.ownership_epoch != update.ownership_epoch
+                || entry.run_id != update.run_id;
+            if changed {
+                entry.activity = ScriptActivity {
+                    request_view_id: update.request_view_id.to_owned(),
+                    request_ordinal: update.request_ordinal,
+                    tool_id: update.tool_id.to_owned(),
+                    phase: update.phase,
+                };
+                entry.ownership_epoch = update.ownership_epoch.to_owned();
+                entry.run_id = update.run_id.to_owned();
+                drop(entries);
+                (self.notify)(&chat);
             }
-            if chat_entries.len() >= MAX_ACTIVITIES_PER_CHAT {
-                return false;
-            }
-        }
-        if self.count.get() >= MAX_ACTIVITIES {
-            return false;
+            return true;
         }
         entries.entry(chat.clone()).or_default().insert(
             update.tool_id.to_owned(),
@@ -97,7 +87,6 @@ impl ScriptActivityStore {
                 run_id: update.run_id.to_owned(),
             },
         );
-        self.count.set(self.count.get() + 1);
         drop(entries);
         (self.notify)(&chat);
         true
@@ -159,7 +148,6 @@ impl ScriptActivityStore {
             removed
         };
         if removed {
-            self.count.set(self.count.get().saturating_sub(1));
             (self.notify)(&chat);
         }
         removed
@@ -169,17 +157,11 @@ impl ScriptActivityStore {
         let Ok(chat) = ChatId::parse_str(chat_id) else {
             return false;
         };
-        let removed = {
-            let mut entries = self.entries.borrow_mut();
-            entries
-                .remove(&chat)
-                .map_or(0, |chat_entries| chat_entries.len())
-        };
-        if removed > 0 {
-            self.count.set(self.count.get().saturating_sub(removed));
+        let removed = self.entries.borrow_mut().remove(&chat).is_some();
+        if removed {
             (self.notify)(&chat);
         }
-        removed > 0
+        removed
     }
 
     pub fn clear_all(&self) {
@@ -189,7 +171,6 @@ impl ScriptActivityStore {
             .drain()
             .map(|(chat, _)| chat)
             .collect();
-        self.count.set(0);
         for chat in chats {
             (self.notify)(&chat);
         }
@@ -225,15 +206,19 @@ impl ScriptActivityStore {
     }
 
     pub fn len(&self) -> usize {
-        self.count.get()
+        self.entries.borrow().values().map(BTreeMap::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.count.get() == 0
+        self.entries.borrow().is_empty()
     }
 
-    pub fn has_chat(&self, chat_id: &str) -> bool {
-        self.entries.borrow().contains_key(chat_id)
+    pub fn has_running_chat(&self, chat_id: &str) -> bool {
+        self.entries.borrow().get(chat_id).is_some_and(|entries| {
+            entries
+                .values()
+                .all(|entry| entry.activity.phase != ScriptActivityPhase::Waiting)
+        })
     }
 }
 
@@ -242,12 +227,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn has_chat_tracks_entries_per_chat() {
+    fn tracks_running_activities_per_chat() {
         let store = ScriptActivityStore::no_notify();
         let first = "1783725900000123";
         let second = "1783725900000456";
-        assert!(!store.has_chat(first));
-        assert!(!store.has_chat("invalid"));
+        assert!(!store.has_running_chat(first));
+        assert!(!store.has_running_chat("invalid"));
         let record = |chat_id: &str, tool_id: &str| {
             assert!(store.record(ScriptActivityUpdate {
                 chat_id,
@@ -262,14 +247,20 @@ mod tests {
         record(first, "tool-a");
         record(first, "tool-b");
         record(second, "tool-c");
-        assert!(store.has_chat(first));
-        assert!(store.has_chat(second));
+        assert!(store.has_running_chat(first));
+        assert!(store.set_phase(first, "tool-a", ScriptActivityPhase::Running));
+        assert!(store.has_running_chat(first));
+        assert!(store.set_phase(first, "tool-a", ScriptActivityPhase::Waiting));
+        assert!(!store.has_running_chat(first));
+        assert!(store.resolve_waiting(first, "tool-a"));
+        assert!(store.has_running_chat(first));
+        assert!(store.has_running_chat(second));
         assert!(store.remove(first, "tool-a"));
-        assert!(store.has_chat(first));
+        assert!(store.has_running_chat(first));
         assert!(store.remove(first, "tool-b"));
-        assert!(!store.has_chat(first));
-        assert!(store.has_chat(second));
+        assert!(!store.has_running_chat(first));
+        assert!(store.has_running_chat(second));
         assert!(store.clear_chat(second));
-        assert!(!store.has_chat(second));
+        assert!(!store.has_running_chat(second));
     }
 }

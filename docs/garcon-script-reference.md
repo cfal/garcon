@@ -649,6 +649,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
+| `BUSY` | Without a function name, wait for the earlier script’s result before sending another script. For a call such as `resume_chat`, the recipient is busy. |
 | `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |

@@ -348,12 +348,11 @@ async fn standard_schedule_writes_share_one_ask_rule() {
             },
         };
         let signal = CancellationToken::new();
-        let mut pending = Box::pin(fixture.broker.authorize(
-            &policy,
-            operation.clone(),
-            Instant::now() + std::time::Duration::from_secs(30),
-            &signal,
-        ));
+        let mut pending = Box::pin(
+            fixture
+                .broker
+                .authorize(&policy, operation.clone(), &signal),
+        );
         assert!(futures::poll!(&mut pending).is_pending());
         let card = fixture
             .broker
@@ -405,12 +404,9 @@ async fn prior_disclosure_revoked_during_ask_cannot_admit_or_grant_the_next_call
     };
     let policy = fixture.broker.snapshot(&fixture.origin).unwrap();
     let authorize = || {
-        fixture.broker.authorize(
-            &policy,
-            operation.clone(),
-            Instant::now() + std::time::Duration::from_secs(30),
-            &signal,
-        )
+        fixture
+            .broker
+            .authorize(&policy, operation.clone(), &signal)
     };
     let mut pending = Box::pin(authorize_with_prior_disclosure(&prior, authorize()));
     assert!(futures::poll!(&mut pending).is_pending());
@@ -578,12 +574,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     let policy = broker.snapshot(&origin).unwrap();
     let operation =
         message_operation(1, 0, &sender, &message, std::slice::from_ref(&target)).unwrap();
-    let mut pending = Box::pin(broker.authorize(
-        &policy,
-        operation.clone(),
-        Instant::now() + std::time::Duration::from_secs(30),
-        &signal,
-    ));
+    let mut pending = Box::pin(broker.authorize(&policy, operation.clone(), &signal));
     assert!(futures::poll!(&mut pending).is_pending());
     let approval = broker.views(&origin, &stamp).0.unwrap();
     assert!(approval.allows_session);
@@ -603,7 +594,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     };
     assert!(
         broker
-            .authorize(&policy, next(&message, &target), Instant::now(), &signal)
+            .authorize(&policy, next(&message, &target), &signal)
             .await
             .is_ok()
     );
@@ -621,19 +612,12 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
         visibility_changed,
         next(&message, &target),
     ] {
-        assert!(matches!(
-            broker
-                .authorize(&policy, changed, Instant::now(), &signal)
-                .await,
-            Err(ScriptPolicyError::ApprovalExpired)
-        ));
+        assert!(futures::poll!(Box::pin(broker.authorize(&policy, changed, &signal))).is_pending());
     }
     origin.profile = ScriptTurnProfile::Unattended;
     let policy = broker.snapshot(&origin).unwrap();
     assert!(matches!(
-        broker
-            .authorize(&policy, operation, Instant::now(), &signal)
-            .await,
+        broker.authorize(&policy, operation, &signal).await,
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
 }
@@ -1100,7 +1084,7 @@ mod permission_step_stop {
 
         ports.gate.notify_one();
         timeout(Duration::from_secs(5), async {
-            while activities.has_chat(CHAT) {
+            while activities.has_running_chat(CHAT) {
                 activity_notify.notified().await;
             }
         })

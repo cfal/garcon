@@ -301,12 +301,7 @@ pub(super) async fn workspace_authority_with_details(
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     let permit = approvals
-        .authorize(
-            &approvals.snapshot(&origin)?,
-            operation.clone(),
-            deadline,
-            signal,
-        )
+        .authorize(&approvals.snapshot(&origin)?, operation.clone(), signal)
         .await?;
     let signal = signal.clone();
     Ok(Authorized {

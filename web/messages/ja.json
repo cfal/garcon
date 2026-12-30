@@ -458,7 +458,6 @@
 	"script_approval_title": "Script の承認が必要です",
 	"script_approval_allow_session": "このセッションでは許可",
 	"script_approval_changed": "この Script の承認を確認できませんでした。",
-	"script_approval_expired": "この承認は期限切れです。",
 	"chat_permission_accept_plan": "計画を承認",
 	"chat_permission_cursor_plan_approved": "計画を承認しました",
 	"chat_permission_cursor_plan_ready": "計画の承認依頼",

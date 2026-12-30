@@ -76,6 +76,10 @@ impl StartedChatSurface {
                     }
                 }
             }));
+            let _approval = ports.operations.approvals.opened.subscribe(Rc::new({
+                let ready = ready.clone();
+                move |chat, _, _| ready.chat(chat)
+            }));
             let _idle = ports.coordinator.on_chat_idle({
                 let ready = ready.clone();
                 move |chat| {
@@ -175,7 +179,7 @@ impl StartedChatSurface {
                     if (all || chats.contains(chat.as_str()))
                         && ports.scope.executors.is_ready(&executor)
                         && !ports.scope.settings.is_archived(chat)
-                        && !driver.has_scripts(chat)
+                        && !driver.has_running_scripts(chat)
                         && !active.contains(chat)
                     {
                         pending.entry(chat.clone()).or_default().push(id);
@@ -277,7 +281,7 @@ impl Ports {
         let initial = self.scope.chats.get_chat(chat)?;
         let current = || {
             !stop.is_cancelled()
-                && !driver.has_scripts(chat)
+                && !driver.has_running_scripts(chat)
                 && self.scope.receives(&id, chat)
                 && store
                     .current_view_for_pin(&key, &pin)

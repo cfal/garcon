@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
-async fn counts_two_step_exchanges_and_wait_for_the_second_invocation() {
+async fn counts_steps_and_refuses_the_second_invocation_without_queue_wait() {
     #[derive(Default)]
     struct Capture(RefCell<Vec<String>>);
 
@@ -23,11 +23,7 @@ async fn counts_two_step_exchanges_and_wait_for_the_second_invocation() {
             let scripts = ScriptInvocations::with_usage(ports.clone(), None, usage);
             let need = ScriptStepReply::Need { chat_data: None, index: 0, call: ScriptCall::ChatId };
             let returned = done(ScriptReturn::Value(ScriptValue::Bool(true)));
-            ports.replies.borrow_mut().extend([
-                need.clone(),
-                returned.clone(),
-                done(ScriptReturn::Silent),
-            ]);
+            ports.replies.borrow_mut().extend([need.clone(), returned.clone()]);
             ports.pause.set(true);
             assert!(scripts.enqueue(&origin, 1, "", Ok("return chat_id()")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
@@ -46,7 +42,7 @@ async fn counts_two_step_exchanges_and_wait_for_the_second_invocation() {
             assert!(lines.contains(&format!(
                 "steps: 2, request_bytes: {request_bytes}, reply_bytes: {reply_bytes}, elapsed_micros: 120000"
             )));
-            assert!(lines.contains("started: 2, cancelled: 0, refused: 0, wait_micros: 120000"));
+            assert!(lines.contains("started: 1, cancelled: 0, refused: 1, wait_micros: 0"));
             assert!(!lines.contains("return chat_id()"));
             assert!(!lines.contains("synthetic-origin"));
         })

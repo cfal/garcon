@@ -610,7 +610,7 @@ pub struct ScriptApprovalPresentation {
 pub struct PendingScriptApproval {
     pub approval_id: String,
     pub allows_session: bool,
-    pub expires_at: String,
+    pub requested_at: String,
     pub operation: ScriptApprovalPresentation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_id: Option<String>,

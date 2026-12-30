@@ -100,6 +100,22 @@ fn command_limit_message() -> String {
     )
 }
 
+fn open_script_message(summary: Option<String>) -> String {
+    if let Some(summary) = summary {
+        let shortened = garcon_js::utf16::truncate(&summary, 240);
+        let ellipsis = if shortened.len() == summary.len() {
+            ""
+        } else {
+            "…"
+        };
+        format!(
+            "This garcon-script was ignored. An earlier garcon-script in this chat has a pending approval request: \"{shortened}{ellipsis}\". Do not send any more garcon-scripts until the user has resolved that request. Tell the user that it is waiting for them. The result of the earlier script will arrive by itself."
+        )
+    } else {
+        "This garcon-script was ignored. An earlier garcon-script in this chat is still running. Do not send another one until its result has arrived. It will arrive by itself.".into()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ScriptInvocationOrigin {
     pub selection_revision: u64,
@@ -325,14 +341,12 @@ const _: () =
 
 pub struct ScriptBudget {
     deadline: Cell<Instant>,
-    approval_deadline: Instant,
 }
 
 impl ScriptBudget {
     fn new(deadline: Instant) -> Self {
         Self {
             deadline: Cell::new(deadline),
-            approval_deadline: deadline + Duration::from_secs(300),
         }
     }
 
@@ -340,13 +354,8 @@ impl ScriptBudget {
         self.deadline.get()
     }
 
-    pub fn approval_deadline(&self) -> Instant {
-        self.approval_deadline
-    }
-
     pub fn exclude_approval_wait(&self, waited: Duration) {
-        self.deadline
-            .set((self.deadline.get() + waited).min(self.approval_deadline));
+        self.deadline.set(self.deadline.get() + waited);
     }
 }
 
@@ -385,6 +394,9 @@ pub trait ScriptInvocationPorts {
     fn on_scripts_idle(&self, _chat: &str) {}
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool;
     fn allows_chat_id(&self, origin: &ScriptInvocationOrigin) -> bool;
+    fn pending_approval_summary(&self, _chat: &str) -> Option<String> {
+        None
+    }
     fn chat_id_denial_cause(&self, _origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
         None
     }
@@ -453,28 +465,35 @@ struct Pending {
 enum InvocationInput {
     Script(Result<String, ScriptFrameError>),
     Legacy(Box<garcon_contract::garcon_commands::GarconEdgeCommand>),
-    Limit { generation: u64 },
 }
 
 #[derive(Default)]
 struct ChatFifo {
     pending: VecDeque<Pending>,
     active: Option<ActiveInvocation>,
+    reply_required: bool,
+}
+
+impl ActiveInvocation {
+    fn is_open(&self) -> bool {
+        !self.delivering && !self.signal.is_cancelled()
+    }
 }
 
 impl ChatFifo {
-    fn non_limit_len(&self) -> usize {
-        let pending = self
-            .pending
-            .iter()
-            .filter(|item| !matches!(item.input, InvocationInput::Limit { .. }))
-            .count();
-        pending
-            + usize::from(
-                self.active
-                    .as_ref()
-                    .is_some_and(|active| active.limit_generation.is_none()),
-            )
+    fn has_open_python(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.tool_id.is_some() && active.is_open())
+            || self
+                .pending
+                .iter()
+                .any(|item| matches!(item.input, InvocationInput::Script(_)))
+    }
+
+    fn len(&self) -> usize {
+        self.pending.len()
+            + usize::from(self.active.as_ref().is_some_and(ActiveInvocation::is_open))
     }
 }
 
@@ -482,12 +501,11 @@ struct ActiveInvocation {
     run_id: String,
     tool_id: Option<String>,
     signal: CancellationToken,
-    limit_generation: Option<u64>,
+    delivering: bool,
 }
 
 pub struct ScriptInvocations {
     chats: RefCell<HashMap<String, ChatFifo>>,
-    count: Cell<usize>,
     closed: Cell<bool>,
     tasks: TaskTracker,
     ports: Rc<dyn ScriptInvocationPorts>,
@@ -524,7 +542,6 @@ impl ScriptInvocations {
     ) -> Rc<Self> {
         Rc::new(Self {
             chats: RefCell::default(),
-            count: Cell::default(),
             closed: Cell::default(),
             tasks: TaskTracker::new(),
             ports,
@@ -576,6 +593,59 @@ impl ScriptInvocations {
         )
     }
 
+    fn answer_immediately(
+        self: &Rc<Self>,
+        invocation: ScriptInvocation,
+        observation: Option<garcon_base::subscription::Subscription>,
+        generation: Option<u64>,
+    ) {
+        self.usage.queue(
+            ScriptUsageKind::from_legacy(invocation.origin.legacy),
+            ScriptQueueOutcome::Refused,
+            Duration::ZERO,
+        );
+        let owner = self.clone();
+        let chat = invocation.origin.ledger_key.chat_id();
+        let message = generation
+            .is_none()
+            .then(|| open_script_message(self.ports.pending_approval_summary(chat)));
+        self.tasks.spawn_local(async move {
+            let _observation = observation;
+            let origin = &invocation.origin;
+            let signal = &origin.lifetime;
+            let delivery = async {
+                if signal.is_cancelled() || !owner.ports.is_current(origin) {
+                    return Ok(());
+                }
+                if let Some(generation) = generation {
+                    return owner.limit_answer(&invocation, generation, signal).await;
+                }
+                let result = ScriptResultEnvelope::failure(
+                    origin.view_id.to_string(),
+                    invocation.ordinal,
+                    diagnostic(
+                        ScriptErrorPhase::Host,
+                        "BUSY",
+                        message.as_deref().unwrap_or_default(),
+                    ),
+                    ScriptChatDataStatus::Unchanged,
+                );
+                owner
+                    .ports
+                    .finish(&invocation, result, None, Vec::new(), signal)
+                    .await
+            };
+            match contain_future("chat.script", delivery).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => create_logger("chat:script")
+                    .warn("Refused script result could not be delivered."),
+                Err(report) => {
+                    report.log(&create_logger("chat:script"), "Script invocation stopped.")
+                }
+            }
+        });
+    }
+
     pub fn enqueue_legacy(
         self: &Rc<Self>,
         origin: &ScriptInvocationOrigin,
@@ -602,14 +672,34 @@ impl ScriptInvocations {
         generation: u64,
         observation: Option<garcon_base::subscription::Subscription>,
     ) -> bool {
-        self.enqueue_input(
-            origin,
-            invocation_id,
+        let Some(invocation) = self.invocation(origin, invocation_id, ordinal, at) else {
+            return false;
+        };
+        self.answer_immediately(invocation, observation, Some(generation));
+        true
+    }
+
+    fn invocation(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        invocation_id: &str,
+        ordinal: u64,
+        at: &str,
+    ) -> Option<ScriptInvocation> {
+        if self.closed.get() || !self.ports.is_current(origin) {
+            self.usage.queue(
+                ScriptUsageKind::from_legacy(origin.legacy),
+                ScriptQueueOutcome::Refused,
+                Duration::ZERO,
+            );
+            return None;
+        }
+        Some(ScriptInvocation {
+            origin: origin.clone(),
+            invocation_id: invocation_id.to_owned(),
             ordinal,
-            at,
-            InvocationInput::Limit { generation },
-            observation,
-        )
+            at: at.to_owned(),
+        })
     }
 
     fn enqueue_input(
@@ -622,54 +712,45 @@ impl ScriptInvocations {
         observation: Option<garcon_base::subscription::Subscription>,
     ) -> bool {
         let kind = ScriptUsageKind::from_legacy(origin.legacy);
-        let limit_generation = match &input {
-            InvocationInput::Limit { generation } => Some(*generation),
-            _ => None,
+        let Some(invocation) = self.invocation(origin, invocation_id, ordinal, at) else {
+            return false;
         };
-        if self.closed.get()
-            || (limit_generation.is_none() && self.non_limit_count() >= MAX_REQUESTS)
-            || !self.ports.is_current(origin)
-        {
+        let chat = origin.ledger_key.chat_id();
+        let answer_now = !matches!(input, InvocationInput::Legacy(_))
+            && self.chats.borrow_mut().get_mut(chat).is_some_and(|fifo| {
+                if !fifo.has_open_python() {
+                    return false;
+                }
+                fifo.reply_required = true;
+                true
+            });
+        if answer_now {
+            self.answer_immediately(invocation, observation, None);
+            return true;
+        }
+        if self.running_count() >= MAX_REQUESTS {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
         }
-        let chat = origin.ledger_key.chat_id();
         let mut chats = self.chats.borrow_mut();
         let spawn = !chats.contains_key(chat);
         let fifo = chats.entry(chat.to_owned()).or_default();
-        if let Some(generation) = limit_generation {
-            let queued_same = fifo.pending.iter().any(|item| {
-                matches!(item.input, InvocationInput::Limit { generation: g } if g == generation)
-            });
-            let active_same = fifo
-                .active
-                .as_ref()
-                .and_then(|active| active.limit_generation)
-                .is_some_and(|active_generation| active_generation == generation);
-            if queued_same || active_same {
-                self.usage
-                    .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
-                return false;
-            }
-        } else if fifo.non_limit_len() >= MAX_CHAT_REQUESTS {
+        if fifo.len() >= MAX_CHAT_REQUESTS {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
+        }
+        if matches!(input, InvocationInput::Script(_)) {
+            fifo.reply_required = false;
         }
         let now = Instant::now();
         fifo.pending.push_back(Pending {
             observation,
-            invocation: ScriptInvocation {
-                origin: origin.clone(),
-                invocation_id: invocation_id.to_owned(),
-                ordinal,
-                at: at.to_owned(),
-            },
+            invocation,
             input,
             enqueued_at: now,
         });
-        self.count.set(self.count.get() + 1);
         drop(chats);
         if let Some(tool_id) = activity_tool_id(invocation_id) {
             self.activities.record(ScriptActivityUpdate {
@@ -691,16 +772,18 @@ impl ScriptInvocations {
         true
     }
 
-    fn non_limit_count(&self) -> usize {
+    fn running_count(&self) -> usize {
         self.chats
             .borrow()
-            .values()
-            .map(ChatFifo::non_limit_len)
+            .iter()
+            .filter(|(chat, _)| self.ports.pending_approval_summary(chat).is_none())
+            .map(|(_, fifo)| fifo.len())
             .sum()
     }
 
-    pub fn has_scripts(&self, chat: &str) -> bool {
+    pub fn has_running_scripts(&self, chat: &str) -> bool {
         self.chats.borrow().contains_key(chat)
+            && self.ports.pending_approval_summary(chat).is_none()
     }
 
     pub fn discard_source(&self, chat: &str) {
@@ -718,7 +801,6 @@ impl ScriptInvocations {
             let Some(fifo) = chats.get_mut(chat) else {
                 return;
             };
-            let before = fifo.pending.len();
             fifo.pending.retain(|item| {
                 let retain = run.is_some_and(|run| item.invocation.origin.run_id != run);
                 if !retain {
@@ -729,8 +811,6 @@ impl ScriptInvocations {
                 }
                 retain
             });
-            self.count
-                .set(self.count.get() - (before - fifo.pending.len()));
             match &fifo.active {
                 Some(active) if run.is_none_or(|run| run == active.run_id) => {
                     active.signal.cancel();
@@ -749,7 +829,6 @@ impl ScriptInvocations {
 
     pub fn shutdown(&self) {
         self.closed.set(true);
-        let mut count = 0;
         let mut removed_activities = Vec::new();
         for (chat, fifo) in self.chats.borrow_mut().iter_mut() {
             for item in fifo.pending.drain(..) {
@@ -763,10 +842,8 @@ impl ScriptInvocations {
                 if let Some(tool_id) = &active.tool_id {
                     removed_activities.push((chat.clone(), tool_id.clone()));
                 }
-                count += 1;
             }
         }
-        self.count.set(count);
         for (chat, tool_id) in removed_activities {
             self.activities.remove(&chat, &tool_id);
         }
@@ -807,15 +884,11 @@ impl ScriptInvocations {
                     self.activities
                         .set_phase(chat, tool_id, ScriptActivityPhase::Running);
                 }
-                let limit_generation = match &pending.input {
-                    InvocationInput::Limit { generation } => Some(*generation),
-                    _ => None,
-                };
                 fifo.active = Some(ActiveInvocation {
                     run_id: pending.invocation.origin.run_id.clone(),
                     tool_id: tool_id.clone(),
                     signal: signal.clone(),
-                    limit_generation,
+                    delivering: false,
                 });
                 (pending, signal, tool_id)
             };
@@ -832,12 +905,38 @@ impl ScriptInvocations {
                 Ok(Err(_)) => logger.warn("Script result could not be recorded or delivered."),
                 Err(report) => report.log(&logger, "Script invocation stopped."),
             }
-            if let Some(fifo) = self.chats.borrow_mut().get_mut(chat)
-                && fifo.active.take().is_some()
-            {
-                self.count.set(self.count.get() - 1);
+            if let Some(fifo) = self.chats.borrow_mut().get_mut(chat) {
+                fifo.active = None;
             }
         }
+    }
+
+    async fn limit_answer(
+        &self,
+        invocation: &ScriptInvocation,
+        generation: u64,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        let origin = &invocation.origin;
+        if origin.reply_chain.still_exhausted(generation) {
+            let chain = origin.reply_chain.clone();
+            let guard: ScriptDisclosureGuard = Rc::new(move || chain.still_exhausted(generation));
+            let result = ScriptResultEnvelope::failure(
+                origin.view_id.to_string(),
+                invocation.ordinal,
+                diagnostic(
+                    ScriptErrorPhase::Limit,
+                    COMMAND_LIMIT_ERROR_CODE,
+                    &command_limit_message(),
+                ),
+                ScriptChatDataStatus::Unchanged,
+            );
+            return self
+                .ports
+                .limit(invocation, result, vec![guard], signal)
+                .await;
+        }
+        Ok(())
     }
 
     async fn run_one(&self, pending: Pending, signal: &CancellationToken) -> ExecutorResult<()> {
@@ -853,9 +952,9 @@ impl ScriptInvocations {
             observation: _observation,
             invocation,
             input,
-            enqueued_at,
+            ..
         } = pending;
-        let deadline = enqueued_at + INVOCATION_TIMEOUT;
+        let budget = ScriptBudget::new(Instant::now() + INVOCATION_TIMEOUT);
         let origin = &invocation.origin;
         let current = || {
             !signal.is_cancelled()
@@ -867,36 +966,14 @@ impl ScriptInvocations {
             InvocationInput::Legacy(command) => {
                 return self
                     .ports
-                    .legacy(&invocation, *command, &ScriptBudget::new(deadline), signal)
+                    .legacy(&invocation, *command, &budget, signal)
                     .await;
-            }
-            InvocationInput::Limit { generation } => {
-                if current() && origin.reply_chain.still_exhausted(generation) {
-                    let chain = origin.reply_chain.clone();
-                    let guard: ScriptDisclosureGuard =
-                        Rc::new(move || chain.still_exhausted(generation));
-                    let result = ScriptResultEnvelope::failure(
-                        origin.view_id.to_string(),
-                        invocation.ordinal,
-                        diagnostic(
-                            ScriptErrorPhase::Limit,
-                            COMMAND_LIMIT_ERROR_CODE,
-                            &command_limit_message(),
-                        ),
-                        ScriptChatDataStatus::Unchanged,
-                    );
-                    return self
-                        .ports
-                        .limit(&invocation, result, vec![guard], signal)
-                        .await;
-                }
-                return Ok(());
             }
         };
         let mut evidence = HostEvidence::default();
         let (mut result, chat_data) = match source.as_deref() {
             Ok(source) => {
-                self.evaluate_with_chat_data(&invocation, source, signal, deadline, &mut evidence)
+                self.evaluate_with_chat_data(&invocation, source, signal, &budget, &mut evidence)
                     .await
             }
             Err(error) => (
@@ -924,6 +1001,14 @@ impl ScriptInvocations {
             (Err(error), Some((recorded, cause))) if recorded == error => Some(*cause),
             _ => None,
         };
+        if let Some(fifo) = self.chats.borrow_mut().get_mut(origin.ledger_key.chat_id()) {
+            if let Some(active) = &mut fifo.active {
+                active.delivering = true;
+            }
+            if fifo.reply_required && matches!(result, Ok(ScriptReturn::Silent)) {
+                result = Ok(ScriptReturn::Null);
+            }
+        }
         let result = match result {
             Ok(value) => ScriptResultEnvelope::success(view, ordinal, value, chat_data),
             Err(error) => ScriptResultEnvelope::failure(
@@ -969,22 +1054,18 @@ impl ScriptInvocations {
         invocation: &ScriptInvocation,
         source: &str,
         signal: &CancellationToken,
-        deadline: Instant,
+        budget: &ScriptBudget,
         evidence: &mut HostEvidence,
     ) -> (
         Result<ScriptReturn, ScriptResultError>,
         ScriptChatDataStatus,
     ) {
         let origin = &invocation.origin;
-        let budget = ScriptBudget::new(deadline);
         let state = if let Some(store) = self
             .chat_data
             .as_ref()
             .filter(|_| self.ports.allows_chat_data(origin))
         {
-            if Instant::now() >= deadline {
-                return (Err(deadline_error()), ScriptChatDataStatus::Unchanged);
-            }
             let snapshot = match store.load(&origin.ledger_key, &origin.view_id).await {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
@@ -1004,7 +1085,7 @@ impl ScriptInvocations {
                 store,
                 origin,
                 signal,
-                budget: &budget,
+                budget,
                 saved: RefCell::new(snapshot),
                 status: Cell::new(ScriptChatDataStatus::Unchanged),
             })
@@ -1012,14 +1093,7 @@ impl ScriptInvocations {
             None
         };
         let result = self
-            .evaluate(
-                invocation,
-                source,
-                signal,
-                &budget,
-                state.as_ref(),
-                evidence,
-            )
+            .evaluate(invocation, source, signal, budget, state.as_ref(), evidence)
             .await;
         let status = match state.map(|state| state.status.get()) {
             Some(ScriptChatDataStatus::Unchanged) if result.is_err() => {

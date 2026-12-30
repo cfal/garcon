@@ -251,13 +251,8 @@ impl Operations {
         }
         let permit = authorize_with_prior_disclosure(
             request.prior_disclosure.as_ref(),
-            self.approvals.authorize_with_mode(
-                &policy,
-                operation.clone(),
-                mode,
-                request.budget.approval_deadline(),
-                request.signal,
-            ),
+            self.approvals
+                .authorize_with_mode(&policy, operation.clone(), mode, request.signal),
         )
         .await
         .map_err(|error| {
@@ -958,7 +953,6 @@ fn refused(index: u32) -> ScriptResultError {
 fn policy_error(index: u32, function: &str, policy: ScriptPolicyError) -> ScriptResultError {
     let code = match policy {
         ScriptPolicyError::UserDenied => "USER_DENIED",
-        ScriptPolicyError::ApprovalExpired => "APPROVAL_EXPIRED",
         _ => "PERMISSION_DENIED",
     };
     error(index, function, code, &policy.to_string())

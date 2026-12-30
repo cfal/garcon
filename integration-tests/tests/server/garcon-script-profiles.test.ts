@@ -274,6 +274,67 @@ async function waitForChatAndScriptIdle(client: GarconTestClient, chatId: string
   );
 }
 
+test('archiving the requesting chat closes its card and releases the script', async () => {
+  await withIntegrationFixture('script-archive-card', async fixture => {
+    const { client } = fixture;
+    const target = fixture.newChatId();
+    await startChat(fixture, target, 'Synthetic target');
+    const chatId = fixture.newChatId();
+    await beginScript(fixture, chatId, 'Synthetic request', `add_chat_row(chat_id="${target}", body="Skipped", idempotency_key="archive")`);
+    const card = await chatRowApproval(client, chatId);
+    await client.put('/api/v1/chats/archive', { chatId, isArchived: true });
+    expect((await readPolicy(client, chatId)).approval).toBeNull();
+    expect(await rejectionOf(client.post(`${chatPolicyPath}/decision`, {
+      chatId, approvalId: card.approvalId, decision: 'allow-once',
+    }))).toMatchObject({ status: 409 });
+    await client.put('/api/v1/chats/archive', { chatId, isArchived: false });
+    await waitForChatAndScriptIdle(client, chatId);
+    expect(await rowBodies(client, target)).toEqual([]);
+    expect(await scriptTurn(fixture, chatId, 'After archive')('return 1')).toMatchObject({ status: 'ok', value: 1 });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
+}, 60_000);
+
+test('a second script gets BUSY while a card waits and the next runs after its decision', async () => {
+  await withIntegrationFixture('script-one-open-card', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    for (const decision of ['allow-once', 'deny'] as const) {
+      const target = fixture.newChatId();
+      await startChat(fixture, target, 'Synthetic target');
+      const chatId = fixture.newChatId();
+      const body = `Synthetic approved row ${decision}`;
+      await beginScript(fixture, chatId, `Synthetic request ${decision}`,
+        `return add_chat_row(chat_id="${target}", body="${body}", idempotency_key="one-open-${decision}")`);
+      const card = await chatRowApproval(client, chatId);
+      expect(await scriptTurn(fixture, chatId, `overlap ${decision}`)('return 99')).toMatchObject({
+        status: 'error',
+        error: {
+          code: 'BUSY',
+          phase: 'host',
+          message: 'This garcon-script was ignored. An earlier garcon-script in this chat has a pending approval request: "Append a display-only transcript row". Do not send any more garcon-scripts until the user has resolved that request. Tell the user that it is waiting for them. The result of the earlier script will arrive by itself.',
+        },
+      });
+      expect(await rowBodies(client, target)).toEqual([]);
+      expect((await readPolicy(client, chatId)).approval?.approvalId).toBe(card.approvalId);
+
+      const firstResult = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      await client.post(`${chatPolicyPath}/decision`, { chatId, approvalId: card.approvalId, decision });
+      const received = await withTimeout(firstResult.received, 15_000, () => `Missing first result after ${decision}`);
+      expect(resultFromModelInput(received.lastUserText)).toMatchObject(decision === 'allow-once'
+        ? { status: 'ok' }
+        : { status: 'error', error: { code: 'USER_DENIED' } });
+      const cursor = client.markEvents();
+      expect(firstResult.releaseText('Synthetic first result acknowledged.')).toBe(true);
+      expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type)
+        .toBe('agent-run-finished');
+      await waitForChatAndScriptIdle(client, chatId);
+      expect(await scriptTurn(fixture, chatId, `after ${decision}`)('return 1')).toMatchObject({
+        status: 'ok', value: 1,
+      });
+      expect(await rowBodies(client, target)).toEqual(decision === 'allow-once' ? [body] : []);
+    }
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
+}, 120_000);
+
 test('setting a chat Script choice to Off retires its approval and stops the waiting script', async () => {
   await withIntegrationFixture('chat-script-stop-running', async fixture => {
     const { client, directAgents, fakeProviders: { openAi } } = fixture;

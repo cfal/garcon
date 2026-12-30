@@ -28,6 +28,7 @@ use settings_broadcast::SettingsBroadcast;
 
 pub(crate) struct WorkspaceFeaturesOptions<'a> {
     pub execution: &'a ExecutionHandles,
+    pub approvals: &'a Rc<crate::script_permissions::broker::ScriptApprovalBroker>,
     pub registry: Rc<ChatRegistry>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
@@ -56,6 +57,7 @@ pub(crate) fn compose_workspace_features(
 ) -> ExecutorResult<WorkspaceFeatures> {
     let WorkspaceFeaturesOptions {
         execution,
+        approvals,
         registry,
         settings,
         metadata,
@@ -82,6 +84,7 @@ pub(crate) fn compose_workspace_features(
         &execution.runtime.registry,
         &execution.runtime.coordinator,
     );
+    tracker.watch_script_approvals(approvals);
     let remote_settings = Rc::new(WorkspaceSettings {
         settings: settings.clone(),
         telegram: telegram.clone(),

@@ -650,6 +650,10 @@ impl ScriptInvocationPorts for Ports {
         self.scope.allows(origin)
     }
 
+    fn pending_approval_summary(&self, chat: &str) -> Option<String> {
+        self.operations.approvals.pending_summary(chat)
+    }
+
     fn chat_id_denial_cause(&self, origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
         self.scope.chat_id_denial(origin)
     }

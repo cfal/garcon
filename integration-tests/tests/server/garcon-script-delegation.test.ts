@@ -7,7 +7,7 @@ import type {
 } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withTimeout } from '../../support/deferred.js';
-import { completeScript, directScriptRunner, resultFromModelInput, prepareScriptWorkspace, waitForApproval } from '../../support/garcon-script.js';
+import { completeScript, directScriptRunner, resultFromModelInput, prepareScriptWorkspace, runAfterScript, waitForApproval } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 function delegation(fixture: IntegrationFixture) {
@@ -330,11 +330,15 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
       const suffix = 'deliver';
       const childPrompt = `Synthetic ${suffix} child task prompt`;
       const reportBody = `Synthetic ${suffix} child report body`;
+      const started = acceptedTurn(await run('return start_child_chat(prompt="Synthetic introduction")'));
+      await client.waitForTurnTerminal(started.chat_id, started.turn_id);
       const childRequest = openAi.holdNext({ lastUserText: childPrompt });
-      const child = acceptedTurn(await run(
-        `return start_child_chat(prompt=${JSON.stringify(childPrompt)})`,
-      ));
-      await withTimeout(childRequest.received, 15_000, () => 'Missing initial child model request');
+      const turn = await runAfterScript(client, client.directRunRequest({
+        chatId: started.chat_id, content: childPrompt, agent: fixture.directAgents.openAi,
+      }));
+      if (!turn.turnId) throw new Error('Missing watched turn');
+      const child = { chat_id: started.chat_id, turn_id: turn.turnId };
+      await withTimeout(childRequest.received, 15_000, () => 'Missing attended child model request');
 
       const receipt = await run(
         `return watch_child_turns(turns=${JSON.stringify([{ chat_id: child.chat_id, turn_id: child.turn_id }])})`,
@@ -342,6 +346,7 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
       expect(receipt.status).toBe('ok');
       const watchId = (receipt.value as { watch_id: string }).watch_id;
 
+      const policy = () => client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${child.chat_id}`);
       const reportHold = openAi.holdNext({
         matchesLastUserText: text => text.startsWith(`Reply from child chat ${child.chat_id}:`) && text.includes(reportBody),
       });
@@ -353,6 +358,7 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
         '<garcon-script>',
         'sum(range(50000))',
         `reply_parent(body=${JSON.stringify(reportBody)})`,
+        'create_schedule(after="60m", body="Synthetic prompt")',
         '</garcon-script>',
       ].join('\n'))).toBe(true);
 
@@ -366,6 +372,7 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
       );
       expect(first).toBe('report');
 
+      const card = await waitForApproval(policy);
       const reportCursor = client.markEvents();
       expect(reportHold.releaseText('Synthetic parent consumed report')).toBe(true);
       expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: reportCursor })).type).toBe('agent-run-finished');
@@ -391,6 +398,7 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
         .map(request => request.lastUserText)
         .filter(text => text.startsWith(`Reply from child chat ${child.chat_id}:`)
           || (text.startsWith('<garcon-script-result>') && text.includes(watchId) && text.includes('"turns"')));
+      expect((await policy()).approval?.approvalId).toBe(card.approvalId);
       expect(parentDeliveries).toHaveLength(2);
       expect(parentDeliveries[0]).toContain(reportBody);
 

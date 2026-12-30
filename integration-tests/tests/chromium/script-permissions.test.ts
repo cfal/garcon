@@ -141,6 +141,14 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     await expect(request).toBeVisible();
     const pending = (await readPolicy()).approval;
     expect(pending).not.toBeNull();
+    await expect(feed.locator(`time[datetime="${pending!.requestedAt}"]`)).toBeVisible();
+    await client.waitForTurnTerminal(source, turnId);
+    const content = 'Synthetic later message';
+    const later = await client.runDirectChat({ chatId: source, content, agent: directAgents.openAi });
+    await client.waitForTurnTerminal(source, later.turnId);
+    await expect(feed.getByText(content, { exact: true })).toBeVisible();
+    await expect(request).toBeVisible();
+    expect((await request.boundingBox())!.y).toBeGreaterThan((await feed.getByText(content, { exact: true }).boundingBox())!.y);
     await page.locator(`[data-sidebar-virtual-row="${target}"] button`).first().click();
     await expect(request).toHaveCount(0);
     await page.locator(`[data-sidebar-virtual-row="${source}"] button`).first().click();

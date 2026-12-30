@@ -12,17 +12,10 @@ impl ScriptApprovalBroker {
         &self,
         policy: &ScriptPolicySnapshot,
         operation: ScriptOperation,
-        deadline: Instant,
         cancellation: &CancellationToken,
     ) -> Result<ScriptAuthorization, ScriptPolicyError> {
-        self.authorize_with_mode(
-            policy,
-            operation,
-            ScriptApprovalMode::Policy,
-            deadline,
-            cancellation,
-        )
-        .await
+        self.authorize_with_mode(policy, operation, ScriptApprovalMode::Policy, cancellation)
+            .await
     }
 }
 
@@ -140,12 +133,7 @@ async fn unruled_operations_require_script_but_no_approval() {
     operation.rules.clear();
     let permit = f
         .broker
-        .authorize(
-            &policy,
-            operation.clone(),
-            Instant::now() + APPROVAL_WAIT,
-            &CancellationToken::new(),
-        )
+        .authorize(&policy, operation.clone(), &CancellationToken::new())
         .await
         .unwrap();
     f.broker.recheck(permit, &operation).unwrap();
@@ -159,12 +147,7 @@ async fn allow_once_requires_the_identical_resolved_call() {
     let policy = f.broker.snapshot(&f.origin).unwrap();
     let signal = CancellationToken::new();
     let operation = Fixture::operation(Key::SendMessage);
-    let mut pending = Box::pin(f.broker.authorize(
-        &policy,
-        operation.clone(),
-        Instant::now() + APPROVAL_WAIT,
-        &signal,
-    ));
+    let mut pending = Box::pin(f.broker.authorize(&policy, operation.clone(), &signal));
     assert!(futures::poll!(&mut pending).is_pending());
     let approval = f.pending(&policy.stamp);
     assert_eq!(f.invalidations.get(), 1);
@@ -195,12 +178,7 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
     let policy = f.broker.snapshot(&legacy).unwrap();
     let operation = Fixture::operation(Key::Schedules);
     let signal = CancellationToken::new();
-    let mut pending = Box::pin(f.broker.authorize(
-        &policy,
-        operation.clone(),
-        Instant::now() + APPROVAL_WAIT,
-        &signal,
-    ));
+    let mut pending = Box::pin(f.broker.authorize(&policy, operation.clone(), &signal));
     assert!(futures::poll!(&mut pending).is_pending());
     let approval = f.broker.views(&editor, &policy.stamp).0.unwrap();
     assert!(approval.allows_session);
@@ -244,7 +222,6 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
     let mut remove = Box::pin(f.broker.authorize(
         &policy,
         Fixture::operation(Key::DeleteChildChat),
-        Instant::now() + APPROVAL_WAIT,
         &signal,
     ));
     assert!(futures::poll!(&mut remove).is_pending());
@@ -260,12 +237,7 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
     let policy = f.broker.snapshot(&f.origin).unwrap();
     let operation = Fixture::operation(Key::SendMessage);
     let signal = CancellationToken::new();
-    let mut pending = Box::pin(f.broker.authorize(
-        &policy,
-        operation.clone(),
-        Instant::now() + APPROVAL_WAIT,
-        &signal,
-    ));
+    let mut pending = Box::pin(f.broker.authorize(&policy, operation.clone(), &signal));
     assert!(futures::poll!(&mut pending).is_pending());
     f.decide(
         &f.pending(&policy.stamp),
@@ -280,7 +252,7 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
     let next_policy = f.broker.snapshot(&next_turn).unwrap();
     assert!(
         f.broker
-            .authorize(&next_policy, operation, Instant::now(), &signal)
+            .authorize(&next_policy, operation, &signal)
             .await
             .is_ok()
     );
@@ -288,12 +260,7 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
     let unattended = f.broker.snapshot(&next_turn).unwrap();
     assert!(matches!(
         f.broker
-            .authorize(
-                &unattended,
-                Fixture::operation(Key::SendMessage),
-                Instant::now() + APPROVAL_WAIT,
-                &signal
-            )
+            .authorize(&unattended, Fixture::operation(Key::SendMessage), &signal)
             .await,
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
@@ -318,16 +285,12 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
 }
 
 #[tokio::test(start_paused = true)]
-async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
+async fn denial_cancellation_and_changed_rules_clear_pending_approvals() {
     let f = Fixture::new();
     let policy = f.broker.snapshot(&f.origin).unwrap();
     let run = |signal| {
-        f.broker.authorize(
-            &policy,
-            Fixture::operation(Key::DeleteChildChat),
-            Instant::now() + APPROVAL_WAIT,
-            signal,
-        )
+        f.broker
+            .authorize(&policy, Fixture::operation(Key::DeleteChildChat), signal)
     };
     let denied = CancellationToken::new();
     let mut wait = Box::pin(run(&denied));
@@ -351,16 +314,20 @@ async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
     f.broker.invalidate_stale();
     assert!(matches!(wait.await, Err(ScriptPolicyError::Stale)));
     let current = f.broker.snapshot(&f.origin).unwrap();
-    let mut expires = Box::pin(f.broker.authorize(
+    let mut long_wait = Box::pin(f.broker.authorize(
         &current,
         Fixture::operation(Key::DeleteChildChat),
-        Instant::now() + APPROVAL_WAIT,
         &denied,
     ));
-    assert!(futures::poll!(&mut expires).is_pending());
-    tokio::time::advance(APPROVAL_WAIT).await;
-    let expired = expires.await;
-    assert!(matches!(expired, Err(ScriptPolicyError::ApprovalExpired)));
+    assert!(futures::poll!(&mut long_wait).is_pending());
+    tokio::time::advance(Duration::from_secs(12 * 3600)).await;
+    let card = f.broker.views(&f.origin, &current.stamp).0.unwrap();
+    f.stamp.set(3);
+    assert_eq!(
+        f.decide(&card, ScriptApprovalDecision::AllowOnce),
+        Err(ScriptPolicyError::Stale)
+    );
+    assert!(matches!(long_wait.await, Err(ScriptPolicyError::Stale)));
     assert!(f.broker.views(&f.origin, &current.stamp).0.is_none());
     f.broker.seal();
     assert!(matches!(
@@ -375,20 +342,13 @@ async fn dropped_wait_is_removed_and_deny_precedes_any_ask() {
     let policy = f.broker.snapshot(&f.origin).unwrap();
     let signal = CancellationToken::new();
     let operation = Fixture::operation(Key::SendMessage);
-    let mut wait = Box::pin(f.broker.authorize(
-        &policy,
-        operation.clone(),
-        Instant::now() + APPROVAL_WAIT,
-        &signal,
-    ));
+    let mut wait = Box::pin(f.broker.authorize(&policy, operation.clone(), &signal));
     assert!(futures::poll!(&mut wait).is_pending());
     drop(wait);
     let mut denied = operation;
     denied.rules.push(Key::ReadChats);
     assert!(matches!(
-        f.broker
-            .authorize(&policy, denied, Instant::now() + APPROVAL_WAIT, &signal)
-            .await,
+        f.broker.authorize(&policy, denied, &signal).await,
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
     assert_eq!(f.invalidations.get(), 2);
@@ -402,11 +362,9 @@ async fn a_second_call_for_the_same_chat_is_busy_without_displacing_its_card() {
     other_turn.turn_id = "other-turn".into();
     let other = f.broker.snapshot(&other_turn).unwrap();
     let signal = CancellationToken::new();
-    let deadline = Instant::now() + APPROVAL_WAIT;
     let mut first = Box::pin(f.broker.authorize(
         &policy,
         Fixture::operation(Key::SendMessage),
-        deadline,
         &signal,
     ));
     assert!(futures::poll!(&mut first).is_pending());
@@ -414,7 +372,6 @@ async fn a_second_call_for_the_same_chat_is_busy_without_displacing_its_card() {
     let mut second = Box::pin(f.broker.authorize(
         &other,
         Fixture::operation(Key::Schedules),
-        deadline,
         &signal,
     ));
     assert!(matches!(
@@ -430,59 +387,10 @@ async fn a_second_call_for_the_same_chat_is_busy_without_displacing_its_card() {
 }
 
 #[tokio::test]
-async fn pending_cap_spans_distinct_chats_and_releases_capacity_on_drop() {
-    let f = Fixture::new();
-    let signal = CancellationToken::new();
-    let deadline = Instant::now() + APPROVAL_WAIT;
-    let policies: Vec<_> = (0..=MAX_PENDING)
-        .map(|index| {
-            let mut origin = f.origin.clone();
-            origin.chat_id =
-                ChatId::parse_str(&(1_700_000_000_000_000 + index as u64).to_string()).unwrap();
-            f.broker.snapshot(&origin).unwrap()
-        })
-        .collect();
-    let ask = |policy| {
-        Box::pin(f.broker.authorize(
-            policy,
-            Fixture::operation(Key::SendMessage),
-            deadline,
-            &signal,
-        ))
-    };
-    let mut held: Vec<_> = policies[..MAX_PENDING].iter().map(ask).collect();
-    for wait in &mut held {
-        assert!(futures::poll!(wait).is_pending());
-    }
-    assert_eq!(f.invalidations.get(), MAX_PENDING);
-    let extra = &policies[MAX_PENDING];
-    let mut overflow = ask(extra);
-    assert!(matches!(
-        futures::poll!(&mut overflow),
-        Poll::Ready(Err(ScriptPolicyError::Busy))
-    ));
-    assert!(f.broker.views(&extra.origin, &extra.stamp).0.is_none());
-    assert_eq!(f.invalidations.get(), MAX_PENDING);
-
-    drop(held.pop().unwrap());
-    let mut retry = ask(extra);
-    assert!(futures::poll!(&mut retry).is_pending());
-    assert!(f.broker.views(&extra.origin, &extra.stamp).0.is_some());
-    drop(retry);
-    drop(held);
-    assert!(
-        policies
-            .iter()
-            .all(|policy| f.broker.views(&policy.origin, &policy.stamp).0.is_none())
-    );
-}
-
-#[tokio::test]
 async fn a_full_chat_grant_list_still_allows_once_and_refuses_unknown_revocation() {
     let f = Fixture::new();
     let policy = f.broker.snapshot(&f.origin).unwrap();
     let signal = CancellationToken::new();
-    let deadline = Instant::now() + APPROVAL_WAIT;
     let operation = |index| {
         let mut operation = Fixture::operation(Key::Schedules);
         operation.session_scope_digest = Some([u8::try_from(index).unwrap(); 32]);
@@ -490,7 +398,7 @@ async fn a_full_chat_grant_list_still_allows_once_and_refuses_unknown_revocation
     };
     for index in 0..MAX_GRANTS_PER_CHAT {
         let op = operation(index);
-        let mut wait = Box::pin(f.broker.authorize(&policy, op.clone(), deadline, &signal));
+        let mut wait = Box::pin(f.broker.authorize(&policy, op.clone(), &signal));
         assert!(futures::poll!(&mut wait).is_pending());
         let approval = f.pending(&policy.stamp);
         assert!(approval.allows_session);
@@ -518,7 +426,7 @@ async fn a_full_chat_grant_list_still_allows_once_and_refuses_unknown_revocation
     assert_eq!(f.broker.views(&f.origin, &policy.stamp).1, grants);
 
     let op = operation(MAX_GRANTS_PER_CHAT);
-    let mut wait = Box::pin(f.broker.authorize(&policy, op.clone(), deadline, &signal));
+    let mut wait = Box::pin(f.broker.authorize(&policy, op.clone(), &signal));
     assert!(futures::poll!(&mut wait).is_pending());
     let approval = f.pending(&policy.stamp);
     assert!(!approval.allows_session);
@@ -562,11 +470,7 @@ async fn invalid_approval_presentation_is_refused_before_occupying_capacity() {
             summary: summary.into(),
             details,
         };
-        let mut wait =
-            Box::pin(
-                f.broker
-                    .authorize(&policy, op, Instant::now() + APPROVAL_WAIT, &signal),
-            );
+        let mut wait = Box::pin(f.broker.authorize(&policy, op, &signal));
         assert!(matches!(
             futures::poll!(&mut wait),
             Poll::Ready(Err(ScriptPolicyError::PermissionDenied(_)))
@@ -583,12 +487,7 @@ async fn delete_requires_fresh_approval_even_for_the_same_scope() {
     let signal = CancellationToken::new();
     let operation = Fixture::operation(Key::DeleteChildChat);
     for _ in 0..2 {
-        let mut pending = Box::pin(f.broker.authorize(
-            &policy,
-            operation.clone(),
-            Instant::now() + APPROVAL_WAIT,
-            &signal,
-        ));
+        let mut pending = Box::pin(f.broker.authorize(&policy, operation.clone(), &signal));
         assert!(futures::poll!(&mut pending).is_pending());
         let approval = f.pending(&policy.stamp);
         assert!(!approval.allows_session);
@@ -601,7 +500,7 @@ async fn delete_requires_fresh_approval_even_for_the_same_scope() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn exact_target_approval_requires_a_fresh_decision_without_changing_policy() {
     for value in [Value::Ask, Value::Allow] {
         let f = Fixture::with_start_chat(value);
@@ -613,10 +512,10 @@ async fn exact_target_approval_requires_a_fresh_decision_without_changing_policy
                 &policy,
                 operation.clone(),
                 ScriptApprovalMode::ExactTarget,
-                Instant::now() + APPROVAL_WAIT,
                 &signal,
             ));
             assert!(futures::poll!(&mut pending).is_pending());
+            tokio::time::advance(Duration::from_secs(12 * 3600)).await;
             let approval = f.pending(&policy.stamp);
             assert!(!approval.allows_session);
             assert_eq!(
@@ -653,11 +552,7 @@ async fn exact_target_ignores_an_existing_policy_grant() {
     let policy = f.broker.snapshot(&f.origin).unwrap();
     let operation = Fixture::operation(Key::RunChildChats);
     let signal = CancellationToken::new();
-    let deadline = Instant::now() + APPROVAL_WAIT;
-    let mut normal = Box::pin(
-        f.broker
-            .authorize(&policy, operation.clone(), deadline, &signal),
-    );
+    let mut normal = Box::pin(f.broker.authorize(&policy, operation.clone(), &signal));
     assert!(futures::poll!(&mut normal).is_pending());
     f.decide(
         &f.pending(&policy.stamp),
@@ -670,7 +565,6 @@ async fn exact_target_ignores_an_existing_policy_grant() {
         &policy,
         operation,
         ScriptApprovalMode::ExactTarget,
-        deadline,
         &signal,
     ));
     assert!(futures::poll!(&mut exact).is_pending());
@@ -693,12 +587,10 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts() {
         f.origin.legacy = legacy;
         let policy = f.broker.snapshot(&f.origin).unwrap();
         let signal = CancellationToken::new();
-        let deadline = Instant::now() + APPROVAL_WAIT;
         let mut start = Box::pin(f.broker.authorize_with_mode(
             &policy,
             Fixture::operation(Key::RunChildChats),
             ScriptApprovalMode::ExactTarget,
-            deadline,
             &signal,
         ));
         assert!(matches!(
@@ -770,7 +662,6 @@ async fn authorization_reports_exact_policy_denial_causes() {
             .authorize(
                 &snapshot,
                 Fixture::operation(Key::ReadChats),
-                Instant::now() + std::time::Duration::from_secs(30),
                 &CancellationToken::new(),
             )
             .await
@@ -799,7 +690,6 @@ async fn preamble_writes_never_grant_a_session_and_only_bypass_allow_runs_unatte
                     &policy,
                     operation.clone(),
                     mode,
-                    Instant::now() + APPROVAL_WAIT,
                     &signal,
                 ));
                 if rule != Value::Allow || mode != ScriptApprovalMode::Policy {
@@ -836,4 +726,46 @@ fn only_preamble_writes_reserve_space_for_escaped_key_and_values() {
     assert!(operation.bounded());
     operation.rules = vec![Key::SendMessage];
     assert!(!operation.bounded());
+}
+#[tokio::test(start_paused = true)]
+async fn telegram_sends_once_per_open_card_and_skips_a_quick_decision() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            let broker = Rc::new(f.broker);
+            let (tracker, mut sent) = crate::attention_tracker::tests::script_probe();
+            tracker.watch_script_approvals(&broker);
+            let policy = broker.snapshot(&f.origin).unwrap();
+            let signal = CancellationToken::new();
+            for quick in [true, false, false] {
+                let mut wait = Box::pin(broker.authorize(
+                    &policy,
+                    Fixture::operation(Key::DeleteChildChat),
+                    &signal,
+                ));
+                assert!(futures::poll!(&mut wait).is_pending());
+                let card = broker.views(&f.origin, &policy.stamp).0.unwrap();
+                if !quick {
+                    let message = tokio::time::timeout(Duration::from_secs(1), sent.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(message.contains("Needs permission: Synthetic proposal"));
+                    assert!(message.contains("17000000"));
+                }
+                broker
+                    .decide(DecideScriptApprovalRequest {
+                        chat_id: f.origin.chat_id.clone(),
+                        approval_id: card.approval_id,
+                        decision: ScriptApprovalDecision::Deny,
+                    })
+                    .unwrap();
+                assert!(matches!(wait.await, Err(ScriptPolicyError::UserDenied)));
+                assert!(!broker.has_pending_approval(&f.origin.chat_id, None));
+            }
+            tracker.stop();
+            tracker.drain().await;
+            assert!(sent.is_empty());
+        })
+        .await;
 }

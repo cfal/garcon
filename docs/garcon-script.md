@@ -106,10 +106,17 @@ Only interactive browser history reveals the validated source; shared,
 exported, CLI and read-window views redact the source and omit the originating
 executor ID.
 
-The controller runs requests in committed order within each chat. A snippet
-can return a value, explicitly return `None`, or stay silent with a bare return, expression or fallthrough.
-Falling through can still leave a transcript outcome. It does not wake a new
-turn on its own. An agent can run 25 commands before the chat receives new
+Wait for the result of one script before sending the next. While a script runs
+or waits for approval, Garcon immediately refuses other scripts in the same
+chat with `BUSY`. Each refused block counts toward the 25 commands.
+
+A snippet can return a value, explicitly return `None`, or stay silent with a
+bare return, expression or fallthrough.
+If another block got `BUSY` while this script was open, even a silent script
+sends an empty result when it finishes. Otherwise, falling through can leave a
+transcript outcome without starting another turn.
+
+An agent can run 25 commands before the chat receives new
 input. One script block is one command, however many functions it calls, and
 reading calls count. Garcon does not run further ones and shows one notice in
 the chat. With Script on, a first refused script block also gets one
