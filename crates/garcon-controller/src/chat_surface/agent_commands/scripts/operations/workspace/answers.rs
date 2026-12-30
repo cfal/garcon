@@ -159,7 +159,7 @@ impl Operations {
         };
         let stale = || fail("The request was answered, replaced or is no longer available.");
         let rule = ScriptPermissionKey::AnswerRequests;
-        self.preflight(request, &[rule])?;
+        let source = self.preflight(request, &[rule])?;
         if chat.as_str() == request.invocation.origin.ledger_key.chat_id() {
             return Err(fail("Cannot answer a request in the calling chat."));
         }
@@ -188,9 +188,18 @@ impl Operations {
                 details.push(question_preview(questions, input).ok_or_else(stale)?);
             }
             _ => {
-                details.push(approval_preview(
-                    serde_json::to_string(tool).map_err(|_| stale())?,
-                ));
+                let text = serde_json::to_string(tool).map_err(|_| stale())?;
+                if text.len() > crate::script_permissions::broker::APPROVAL_PREVIEW_BYTES {
+                    let policy = self.approvals.snapshot(&source).map_err(|_| stale())?;
+                    if script_policy_permission(&policy.effective, &[rule])
+                        == Ok(ScriptPermissionValue::Ask)
+                    {
+                        return Err(fail(
+                            "The request is too large to show in full. Ask a person to answer it in the other chat.",
+                        ));
+                    }
+                }
+                details.push(approval_preview(text));
                 details.push(if allow { "Allow once" } else { "Deny" }.into());
             }
         }

@@ -138,8 +138,9 @@ test('a bypass parent follows start_child_chat when it starts another integratio
         bypass.answer();
         await client.waitForProcessing(bypass.chatId, false);
         secondReply.release();
-        expect(await bypass.settled(4, 'Missing the unattended refusal')).toMatchObject({
-          status: 'error', error: { function: 'start_child_chat', code: 'PERMISSION_DENIED' },
+        await bypass.decide((await bypass.approval()).approvalId, 'deny');
+        expect(await bypass.settled(4, 'Missing the refusal after a helper reply')).toMatchObject({
+          status: 'error', error: { function: 'start_child_chat', code: 'USER_DENIED' },
         });
         expect(await bypass.children()).toHaveLength(3);
         expect(await bypass.read()).toMatchObject({ approval: null, sessionGrants: [] });

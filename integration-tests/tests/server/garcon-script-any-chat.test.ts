@@ -13,7 +13,7 @@ import { executionBackend } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import {
   completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords,
-  setExecutorScriptRules, waitForApproval,
+  setExecutorScriptRules, waitForApproval, workflowDecision,
 } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -523,8 +523,8 @@ test('an approval for work with more permissions cannot survive a mode change', 
   });
 }, 90_000);
 
-test('an unattended turn cannot send work to a chat with more permissions', async () => {
-  await withToolTarget('script-unattended-work', async (fixture, target) => {
+test('a CLI turn needs approval to send work to a chat with more permissions', async () => {
+  await withToolTarget('script-unattended-work', async (fixture, target, model) => {
     const { client, fakeProviders: { openAi }, directAgents: { openAi: agent } } = fixture;
     const caller = fixture.newChatId();
     const turn = await client.startChat({
@@ -532,23 +532,39 @@ test('an unattended turn cannot send work to a chat with more permissions', asyn
       permissionMode: 'bypassPermissions',
     });
     await client.waitForTurnTerminal(caller, turn.turnId);
-    for (const call of [
-      `send_message("${target}", "Review proposal")`,
-      `resume_chat("${target}", "Review proposal", permission_mode="bypassPermissions")`,
-    ]) {
+    const send = `send_message("${target}", "Review proposal")`;
+    for (const [call, decision] of [
+      [send, 'allow-session'],
+      [send, null],
+      [send.replace('Review proposal', 'Review again'), 'deny'],
+      [`resume_chat("${target}", "Review proposal", permission_mode="bypassPermissions")`, 'deny'],
+    ] as const) {
+      const delivery = decision === 'deny' ? null : model.scriptHeldTurn([claudeText('Reviewed')]);
       const source = `<garcon-script>\nreturn ${call}\n</garcon-script>`;
       const request = openAi.holdNext({ lastUserText: source });
       const resumed = runCli(fixture, ['resume', caller, '--model', agent.provider.model, '--permissions', 'bypassPermissions', source]);
       await withTimeout(request.received, 15_000, () => 'Missing unattended request');
       const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
       expect(request.releaseText(source)).toBe(true);
-      const answer = await withTimeout(result.received, 15_000, () => 'Missing refusal');
-      expect(result.releaseText('Review deferred')).toBe(true);
+      if (decision) {
+        await workflowDecision(client, caller, card => {
+          expect(card.automaticTurn).toBe(true);
+          expect(card.operation.details.join(' ')).toContain('only this same message');
+        }, decision)();
+      }
+      const answer = await withTimeout(result.received, 15_000, () => 'Missing delivery result');
+      expect(result.releaseText('Received.')).toBe(true);
       expect((await resumed).exitCode).toBe(0);
       await client.waitForProcessing(caller, false);
-      expect(resultFromModelInput(answer.lastUserText)).toMatchObject({
-        status: 'error', error: { code: 'PERMISSION_DENIED', message: expect.stringContaining('attended turn') },
-      });
+      const outcome = resultFromModelInput(answer.lastUserText);
+      if (delivery) {
+        expect(outcome.status).toBe('ok');
+        await delivery.requested;
+        delivery.release();
+        await client.waitForProcessing(target, false);
+      } else {
+        expect(outcome).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+      }
     }
   }, true);
 }, 90_000);

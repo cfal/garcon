@@ -3,7 +3,7 @@ title: "CLI 參考"
 description: "控制器、執行器與 garcon-cli 的選項、指令語法與範例。"
 ---
 
-`garcon-cli` 透過已經在執行中的伺服器控制一般的 Garcon 聊天。從 CLI 啟動或繼續的聊天會保留在 SPA 中，並附上它們的工具、權限要求、對話記錄、佇列和「停止」控制項。
+`garcon-cli` 透過已經在執行中的伺服器控制一般的 Garcon 聊天。從 CLI 啟動或繼續的聊天會保留在 SPA 中，並附上它們的工具、權限要求、對話記錄、佇列和「停止」控制項。在 CLI 啟動的輪次中，指令稿也可以要求核准。只有使用瀏覽器的人才能決定。啟用驗證時，必須先登入。
 
 範例中直接使用二進位檔名稱來呼叫原生執行檔：`garcon-controller`、`garcon-executor` 和 `garcon-cli`。發行套件將它們放在 `bin/` 中；在原始碼簽出目錄中執行 `bun run rust:build` 會將它們放到 `target/release/`。它們在執行時都不需要 Bun。`garcon-controller` 會以旁邊的 `garcon-executor` 作為本機執行器執行；同一個二進位檔就是遠端工作程序。
 

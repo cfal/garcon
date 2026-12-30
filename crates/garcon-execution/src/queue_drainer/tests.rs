@@ -1,12 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use garcon_contract::{
-    chat_types::UserMessage,
-    queue_state::QueueEntryKind,
-    script_permissions::{
-        ExecutorScriptRules, ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions,
-        ScriptTurnProfile, resolve_script_policy,
-    },
+    chat_types::UserMessage, queue_state::QueueEntryKind, script_permissions::ScriptTurnProfile,
     transcript_notice_details::parse_transcript_notice_detail,
 };
 use garcon_interface::services::{AgentSteerResult, AgentSteerTarget};
@@ -30,23 +25,13 @@ use crate::{
     },
     registered_execution_commands::append_control_receipt,
     session_types::AgentSteerOptions,
-    types::{PrepareSteerDelivery, UserInputAdmissionOptions},
+    types::PrepareSteerDelivery,
 };
 
 const CHAT: &str = "1795810498301000";
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "original-view";
 const REPLACEMENT: &str = "replacement-view";
-
-fn schedule_permission(profile: ScriptTurnProfile) -> ScriptPermissionValue {
-    resolve_script_policy(
-        &ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Standard),
-        &ScriptPermissions::default(),
-        profile,
-    )
-    .rules[&ScriptPermissionKey::Schedules]
-        .value
-}
 
 #[test]
 fn user_dequeue_uses_the_original_submission_profile_not_the_chat_default() {
@@ -99,18 +84,6 @@ fn user_dequeue_uses_the_original_submission_profile_not_the_chat_default() {
             &|| "synthetic-identity".into(),
         );
         assert_eq!(options.script_profile, expected);
-        assert_eq!(
-            UserInputAdmissionOptions::from_run_options(&options, None).script_preamble_profile(),
-            expected
-        );
-        assert_eq!(
-            schedule_permission(options.script_profile),
-            if expected == ScriptTurnProfile::Interactive {
-                ScriptPermissionValue::Ask
-            } else {
-                ScriptPermissionValue::Deny
-            }
-        );
     }
 }
 
@@ -176,14 +149,6 @@ fn queued_message_is_unattended_without_script_reply_handling() {
         &|| "synthetic-identity".into(),
     );
     assert_eq!(options.script_profile, ScriptTurnProfile::Unattended);
-    assert_eq!(
-        schedule_permission(options.script_profile),
-        ScriptPermissionValue::Deny
-    );
-    assert_eq!(
-        UserInputAdmissionOptions::from_run_options(&options, None).script_preamble_profile(),
-        ScriptTurnProfile::Unattended
-    );
     assert!(!options.literal_script_reply);
     assert!(options.script_control_guard.is_none());
     assert!(options.workflow_control_guard.is_none());

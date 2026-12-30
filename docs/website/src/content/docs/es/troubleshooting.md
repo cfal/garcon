@@ -45,7 +45,7 @@ Comprueba que el ejecutor seleccionado esté listo y que la carpeta del proyecto
 
 ## Se rechaza una solicitud de Script {#a-script-request-is-refused}
 
-Abre **Configuración > Servidor > Ejecutores**, elige **Permisos** del ejecutor y comprueba la regla de esa operación. Una fila de Script denegada en el chat enlaza con esos permisos. **Denegar** es definitivo. **Preguntar** espera a que una persona responda en el chat, y un turno desatendido no puede hacerlo. Una solicitud que nombra un chat o un ejecutor en otro equipo necesita un ámbito más amplio en **¿Dónde puede trabajar Script?** Un comando heredado usa la misma regla que su función de Script.
+Abre **Configuración > Servidor > Ejecutores**, elige **Permisos** del ejecutor y comprueba la regla de esa operación. Una fila de Script denegada en el chat enlaza con esos permisos. **Denegar** es definitivo. **Preguntar** espera a que una persona responda en el chat. Una solicitud que nombra un chat o un ejecutor en otro equipo necesita un ámbito más amplio en **¿Dónde puede trabajar Script?** Un comando heredado usa la misma regla que su función de Script.
 
 ## Un resultado es desconocido {#a-result-is-unknown}
 

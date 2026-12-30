@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { scriptPreset } from '../../../contract/script-permissions.js';
-import { directScriptRunner, setExecutorScriptRules, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import { withTimeout } from '../../support/deferred.js';
+import { directScriptRunner, workflowDecision, setExecutorScriptRules, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type ScheduleArguments = Record<string, string | number>;
@@ -45,6 +46,24 @@ function scheduleChat(fixture: IntegrationFixture) {
 
   return { chatId, call, write, read, denied };
 }
+
+test('a scheduled prompt in an existing chat can ask for approval', async () => {
+  await withIntegrationFixture('scheduled-script-approval', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const { chatId, call } = scheduleChat(fixture);
+    const match = { lastUserText: '<garcon-schedule-action>\nSynthetic scheduled review\n</garcon-schedule-action>' };
+    const scheduled = openAi.holdNext(match);
+    const at = new Date(Math.ceil((Date.now() + 15_000) / 60_000) * 60_000).toISOString();
+    expect(await call('create_schedule', { at, body: 'Synthetic scheduled review' })).toMatchObject({ status: 'ok' });
+    await openAi.waitForRequest(match, { timeoutMs: 90_000 });
+    const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    expect(scheduled.releaseText('<garcon-script>\nreturn rename_chat("Reviewed")\n</garcon-script>')).toBe(true);
+    await workflowDecision(client, chatId, undefined, 'deny')();
+    const result = await withTimeout(receipt.received, 15_000, () => 'Missing schedule decision');
+    expect(receipt.releaseText('Received.')).toBe(true);
+    expect(result.lastUserText).toContain('USER_DENIED');
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ schedules: 'allow', manage_chats: 'ask' }) });
+}, 120_000);
 
 test('Python schedules enforce executor limits, chat scope and revisions', async () => {
   await withIntegrationFixture('script-schedules', async fixture => {

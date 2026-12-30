@@ -294,13 +294,7 @@ impl UserInputAdmissionOptions {
             created_at: options.created_at.clone(),
             user_message_presentation,
             managed_script_origin: options.managed_script_origin,
-            script_profile: if options.literal_script_reply
-                || options.script_control_guard.is_some()
-            {
-                ScriptTurnProfile::Unattended
-            } else {
-                options.script_profile
-            },
+            script_profile: options.script_profile,
             script_control_guard: options.script_control_guard.clone(),
             workflow_control_guard: options.workflow_control_guard.clone(),
             run_dispatch_fence: options.run_dispatch_fence.clone(),
@@ -309,18 +303,11 @@ impl UserInputAdmissionOptions {
         }
     }
 
-    pub(crate) fn script_preamble_profile(&self) -> ScriptTurnProfile {
-        if self.managed_script_origin && self.script_profile != ScriptTurnProfile::Interactive {
-            ScriptTurnProfile::EmitOnly
-        } else if self.cli_authority.is_some()
-            || self
-                .workflow_control_guard
-                .as_ref()
-                .is_some_and(|guard| guard.reserved_turn.is_none())
-        {
-            ScriptTurnProfile::Unattended
-        } else {
-            self.script_profile
+    pub(crate) fn script_guidance(&self) -> bool {
+        match self.script_profile {
+            ScriptTurnProfile::Interactive => true,
+            ScriptTurnProfile::Unattended => !self.managed_script_origin,
+            ScriptTurnProfile::EmitOnly => false,
         }
     }
 }
@@ -333,11 +320,8 @@ mod script_preamble_tests {
     fn managed_resume_guidance_respects_the_turn_profile() {
         use crate::workflow_control::{WorkflowControlCheck, WorkflowTurnReservation};
         for (profile, guidance) in [
-            (
-                ScriptTurnProfile::Interactive,
-                ScriptTurnProfile::Interactive,
-            ),
-            (ScriptTurnProfile::Unattended, ScriptTurnProfile::EmitOnly),
+            (ScriptTurnProfile::Interactive, true),
+            (ScriptTurnProfile::Unattended, false),
         ] {
             let mut guard = WorkflowControlCheck::new(|| Ok(()));
             guard.reserved_turn = Some(WorkflowTurnReservation {
@@ -349,40 +333,8 @@ mod script_preamble_tests {
             assert_eq!(options.script_profile, profile);
             assert!(options.managed_script_origin);
             let admission = UserInputAdmissionOptions::from_run_options(&options, None);
-            assert_eq!(admission.script_preamble_profile(), guidance);
+            assert_eq!(admission.script_guidance(), guidance);
         }
-    }
-
-    #[test]
-    fn synthetic_controls_cannot_inherit_interactive_script_guidance() {
-        let mut options = RunAgentTurnOptions {
-            script_profile: ScriptTurnProfile::Interactive,
-            ..Default::default()
-        };
-        let profile = |options: &RunAgentTurnOptions| {
-            UserInputAdmissionOptions::from_run_options(options, None).script_preamble_profile()
-        };
-        assert_eq!(profile(&options), ScriptTurnProfile::Interactive);
-        options.workflow_control_guard = Some(crate::workflow_control::WorkflowControlCheck::new(
-            || Ok(()),
-        ));
-        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
-        options.workflow_control_guard = None;
-        options.literal_script_reply = true;
-        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
-        options.literal_script_reply = false;
-        options.script_control_guard = Some(crate::control_state::ScriptControlCheck::from_turn(
-            ScriptTurnProfile::Interactive,
-            false,
-            || true,
-        ));
-        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
-        options.managed_script_origin = true;
-        assert_eq!(profile(&options), ScriptTurnProfile::EmitOnly);
-        options.script_control_guard = None;
-        assert_eq!(profile(&options), ScriptTurnProfile::Interactive);
-        options.script_profile = ScriptTurnProfile::EmitOnly;
-        assert_eq!(profile(&options), ScriptTurnProfile::EmitOnly);
     }
 }
 

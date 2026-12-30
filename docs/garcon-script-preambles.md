@@ -30,10 +30,9 @@ Python calls use the same [Script rules](script-permissions.md).
 At the next applicable preamble boundary, `Script: all calls` generates its
 text from the executor's current Script rules, the chat's launch restriction
 and the capabilities available on the controller. A ready paired Bulk lane is
-required. Interactive guidance marks Ask operations as requiring approval.
-Unattended guidance includes only operations with effective Allow. CLI inputs,
-workflow and script control inputs, and script replies use the unattended
-profile. Managed script origins use the emit-only profile, which omits both
+required. The guidance marks Ask operations as requiring approval.
+Signal scripts, scheduled starts of new chats and automatic workflow steps
+use the emit-only profile, which omits both
 generated examples and selected script group guidance. Literal-mode messages
 and steering inputs skip the preamble boundary altogether.
 

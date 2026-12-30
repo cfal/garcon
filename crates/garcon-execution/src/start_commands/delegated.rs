@@ -37,7 +37,7 @@ use garcon_contract::{
     chat_parentage::{ChatLineage, ChatLineageKind},
     executors::effective_executor_id,
     garcon_agent_result::AgentPreambleRejectionReason,
-    script_permissions::{ScriptPermissions, ScriptTurnProfile},
+    script_permissions::ScriptPermissions,
     start_selection::StartSelectionError,
 };
 use garcon_interface::execution::AgentExecutionAdmission;
@@ -364,7 +364,7 @@ impl StartCommands {
         let target = DelegatedScriptCeiling::capture(&self.manager, &workspace, &target_id)
             .ok_or_else(denied)?;
         *policy = source.chat_limits(policy);
-        if !source.permits_child(&target, policy, ScriptTurnProfile::Unattended, policy) {
+        if !source.permits_child(&target, policy, policy) {
             return Err(denied().into());
         }
         let (chats, settings, manager) = (

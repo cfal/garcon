@@ -72,11 +72,12 @@ pub(crate) struct ScriptOperation {
     pub presentation: ScriptApprovalPresentation,
 }
 
+pub(crate) const APPROVAL_PREVIEW_BYTES: usize = 3_000;
+
 pub(crate) fn approval_preview(mut text: String) -> String {
-    const LIMIT: usize = 3_000;
-    if text.len() > LIMIT {
+    if text.len() > APPROVAL_PREVIEW_BYTES {
         let marker = format!("… [preview truncated, {} bytes total]", text.len());
-        text.truncate(text.floor_char_boundary(LIMIT - marker.len()));
+        text.truncate(text.floor_char_boundary(APPROVAL_PREVIEW_BYTES - marker.len()));
         text.push_str(&marker);
     }
     text
@@ -282,11 +283,6 @@ impl ScriptApprovalBroker {
             ScriptApprovalMode::Policy if permission == ScriptPermissionValue::Allow => {
                 (None, false)
             }
-            _ if policy.origin.profile != ScriptTurnProfile::Interactive => {
-                return Err(ScriptPolicyError::PermissionDenied(Some(
-                    DenialCause::TurnProfile,
-                )));
-            }
             ScriptApprovalMode::ExactTarget
                 if policy.origin.legacy
                     || !operation.rules.iter().any(|key| {
@@ -395,6 +391,7 @@ impl ScriptApprovalBroker {
                         approval_id: id.clone(),
                         requested_at,
                         allows_session,
+                        automatic_turn: policy.origin.profile == ScriptTurnProfile::Unattended,
                         operation: operation.presentation.clone(),
                         tool_id: policy.tool_id.clone(),
                     },

@@ -3,7 +3,7 @@ title: "Tham chiếu CLI"
 description: "Các tùy chọn bộ điều khiển, trình thực thi và garcon-cli, cú pháp lệnh và ví dụ."
 ---
 
-`garcon-cli` điều khiển các cuộc trò chuyện Garcon thông thường qua một máy chủ đang chạy. Cuộc trò chuyện được bắt đầu hoặc tiếp tục từ CLI vẫn hiển thị trong SPA cùng các công cụ, yêu cầu cấp quyền, bản ghi hội thoại, hàng đợi và điều khiển Dừng của chúng.
+`garcon-cli` điều khiển các cuộc trò chuyện Garcon thông thường qua một máy chủ đang chạy. Cuộc trò chuyện được bắt đầu hoặc tiếp tục từ CLI vẫn hiển thị trong SPA cùng các công cụ, yêu cầu cấp quyền, bản ghi hội thoại, hàng đợi và điều khiển Dừng của chúng. Script có thể yêu cầu phê duyệt trong lượt bắt đầu từ CLI. Chỉ người dùng trình duyệt mới có thể quyết định. Khi bật xác thực, họ phải đăng nhập trước.
 
 Các ví dụ dùng tên của các tệp nhị phân gốc: `garcon-controller`, `garcon-executor` và `garcon-cli`. Các gói phát hành phân phối chúng trong `bin/`; lệnh `bun run rust:build` từ bản checkout đặt chúng vào `target/release/`. Không tệp nào trong số đó cần Bun khi chạy. `garcon-controller` chạy `garcon-executor` nằm cạnh nó làm trình thực thi Local của nó; cùng tệp nhị phân đó là worker từ xa.
 

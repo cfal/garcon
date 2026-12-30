@@ -3,7 +3,7 @@ import { parseGarconScriptResultContent, type CliRowMessage, type GarconScriptUp
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
-  directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords, setExecutorScriptRules, waitForApproval,
+  directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords, setExecutorScriptRules, waitForApproval, workflowDecision,
 } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -57,6 +57,27 @@ async function registerWatch(fixture: IntegrationFixture, parent: string, run: R
 function watchTurns(result: Record<string, unknown>) {
   return (result.value as { turns: WatchTurn[] }).turns;
 }
+
+test('a watch registered in a browser turn wakes an idle chat in an automatic turn', async () => {
+  await withIntegrationFixture('script-watch-approval', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const parent = fixture.newChatId();
+    const run = directScriptRunner(fixture, parent, 'watch request');
+    const child = await launch(fixture, run, 'Synthetic watched task');
+    const notice = openAi.holdNext({ matchesLastUserText: isWatchNotice });
+    expect(await run(`return watch_child_turns(turns=${JSON.stringify([child.turn])})`)).toMatchObject({ status: 'ok' });
+    await client.waitForProcessing(parent, false);
+    expect(child.held.releaseText('Synthetic result')).toBe(true);
+    await notice.received;
+    const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    expect(notice.releaseText('<garcon-script>\nreturn rename_chat("Reviewed")\n</garcon-script>')).toBe(true);
+    await workflowDecision(client, parent, card => {
+      expect(card.automaticTurn).toBe(true);
+    }, 'deny')();
+    expect((await receipt.received).lastUserText).toContain('USER_DENIED');
+    expect(receipt.releaseText('Received.')).toBe(true);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
+}, 60_000);
 
 test('watch_child_turns brings complete results in one notice and one styled row without archiving', async () => {
   await withIntegrationFixture('script-watch-complete-results', async fixture => {

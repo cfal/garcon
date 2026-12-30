@@ -41,9 +41,9 @@ impl DelegationPolicy {
         })
     }
 
-    pub(super) fn permits(&self, parent: &ScriptPermissions, profile: ScriptTurnProfile) -> bool {
+    pub(super) fn permits(&self, parent: &ScriptPermissions) -> bool {
         self.source
-            .permits_child(&self.destination, parent, profile, &self.child)
+            .permits_child(&self.destination, parent, &self.child)
     }
 
     pub(super) fn is_current(
@@ -61,16 +61,11 @@ impl DelegationPolicy {
                 &self.child,
             )
         });
-        self.matches_live(live, &origin.permissions, origin.profile)
+        self.matches_live(live, &origin.permissions)
     }
 
-    fn matches_live(
-        &self,
-        live: Option<Self>,
-        parent: &ScriptPermissions,
-        profile: ScriptTurnProfile,
-    ) -> bool {
-        live.is_some_and(|policy| policy == *self && policy.permits(parent, profile))
+    fn matches_live(&self, live: Option<Self>, parent: &ScriptPermissions) -> bool {
+        live.is_some_and(|policy| policy == *self && policy.permits(parent))
     }
 }
 
@@ -323,7 +318,7 @@ impl Operations {
             &child,
         )
         .ok_or_else(refuse)?;
-        if !policy.permits(&origin.permissions, origin.profile) {
+        if !policy.permits(&origin.permissions) {
             return Err(error(
                 request.index,
                 function,
@@ -927,8 +922,6 @@ mod tests {
     async fn cross_executor_delegation_rechecks_both_policies_before_dispatch() {
         use garcon_contract::script_permissions::{ScriptLimit, ScriptPreset};
 
-        use ScriptTurnProfile::Interactive;
-
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (_root, executors, _runtime) = fixture().await;
@@ -951,34 +944,30 @@ mod tests {
                 };
                 let current =
                     |pending: &DelegationPolicy, workspace: &WorkspaceScriptPolicySnapshot| {
-                        pending.matches_live(
-                            Some(capture(workspace, &inherited)),
-                            &inherited,
-                            Interactive,
-                        )
+                        pending.matches_live(Some(capture(workspace, &inherited)), &inherited)
                     };
                 let pending = capture(&workspace, &inherited);
                 assert!(current(&pending, &workspace));
-                assert!(!pending.matches_live(None, &inherited, Interactive));
+                assert!(!pending.matches_live(None, &inherited));
 
                 workspace.local_script.limit = ScriptLimit::Preset(ScriptPreset::ReadOnly);
                 workspace.policy_revision = "narrower".into();
                 assert!(!current(&pending, &workspace));
-                assert!(!capture(&workspace, &inherited).permits(&inherited, Interactive));
+                assert!(!capture(&workspace, &inherited).permits(&inherited));
                 let restricted = ScriptPermissions::from(ScriptPreset::ReadOnly);
-                assert!(capture(&workspace, &restricted).permits(&inherited, Interactive));
+                assert!(capture(&workspace, &restricted).permits(&inherited));
 
                 workspace.local_script.limit = ScriptLimit::Preset(ScriptPreset::Privileged);
                 workspace.policy_revision = "restored".into();
                 assert!(!current(&pending, &workspace));
                 let restored = capture(&workspace, &inherited);
-                assert!(restored.permits(&inherited, Interactive));
-                assert!(!restored.permits(&restricted, Interactive));
+                assert!(restored.permits(&inherited));
+                assert!(!restored.permits(&restricted));
 
                 rules.limit = ScriptLimit::Preset(ScriptPreset::ReadOnly);
                 set_remote(&executors, rules).await;
                 assert!(!current(&restored, &workspace));
-                assert!(capture(&workspace, &inherited).permits(&restricted, Interactive));
+                assert!(capture(&workspace, &inherited).permits(&restricted));
                 executors.dispose().await.unwrap();
             })
             .await;

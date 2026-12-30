@@ -555,16 +555,14 @@ fn max_plain_text_payloads_are_bound_as_data_not_python() {
 fn every_bundled_script_example_executes_against_a_typed_host() {
     use garcon_contract::script::{ScriptFunction, preamble::render_script_preamble};
     use garcon_contract::script_permissions::{
-        ExecutorScriptRules, ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
+        ExecutorScriptRules, ScriptPermissions, resolve_script_policy,
     };
     let policy = resolve_script_policy(
         &ExecutorScriptRules::default(),
         &ScriptPermissions::default(),
-        ScriptTurnProfile::Interactive,
     );
     let text = render_script_preamble(
         &policy,
-        ScriptTurnProfile::Interactive,
         garcon_contract::script::preamble::ScriptAvailability {
             transcript_search: true,
             tickets: true,

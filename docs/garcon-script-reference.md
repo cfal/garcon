@@ -44,7 +44,7 @@ out of that response. Condensed progress updates never run commands.
 Functions with a rule need Allow or approval. Calls without a rule
 work whenever Script is on. Set the rules under **Settings > Server > Executors**. A rule that
 targets another chat or executor also needs that target inside the executor's
-Script scope. An unattended turn cannot Ask. See
+Script scope. See
 [Script permissions](script-permissions.md).
 
 ## Notes and messages
@@ -73,8 +73,7 @@ a letter or digit.
 a list of 1–16 distinct IDs. The body limit is 60 KiB of UTF-8 text.
 Sender information is shown by default.
 If any recipient has a more permissive saved mode than the sender,
-the call needs approval even when the rule allows it. An unattended
-turn cannot get this approval.
+the call needs approval even when the rule allows it.
 Returns a list of `{chat_id, status}` in recipient order. Check each
 `delivered` or `queued` receipt separately from any eventual reply.
 
@@ -97,7 +96,9 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   preserves the initial `turn_id`. The list includes `ref` only if the start
   supplied one. Use these fields to reconcile a start after a lost receipt.
 - `answer_permission(chat_id, request_id, decision)` accepts `"allow"` or
-  `"deny"` for one pending agent permission in another chat.
+  `"deny"` for one pending agent permission in another chat. When the rule
+  is Ask and the tool request exceeds 3,000 bytes of JSON, a person must
+  answer in that chat.
 - `answer_question(chat_id, request_id, answers)` takes a list of
   `{question_id, option_ids, text?, notes?}`. Answer every question exactly once.
   When `free_text` is true, you can supply `text` with `option_ids=[]`.
@@ -371,8 +372,7 @@ approval. An explicit `permission_mode` broader than the caller's is refused.
 
 `resume_chat` and `resume_child_chat` need approval when the selected agent
 and mode give the target more permissions than the caller. This also
-applies to forks and steering. An unattended turn must leave the request for
-an attended turn. For resumes and `send_message`, direct API agents count
+applies to forks and steering. For resumes and `send_message`, direct API agents count
 as `default` on both sides because they have no tools. The comparison
 excludes `reply_parent`.
 

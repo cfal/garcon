@@ -107,7 +107,7 @@ describe('GarconScriptResultRow', () => {
   });
 
   it.each([
-    ['turn-profile', 'Nobody can answer approval requests in this turn. Choose Allow or retry when someone can answer. Changing preamble data without approval also requires an agent that runs tools in Bypass Permissions.'],
+    ['turn-profile', 'Check which operations were available in that turn.'],
     ['rule', "The chat's Script choice, executor rules or launch limits block this operation."],
   ] as const)('explains the %s denial without private navigation', (denialCause, guidance) => {
     const { container } = render(GarconScriptResultSummary, { content: { ...content, denialCause } });

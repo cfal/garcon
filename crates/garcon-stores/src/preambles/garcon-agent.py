@@ -36,7 +36,7 @@ watch_turns([turn])
 return turn
 ~~~
 
-resume_chat keeps omitted settings and project_path. A permission_mode on resume applies to one turn unless you switch agents, which saves it. Garcon refuses a broader permission_mode on start or resume, but resuming a chat already in a broader mode requires approval in an attended turn and fails unattended. A busy chat fails with BUSY and queues nothing. Use allow_steer=True only when steering the active turn is intended, without new settings.
+resume_chat keeps omitted settings and project_path. A permission_mode on resume applies to one turn unless you switch agents, which saves it. Garcon refuses a broader permission_mode on start or resume, but resuming a chat already in a broader mode requires approval. A busy chat fails with BUSY and queues nothing. Use allow_steer=True only when steering the active turn is intended, without new settings.
 
 ~~~python
 turn = resume_chat(

@@ -1,3 +1,10 @@
+## Script approvals for scheduled prompts
+
+A workflow prompt scheduled for an existing chat may need approval again
+after the upgrade if the chat had a Script rule set to Ask. Garcon checks
+the saved permissions before delivery. If it reports that the approved
+permissions changed, review the target and schedule the prompt again.
+
 ## Preamble backups and rollback
 
 On first start Garcon keeps the original catalog as `preambles.v1.json` or

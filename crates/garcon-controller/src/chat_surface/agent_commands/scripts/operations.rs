@@ -760,13 +760,9 @@ fn preflight_policy(
             DenialCause::TurnProfile,
         )));
     }
-    match script_policy_permission(&policy.effective, rules) {
-        Ok(ScriptPermissionValue::Ask) if source.profile != ScriptTurnProfile::Interactive => Err(
-            ScriptPolicyError::PermissionDenied(Some(DenialCause::TurnProfile)),
-        ),
-        Ok(_) => Ok(()),
-        Err(cause) => Err(ScriptPolicyError::PermissionDenied(Some(cause))),
-    }
+    script_policy_permission(&policy.effective, rules)
+        .map(drop)
+        .map_err(|cause| ScriptPolicyError::PermissionDenied(Some(cause)))
 }
 
 fn message_certainty(receipts: &[InterAgentMessageResult]) -> ScriptEffectStatus {

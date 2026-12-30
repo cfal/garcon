@@ -3,7 +3,7 @@ title: Referencia de la CLI
 description: Opciones del controlador, del ejecutor y de garcon-cli, sintaxis de comandos y ejemplos.
 ---
 
-`garcon-cli` controla chats normales de Garcon a través de un servidor que ya está en ejecución. Los chats iniciados o reanudados desde la CLI siguen visibles en la SPA con sus herramientas, solicitudes de permisos, transcripción, cola y controles de Detener.
+`garcon-cli` controla chats normales de Garcon a través de un servidor que ya está en ejecución. Los chats iniciados o reanudados desde la CLI siguen visibles en la SPA con sus herramientas, solicitudes de permisos, transcripción, cola y controles de Detener. Un script puede solicitar aprobación en un turno iniciado desde la CLI. Solo una persona que use el navegador puede decidir. Si la autenticación está activada, primero debe iniciar sesión.
 
 Los ejemplos usan los binarios nativos por su nombre: `garcon-controller`, `garcon-executor` y `garcon-cli`. Los paquetes de la versión los incluyen en `bin/`; `bun run rust:build` desde un checkout del código fuente los coloca en `target/release/`. Ninguno necesita Bun en tiempo de ejecución. `garcon-controller` ejecuta el `garcon-executor` que está junto a él como su ejecutor Local; el mismo binario es el worker remoto.
 

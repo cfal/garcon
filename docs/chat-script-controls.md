@@ -12,7 +12,7 @@ Use the same Script picker in the existing composer, its overflow menu and New C
 
 ## Storage and contract
 
-The editor shows the maximum for an interactive turn. An unattended turn can have tighter limits. Check those limits at execution and keep them out of the saved chat choice. A workflow retry and a pending Script fork must account for the source chat's restrictions when checking whether its permissions have changed.
+The editor shows the same maximum for interactive and automatic turns. Emit-only turns can only send signals. A workflow retry and a pending Script fork must account for the source chat's restrictions when checking whether its permissions have changed.
 
 Keep each edit tied to the policy revision the person saw when opening the picker. If the rules change during editing, reload them before accepting a new choice. Wait for a pending restriction on the source chat before sending, queuing, steering, forking or handing off. Keep the draft editable and prevent duplicate submissions during the wait. If the save fails, the user switches chats or the draft changes, cancel the pending composer submission and leave both chats’ drafts intact. A sidebar or transcript fork always follows its own source chat, even when another chat has focus.
 

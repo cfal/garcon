@@ -45,7 +45,7 @@ garcon-cli --runtime controller executor wait "$EXECUTOR_ID" --ready --timeout 6
 
 ## Garcon Script 请求被拒绝 {#a-script-request-is-refused}
 
-打开**设置 > 服务器 > 执行器**，选择该执行器的**权限**，检查对应操作的规则。聊天中被拒绝的 Garcon Script 行里带有跳转到这些权限设置的链接。**拒绝**就是最终结果。**询问**会暂停操作，等待有人在聊天中答复，而无人值守的轮次没有人可以回答。如果请求指定了另一台机器上的聊天或执行器，需要在“**Garcon Script 可在哪里操作？**”下配置更大的范围。旧版命令与对应的 Garcon Script 函数使用同一条规则。
+打开**设置 > 服务器 > 执行器**，选择该执行器的**权限**，检查对应操作的规则。聊天中被拒绝的 Garcon Script 行里带有跳转到这些权限设置的链接。**拒绝**就是最终结果。**询问**会暂停操作，等待有人在聊天中答复。如果请求指定了另一台机器上的聊天或执行器，需要在“**Garcon Script 可在哪里操作？**”下配置更大的范围。旧版命令与对应的 Garcon Script 函数使用同一条规则。
 
 ## 结果未知 {#a-result-is-unknown}
 

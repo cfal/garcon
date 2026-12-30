@@ -283,7 +283,7 @@ pub(crate) async fn start_chat_surface(
     let preambles = Rc::new(
         StoredPreambleSelection::new(preambles).with_script_guidance({
             let commands = Rc::downgrade(&agent_commands);
-            move |chat_id, profile| commands.upgrade()?.script_guidance(chat_id, profile)
+            move |chat_id| commands.upgrade()?.script_guidance(chat_id)
         }),
     );
     let (runtime, compaction) = runtime_bindings(

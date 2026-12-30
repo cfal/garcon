@@ -88,7 +88,7 @@ Use amp_save("alias:fast", "codex:sample") to define an alias, amp_save("default
 
 Use one Reporter per consultation. Other roles allow up to 14 specialists. Keep each block within 16 calls.
 
-Under Ask, each start and deletion needs approval. A turn started by a Reporter’s reply has nobody to approve, so Garcon refuses these calls under Ask. Starting a different agent may need extra approval unless this chat’s agent runs tools in bypass mode on the same executor or both agents are direct API agents in Default mode.
+Under Ask, each start and deletion needs approval. Starting a different agent may need extra approval unless this chat’s agent runs tools in bypass mode on the same executor or both agents are direct API agents in Default mode.
 
 ## Calls
 

@@ -851,7 +851,11 @@ fn options_for_turn(
             options.script_control_guard = entry.script_guard.clone();
             options.literal_script_reply = entry.script_guard.is_some();
             if let Some(guard) = &entry.script_guard {
-                (options.script_profile, options.managed_script_origin) = guard.provenance();
+                let (profile, managed) = guard.provenance();
+                options.managed_script_origin = managed;
+                if profile == garcon_contract::script_permissions::ScriptTurnProfile::EmitOnly {
+                    options.script_profile = profile;
+                }
             }
             options.transcript_view_id = Some(entry.input.transcript_view_id.clone());
             options.command_type = Some(TurnCommandType::AgentRun);

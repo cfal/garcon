@@ -1,7 +1,5 @@
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
-import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
-import { withTimeout } from '../../support/deferred.js';
-import { directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, waitForApproval } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, setExecutorScriptRules, waitForApproval, workflowDecision } from '../../support/garcon-script.js';
 import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
@@ -148,6 +146,33 @@ describe('scripted Claude permissions', () => {
     }, { serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
   }, 120_000);
 
+  test('only Allow can answer a tool request too large for the approval card', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    model.scriptTurn([claudeToolUse('toolu_long', 'Bash', { command: 'touch .synthetic-long-request # ' + 'x'.repeat(3100) })]);
+    model.scriptTurn([claudeText(marker('LONG_REPLY'))]);
+    await withCliFixture('script-long-tool', async fixture => {
+      const { client } = fixture;
+      const target = fixture.newChatId();
+      const caller = fixture.newChatId();
+      const run = directScriptRunner(fixture, caller, 'long request');
+      const turn = await client.startChat(liveClaudeStartRequest({
+        chatId: target, projectPath: fixture.executionDirs.project, command: marker('LONG_REQUEST'),
+      }));
+      await client.waitForTransientPermission(target, () => true);
+      const pending = await run(`return chat_status(chat_id="${target}")["pending_requests"][0]["request_id"]`);
+      const answer = `return answer_permission("${target}", "${pending.value}", "deny")`;
+      expect(await run(answer)).toMatchObject({
+        status: 'error', effects: [], error: { code: 'REQUEST_UNAVAILABLE', message: expect.stringContaining('too large') },
+      });
+      expect((await client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${caller}`)).approval).toBeNull();
+      await setExecutorScriptRules(fixture, { read_chats: 'allow', answer_requests: 'allow' });
+      expect(await run(answer)).toMatchObject({ status: 'ok', value: { chat_id: target } });
+      expect((await client.waitForTurnTerminal(target, turn.turnId)).type).toBe('agent-run-finished');
+      model.assertSettled();
+    }, { serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
+  }, 120_000);
+
   test('a script cannot answer itself, bypass policy, or override a decision during approval', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const { model, serverEnvironment } = environment;
@@ -176,21 +201,18 @@ describe('scripted Claude permissions', () => {
       await setExecutorScriptRules(fixture, 'privileged');
       const source = `<garcon-script>\n${answer(target)}\n</garcon-script>`;
       const request = openAi.holdNext({ lastUserText: source });
-      const cursor = client.markEvents();
       const resumed = runCli(fixture, ['resume', caller, '--model', fixture.directAgents.openAi.provider.model, source]);
-      await withTimeout(request.received, 15_000, () => 'Missing unattended answer attempt');
+      await request.received;
+      const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
       expect(request.releaseText(source)).toBe(true);
+      await workflowDecision(client, caller, undefined, 'deny')();
+      expect(resultFromModelInput((await receipt.received).lastUserText)).toMatchObject({
+        status: 'error', error: { code: 'USER_DENIED' }, effects: [],
+      });
+      const cursor = client.markEvents();
+      expect(receipt.releaseText('Received.')).toBe(true);
       expect((await resumed).exitCode).toBe(0);
       await client.waitForTurnTerminal(caller, undefined, { afterIndex: cursor });
-      await client.waitForProcessing(caller, false, { afterIndex: cursor });
-      const results = (await client.getMessages(caller)).messages
-        .map(({ message }) => message)
-        .filter(message => message.type === 'tool-result')
-        .map(message => parseGarconScriptResultContent(message.content))
-        .filter(result => result !== null);
-      expect(results.at(-1)).toMatchObject({
-        status: 'error', code: 'PERMISSION_DENIED', denialCause: 'turn-profile', effectCount: 0,
-      });
       const route = '/api/v1/chats/script-permissions';
       const stale = await run(answer(target), async () => {
         const card = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));

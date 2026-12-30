@@ -64,7 +64,6 @@ impl ScriptPermissionRoutes for Service {
         let policy = garcon_contract::script_permissions::resolve_script_policy(
             &Default::default(),
             &request.chat_script_permissions,
-            Default::default(),
         );
         Ok(ChatScriptPolicySnapshot {
             chat_id: request.chat_id,

@@ -251,7 +251,7 @@ impl ScriptPermissionService {
         };
         let (policy, ceiling) = self
             .authority
-            .resolve_with_ceiling(&origin, &chat, workspace, false)
+            .resolve_with_ceiling(&chat, workspace, false)
             .ok_or_else(unavailable)?;
         let (mut approval, session_grants) = if view.is_some() {
             self.broker.views(&origin, &policy.stamp)
@@ -359,23 +359,12 @@ impl Authority {
         {
             return None;
         }
-        self.resolve(origin, &chat, self.settings.script_policy()?, true)
-    }
-
-    fn resolve(
-        &self,
-        origin: &ScriptOrigin,
-        chat: &ScriptChatAuthority,
-        workspace: WorkspaceScriptPolicySnapshot,
-        for_execution: bool,
-    ) -> Option<CurrentScriptPolicy> {
-        self.resolve_with_ceiling(origin, chat, workspace, for_execution)
+        self.resolve_with_ceiling(&chat, self.settings.script_policy()?, true)
             .map(|(policy, _)| policy)
     }
 
     fn resolve_with_ceiling(
         &self,
-        origin: &ScriptOrigin,
         chat: &ScriptChatAuthority,
         workspace: WorkspaceScriptPolicySnapshot,
         for_execution: bool,
@@ -405,9 +394,8 @@ impl Authority {
             return None;
         }
         let executor_generation = format!("{}:{executor_generation}", instance.unwrap_or_default());
-        let ceiling =
-            resolve_script_policy(&limits, &chat.launch_script_restriction, origin.profile);
-        let effective = resolve_script_policy(&limits, &chat.script_permissions, origin.profile);
+        let ceiling = resolve_script_policy(&limits, &chat.launch_script_restriction);
+        let effective = resolve_script_policy(&limits, &chat.script_permissions);
         Some((
             CurrentScriptPolicy {
                 stamp: ScriptPolicyStamp {

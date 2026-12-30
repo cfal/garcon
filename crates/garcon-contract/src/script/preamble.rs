@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::chat_filter_query::chat_filter_operators_with_session;
 use crate::script_permissions::{
-    EffectiveScriptPolicy, ScriptPermissionKey as Key, ScriptPermissionValue, ScriptTurnProfile,
+    EffectiveScriptPolicy, ScriptPermissionKey as Key, ScriptPermissionValue,
     script_policy_permission,
 };
 use crate::ticket_commands::TicketAction as Ticket;
@@ -21,45 +21,10 @@ pub struct ScriptAvailability {
 
 pub fn render_script_preamble(
     policy: &EffectiveScriptPolicy,
-    profile: ScriptTurnProfile,
     availability: ScriptAvailability,
 ) -> Option<String> {
-    if !policy.enabled || profile == ScriptTurnProfile::EmitOnly {
+    if !policy.enabled {
         return None;
-    }
-    let mut examples = String::new();
-    for function in Call::all().filter(|function| !function.preamble_only()) {
-        let available = match function {
-            Call::SearchTranscripts => availability.transcript_search,
-            Call::Ticket(_) => availability.tickets,
-            _ => true,
-        };
-        let value = function
-            .permission()
-            .map(|rule| permission(policy, profile, rule))
-            .unwrap_or(Some(ScriptPermissionValue::Allow));
-        if !available || value.is_none() {
-            continue;
-        }
-        let Some(example) = example(function) else {
-            continue;
-        };
-        let name = function.qualified_name();
-        writeln!(&mut examples, "{}{}\n", example.meaning, approval(value)).ok()?;
-        writeln!(
-            &mut examples,
-            "~~~python\nreturn {name}{}\n~~~\n",
-            example.arguments
-        )
-        .ok()?;
-        if function == Call::SendMessage {
-            writeln!(
-                &mut examples,
-                "Omit return to send without a success reply:\n\n~~~python\n{name}{}\n~~~\n",
-                example.arguments
-            )
-            .ok()?;
-        }
     }
     let mut result = String::from(INTRO);
     result.push_str(SYNTAX);
@@ -68,33 +33,51 @@ pub fn render_script_preamble(
         chat_filter_operators_with_session()
     ));
     result.push_str("Pass required arguments by position or name. Use keywords for optional settings except a leading chat_id. For styling, use type or color alone. Turn reads and watches accept dictionaries with chat_id and turn_id and ignore other fields. If a result is too large, lower the named limit and page through the remainder. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
-    result.push_str(&examples);
+    for function in Call::all().filter(|function| !function.preamble_only()) {
+        let available = match function {
+            Call::SearchTranscripts => availability.transcript_search,
+            Call::Ticket(_) => availability.tickets,
+            _ => true,
+        };
+        let value = function
+            .permission()
+            .map(|rule| permission(policy, rule))
+            .unwrap_or(Some(ScriptPermissionValue::Allow));
+        if !available || value.is_none() {
+            continue;
+        }
+        let Some((arguments, meaning)) = example(function) else {
+            continue;
+        };
+        let name = function.qualified_name();
+        writeln!(&mut result, "{meaning}{}\n", approval(value)).ok()?;
+        writeln!(&mut result, "~~~python\nreturn {name}{arguments}\n~~~\n").ok()?;
+        if function == Call::SendMessage {
+            writeln!(
+                &mut result,
+                "Omit return to send without a success reply:\n\n~~~python\n{name}{arguments}\n~~~\n"
+            )
+            .ok()?;
+        }
+    }
     result.push_str(CHAT_DATA);
-    if permission(policy, profile, Key::RunChildChats).is_some()
-        || permission(policy, profile, Key::RunChats).is_some()
+    if permission(policy, Key::RunChildChats).is_some()
+        || permission(policy, Key::RunChats).is_some()
     {
         result.push_str("Do not guess a target or broaden the user's authority. script_permissions limits a new chat to a preset name such as 'read-only' or to a dictionary of rules. A rule left out is denied, and the new chat never gets more rights than this chat. Pass copy_history=True only when fork_chat is offered; it copies this chat's transcript.\n");
         result.push_str("Start accepts project_path and tags. Start and resume accept agent_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode and prompt styling (message_title, type, color, collapsible). Resume keeps omitted settings. Selection errors name the setting to fix; choose listed agents, routes and supported modes. Do not combine allow_steer=True with setting changes.\n");
     }
-    if permission(policy, profile, Key::RunChildChats).is_some() {
+    if permission(policy, Key::RunChildChats).is_some() {
         result.push_str("Receive the turn's result with watch_child_turns and read long results with get_child_turn.\n");
     }
-    if availability.tickets && permission(policy, profile, Key::WriteTickets).is_some() {
+    if availability.tickets && permission(policy, Key::WriteTickets).is_some() {
         result.push_str(TICKET_WRITE);
     }
     Some(result)
 }
 
-fn permission(
-    policy: &EffectiveScriptPolicy,
-    profile: ScriptTurnProfile,
-    rule: Key,
-) -> Option<ScriptPermissionValue> {
-    script_policy_permission(policy, &[rule])
-        .ok()
-        .filter(|value| {
-            *value == ScriptPermissionValue::Allow || profile == ScriptTurnProfile::Interactive
-        })
+fn permission(policy: &EffectiveScriptPolicy, rule: Key) -> Option<ScriptPermissionValue> {
+    script_policy_permission(policy, &[rule]).ok()
 }
 
 fn approval(value: Option<ScriptPermissionValue>) -> &'static str {
@@ -105,13 +88,8 @@ fn approval(value: Option<ScriptPermissionValue>) -> &'static str {
     }
 }
 
-struct Example {
-    arguments: &'static str,
-    meaning: &'static str,
-}
-
-fn example(function: Call) -> Option<Example> {
-    let (arguments, meaning) = match function {
+fn example(function: Call) -> Option<(&'static str, &'static str)> {
+    Some(match function {
         Call::GetPreambleData | Call::SetPreambleData | Call::DeletePreambleData => return None,
         Call::ChatId => ("()", "Get the current chat ID."),
         Call::SendMessage => (
@@ -366,8 +344,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
             "(ticket_id='G-1', limit=5)",
             "Read an ordered ticket history page.",
         ),
-    };
-    Some(Example { arguments, meaning })
+    })
 }
 
 #[cfg(test)]
@@ -390,11 +367,7 @@ mod tests {
         })
     }
 
-    fn render(
-        limit: ScriptLimit,
-        settings: &ScriptPermissions,
-        profile: ScriptTurnProfile,
-    ) -> Option<String> {
+    fn render(limit: ScriptLimit, settings: &ScriptPermissions) -> Option<String> {
         render_script_preamble(
             &resolve_script_policy(
                 &ExecutorScriptRules {
@@ -402,20 +375,13 @@ mod tests {
                     limit,
                 },
                 settings,
-                profile,
             ),
-            profile,
             EVERYTHING,
         )
     }
 
     fn render_grants(grants: &[(Key, ScriptPermissionValue)]) -> String {
-        render(
-            custom(grants),
-            &ScriptPermissions::default(),
-            ScriptTurnProfile::Interactive,
-        )
-        .unwrap_or_default()
+        render(custom(grants), &ScriptPermissions::default()).unwrap_or_default()
     }
 
     fn assert_example(text: &str, call: &str, grant: ScriptPermissionValue) {
@@ -442,31 +408,26 @@ mod tests {
             INTRO.encode_utf16().count()
         );
         let rules = ExecutorScriptRules::preset(ScriptPreset::Standard);
-        for profile in [
-            ScriptTurnProfile::Interactive,
-            ScriptTurnProfile::Unattended,
-        ] {
-            let text = render(rules.limit.clone(), &ScriptPermissions::default(), profile).unwrap();
-            assert!(text.contains(
-                "To run them, end a live response with one <garcon-script> block: tags on their own lines, outside Markdown fences, no tool call after it. Text before a tool call may be condensed, losing the block. Add no legacy Garcon command. Omit the example fences."
-            ));
-            assert!(
-                text.contains(
-                    "Do not switch syntax or retry an operation because a reply was lost."
-                )
-            );
-            assert!(text.contains(
+        let text = render(rules.limit.clone(), &ScriptPermissions::default()).unwrap();
+        assert!(text.contains(
+            "To run them, end a live response with one <garcon-script> block: tags on their own lines, outside Markdown fences, no tool call after it. Text before a tool call may be condensed, losing the block. Add no legacy Garcon command. Omit the example fences."
+        ));
+        assert!(
+            text.contains("Do not switch syntax or retry an operation because a reply was lost.")
+        );
+        assert!(
+            text.contains(
                 "Never send a block while an earlier one is running or awaiting approval."
-            ));
-            assert!(text.contains(SYNTAX));
-            for stale in [
-                "beginning or end",
-                "start or end",
-                "at a message edge",
-                "Do not include a legacy Garcon command in that message.",
-            ] {
-                assert!(!text.contains(stale), "{stale}");
-            }
+            )
+        );
+        assert!(text.contains(SYNTAX));
+        for stale in [
+            "beginning or end",
+            "start or end",
+            "at a message edge",
+            "Do not include a legacy Garcon command in that message.",
+        ] {
+            assert!(!text.contains(stale), "{stale}");
         }
     }
 
@@ -590,7 +551,6 @@ mod tests {
                 !render(
                     ScriptLimit::Preset(ScriptPreset::Privileged),
                     &ScriptPermissions::default(),
-                    ScriptTurnProfile::Interactive,
                 )
                 .unwrap()
                 .contains(removed),
@@ -601,29 +561,24 @@ mod tests {
 
     #[test]
     fn ruleless_calls_work_whenever_script_is_on() {
-        for profile in [
-            ScriptTurnProfile::Interactive,
-            ScriptTurnProfile::Unattended,
+        let text = render(custom(&[]), &ScriptPermissions::default()).unwrap();
+        for call in [
+            "return chat_id()",
+            "return list_child_chats(",
+            "return watch_child_turns(",
+            "return get_child_turn(",
+            "return add_row('Example progress note')",
+            "return list_agents(",
+            "return list_models(",
+            "return list_preambles(",
+            "return list_schedules(",
+            "return get_schedule(",
+            "return schedule_history(",
+            "chat_data['checked']",
         ] {
-            let text = render(custom(&[]), &ScriptPermissions::default(), profile).unwrap();
-            for call in [
-                "return chat_id()",
-                "return list_child_chats(",
-                "return watch_child_turns(",
-                "return get_child_turn(",
-                "return add_row('Example progress note')",
-                "return list_agents(",
-                "return list_models(",
-                "return list_preambles(",
-                "return list_schedules(",
-                "return get_schedule(",
-                "return schedule_history(",
-                "chat_data['checked']",
-            ] {
-                assert!(text.contains(call), "missing {call}");
-            }
-            assert!(!text.contains("asks for approval first"));
+            assert!(text.contains(call), "missing {call}");
         }
+        assert!(!text.contains("asks for approval first"));
         for (limit, settings) in [
             (
                 ScriptLimit::Preset(ScriptPreset::Off),
@@ -634,16 +589,8 @@ mod tests {
                 ScriptPermissions::OFF,
             ),
         ] {
-            assert!(render(limit.clone(), &settings, ScriptTurnProfile::Interactive).is_none());
+            assert!(render(limit.clone(), &settings).is_none());
         }
-        assert!(
-            render(
-                ScriptLimit::Preset(ScriptPreset::Privileged),
-                &ScriptPermissions::default(),
-                ScriptTurnProfile::EmitOnly,
-            )
-            .is_none()
-        );
     }
 
     #[test]
@@ -657,33 +604,20 @@ mod tests {
             (Key::ArchiveChildChat, ScriptPermissionValue::Ask),
             (Key::DeleteChildChat, ScriptPermissionValue::Deny),
         ];
-        for (profile, archive, approvals) in [
-            (
-                ScriptTurnProfile::Interactive,
-                ScriptPermissionValue::Ask,
-                1,
-            ),
-            (
-                ScriptTurnProfile::Unattended,
-                ScriptPermissionValue::Deny,
-                0,
-            ),
+        let text = render(custom(&grants), &ScriptPermissions::default()).unwrap();
+        for call in [
+            "create_schedule(",
+            "rename_chat(",
+            "archive_chat(",
+            "fork_chat(",
+            "start_child_chat(",
+            "stop_child_chat(",
         ] {
-            let text = render(custom(&grants), &ScriptPermissions::default(), profile).unwrap();
-            for call in [
-                "create_schedule(",
-                "rename_chat(",
-                "archive_chat(",
-                "fork_chat(",
-                "start_child_chat(",
-                "stop_child_chat(",
-            ] {
-                assert_example(&text, call, ScriptPermissionValue::Allow);
-            }
-            assert_example(&text, "archive_child_chat(", archive);
-            assert!(!text.contains("delete_child_chat('"));
-            assert_eq!(text.matches("asks for approval first").count(), approvals);
+            assert_example(&text, call, ScriptPermissionValue::Allow);
         }
+        assert_example(&text, "archive_child_chat(", ScriptPermissionValue::Ask);
+        assert!(!text.contains("delete_child_chat('"));
+        assert_eq!(text.matches("asks for approval first").count(), 1);
     }
 
     #[test]
@@ -692,9 +626,7 @@ mod tests {
             &resolve_script_policy(
                 &ExecutorScriptRules::preset(ScriptPreset::Privileged),
                 &ScriptPermissions::default(),
-                ScriptTurnProfile::Interactive,
             ),
-            ScriptTurnProfile::Interactive,
             ScriptAvailability {
                 transcript_search: false,
                 tickets: false,

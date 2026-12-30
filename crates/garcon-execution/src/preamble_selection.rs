@@ -1,10 +1,7 @@
 use std::rc::Rc;
 
 use garcon_chats::registry_contracts::ChatRegistryEntry;
-use garcon_contract::{
-    preambles::{ChatPreambleSelection, Preamble, PreambleId},
-    script_permissions::ScriptTurnProfile,
-};
+use garcon_contract::preambles::{ChatPreambleSelection, Preamble, PreambleId};
 use garcon_stores::preambles::{
     matching::NewChatPreambleContext,
     selection::{
@@ -16,7 +13,7 @@ use garcon_stores::preambles::{
 
 use crate::{registered_input::InputPreambleSelection, types::ExecutionOperationResult};
 
-type ScriptGuidance = dyn Fn(&str, ScriptTurnProfile) -> Option<String>;
+type ScriptGuidance = dyn Fn(&str) -> Option<String>;
 
 pub struct StoredPreambleSelection {
     pub store: Rc<PreambleStore>,
@@ -33,7 +30,7 @@ impl StoredPreambleSelection {
 
     pub fn with_script_guidance(
         mut self,
-        render: impl Fn(&str, ScriptTurnProfile) -> Option<String> + 'static,
+        render: impl Fn(&str) -> Option<String> + 'static,
     ) -> Self {
         self.script_guidance = Some(Rc::new(render));
         self
@@ -71,13 +68,11 @@ impl InputPreambleSelection for StoredPreambleSelection {
         &self,
         chat_id: &str,
         session: &ChatRegistryEntry,
-        profile: ScriptTurnProfile,
+        script_guidance: bool,
     ) -> Vec<Preamble> {
         render_selected_script_preamble(self.resolve(session), || {
-            if profile == ScriptTurnProfile::EmitOnly {
-                return None;
-            }
-            self.script_guidance.as_ref()?.as_ref()(chat_id, profile)
+            let render = self.script_guidance.as_ref().filter(|_| script_guidance)?;
+            render(chat_id)
         })
     }
 

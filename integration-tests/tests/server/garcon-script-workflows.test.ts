@@ -177,14 +177,13 @@ test('workflow reports continue the same 25-command allowance', async () => {
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 120000);
 
-test.each(['start', 'change'])('automatic report turns cannot ask anyone to approve a workflow %s', async action => {
+test.each(['start', 'change'])('automatic report turns can ask for approval of a workflow %s', async action => {
   await withIntegrationFixture('workflow-automatic', async fixture => {
     const saving = action === 'change';
     const { client, fakeProviders: { openAi } } = fixture;
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'automatic');
     const start = `return start_child_workflow(source=r"""${source}""")`;
-    const route = '/api/v1/chats/script-permissions';
     const first = await run(start, workflowDecision(client, chatId));
     const report = openAi.holdNext({ matchesLastUserText: text => text.includes('stopped.') });
     await client.post('/api/v1/workflows/runs/stop', {
@@ -194,18 +193,11 @@ test.each(['start', 'change'])('automatic report turns cannot ask anyone to appr
     const response = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
     const attempt = saving ? `return create_saved_workflow(r"""${source}""")` : start;
     expect(report.releaseText(`<garcon-script>\n${attempt}\n</garcon-script>`)).toBe(true);
-    const received = await (async () => {
-      const end = Date.now() + 10000;
-      while (Date.now() < end) {
-        const result = await Promise.race([response.received, Bun.sleep(25)]);
-        if (result) return result;
-        expect((await client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`)).approval).toBeFalsy();
-      }
-      throw new Error('Missing automatic refusal');
-    })();
+    await workflowDecision(client, chatId, undefined, 'deny')();
+    const received = await withTimeout(response.received, 10000, () => 'Missing workflow decision');
     expect(response.releaseText('Acknowledged')).toBe(true);
     expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-      status: 'error', error: { message: saving ? 'This change needs approval, and nobody can answer in this turn.' : 'The plan needs an approval, and nobody can answer in this turn.' },
+      status: 'error', error: { message: saving ? 'The change was not approved.' : 'The plan was not approved.' },
     });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', workflows: 'ask' }) });
 }, 60000);
@@ -375,14 +367,21 @@ workflow(name="Command", run=run)`;
     const retry = `return retry_child_workflow("${run_id}", "${view.trace[1].id}", 1)`;
     const response = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
     expect(notice.releaseText(`<garcon-script>\n${retry}\n</garcon-script>`)).toBe(true);
-    const refused = await withTimeout(response.received, 10000, () => 'Missing unattended refusal');
+    await workflowDecision(client, chatId, approval => {
+      expect(approval.automaticTurn).toBe(true);
+      expect(approval.allowsSession).toBe(false);
+      expect(approval.operation.details).toContain('Command: exit 7');
+      expect(approval.operation.details).toContain('GARCON_WORKFLOW_INPUT_JSON: {"input":0}');
+      expect(approval.operation.details.join(' ')).toContain('earlier steps');
+    }, 'deny')();
+    const refused = await withTimeout(response.received, 10000, () => 'Missing retry refusal');
     const cursor = client.markEvents();
     expect(response.releaseText('Received.')).toBe(true);
     await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
     expect(resultFromModelInput(refused.lastUserText)).toMatchObject({
-      status: 'error', error: { message: 'The plan needs an approval, and nobody can answer in this turn.' },
+      status: 'error', error: { code: 'USER_DENIED', message: 'The plan was not approved.' },
     });
-    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ can_retry: true }] } });
+    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ attempt: 1, can_retry: true }] } });
     await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
     expect(await run(retry)).toMatchObject({
       status: 'error', error: { message: expect.stringContaining('sets it back to Allow. No retry was counted.') },
@@ -390,13 +389,6 @@ workflow(name="Command", run=run)`;
     expect((await client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${chatId}`)).approval).toBeFalsy();
     expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ attempt: 1, can_retry: true }] } });
     await setExecutorScriptRules(fixture, { run_child_chats: 'allow' });
-    const deny = workflowDecision(client, chatId, approval => {
-      expect(approval.allowsSession).toBe(false);
-      expect(approval.operation.details).toContain('Command: exit 7');
-      expect(approval.operation.details).toContain('GARCON_WORKFLOW_INPUT_JSON: {"input":0}');
-      expect(approval.operation.details.join(' ')).toContain('earlier steps');
-    }, 'deny');
-    expect(await run(retry, deny)).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
     const approved = openAi.holdNext({ matchesLastUserText: text => text.includes('Workflow needs attention') });
     expect(await run(retry, workflowDecision(client, chatId))).toMatchObject({ status: 'ok', value: { run_id } });
     const failedAgain = await withTimeout(approved.received, 10000, () => 'Missing notice after Allow was restored');

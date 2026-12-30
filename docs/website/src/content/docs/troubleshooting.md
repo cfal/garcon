@@ -45,7 +45,7 @@ Check that the selected executor is ready and the project folder exists there. C
 
 ## A Script request is refused
 
-Open **Settings > Server > Executors**, choose the executor's **Permissions** and check the rule for that operation. A denied Script row in the chat links to those permissions. **Deny** is final. **Ask** waits for a person to answer in the chat, and an unattended turn cannot. A request that names a chat or executor on another machine needs a wider scope under **Where can Script work**. A legacy command uses the same rule as its Script function.
+Open **Settings > Server > Executors**, choose the executor's **Permissions** and check the rule for that operation. A denied Script row in the chat links to those permissions. **Deny** is final. **Ask** waits for a person to answer in the chat. A request that names a chat or executor on another machine needs a wider scope under **Where can Script work**. A legacy command uses the same rule as its Script function.
 
 ## A result is unknown
 

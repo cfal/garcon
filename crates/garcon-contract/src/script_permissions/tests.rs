@@ -239,31 +239,20 @@ fn intersect_keeps_the_stricter_value_and_preserves_custom_limits() {
 
 #[test]
 fn off_refuses_everything_and_custom_keeps_script_on_with_ruleless_calls() {
-    let off = resolve_script_policy(
-        &limit(ScriptPreset::Privileged),
-        &ScriptPermissions::OFF,
-        ScriptTurnProfile::Interactive,
-    );
+    let off = resolve_script_policy(&limit(ScriptPreset::Privileged), &ScriptPermissions::OFF);
     assert!(!off.enabled);
     assert_eq!(script_policy_permission(&off, &[]), Err(DenialCause::Rule));
     assert_eq!(
         script_policy_permission(&off, &[Key::ReadChats]),
         Err(DenialCause::Rule)
     );
-    let executor_off = resolve_script_policy(
-        &limit(ScriptPreset::Off),
-        &ScriptPermissions::default(),
-        ScriptTurnProfile::Interactive,
-    );
+    let executor_off =
+        resolve_script_policy(&limit(ScriptPreset::Off), &ScriptPermissions::default());
     assert!(!executor_off.enabled);
     assert_eq!(json!(executor_off.enabled), json!(false));
 
     let empty = custom(&[]);
-    let policy = resolve_script_policy(
-        &limit(ScriptPreset::Privileged),
-        &empty,
-        ScriptTurnProfile::Unattended,
-    );
+    let policy = resolve_script_policy(&limit(ScriptPreset::Privileged), &empty);
     assert!(policy.enabled);
     assert_eq!(script_policy_permission(&policy, &[]), Ok(Allow));
     for key in Key::ALL {
@@ -290,54 +279,19 @@ fn allow_ask_and_deny_mean_the_same_in_every_turn() {
         (Key::ForkChat, Ask),
         (Key::ReadChats, Allow),
     ]);
-    for (profile, ask, constraint) in [
-        (ScriptTurnProfile::Interactive, Ask, None),
-        (
-            ScriptTurnProfile::Unattended,
-            Deny,
-            Some(ScriptRuleConstraint::TurnProfile),
-        ),
-    ] {
-        let policy = resolve_script_policy(&limit(ScriptPreset::Privileged), &settings, profile);
-        assert_eq!(policy.rules[&Key::RunChildChats].value, ask);
-        assert_eq!(policy.rules[&Key::RunChildChats].constraint, constraint);
-        assert_eq!(
-            policy.rules[&Key::ArchiveChat],
-            EffectiveScriptRule {
-                value: Allow,
-                constraint: None
-            }
-        );
-        assert_eq!(
-            script_policy_permission(&policy, &[Key::RunChildChats]),
-            constraint.map_or(Ok(Ask), |_| Err(DenialCause::TurnProfile))
-        );
-        assert_eq!(
-            script_policy_permission(&policy, &[Key::ArchiveChat]),
-            Ok(Allow)
-        );
-        assert_eq!(
-            script_policy_permission(&policy, &[Key::Schedules, Key::ArchiveChat]),
-            constraint.map_or(Ok(Ask), |_| Err(DenialCause::TurnProfile)),
-            "one decision for the stricter rule"
-        );
-    }
-    let emit_only = resolve_script_policy(
-        &limit(ScriptPreset::Privileged),
-        &settings,
-        ScriptTurnProfile::EmitOnly,
-    );
-    assert!(emit_only.enabled);
+    let policy = resolve_script_policy(&limit(ScriptPreset::Privileged), &settings);
     assert_eq!(
-        emit_only.rules[&Key::ArchiveChat],
-        EffectiveScriptRule {
-            value: Deny,
-            constraint: Some(ScriptRuleConstraint::TurnProfile)
-        }
+        script_policy_permission(&policy, &[Key::RunChildChats]),
+        Ok(Ask)
     );
     assert_eq!(
-        script_policy_permission(&emit_only, &[Key::ArchiveChat]),
-        Err(DenialCause::TurnProfile)
+        script_policy_permission(&policy, &[Key::ArchiveChat]),
+        Ok(Allow)
+    );
+    assert_eq!(
+        script_policy_permission(&policy, &[Key::Schedules, Key::ArchiveChat]),
+        Ok(Ask),
+        "one decision for the stricter rule"
     );
 }
 
@@ -346,11 +300,7 @@ fn the_effective_policy_is_the_strictest_of_executor_and_chat() {
     let mut executor = limit(ScriptPreset::Standard);
     executor.scope = ExecutorScope::AllExecutors;
     let cap = custom(&[(Key::RunChildChats, Deny), (Key::DeleteChildChat, Allow)]);
-    let policy = resolve_script_policy(
-        &executor,
-        &cap.intersect(&ScriptPermissions::default()),
-        ScriptTurnProfile::Interactive,
-    );
+    let policy = resolve_script_policy(&executor, &cap.intersect(&ScriptPermissions::default()));
     assert!(policy.enabled);
     assert_eq!(policy.rules[&Key::RunChildChats].value, Deny);
     assert_eq!(

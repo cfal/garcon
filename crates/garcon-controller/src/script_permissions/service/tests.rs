@@ -592,16 +592,8 @@ async fn allowed_forks_work_in_unattended_and_interactive_turns() {
                 ScriptPermissionValue::Allow
             );
             assert_eq!(
-                runtime.effective.rules[&ScriptPermissionKey::ForkChat].constraint,
-                None
-            );
-            assert_eq!(
                 current.ceiling.rules[&ScriptPermissionKey::ForkChat].value,
                 ScriptPermissionValue::Allow
-            );
-            assert_eq!(
-                current.ceiling.rules[&ScriptPermissionKey::ForkChat].constraint,
-                None
             );
 
             let choice: ScriptPermissions = serde_json::from_value(serde_json::json!({
@@ -617,10 +609,6 @@ async fn allowed_forks_work_in_unattended_and_interactive_turns() {
                 ScriptPermissionValue::Allow
             );
             assert_eq!(
-                saved.ceiling.rules[&ScriptPermissionKey::ForkChat].constraint,
-                None
-            );
-            assert_eq!(
                 saved.effective.rules[&ScriptPermissionKey::ForkChat].value,
                 ScriptPermissionValue::Allow
             );
@@ -629,10 +617,6 @@ async fn allowed_forks_work_in_unattended_and_interactive_turns() {
             assert_eq!(
                 runtime.effective.rules[&ScriptPermissionKey::ForkChat].value,
                 ScriptPermissionValue::Allow
-            );
-            assert_eq!(
-                runtime.effective.rules[&ScriptPermissionKey::ForkChat].constraint,
-                None
             );
             service.close();
             f.close().await;
@@ -799,7 +783,7 @@ async fn pin_preserves_approvals_but_changing_the_executor_rule_retires_them() {
 }
 
 #[tokio::test]
-async fn interactive_grants_never_authorize_unattended_or_stale_origins() {
+async fn session_grants_never_authorize_emit_only_or_stale_origins() {
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
@@ -808,17 +792,15 @@ async fn interactive_grants_never_authorize_unattended_or_stale_origins() {
             let (_, disclosure, _) = f.grant_session(&service, &signal, LOCAL_EXECUTOR_ID).await;
             let current = f.snapshot(&service).await;
             let mut source = origin(&current, LOCAL_EXECUTOR_ID);
-            for profile in [ScriptTurnProfile::Unattended, ScriptTurnProfile::EmitOnly] {
-                source.profile = profile;
-                let snapshot = service.broker.snapshot(&source).unwrap();
-                assert!(matches!(
-                    service
-                        .broker
-                        .authorize(&snapshot, operation(1), &signal)
-                        .await,
-                    Err(ScriptPolicyError::PermissionDenied(_))
-                ));
-            }
+            source.profile = ScriptTurnProfile::EmitOnly;
+            let snapshot = service.broker.snapshot(&source).unwrap();
+            assert!(matches!(
+                service
+                    .broker
+                    .authorize(&snapshot, operation(1), &signal)
+                    .await,
+                Err(ScriptPolicyError::PermissionDenied(_))
+            ));
             source.profile = ScriptTurnProfile::Interactive;
             for field in 0..3 {
                 let mut stale = source.clone();

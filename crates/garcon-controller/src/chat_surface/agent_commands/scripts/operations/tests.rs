@@ -141,14 +141,8 @@ fn selection_refusals_name_only_caller_actionable_reasons() {
 #[test]
 fn preflight_reports_exact_denial_causes() {
     use ScriptPermissionKey as Key;
-    use ScriptPermissionValue::{Allow, Ask, Deny};
-    use garcon_contract::script_permissions::ScriptRuleConstraint as Constraint;
-    let fixture = PolicyFixture::with_constraints(&[
-        (Key::ReadChats, Deny, None),
-        (Key::DeleteChildChat, Deny, Some(Constraint::TurnProfile)),
-        (Key::SendMessage, Ask, None),
-        (Key::RunChildChats, Allow, None),
-    ]);
+    use ScriptPermissionValue::{Allow, Deny};
+    let fixture = PolicyFixture::new(&[(Key::ReadChats, Deny), (Key::RunChildChats, Allow)]);
     let cause = |origin: &ScriptOrigin, rules: &[ScriptPermissionKey]| {
         preflight_policy(&fixture.broker, origin, rules)
             .unwrap_err()
@@ -157,16 +151,6 @@ fn preflight_reports_exact_denial_causes() {
     assert_eq!(
         cause(&fixture.origin, &[Key::ReadChats]),
         Some(DenialCause::Rule)
-    );
-    assert_eq!(
-        cause(&fixture.origin, &[Key::DeleteChildChat]),
-        Some(DenialCause::TurnProfile)
-    );
-    let mut unattended = fixture.origin.clone();
-    unattended.profile = ScriptTurnProfile::Unattended;
-    assert_eq!(
-        cause(&unattended, &[Key::SendMessage]),
-        Some(DenialCause::TurnProfile)
     );
     let mut emit_only = fixture.origin.clone();
     emit_only.profile = ScriptTurnProfile::EmitOnly;
@@ -207,20 +191,6 @@ struct PolicyFixture {
 
 impl PolicyFixture {
     fn new(rules: &[(ScriptPermissionKey, ScriptPermissionValue)]) -> Self {
-        let constrained: Vec<_> = rules
-            .iter()
-            .map(|&(key, value)| (key, value, None))
-            .collect();
-        Self::with_constraints(&constrained)
-    }
-
-    fn with_constraints(
-        rules: &[(
-            ScriptPermissionKey,
-            ScriptPermissionValue,
-            Option<garcon_contract::script_permissions::ScriptRuleConstraint>,
-        )],
-    ) -> Self {
         let stamp = ScriptPolicyStamp {
             workspace_generation: "workspace-1".into(),
             executor_generation: "executor-1".into(),
@@ -230,7 +200,7 @@ impl PolicyFixture {
             enabled: true,
             rules: rules
                 .iter()
-                .map(|&(key, value, constraint)| (key, EffectiveScriptRule { value, constraint }))
+                .map(|&(key, value)| (key, EffectiveScriptRule { value }))
                 .collect(),
         };
         let notices = Rc::new(Cell::new(0));
@@ -300,10 +270,7 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     }
     fixture.origin.profile = ScriptTurnProfile::Unattended;
     assert!(check(&fixture, &[Key::RunChildChats]).is_ok());
-    assert!(matches!(
-        check(&fixture, &[Key::Schedules]),
-        Err(ScriptPolicyError::PermissionDenied(_))
-    ));
+    assert!(check(&fixture, &[Key::Schedules]).is_ok());
     fixture.origin.profile = ScriptTurnProfile::EmitOnly;
     assert!(matches!(
         check(&fixture, &[Key::RunChildChats]),
@@ -548,7 +515,6 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
                             ScriptPermissionKey::SendMessage,
                             EffectiveScriptRule {
                                 value: ScriptPermissionValue::Ask,
-                                constraint: None,
                             },
                         )]
                         .into_iter()
@@ -616,10 +582,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     }
     origin.profile = ScriptTurnProfile::Unattended;
     let policy = broker.snapshot(&origin).unwrap();
-    assert!(matches!(
-        broker.authorize(&policy, operation, &signal).await,
-        Err(ScriptPolicyError::PermissionDenied(_))
-    ));
+    assert!(broker.authorize(&policy, operation, &signal).await.is_ok());
 }
 
 #[test]
@@ -1077,7 +1040,6 @@ mod permission_step_stop {
             let effective = resolve_script_policy(
                 &settings.script_policy().unwrap().local_script,
                 &current.script_permissions,
-                ScriptTurnProfile::Interactive,
             );
             assert_eq!(effective.enabled, enabled, "{change:?} Script enabled");
         }
