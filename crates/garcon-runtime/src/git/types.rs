@@ -14,7 +14,6 @@ pub struct GitCommandResult {
 
 #[derive(Debug, Clone, Default)]
 pub struct GitCommandOptions {
-    pub strict_stdout: bool,
     pub truncate_stdout: Option<bool>,
     pub signal: Option<CancellationToken>,
     pub timeout_ms: Option<f64>,

@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::io::{self, ErrorKind};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -36,7 +37,7 @@ use super::ref_validation::{
 use super::repository_coordination::with_repository_mutation;
 use super::run::{
     assert_git_repository, read_only_git_options, resolve_path_within_project, run_git,
-    run_git_with_stdin,
+    run_git_bytes, run_git_with_stdin,
 };
 use super::selected_file_commit::commit_selected_files;
 use super::temporary_index::TemporaryGitIndexEnvironment;
@@ -1055,17 +1056,20 @@ fn covers(paths: &IndexSet<&str>, path: &str) -> bool {
 
 async fn unstage_pathspec_stdin(project: &str, paths: &[String]) -> ExecutorResult<String> {
     let mut input = pathspec_stdin(paths);
-    let mut options = readonly(None);
-    options.strict_stdout = true;
-    let read = |argv| run_git(project, argv, options.clone());
-    let status = read(args(["status", "--porcelain=v1", "-z", "-uno"])).await?;
-    let entries = parse_porcelain_v1_z(&status.stdout);
+    let read = |argv| run_git_bytes(project, argv, readonly(None));
+    let bytes = read(args(["status", "--porcelain=v1", "-z", "-uno"])).await?;
+    let status = String::from_utf8_lossy(&bytes);
+    let entries = parse_porcelain_v1_z(&status);
     if !entries.iter().any(|entry| entry.index_status == 'R') {
         return Ok(input);
     }
+    if matches!(status, Cow::Owned(_)) {
+        return Err(invalid("Git paths must be valid UTF-8.").into());
+    }
 
     let prefix = read(args(["rev-parse", "--show-prefix"])).await?;
-    let prefix = strip_git_line_ending(&prefix.stdout);
+    let prefix = str::from_utf8(&prefix).map_err(|_| invalid("Git paths must be valid UTF-8."))?;
+    let prefix = strip_git_line_ending(prefix);
     let mut recursive: IndexSet<_> = paths.iter().map(String::as_str).collect();
     let mut files = IndexSet::new();
     for entry in &entries {
@@ -1082,6 +1086,7 @@ async fn unstage_pathspec_stdin(project: &str, paths: &[String]) -> ExecutorResu
             .is_some_and(|p| all || files.contains(p) || covers(&recursive, p))
     };
     let mut renames = IndexSet::new();
+    let mut restored = Vec::new();
     let mut protected = IndexSet::new();
     for entry in &entries {
         let path = entry.path.as_str();
@@ -1104,10 +1109,13 @@ async fn unstage_pathspec_stdin(project: &str, paths: &[String]) -> ExecutorResu
             input.push_str(&literal_git_pathspec(relative));
             input.push('\0');
             renames.extend([old, path]);
+            restored.push(old);
+        } else if entry.index_status == 'D' {
+            restored.push(path);
         }
     }
     let affected = |p: &&str| is_selected(p) || covers(&renames, p);
-    if protected.iter().any(affected) || renames.iter().any(|p| covers(&protected, p)) {
+    if protected.iter().any(affected) || restored.iter().any(|p| covers(&protected, p)) {
         return Err(invalid("Cannot unstage this rename without unstaging other paths.").into());
     }
     Ok(input)

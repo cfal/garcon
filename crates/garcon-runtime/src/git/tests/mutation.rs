@@ -353,6 +353,28 @@ async fn unstaging_rejects_a_non_utf8_rename_source_before_reset() {
 }
 
 #[tokio::test]
+#[cfg(unix)]
+async fn unstaging_ignores_unrelated_non_utf8_changes_without_renames() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let repo = GitFixture::with_commit().await;
+    let raw = repo.path().join(std::ffi::OsStr::from_bytes(b"raw-\xff"));
+    fs::write(&raw, "before").await.unwrap();
+    repo.run(&["add", "-A"]).await;
+    repo.run(&["commit", "-m", "raw name"]).await;
+    fs::write(raw, "after").await.unwrap();
+    fs::write(repo.path().join("a.txt"), "changed")
+        .await
+        .unwrap();
+    repo.run(&["add", "-A"]).await;
+    unstage(&repo, &["a.txt"]).await.unwrap();
+    assert_eq!(
+        repo.run(&["status", "--porcelain", "-z"]).await,
+        " M a.txt\0M  raw-\u{fffd}\0"
+    );
+}
+
+#[tokio::test]
 async fn unstaging_a_rename_matches_git_path_spellings() {
     let repo = GitFixture::with_commit().await;
     repo.run(&["mv", "a.txt", "new"]).await;
@@ -389,6 +411,32 @@ async fn unstaging_a_directory_does_not_split_an_outgoing_rename() {
 }
 
 #[tokio::test]
+async fn unstaging_a_rename_into_a_replaced_file_preserves_the_old_file_change() {
+    let repo = GitFixture::with_commit().await;
+    fs::write(repo.path().join("dir"), "original")
+        .await
+        .unwrap();
+    repo.run(&["add", "dir"]).await;
+    repo.run(&["commit", "-m", "regular file"]).await;
+    repo.run(&["mv", "dir", "backup"]).await;
+    fs::create_dir(repo.path().join("dir")).await.unwrap();
+    repo.run(&["mv", "a.txt", "dir/new"]).await;
+    unstage(&repo, &["dir/new"]).await.unwrap();
+    assert_eq!(
+        repo.run(&["diff", "--cached", "--name-status"]).await,
+        "R100\tdir\tbackup\n"
+    );
+
+    fs::remove_file(repo.path().join("backup")).await.unwrap();
+    repo.run(&["add", "-A"]).await;
+    unstage(&repo, &["dir/new"]).await.unwrap();
+    assert_eq!(
+        repo.run(&["diff", "--cached", "--name-status"]).await,
+        "D\tdir\n"
+    );
+}
+
+#[tokio::test]
 async fn unstaging_a_rename_over_a_directory_preserves_unselected_deletions() {
     let repo = GitFixture::with_commit().await;
     let target = repo.path().join("dir/new[1]");
@@ -402,6 +450,10 @@ async fn unstaging_a_rename_over_a_directory_preserves_unselected_deletions() {
     repo.run(&["mv", "a.txt", "dir/new[1]"]).await;
 
     let renamed = repo.run(&["write-tree"]).await;
+    for selection in ["dir/new[1]/first", "dir/new[1]/", "dir/new[1]/."] {
+        assert!(unstage(&repo, &[selection]).await.is_err(), "{selection}");
+        assert_eq!(repo.run(&["write-tree"]).await, renamed);
+    }
     for (paths, expected) in [
         (
             &["dir/new[1]"][..],

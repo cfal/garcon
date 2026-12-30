@@ -416,6 +416,32 @@ describe('CommitController', () => {
 		expect(controller.isPresentationVisible).toBe(true);
 	});
 
+	it('keeps the latest refresh active when an older snapshot settles first', async () => {
+		const { getGitWorkbenchSnapshot: read, gitStagePaths: stage } = mockedApi;
+		const tree = snapshot([fileNode('new', { staged: true }), fileNode('other', { staged: true })]);
+		read.mockResolvedValue(tree);
+		const controller = makeController();
+		await setProject(controller, '/project', '/project');
+		await controller.setPresentationVisible(true);
+		const first = Promise.withResolvers<GitWorkbenchSnapshotReady>();
+		const latest = Promise.withResolvers<GitWorkbenchSnapshotReady>();
+		read.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+		const earlier = controller.refreshTree();
+		const later = controller.refreshTree();
+		first.resolve(tree);
+		await earlier;
+
+		const unstage = Promise.withResolvers<{ success: boolean }>();
+		stage.mockReturnValueOnce(unstage.promise);
+		controller.togglePath('new', false);
+		controller.togglePath('new', true);
+		latest.resolve(snapshot([fileNode('new', { staged: true, indexStatus: 'R' })]));
+		await later;
+		unstage.resolve({ success: true });
+		await controller.waitForQueue();
+		expect(stage).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['new'], 'unstage');
+	});
+
 	it.each(['rename', 'include edits', 'newly staged', 'stale refresh'])(
 		'requires a fresh selection after unstaging a rename (%s)',
 		async (scenario) => {

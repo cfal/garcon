@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
-use futures::TryStreamExt;
+use futures::{TryFutureExt, TryStreamExt};
 use garcon_base::bounded_text_stream::{self, read_byte_stream_prefix, read_text_stream_prefix};
 use garcon_base::errors::{NamedError, abort_error_with_message};
 use garcon_base::path_boundary::ProjectBoundaryError;
@@ -19,7 +19,6 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
-use super::git_domain_error::GitDomainError;
 use super::operation_context::{
     ScopedGitOptions, assert_git_working_path, git_operation_deadline, git_operation_options,
     is_git_cancellation, mark_git_mutation_dispatched, mark_git_output_truncated,
@@ -190,11 +189,29 @@ enum OutputError {
     Limit(#[from] GitOutputLimitError),
 }
 
-#[derive(Default)]
 struct Attempt {
     exit_code: Option<i32>,
-    stdout: String,
+    stdout: io::Result<Vec<u8>>,
     stderr: String,
+}
+
+impl Default for Attempt {
+    fn default() -> Self {
+        Self {
+            exit_code: None,
+            stdout: Ok(Vec::new()),
+            stderr: String::new(),
+        }
+    }
+}
+
+impl Attempt {
+    fn into_text(self) -> GitCommandResult {
+        GitCommandResult {
+            stdout: bounded_text_stream::decode_text_prefix(&self.stdout.unwrap_or_default()),
+            stderr: self.stderr,
+        }
+    }
 }
 
 fn make_git_process_error(
@@ -215,6 +232,8 @@ fn make_git_process_error(
                 .map_or_else(|| "null".to_owned(), |code| code.to_string())
         )
     };
+    let code = result.exit_code;
+    let result = result.into_text();
     let message = [trim(&result.stderr), trim(&result.stdout), &reason]
         .into_iter()
         .find(|message| !message.is_empty())
@@ -222,7 +241,7 @@ fn make_git_process_error(
     let verb = args.first().map_or("undefined", String::as_str);
     GitProcessError {
         message: format!("git {verb} failed ({reason}): {message}"),
-        code: result.exit_code,
+        code,
         stdout: result.stdout,
         stderr: result.stderr,
         timed_out,
@@ -343,14 +362,7 @@ async fn output_attempt(
         };
         let (stdout, stderr, status, ()) =
             tokio::join!(read_stdout, read_stderr, child.wait(), write_stdin);
-        let stdout = if options.options.strict_stdout {
-            String::from_utf8(stdout?).map_err(|_| {
-                GitDomainError::new("INVALID_INPUT", "Git paths must be valid UTF-8.")
-            })?
-        } else {
-            bounded_text_stream::decode_text_prefix(&stdout.unwrap_or_default())
-        };
-        ExecutorResult::Ok(Attempt {
+        Ok::<_, io::Error>(Attempt {
             stdout,
             stderr,
             exit_code: exit_code(status?),
@@ -451,7 +463,7 @@ fn run_git_process(
     args: Vec<String>,
     options: ScopedGitOptions,
     input: Option<String>,
-) -> impl Future<Output = ExecutorResult<GitCommandResult>> {
+) -> impl Future<Output = ExecutorResult<Attempt>> {
     let deadline = Instant::now()
         + options
             .options
@@ -484,10 +496,7 @@ fn run_git_process(
             .await?;
             let aborted = timed_out || signals_aborted(&options);
             if result.exit_code == Some(0) && !aborted {
-                return Ok(GitCommandResult {
-                    stdout: result.stdout,
-                    stderr: result.stderr,
-                });
+                return Ok(result);
             }
             if args.first().is_none_or(|arg| arg != "push")
                 && is_lock_error(&result.stderr)
@@ -524,7 +533,15 @@ pub fn run_git(
     args: Vec<String>,
     options: GitCommandOptions,
 ) -> impl Future<Output = ExecutorResult<GitCommandResult>> + use<> {
-    run_git_with_input(cwd, args, None, options)
+    run_git_with_input(cwd, args, None, options).map_ok(Attempt::into_text)
+}
+
+pub(super) async fn run_git_bytes(
+    cwd: &str,
+    args: Vec<String>,
+    options: GitCommandOptions,
+) -> ExecutorResult<Vec<u8>> {
+    Ok(run_git_with_input(cwd, args, None, options).await?.stdout?)
 }
 
 pub fn run_git_with_stdin(
@@ -533,7 +550,7 @@ pub fn run_git_with_stdin(
     input: String,
     options: GitCommandOptions,
 ) -> impl Future<Output = ExecutorResult<GitCommandResult>> + use<> {
-    run_git_with_input(cwd, args, Some(input), options)
+    run_git_with_input(cwd, args, Some(input), options).map_ok(Attempt::into_text)
 }
 
 fn run_git_with_input(
@@ -541,7 +558,7 @@ fn run_git_with_input(
     args: Vec<String>,
     input: Option<String>,
     options: GitCommandOptions,
-) -> impl Future<Output = ExecutorResult<GitCommandResult>> + use<> {
+) -> impl Future<Output = ExecutorResult<Attempt>> + use<> {
     let cwd = cwd.to_owned();
     let command =
         git_operation_options(options).map(|options| run_git_process(cwd, args, options, input));
