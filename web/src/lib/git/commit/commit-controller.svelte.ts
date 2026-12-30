@@ -77,7 +77,7 @@ export class CommitController implements PortableSingletonController {
 	isPresentationVisible = $state(false);
 
 	private readonly queue = new CommitStageQueue();
-	private queueRefresh = $state<'background' | 'blocking' | null>(null);
+	private shouldRefreshAfterDrain = false;
 	private readonly snapshots = new CommitDraftSnapshotCache();
 	private activationPromise: Promise<void> | null = null;
 	private disposed = false;
@@ -85,6 +85,8 @@ export class CommitController implements PortableSingletonController {
 	private treeRequestGeneration = 0;
 	private sessionGeneration = 0;
 	private treeValidated = $state(false);
+	private awaitingRenameRefresh = $state(false);
+	private canRunQueuedMutation = $derived(!this.projectIdentityPending && this.treeValidated);
 	private loadedTargetIdentity: string | null = null;
 	private selectedChangeStats = $derived.by(() => {
 		let additions = 0;
@@ -138,11 +140,7 @@ export class CommitController implements PortableSingletonController {
 	}
 
 	get isRepositoryReady(): boolean {
-		return this.canRunQueuedMutation && this.queueRefresh !== 'blocking';
-	}
-
-	private get canRunQueuedMutation(): boolean {
-		return !this.projectIdentityPending && this.treeValidated;
+		return this.canRunQueuedMutation && !this.awaitingRenameRefresh;
 	}
 
 	get isRefreshingTree(): boolean {
@@ -468,8 +466,12 @@ export class CommitController implements PortableSingletonController {
 		} finally {
 			if (generation === this.contextGeneration) {
 				this.isProcessingQueue = false;
-				this.queue.finish(this.hasPendingStageOperations);
-				if (this.queueRefresh) this.startRefreshAfterMutation();
+				if (this.shouldRefreshAfterDrain) {
+					this.queue.finish(this.hasPendingStageOperations);
+					this.startRefreshAfterMutation();
+				} else {
+					this.queue.finish(this.hasPendingStageOperations);
+				}
 			}
 		}
 	}
@@ -490,14 +492,12 @@ export class CommitController implements PortableSingletonController {
 		try {
 			if (!this.canRunQueuedMutation)
 				throw new Error('Executor is unavailable. Inspect the repository before staging again.');
-			const paths = new Set(batch.paths);
-			if (
-				batch.mode === 'unstage' &&
-				(this.queueRefresh ||
+			if (batch.mode === 'unstage' && !this.awaitingRenameRefresh) {
+				const paths = new Set(batch.paths);
+				this.awaitingRenameRefresh =
+					this.shouldRefreshAfterDrain ||
 					this.isRefreshingTree ||
-					this.fileNodes.some((node) => node.indexStatus === 'R' && paths.has(node.path)))
-			) {
-				this.queueRefresh = 'blocking';
+					this.fileNodes.some((node) => node.indexStatus === 'R' && paths.has(node.path));
 			}
 			const execute = () => gitStagePaths(project, batch.paths, batch.mode);
 			const result = this.deps.runMutation
@@ -517,11 +517,12 @@ export class CommitController implements PortableSingletonController {
 				}
 				return;
 			}
-			this.reconcilePathsAfterStage(paths, batch.mode === 'stage');
+			this.reconcilePathsAfterStage(batch.paths, batch.mode === 'stage');
 			this.patchIntents(batch.paths, () => ({
 				actualSelected: batch.mode === 'stage',
 				error: null,
 			}));
+			this.shouldRefreshAfterDrain = true;
 			if (!this.deps.runMutation) {
 				this.deps.markProjectChanged?.(project.executorId, effectiveProjectKey, projectPath);
 			}
@@ -534,10 +535,10 @@ export class CommitController implements PortableSingletonController {
 				desiredSelected: uncertain ? current.desiredSelected : current.actualSelected,
 				error: message,
 			}));
+			this.shouldRefreshAfterDrain = true;
 		} finally {
 			this.pendingMutationCount -= 1;
 			if (this.isCurrentTarget(targetIdentity, generation)) {
-				this.queueRefresh ??= 'background';
 				this.patchIntents(batch.paths, () => ({ isRunning: false, runningMode: null }));
 			}
 		}
@@ -606,7 +607,10 @@ export class CommitController implements PortableSingletonController {
 			}
 			this.applyTree(snapshot.tree.root, options.preserveDesired);
 			this.treeValidated = true;
-			if (!this.isProcessingQueue) this.queueRefresh = null;
+			if (!this.isProcessingQueue) {
+				this.shouldRefreshAfterDrain = false;
+				this.awaitingRenameRefresh = false;
+			}
 			this.lastError = null;
 		} catch (error) {
 			if (
@@ -704,8 +708,8 @@ export class CommitController implements PortableSingletonController {
 		if (queued) void this.drainQueue();
 	}
 
-	private reconcilePathsAfterStage(paths: Set<string>, desiredSelected: boolean): void {
-		const result = reconcileCommitTreeAfterStage(this.tree, paths, desiredSelected);
+	private reconcilePathsAfterStage(paths: string[], desiredSelected: boolean): void {
+		const result = reconcileCommitTreeAfterStage(this.tree, new Set(paths), desiredSelected);
 		if (result.changed) this.tree = result.nodes;
 	}
 
@@ -713,11 +717,12 @@ export class CommitController implements PortableSingletonController {
 		const message = preserveMessage ? this.message : '';
 		this.contextGeneration += 1;
 		this.treeValidated = false;
+		this.awaitingRenameRefresh = false;
 		this.queue.reset();
 		this.loadedTargetIdentity = identity;
 		this.tree = [];
 		this.intents = pathIntents();
-		this.queueRefresh = null;
+		this.shouldRefreshAfterDrain = false;
 		this.activationPromise = null;
 		this.treeLoadState = this.projectPath ? 'initial-loading' : 'idle';
 		this.isProcessingQueue = false;

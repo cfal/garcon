@@ -419,75 +419,64 @@ describe('CommitController', () => {
 	it.each(['rename', 'include edits', 'newly staged', 'stale refresh'])(
 		'requires a fresh selection after unstaging a rename (%s)',
 		async (scenario) => {
-			const unstage = Promise.withResolvers<{ success: boolean }>();
-			const refresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
-			const rename =
-				scenario === 'newly staged' || scenario === 'stale refresh'
-					? fileNode('src/new', { changeKind: 'untracked' })
-					: fileNode('src/new', {
-							staged: true,
-							hasUnstaged: scenario === 'include edits',
-							indexStatus: 'R',
-							changeKind: 'renamed',
-						});
+			const { getGitWorkbenchSnapshot: read, gitStagePaths: stage } = mockedApi;
+			const path = 'src/new';
 			const other = fileNode('other', { staged: true });
-			mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(
-				snapshot([directoryNode('src', [rename]), other]),
-			);
+			const added = fileNode(path, { changeKind: 'untracked' });
+			const edits = scenario === 'include edits';
+			const renamed = { staged: true, indexStatus: 'R', changeKind: 'renamed' } as const;
+			const initial =
+				scenario === 'rename' || edits ? fileNode(path, { ...renamed, hasUnstaged: edits }) : added;
+			const tree = snapshot([directoryNode('src', [initial]), other]);
+			const refresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
+			const unstage = Promise.withResolvers<{ success: boolean }>();
+			read.mockResolvedValue(tree);
 			const controller = makeController();
 			await setProject(controller, '/project', '/project');
 			await controller.setPresentationVisible(true);
 			controller.message = 'Move file';
 
-			if (scenario === 'include edits') controller.includeUnstaged('src/new');
-			if (scenario === 'newly staged') controller.togglePath('src/new', true);
+			if (edits) controller.includeUnstaged(path);
+			if (scenario === 'newly staged') controller.togglePath(path, true);
 			if (scenario === 'stale refresh') {
 				const stale = Promise.withResolvers<GitWorkbenchSnapshotReady>();
-				mockedApi.getGitWorkbenchSnapshot
-					.mockReturnValueOnce(stale.promise)
-					.mockReturnValueOnce(refresh.promise);
+				read.mockReturnValueOnce(stale.promise).mockReturnValueOnce(refresh.promise);
 				const earlier = controller.refreshTree();
-				controller.togglePath('src/new', true);
+				controller.togglePath(path, true);
 				await controller.waitForQueue();
-				stale.resolve(snapshot([directoryNode('src', [rename]), other]));
+				stale.resolve(tree);
 				await earlier;
 			}
-			mockedApi.gitStagePaths.mockReturnValueOnce(unstage.promise);
-			controller.togglePath('src/new', false);
-			await vi.waitFor(() => expect(controller.intentFor('src/new')?.runningMode).toBe('unstage'));
-			controller.togglePath('src/new', true);
+			stage.mockReturnValueOnce(unstage.promise);
+			controller.togglePath(path, false);
+			await vi.waitFor(() => expect(controller.intentFor(path)?.runningMode).toBe('unstage'));
+			controller.togglePath(path, true);
 			await controller.refreshTree();
 			controller.toggleDirectory('src', true);
-			controller.includeUnstaged('src/new');
+			controller.includeUnstaged(path);
 			expect(controller.canCommit).toBe(false);
 			const commit = controller.commit();
-			mockedApi.getGitWorkbenchSnapshot.mockReturnValueOnce(refresh.promise);
+			read.mockReturnValueOnce(refresh.promise);
 			unstage.resolve({ success: true });
 			await controller.waitForQueue();
 			await expect(commit).resolves.toBe(false);
 
-			controller.togglePath('src/new', true);
+			controller.togglePath(path, true);
 			expect(controller.canCommit).toBe(false);
-			expect(mockedApi.gitStagePaths).toHaveBeenCalledTimes(scenario === 'rename' ? 1 : 2);
+			expect(stage).toHaveBeenCalledTimes(scenario === 'rename' ? 1 : 2);
 			expect(controller.desiredSelectedFiles).toEqual(['other']);
 			expect(mockedApi.gitCommitIndex).not.toHaveBeenCalled();
 
 			refresh.reject(new Error('Refresh failed'));
 			await vi.waitFor(() => expect(controller.lastError).toContain('Refresh failed'));
 			expect(controller.canCommit).toBe(false);
-			mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(
-				snapshot([fileNode('old'), fileNode('src/new', { changeKind: 'untracked' }), other]),
-			);
+			read.mockResolvedValue(snapshot([fileNode('old'), added, other]));
 			await controller.refreshTree();
 			expect(controller.desiredSelectedFiles).toEqual(['other']);
 			expect(controller.canCommit).toBe(true);
-			controller.togglePath('src/new', true);
+			controller.togglePath(path, true);
 			await controller.waitForQueue();
-			expect(mockedApi.gitStagePaths).toHaveBeenLastCalledWith(
-				expect.anything(),
-				['src/new'],
-				'stage',
-			);
+			expect(stage).toHaveBeenLastCalledWith(expect.anything(), [path], 'stage');
 		},
 	);
 

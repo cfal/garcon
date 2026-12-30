@@ -8,9 +8,7 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use futures::TryStreamExt;
-use garcon_base::bounded_text_stream::{
-    decode_text_prefix, read_byte_stream_prefix, read_text_stream_prefix,
-};
+use garcon_base::bounded_text_stream::{self, read_byte_stream_prefix, read_text_stream_prefix};
 use garcon_base::errors::{NamedError, abort_error_with_message};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_interface::resources::ExecutorResult;
@@ -309,14 +307,14 @@ async fn output_attempt(
                 )
                 .await
             } else {
-                let on_limit = || {
-                    Err(GitOutputLimitError {
+                let limit = || {
+                    GitOutputLimitError {
                         stream: "stdout",
                         max_bytes: stdout_limit,
                     }
-                    .into())
+                    .into()
                 };
-                read_byte_stream_prefix(stdout.as_mut(), stdout_limit, Some(on_limit)).await
+                read_byte_stream_prefix(stdout.as_mut(), stdout_limit, Some(|| Err(limit()))).await
             };
             match result {
                 Ok(bytes) => Ok(bytes),
@@ -350,7 +348,7 @@ async fn output_attempt(
                 GitDomainError::new("INVALID_INPUT", "Git paths must be valid UTF-8.")
             })?
         } else {
-            decode_text_prefix(&stdout.unwrap_or_default())
+            bounded_text_stream::decode_text_prefix(&stdout.unwrap_or_default())
         };
         ExecutorResult::Ok(Attempt {
             stdout,

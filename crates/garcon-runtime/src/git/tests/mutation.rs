@@ -3,8 +3,10 @@ use garcon_contract::git::{
     GitStageMode, PushOptions, StagePathsOptions, StashRefOptions,
 };
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
+use garcon_interface::resources::ExecutorResult;
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::fs;
 use tokio::task::LocalSet;
 
 use super::super::conflicts::{
@@ -320,10 +322,7 @@ async fn stages_and_unstages_multiple_pathspecs_in_one_service_call() {
         .await;
 }
 
-async fn unstage(
-    repo: &GitFixture,
-    paths: &[&str],
-) -> garcon_interface::resources::ExecutorResult<()> {
+async fn unstage(repo: &GitFixture, paths: &[&str]) -> ExecutorResult<()> {
     let request = StagePathsOptions {
         project_path: repo.path().to_str().unwrap().into(),
         paths: paths.iter().map(|p| (*p).into()).collect(),
@@ -340,21 +339,15 @@ async fn unstaging_rejects_a_non_utf8_rename_source_before_reset() {
     let blob = repo.run(&["rev-parse", "HEAD:a.txt"]).await;
     let mut entry = format!("100644 {}\told-", blob.trim()).into_bytes();
     entry.extend_from_slice(b"\xff\0");
+    repo.run(&["rm", "--cached", "a.txt"]).await;
     repo.git(&["update-index", "-z", "--index-info"], Some(&entry))
         .await;
     repo.run(&["commit", "-m", "raw name"]).await;
     repo.run(&["read-tree", "HEAD^"]).await;
-    tokio::fs::copy(repo.path().join("a.txt"), repo.path().join("new"))
-        .await
-        .unwrap();
-    repo.run(&["add", "new"]).await;
-    assert!(
-        repo.run(&["status", "--porcelain", "-z"])
-            .await
-            .starts_with("R  new\0old-")
-    );
+    let status = repo.run(&["status", "--porcelain", "-z"]).await;
+    assert_eq!(status, "R  a.txt\0old-\u{fffd}\0");
     let before = repo.run(&["write-tree"]).await;
-    let error = unstage(&repo, &["new"]).await.unwrap_err();
+    let error = unstage(&repo, &["a.txt"]).await.unwrap_err();
     assert!(error.to_string().contains("UTF-8"));
     assert_eq!(repo.run(&["write-tree"]).await, before);
 }
@@ -364,46 +357,39 @@ async fn unstaging_a_rename_matches_git_path_spellings() {
     let repo = GitFixture::with_commit().await;
     repo.run(&["mv", "a.txt", "new"]).await;
     let renamed = repo.run(&["write-tree"]).await;
+    for paths in [&[][..], &[""], &["new", "bad\0path"]] {
+        assert!(unstage(&repo, paths).await.is_err(), "{paths:?}");
+        assert_eq!(repo.run(&["write-tree"]).await, renamed);
+    }
     for path in ["new/", "new/."] {
         unstage(&repo, &[path]).await.unwrap();
         assert_eq!(repo.run(&["write-tree"]).await, renamed, "{path}");
     }
     let absolute = repo.path().join("new");
-    for path in ["./new", "d/../new", absolute.to_str().unwrap()] {
+    for path in [".", "./new", "d/../new", absolute.to_str().unwrap()] {
         repo.run(&["add", "-A"]).await;
         unstage(&repo, &[path]).await.unwrap();
-        assert_eq!(
-            repo.run(&["diff", "--cached", "--name-status"]).await,
-            "",
-            "{path}"
-        );
+        let staged = repo.run(&["diff", "--cached", "--name-status"]).await;
+        assert_eq!(staged, "", "{path}");
     }
 }
 
 #[tokio::test]
 async fn unstaging_a_directory_does_not_split_an_outgoing_rename() {
-    let repo = GitFixture::with_commit().await;
-    tokio::fs::create_dir(repo.path().join("d")).await.unwrap();
-    tokio::fs::write(repo.path().join("d/out"), "out")
-        .await
-        .unwrap();
-    repo.run(&["add", "d"]).await;
-    repo.run(&["commit", "-m", "outgoing"]).await;
-    repo.run(&["mv", "d/out", "other"]).await;
-    for incoming in [false, true] {
-        if incoming {
-            repo.run(&["mv", "a.txt", "d/in"]).await;
-        }
+    let repo = staged_addition_with_unstaged_edits().await;
+    fs::create_dir(repo.path().join("d")).await.unwrap();
+    repo.run(&["mv", "added.txt", "d/out"]).await;
+    repo.run(&["commit", "-am", "outgoing"]).await;
+    for (from, to) in [("d/out", "other"), ("a.txt", "d/in")] {
+        repo.run(&["mv", from, to]).await;
         let before = repo.run(&["write-tree"]).await;
-        assert!(unstage(&repo, &["d"]).await.is_err());
+        assert!(unstage(&repo, &["d"]).await.is_err(), "{from} -> {to}");
         assert_eq!(repo.run(&["write-tree"]).await, before);
     }
 }
 
 #[tokio::test]
 async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_edits() {
-    use tokio::fs;
-
     let repo = staged_addition_with_unstaged_edits().await;
     let root = repo.path();
     repo.run(&["config", "status.renames", "copies"]).await;
@@ -412,21 +398,21 @@ async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_e
     fs::write(root.join("moved"), "edited\n").await.unwrap();
     fs::write(root.join("copy"), "staged\n").await.unwrap();
     fs::create_dir(root.join("a.txt")).await.unwrap();
-    fs::write(root.join("a.txt/child"), "keep").await.unwrap();
+    let child = root.join("a.txt/child");
+    fs::write(&child, "keep").await.unwrap();
     repo.run(&["add", "added.txt", "copy"]).await;
     repo.run(&["add", "-N", "a.txt/child"]).await;
 
     let paths = ["moved", "copy"];
-    let reject = async |status: &str| {
-        let intent = repo.run(&["status", "--porcelain", "-z"]).await;
-        assert!(intent.contains(status), "{intent:?}");
+    let status = ["status", "--porcelain", "-z"];
+    let reject = async |expected: &str| {
+        let intent = repo.run(&status).await;
+        assert!(intent.contains(expected), "{intent:?}");
         assert!(unstage(&repo, &paths).await.is_err());
-        assert_eq!(repo.run(&["status", "--porcelain", "-z"]).await, intent);
+        assert_eq!(repo.run(&status).await, intent);
     };
     reject(" A a.txt/child\0").await;
-    fs::copy(root.join("added.txt"), root.join("a.txt/child"))
-        .await
-        .unwrap();
+    fs::copy(root.join("added.txt"), &child).await.unwrap();
     fs::write(root.join("added.txt"), "changed").await.unwrap();
     reject(" C a.txt/child\0").await;
     fs::remove_file(root.join("added.txt")).await.unwrap();
@@ -439,9 +425,8 @@ async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_e
     assert_eq!(repo.run(&["write-tree"]).await, before);
 
     repo.run(&["rm", "-f", "a.txt/child"]).await;
-    let status = repo.run(&["status", "--porcelain", "-z"]).await;
     assert_eq!(
-        status,
+        repo.run(&status).await,
         "M  added.txt\0C  copy\0added.txt\0RM moved\0a.txt\0"
     );
     unstage(&repo, &paths).await.unwrap();

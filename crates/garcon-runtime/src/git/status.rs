@@ -1054,11 +1054,9 @@ fn covers(paths: &IndexSet<&str>, path: &str) -> bool {
 }
 
 async fn rename_sources(project: &str, paths: &[String]) -> ExecutorResult<Vec<String>> {
-    let read = |argv| {
-        let mut options = readonly(None);
-        options.strict_stdout = true;
-        run_git(project, argv, options)
-    };
+    let mut options = readonly(None);
+    options.strict_stdout = true;
+    let read = |argv| run_git(project, argv, options.clone());
     let status = read(args(["status", "--porcelain=v1", "-z", "-uno"])).await?;
     let entries = parse_porcelain_v1_z(&status.stdout);
     if !entries.iter().any(|entry| entry.index_status == 'R') {
@@ -1068,35 +1066,31 @@ async fn rename_sources(project: &str, paths: &[String]) -> ExecutorResult<Vec<S
     let prefix = read(args(["rev-parse", "--show-prefix"])).await?;
     let prefix = strip_git_line_ending(&prefix.stdout);
     let selected: IndexSet<_> = paths.iter().map(String::as_str).collect();
+    let all = selected.contains(".");
     let is_selected = |path: &str| {
         path.strip_prefix(prefix)
-            .is_some_and(|p| selected.contains(".") || covers(&selected, p))
+            .is_some_and(|p| all || covers(&selected, p))
     };
     let mut sources = Vec::new();
     let mut renames = IndexSet::new();
     let mut protected = IndexSet::new();
     for entry in &entries {
         let path = entry.path.as_str();
-        let old = entry
-            .original_path
-            .as_deref()
-            .filter(|_| entry.index_status == 'R');
+        let old = entry.original_path.as_deref();
+        let source = old.filter(|_| entry.index_status == 'R');
         if !is_selected(path) {
             protected.insert(path);
-            protected.extend(old);
-        } else if let Some(old) = old {
-            let source = old
-                .strip_prefix(prefix)
-                .ok_or_else(|| invalid("Rename source is outside the project."))?;
-            sources.push(source.to_owned());
+            protected.extend(source);
+        } else if let Some(old) = source {
+            let Some(relative) = old.strip_prefix(prefix) else {
+                return Err(invalid("Rename source is outside the project.").into());
+            };
+            sources.push(relative.to_owned());
             renames.extend([old, path]);
         }
     }
-    if protected
-        .iter()
-        .any(|p| is_selected(p) || covers(&renames, p))
-        || renames.iter().any(|p| covers(&protected, p))
-    {
+    let affected = |p: &&str| is_selected(p) || covers(&renames, p);
+    if protected.iter().any(affected) || renames.iter().any(|p| covers(&protected, p)) {
         return Err(invalid("Cannot unstage this rename without unstaging other paths.").into());
     }
     Ok(sources)
@@ -1129,12 +1123,11 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
             reset_paths.push(relative);
         }
     }
-    let paths = if request.mode == GitStageMode::Unstage {
+    let mut paths = &request.paths;
+    if request.mode == GitStageMode::Unstage {
         reset_paths.extend(rename_sources(project, &reset_paths).await?);
-        &reset_paths
-    } else {
-        &request.paths
-    };
+        paths = &reset_paths;
+    }
     let argv = match request.mode {
         GitStageMode::Stage => args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]),
         GitStageMode::Unstage => args([
