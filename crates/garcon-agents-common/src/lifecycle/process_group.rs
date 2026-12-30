@@ -1,7 +1,10 @@
+#[cfg(unix)]
+use std::cell::Cell;
 use std::{
     ffi::OsStr,
     io,
     process::{ExitStatus, Output},
+    time::Duration,
 };
 
 use garcon_base::log::{Logger, create_logger};
@@ -291,6 +294,77 @@ impl ProcessGroupChild {
     pub fn start_kill(&mut self) -> io::Result<()> {
         self.job.close();
         Ok(())
+    }
+
+    pub async fn wait_with_output_timeout(
+        mut self,
+        timeout: Duration,
+        term_grace: Duration,
+        reap_timeout: Duration,
+        report_sweep_failure: fn(io::Error),
+    ) -> io::Result<Output> {
+        #[cfg(windows)]
+        let _ = term_grace;
+        #[cfg(unix)]
+        let pid = Cell::new(Some(self.pid));
+        #[cfg(windows)]
+        let kill_on_timeout = self.unwind_guard();
+        let mut stdout = self
+            .take_stdout()
+            .ok_or_else(|| io::Error::other("child stdout pipe is unavailable"))?;
+        let mut stderr = self
+            .take_stderr()
+            .ok_or_else(|| io::Error::other("child stderr pipe is unavailable"))?;
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        #[cfg(unix)]
+        let completed_pid = &pid;
+        let completion = async move {
+            tokio::try_join!(
+                async {
+                    let status = self.reap(report_sweep_failure).await;
+                    #[cfg(unix)]
+                    completed_pid.set(None);
+                    status
+                },
+                stdout.read_to_end(&mut out),
+                stderr.read_to_end(&mut err),
+            )
+            .map(|(status, _, _)| (status, out, err))
+        };
+        tokio::pin!(completion);
+        match tokio::time::timeout(timeout, &mut completion).await {
+            Ok(result) => result.map(|(status, stdout, stderr)| Output {
+                status,
+                stdout,
+                stderr,
+            }),
+            Err(_) => {
+                #[cfg(unix)]
+                {
+                    if let Some(pid) = pid.get() {
+                        let _ = signal_unreaped_group(pid, TerminationSignal::Sigterm);
+                    }
+                    if tokio::time::timeout(term_grace, &mut completion)
+                        .await
+                        .is_err()
+                        && let Some(pid) = pid.get()
+                    {
+                        let _ = signal_unreaped_group(pid, TerminationSignal::Sigkill);
+                        let _ = tokio::time::timeout(reap_timeout, &mut completion).await;
+                    }
+                }
+                #[cfg(windows)]
+                {
+                    drop(kill_on_timeout);
+                    let _ = tokio::time::timeout(reap_timeout, &mut completion).await;
+                }
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("Process output timed out after {} ms", timeout.as_millis()),
+                ))
+            }
+        }
     }
 
     pub async fn wait_with_output(

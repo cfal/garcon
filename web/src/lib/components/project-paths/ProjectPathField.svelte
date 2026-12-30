@@ -90,7 +90,7 @@
 
 	const handleKeydown: NonNullable<HTMLInputAttributes['onkeydown']> = (event) => {
 		inputProps.onkeydown?.(event);
-		if (event.defaultPrevented || event.key !== 'ArrowDown') return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'ArrowDown') return;
 		if (directoryBrowser?.focusFirstRow()) event.preventDefault();
 	};
 

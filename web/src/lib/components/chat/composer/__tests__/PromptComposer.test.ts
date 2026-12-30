@@ -490,7 +490,7 @@ describe('PromptComposer focus', () => {
 		await expectComposerFocus(textarea);
 	});
 
-	it('refreshes the startup executor and escalates slow loading to a re-pressable retry', async () => {
+	it('keeps only the delayed Send spinner while a draft catalog loads', async () => {
 		vi.useFakeTimers();
 		try {
 			const catalog = conversationalCatalog();
@@ -500,7 +500,6 @@ describe('PromptComposer focus', () => {
 			remote.isRefreshing = true;
 			vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
 			const refresh = vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
-			const retry = vi.spyOn(remote, 'forceRefresh').mockResolvedValue();
 			render(PromptComposerTestHost, {
 				selectedStatus: 'draft', catalog, executors: [localExecutor, remoteExecutor],
 				startup: {
@@ -516,20 +515,10 @@ describe('PromptComposer focus', () => {
 			await vi.advanceTimersByTimeAsync(1);
 			expect(send.querySelector('.animate-spin')).toBeTruthy();
 			expect(send.getAttribute('aria-busy')).toBe('true');
-			await vi.advanceTimersByTimeAsync(3_649);
+			await vi.advanceTimersByTimeAsync(4_000);
 			expect(screen.queryByText('Loading models...')).toBeNull();
-			await vi.advanceTimersByTimeAsync(1);
-			const button = screen.getByRole('button', { name: 'Retry' });
-			expect(button.hasAttribute('aria-busy')).toBe(false);
-			await fireEvent.click(button);
-			expect(button.textContent?.trim()).toBe('Retrying...');
-			expect(button.getAttribute('aria-busy')).toBe('true');
-			expect(button).toHaveProperty('disabled', true);
-			await vi.advanceTimersByTimeAsync(2_000);
-			expect(button.textContent?.trim()).toBe('Retry');
-			expect(button).toHaveProperty('disabled', false);
-			await fireEvent.click(button);
-			expect(retry).toHaveBeenCalledTimes(2);
+			expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+			expect(send.querySelector('.animate-spin')).toBeTruthy();
 			remote.lastValidatedAt = Date.now();
 			await vi.advanceTimersByTimeAsync(0);
 			expect(screen.queryByText('Loading models...')).toBeNull();
@@ -552,6 +541,7 @@ describe('PromptComposer focus', () => {
 			return { target, resolution: { kind: 'unavailable', reason: 'not-found' } };
 		});
 		render(PromptComposerTestHost, {
+			selectedStatus: 'draft',
 			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
 			catalog, fetchProjectResolution,
 		});
@@ -575,7 +565,7 @@ describe('PromptComposer focus', () => {
 		}
 	});
 
-	it('loads a cold remote catalog and blocks click and Enter until it is validated, including reconnect', async () => {
+	it('submits a hydrated native existing chat through click and Enter during initial and reconnect catalog loads', async () => {
 		const catalog = conversationalCatalog();
 		const remote = catalog.forExecutor(remoteExecutor.id);
 		remote.invalidate();
@@ -593,38 +583,66 @@ describe('PromptComposer focus', () => {
 		});
 		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
 		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
 		render(PromptComposerTestHost, {
 			selectedExecutorId: remoteExecutor.id,
 			executors: [localExecutor, remoteExecutor],
 			catalog,
 			onsubmit,
+			onSteerPreferredSubmit,
 		});
 		const textarea = screen.getByRole('textbox');
 		await fireEvent.input(textarea, { target: { value: 'Synthetic remote input' } });
-		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Loading models...' });
-		expect(send.title).toBe('Loading models...');
-		expect(screen.queryByText('Loading models...')).toBeNull();
+		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
 		await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
-		expect(send.disabled).toBe(true);
+		expect(send.disabled).toBe(false);
+		expect(screen.queryByRole('button', { name: 'Loading models...' })).toBeNull();
 		await fireEvent.click(send);
 		await fireEvent.keyDown(textarea, { key: 'Enter' });
-		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onsubmit).toHaveBeenCalledTimes(2);
 		coldLoad.resolve();
-		await waitFor(() => expect(send.disabled).toBe(false));
-		expect(send.getAttribute('aria-label')).toBe('Send message');
-		await fireEvent.keyDown(textarea, { key: 'Enter' });
-		expect(onsubmit).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(remote.isValidated).toBe(true));
+		expect(send.disabled).toBe(false);
 
 		remote.invalidate();
+		expect(remote.isValidated).toBe(false);
 		await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-		expect(send.disabled).toBe(true);
-		expect(send.getAttribute('aria-label')).toBe('Loading models...');
-		await fireEvent.keyDown(textarea, { key: 'Enter' });
-		expect(onsubmit).toHaveBeenCalledTimes(1);
-		reconnectLoad.resolve();
-		await waitFor(() => expect(send.disabled).toBe(false));
+		expect(send.disabled).toBe(false);
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
 		await fireEvent.click(send);
-		expect(onsubmit).toHaveBeenCalledTimes(2);
+		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+		expect(onsubmit).toHaveBeenCalledTimes(3);
+		reconnectLoad.resolve();
+		await waitFor(() => expect(remote.isValidated).toBe(true));
+		expect(send.disabled).toBe(false);
+	});
+
+	it('gates a pending handoff back to the durable owner through click, Enter, and steer', async () => {
+		const catalog = conversationalCatalog();
+		const remote = catalog.forExecutor(remoteExecutor.id);
+		remote.invalidate();
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id,
+			selectedIsProcessing: true,
+			hasPendingHandoff: true,
+			executors: [localExecutor, remoteExecutor],
+			catalog,
+			onsubmit,
+			onSteerPreferredSubmit,
+		});
+		const textarea = screen.getByRole('textbox');
+		await fireEvent.input(textarea, { target: { value: 'Synthetic return to durable owner' } });
+		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Loading models...' });
+		expect(send.disabled).toBe(true);
+		await fireEvent.click(send);
+		await fireEvent.keyDown(textarea, { key: 'Enter' });
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
 	});
 
 	it.each((['conversation', 'literal'] as const).flatMap(executionPolicy =>
@@ -709,7 +727,7 @@ describe('PromptComposer focus', () => {
 		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
 	});
 
-	it('keeps remote submission blocked after catalog failure and offers an explicit retry', async () => {
+	it('keeps remote draft submission blocked after catalog failure and offers an explicit retry', async () => {
 		const catalog = conversationalCatalog();
 		const remote = catalog.forExecutor(remoteExecutor.id);
 		remote.invalidate();
@@ -724,6 +742,7 @@ describe('PromptComposer focus', () => {
 		const onsubmit = vi.fn();
 		const onAvailabilityNoticeChange = vi.fn();
 		const { container } = render(PromptComposerTestHost, {
+			selectedStatus: 'draft',
 			selectedExecutorId: remoteExecutor.id,
 			executors: [localExecutor, remoteExecutor],
 			catalog,
@@ -762,6 +781,69 @@ describe('PromptComposer focus', () => {
 		expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(null);
 		expect(screen.getByRole('textbox')).toBe(textarea);
 		expect(surface.className).toBe(surfaceMarkup);
+	});
+
+	it('keeps cold catalog Retry visible across commands without republishing on ordinary keystrokes', async () => {
+		const catalog = conversationalCatalog();
+		const remote = catalog.forExecutor(remoteExecutor.id);
+		remote.invalidate();
+		remote.agentMetadata = {};
+		remote.error = 'Catalog unavailable';
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+		const retry = vi.spyOn(remote, 'forceRefresh').mockResolvedValue();
+		const onAvailabilityNoticeChange = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id,
+			executors: [localExecutor, remoteExecutor],
+			catalog,
+			onAvailabilityNoticeChange,
+		});
+		const textarea = screen.getByRole('textbox');
+		await screen.findByText('Catalog unavailable');
+		await waitFor(() => expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(
+			expect.objectContaining({ notice: { kind: 'catalog-failed', message: 'Catalog unavailable' } }),
+		));
+		const initialCalls = onAvailabilityNoticeChange.mock.calls.length;
+		for (const text of ['o', 'or', 'ordinary']) {
+			await fireEvent.input(textarea, { target: { value: text } });
+		}
+		expect(onAvailabilityNoticeChange).toHaveBeenCalledTimes(initialCalls);
+		for (const text of ['/compact', '/rename x', '/fork', '']) {
+			await fireEvent.input(textarea, { target: { value: text } });
+			expect(screen.getByText('Catalog unavailable')).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(retry).toHaveBeenCalledOnce();
+	});
+
+	it('suppresses a blocking-catalog notice when a hydrated native existing chat can send', async () => {
+		const catalog = conversationalCatalog();
+		const remote = catalog.forExecutor(remoteExecutor.id);
+		remote.invalidate();
+		remote.error = 'Catalog unavailable';
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		const onAvailabilityNoticeChange = vi.fn();
+		const { container } = render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id,
+			executors: [localExecutor, remoteExecutor],
+			catalog,
+			onsubmit,
+			onAvailabilityNoticeChange,
+		});
+		const textarea = screen.getByRole('textbox');
+		await fireEvent.input(textarea, { target: { value: 'Synthetic native retry input' } });
+		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
+		await waitFor(() => expect(send.disabled).toBe(false));
+		expect(container.querySelector('[data-composer-availability-notice]')).toBeNull();
+		expect(screen.queryByText('Catalog unavailable')).toBeNull();
+		await fireEvent.click(send);
+		await fireEvent.keyDown(textarea, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledTimes(2);
+		expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(null);
 	});
 
 	it('submits file mentions with click and Enter when the ready executor has no Files capability', async () => {
@@ -1131,10 +1213,12 @@ describe('PromptComposer focus', () => {
 		} };
 		render(PromptComposerTestHost);
 		const editor = screen.getByRole('textbox');
-		const attributes = () => ['autocorrect', 'spellcheck', 'writingsuggestions'].map(key => editor.getAttribute(key));
+		const attributes = () =>
+			['autocorrect', 'autocapitalize', 'spellcheck', 'writingsuggestions'].map(key => editor.getAttribute(key));
 		const defaults = attributes();
+		expect(editor.getAttribute('autocapitalize')).toBeNull();
 		update(true);
-		await waitFor(() => expect(attributes()).toEqual(['off', 'false', 'false']));
+		await waitFor(() => expect(attributes()).toEqual(['off', 'none', 'false', 'false']));
 		update(false);
 		await waitFor(() => expect(attributes()).toEqual(defaults));
 	});
@@ -3204,6 +3288,7 @@ describe('PromptComposer focus', () => {
 				},
 			);
 			const { component, container } = render(PromptComposerTestHost, {
+				selectedStatus: 'draft',
 				selectedExecutorId: remoteExecutor.id,
 				executors: [localExecutor, remoteExecutor],
 				catalog,

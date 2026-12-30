@@ -15,7 +15,6 @@ export type ComposerAvailabilityNotice =
 			readonly reason?: ProjectUnavailableReason;
 			readonly requestError?: string;
 	  }
-	| { readonly kind: 'catalog-loading' }
 	| { readonly kind: 'catalog-failed'; readonly message: string }
 	| { readonly kind: 'provider-unavailable' };
 
@@ -33,7 +32,7 @@ export interface ComposerAvailabilityInput {
 	readonly projectTarget: ProjectTarget | null;
 	readonly projectResolution: ProjectResolutionSnapshot;
 	readonly catalog: Pick<ModelCatalogStore, 'isValidated' | 'error'>;
-	readonly showCatalogLoading?: boolean;
+	readonly catalogBlocksSubmission: boolean;
 	readonly providerAvailable: boolean;
 }
 
@@ -50,7 +49,9 @@ export function resolveComposerAvailabilityNotice(
 			reason: projectResolution.reason,
 		};
 	}
-	if (!catalog.isValidated && catalog.error) return { kind: 'catalog-failed', message: catalog.error };
+	if (!catalog.isValidated && catalog.error && input.catalogBlocksSubmission) {
+		return { kind: 'catalog-failed', message: catalog.error };
+	}
 	if (projectTarget && projectResolution.kind === 'request-failed') {
 		return {
 			kind: 'project-unavailable',
@@ -59,6 +60,5 @@ export function resolveComposerAvailabilityNotice(
 		};
 	}
 	if (catalog.isValidated && !input.providerAvailable) return { kind: 'provider-unavailable' };
-	if (!catalog.isValidated && !catalog.error && input.showCatalogLoading) return { kind: 'catalog-loading' };
 	return null;
 }

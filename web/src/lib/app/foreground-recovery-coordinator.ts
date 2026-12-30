@@ -13,8 +13,23 @@ interface RecoveryDependencies {
 export class ForegroundRecoveryCoordinator {
 	#supersedeStartedBefore = 0;
 	#pending: Promise<void> | null = null;
+	#connectionObserved = false;
+	#transcriptRecovery: (() => Promise<void>) | null = null;
 
 	constructor(private readonly dependencies: RecoveryDependencies) {}
+
+	registerTranscriptRecovery(recover: () => Promise<void>): () => void {
+		this.#transcriptRecovery = recover;
+		return () => {
+			if (this.#transcriptRecovery === recover) this.#transcriptRecovery = null;
+		};
+	}
+
+	connect(): Promise<void> {
+		if (this.#connectionObserved) return this.reconnect();
+		this.#connectionObserved = true;
+		return this.#recoverRequests();
+	}
 
 	#supersede(): void {
 		this.#supersedeStartedBefore = Math.max(this.#supersedeStartedBefore, Date.now());
@@ -28,17 +43,28 @@ export class ForegroundRecoveryCoordinator {
 
 	online(): Promise<void> {
 		this.#supersede();
+		return this.#recoverRequests();
+	}
+
+	pageshow(): Promise<void> {
+		this.#supersede();
 		return this.recover();
 	}
 
 	reconnect(): Promise<void> {
+		this.#connectionObserved = true;
 		this.#supersede();
 		this.dependencies.apiProviders.reconcileOnReconnect();
 		this.dependencies.modelCatalog.markAllReconnectStale();
-		return this.recover();
+		return this.#recoverRequests();
 	}
 
 	recover(): Promise<void> {
+		if (this.dependencies.canRecover()) void this.#transcriptRecovery?.().catch(() => {});
+		return this.#recoverRequests();
+	}
+
+	#recoverRequests(): Promise<void> {
 		const { canRecover, executors, modelCatalog, activeExecutorIds } = this.dependencies;
 		if (!canRecover()) return Promise.resolve();
 		if (this.#pending) return this.#pending;
@@ -58,5 +84,6 @@ export class ForegroundRecoveryCoordinator {
 
 	dispose(): void {
 		this.#pending = null;
+		this.#transcriptRecovery = null;
 	}
 }

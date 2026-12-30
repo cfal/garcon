@@ -28,8 +28,9 @@ export class NativeSessionRecovery {
 		if (!view || !chat || chat.id !== sessions.selectedChatId || chat.status === 'draft') return null;
 		if (isChatProcessing(chat) || this.pending(chat.id) || !chat.agentOwnershipEpoch) return null;
 		const executorId = chat.executorId ?? 'local';
-		if (!this.deps.canSubmitToExecutor(executorId)) return null;
-		const agent = this.deps.modelCatalogForExecutor(executorId).getAgent(chat.agentId);
+		const catalog = this.deps.modelCatalogForExecutor(executorId);
+		if (!this.deps.canSubmitToExecutor(executorId) || !catalog.isValidated) return null;
+		const agent = catalog.getAgent(chat.agentId);
 		if (agent?.executionPolicy !== 'conversation') return null;
 		return {
 			chatId: chat.id,
@@ -95,7 +96,9 @@ export class NativeSessionRecovery {
 		const queue = conversationUi.getExecutionControl(chatId)?.queue;
 		if (!current || !chat || isChatProcessing(chat) || this.pending(chatId)) return null;
 		if (queue?.entries.length || queue?.pause || this.deps.isProjectUnavailable?.(chatId)) return null;
-		if (!this.deps.canSubmitToExecutor(chat.executorId ?? 'local')) return null;
+		const executorId = chat.executorId ?? 'local';
+		if (!this.deps.canSubmitToExecutor(executorId)) return null;
+		if (!this.deps.modelCatalogForExecutor(executorId).isValidated) return null;
 		return current;
 	}
 

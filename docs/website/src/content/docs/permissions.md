@@ -74,7 +74,7 @@ The result is always the stricter of the executor rules, any launch restriction 
 
 ### Approvals
 
-**Answer agent requests in other chats** is denied in Read-only and Standard.
+**Answer permission requests and questions of other chats** is denied in Read-only and Standard.
 In Privileged, review the other chat and proposed answer before approving.
 Each approval covers one answer. Scripts cannot approve Script cards.
 

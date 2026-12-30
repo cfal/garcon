@@ -334,7 +334,7 @@
 					>
 						{dialog.isTesting
 							? m.settings_api_provider_dialog_testing()
-							: `Test from ${executors.label(executorId)}`}
+							: m.settings_api_provider_dialog_test_from({ executor: executors.label(executorId) })}
 					</Button>
 					<Button type="submit" disabled={!dialog.canSave}>
 						{dialog.isSaving

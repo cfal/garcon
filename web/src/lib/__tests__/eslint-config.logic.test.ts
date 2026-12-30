@@ -170,4 +170,50 @@ describe('effective ESLint boundaries', () => {
 		const [result] = await eslint.lintText(source, { filePath });
 		expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
 	});
+	it.each([
+		'<button>Save changes</button>',
+		'<button>{#if ok}Save changes{/if}</button>',
+		'<input placeholder="search" />',
+		'<input aria-label="Search chats" />',
+		'<input aria-description="Search help" />',
+		'<p>{open ? "Open file" : "Closed file"}</p>',
+		'<p>{`Open ${name} file`}</p>',
+		'<button aria-label={open ? "Copied hash" : "Copy hash"}></button>',
+		'<button aria-label={`Copy ${name}`}></button>',
+	])('rejects untranslated text in %s', async (source) => {
+		const [result] = await eslint.lintText(
+			`<script lang="ts">let ok = true; let open = true; let name = "x"; let kind = "chat"; let label = "x"; let other = "y";</script>\n${source}`,
+			{ filePath: 'src/lib/components/example.svelte' },
+		);
+		expect(
+			result.messages.some(
+				(message) =>
+					message.ruleId === 'no-restricted-syntax' &&
+					message.message.includes('Add this text'),
+			),
+		).toBe(true);
+	});
+
+	it.each([
+		'<p><code>literal code</code></p>',
+		'<p><kbd>Ctrl</kbd></p>',
+		'<p class={open ? "Active" : "idle"}></p>',
+		'<p>{kind === "chat" ? label : other}</p>',
+		'<button aria-label={kind === "chat" ? label : other}></button>',
+		'<p title="G-42"></p>',
+		'<p>{branch || "HEAD"}</p>',
+	])('allows code, class names and keys in %s', async (source) => {
+		const [result] = await eslint.lintText(
+			`<script lang="ts">let open = true; let kind = "chat"; let label = "x"; let other = "y"; let branch = "";</script>\n${source}`,
+			{ filePath: 'src/lib/components/example.svelte' },
+		);
+		expect(
+			result.messages.filter(
+				(message) =>
+					message.ruleId === 'no-restricted-syntax' &&
+					message.message.includes('Add this text'),
+			),
+		).toEqual([]);
+	});
+
 });

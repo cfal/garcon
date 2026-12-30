@@ -9,6 +9,7 @@
 	import type { MarkdownLinkNavigateEvent } from '$lib/components/rich-text/Markdown.svelte';
 	import type { ResolveChatReference } from '$lib/chat/transcript/chat-reference.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	interface Props {
 		message: CompactionMessage;
@@ -50,8 +51,8 @@
 	const tokenLabel = $derived.by(() => {
 		if (message.preTokens === undefined || message.postTokens === undefined) return '';
 		return m.chat_message_compaction_tokens({
-			pre: message.preTokens.toLocaleString(),
-			post: message.postTokens.toLocaleString(),
+			pre: message.preTokens.toLocaleString(formatLocale()),
+			post: message.postTokens.toLocaleString(formatLocale()),
 		});
 	});
 

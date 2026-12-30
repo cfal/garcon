@@ -5,6 +5,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import type { ResendCandidate } from '$shared/chat-view';
 	import type { ChatReloadProgress } from '$shared/ws-events';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	let {
 		open,
@@ -28,9 +29,9 @@
 		if (cancelling) return m.sidebar_chats_reload_cancelling();
 		switch (progress?.phase) {
 			case 'reading':
-				return m.sidebar_chats_reload_progress_reading({ count: progress.rows.toLocaleString() });
+				return m.sidebar_chats_reload_progress_reading({ count: progress.rows.toLocaleString(formatLocale()) });
 			case 'saving':
-				return m.sidebar_chats_reload_progress_saving({ count: progress.rows.toLocaleString() });
+				return m.sidebar_chats_reload_progress_saving({ count: progress.rows.toLocaleString(formatLocale()) });
 			default:
 				return m.sidebar_chats_reload_progress_preparing();
 		}

@@ -5,6 +5,7 @@ import { createIndexedGitReviewFileBody, type GitReviewFileBody } from '$lib/git
 import { GitDiffSyntaxController } from '$lib/git/review/git-diff-syntax-controller.svelte.js';
 import { decideGitReviewBodyBudget } from '$lib/git/review/git-review-body-budget.js';
 import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';
+import * as m from '$lib/paraglide/messages.js';
 
 type PullRequestDiffDocument = Pick<
 	PullRequestDetail,
@@ -75,7 +76,7 @@ export class PullRequestDiffController {
 						patchIndex: null,
 						patch: null,
 						bodyState: 'error',
-						error: error instanceof Error ? error.message : 'Diff indexing failed.',
+						error: error instanceof Error ? error.message : m.git_review_index_failed(),
 					};
 					this.failedIndexBodies.add(failed);
 					return failed;
@@ -101,7 +102,7 @@ export class PullRequestDiffController {
 						patchIndex: null,
 						patch: null,
 						bodyState: 'error',
-						error: 'Diff exceeds the loaded review budget.',
+						error: m.git_review_budget_exceeded(),
 					};
 				const paths = Object.keys(next);
 				let retainedCount = paths.length;

@@ -40,6 +40,7 @@
 	import GarconMark from '$lib/components/shared/GarconMark.svelte';
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import * as m from '$lib/paraglide/messages.js';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	let { token, canonicalPath = null } = $props<{
 		token: string;
@@ -162,7 +163,7 @@
 	function formattedSharedDate(): string {
 		if (!sharedAt) return '';
 		return m.shared_view_shared_on({
-			date: new Date(sharedAt).toLocaleDateString(undefined, {
+			date: new Date(sharedAt).toLocaleDateString(formatLocale(), {
 				year: 'numeric',
 				month: 'long',
 				day: 'numeric',

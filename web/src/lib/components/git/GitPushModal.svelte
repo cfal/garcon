@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import MessageSlot from '$lib/components/shared/MessageSlot.svelte';
 	import Upload from '@lucide/svelte/icons/upload';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import type { GitRemoteEntry } from '$lib/api/git.js';
@@ -78,7 +79,9 @@
 			</div>
 
 			<div class="text-xs text-muted-foreground px-1">
-				{m.git_push_progress()} <span class="font-medium text-foreground">{currentBranch}</span>
+				<MessageSlot message={(branch) => m.git_push_progress({ branch })}>
+					<span class="font-medium text-foreground">{currentBranch}</span>
+				</MessageSlot>
 				&rarr;
 				<span class="font-medium text-foreground">{selectedRemote}/{currentBranch}</span>
 			</div>

@@ -1,0 +1,35 @@
+---
+title: Garcon 手册
+description: 安装 Garcon，在项目中运行编码智能体，并跨多台机器管理工作。
+sidebar:
+  label: 概览
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+[Garcon](https://garconcode.com/) 是一个自托管的编码智能体工作区。在一台机器上运行控制器，在浏览器中打开它，即可在同一个项目中使用智能体、文件、Git 和终端协同工作。
+
+<CardGrid>
+  <LinkCard title="开始你的第一个聊天" href="/zh-cn/getting-started/" description="安装 Garcon、创建账号，并给智能体分配一个任务。" />
+  <LinkCard title="设置你的工作区" href="/zh-cn/workspace/" description="让聊天、差异和终端并排显示。" />
+  <LinkCard title="连接另一台机器" href="/zh-cn/executors/connect/" description="在你的仓库和工具所在的机器上运行智能体。" />
+  <LinkCard title="自动化工作流" href="/zh-cn/workflows/" description="先模拟工作流，再启动实际运行。" />
+</CardGrid>
+
+## 首次设置 {#first-setup}
+
+- <span id="requirements">**要求。**</span>准备 Git、现代浏览器，以及一个智能体登录凭据或 API 提供商。
+- <span id="install">**安装。**</span>选择 [Linux x86-64 或 Apple Silicon Mac 安装器](/zh-cn/installation/)、[源码构建](/zh-cn/installation/#source-installation)或 [Docker](/zh-cn/installation/#docker)。
+- <span id="account">**账号。**</span>首次启动时[创建账号](/zh-cn/security/#account-and-sessions)。
+- <span id="connect">**连接。**</span>在将要运行智能体的机器上配置[提供商](/zh-cn/providers/)。
+- <span id="first-chat">**第一个聊天。**</span>[选择机器、项目和模型](/zh-cn/getting-started/#start-your-first-chat)，或[从 CLI 启动聊天](/zh-cn/cli/#discover-and-start)。
+
+## 第一个聊天之后 {#beyond-the-first-chat}
+
+- 先让一个智能体诊断 bug，再[在同一个聊天中切换智能体](/zh-cn/switching-agents/)来修复它。
+- 使用 [Garcon Script](/zh-cn/garcon-script/) 收集两份独立的审查意见。
+- <span id="skills">[Garcon Skills](/zh-cn/skills/)</span> 让智能体在你的工作区中协调工作。
+- <span id="configuration">[服务器选项](/zh-cn/configuration/)</span>和[设置](/zh-cn/settings/)涵盖控制器和浏览器偏好设置。
+- <span id="security">[身份验证与执行器信任](/zh-cn/security/)</span>说明了对外暴露安装实例前需要检查的事项。
+
+本手册跟随开发构建版本编写。功能可能与最新的[稳定版本](https://github.com/cfal/garcon/releases/latest)有所不同。请让控制器、CLI 和执行器保持相同的构建版本。

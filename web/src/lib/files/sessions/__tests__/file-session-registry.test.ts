@@ -1504,6 +1504,43 @@ describe('FileSessionRegistry', () => {
 		expect(harness.getFileRevision).toHaveBeenCalledTimes(2);
 	});
 
+	it('skips repeated reads of invalid UTF-8 until refresh or a new revision', async () => {
+		const { registry, getFileRevision, readText } = createHarness();
+		const opened = (await registry.open(request('src/file.ts')))!;
+		await vi.waitFor(() => expect(opened.loading).toBe(false));
+		readText.mockClear();
+		const revision = 'v1:invalid';
+		getFileRevision
+			.mockResolvedValueOnce({ status: 'ready', revision: 'v1:before-read' })
+			.mockResolvedValue({ status: 'ready', revision });
+		const error = new ApiError(400, 'Invalid UTF-8', 'FILE_INVALID_UTF8', undefined, false, {
+			revision,
+		});
+		readText.mockRejectedValue(error);
+
+		for (let i = 0; i < 3; i++) await registry.checkFreshness(opened.id);
+		expect(getFileRevision).toHaveBeenCalledTimes(3);
+		expect(readText).toHaveBeenCalledTimes(1);
+		expect(opened.freshnessError).toBe(error.message);
+		expect(opened.loadedRevision).toBe('v1:initial');
+		expect(opened.content).toBe('initial');
+
+		await registry.refresh(opened.id);
+		expect(readText).toHaveBeenCalledTimes(2);
+		getFileRevision.mockResolvedValue({ status: 'ready', revision: 'v1:fixed' });
+		readText.mockResolvedValue({
+			content: 'fixed',
+			path: '/workspace/src/file.ts',
+			revision: 'v1:fixed',
+		});
+		await registry.checkFreshness(opened.id);
+		expect(opened.content).toBe('fixed');
+		expect(opened.loadedRevision).toBe('v1:fixed');
+		expect(opened.freshnessError).toBeNull();
+		expect(opened.refreshError).toBeNull();
+		await registry.destroyAll();
+	});
+
 	it('treats deletion as stale without turning polling errors into changes', async () => {
 		const harness = createHarness();
 		const missing = await harness.registry.open(request('src/missing.ts'));

@@ -18,6 +18,7 @@ import {
 	gitTargetIdentity,
 	type GitTarget,
 } from './git-target.js';
+import * as m from '$lib/paraglide/messages.js';
 
 const TARGET_CACHE_LIMIT = 8;
 
@@ -356,9 +357,7 @@ export class GitTargetSessionController implements PortableSingletonController {
 			) {
 				return false;
 			}
-			this.lastError = `Failed to load Git targets: ${
-				error instanceof Error ? error.message : String(error)
-			}`;
+			this.lastError = m.git_targets_load_failed({ detail: error instanceof Error ? error.message : String(error) });
 			const fallback = this.fallbackTarget;
 			this.targets = fallback ? [gitTargetCandidateFromTarget(fallback)] : [];
 			this.activeTarget = fallback;
@@ -542,9 +541,7 @@ export class GitTargetSessionController implements PortableSingletonController {
 		try {
 			await this.refreshForInvalidation(effectiveProjectKey, recoveryVersion);
 		} catch (error) {
-			this.lastError = `Failed to refresh Git target after branch change: ${
-				error instanceof Error ? error.message : String(error)
-			}`;
+			this.lastError = m.git_target_refresh_failed({ detail: error instanceof Error ? error.message : String(error) });
 		}
 	}
 

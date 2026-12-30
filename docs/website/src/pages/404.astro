@@ -1,11 +1,24 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { languages } from '../../metadata.mjs';
+
+const homes = Object.entries(languages).map(([prefix, { label, lang }]) => ({
+  href: prefix === 'root' ? '/' : `/${prefix}/`,
+  label,
+  lang,
+}));
 ---
 
 <StarlightPage frontmatter={{ title: 'Page not found', template: 'splash', pagefind: false }}>
   <p>
-    This address does not match a manual page.
-    <a href="/">Browse the manual</a>, use search above or visit the
-    <a href="https://garconcode.com/">Garcon website</a>.
+    This address does not match a manual page. Open the manual in your language, use search above or
+    visit the <a href="https://garconcode.com/">Garcon website</a>.
   </p>
+  <ul>
+    {homes.map(({ href, label, lang }) => <li><a href={href} hreflang={lang} lang={lang}>{label}</a></li>)}
+  </ul>
 </StarlightPage>
+
+<style is:global>
+  starlight-lang-select { display: none; }
+</style>

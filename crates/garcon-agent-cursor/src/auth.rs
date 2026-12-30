@@ -10,7 +10,7 @@ use crate::{cli_process, config::CursorConfig};
 pub(crate) fn parse_cursor_status(
     stdout: &str,
     stderr: &str,
-    exit_code: Option<i32>,
+    exit_code: i32,
 ) -> ExecutorResult<AgentAuthStatus> {
     let body = garcon_js::json::parse(if stdout.is_empty() { "{}" } else { stdout })
         .map_err(|_| "Cursor status output is not valid JSON.")?;
@@ -31,8 +31,7 @@ pub(crate) fn parse_cursor_status(
         message.map_or_else(
             || {
                 if stderr.is_empty() {
-                    let code = exit_code.map_or_else(|| "unknown".into(), |code| code.to_string());
-                    format!("Cursor status exited with code {code}")
+                    format!("Cursor status exited with code {exit_code}")
                 } else {
                     trim(stderr).into()
                 }
@@ -70,7 +69,7 @@ pub async fn get_cursor_auth_status(config: &CursorConfig) -> ExecutorResult<Age
             Duration::from_secs(5),
         )
         .await?;
-        parse_cursor_status(&result.stdout, &result.stderr, result.exit.ok())
+        parse_cursor_status(&result.stdout, &result.stderr, result.exit)
     }
     .await;
     Ok(result.unwrap_or_else(|error| AgentAuthStatus {

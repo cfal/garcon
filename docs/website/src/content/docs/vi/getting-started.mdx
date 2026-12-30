@@ -1,0 +1,50 @@
+---
+title: "Bắt đầu"
+description: "Cài đặt Garcon, tạo tài khoản, kết nối tác nhân và hoàn tất cuộc trò chuyện đầu tiên trong không gian làm việc trình duyệt tự lưu trữ."
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Garcon chạy các tác nhân lập trình trong một không gian làm việc trên trình duyệt. Bắt đầu trên một máy tính, rồi thêm các trình thực thi từ xa mà không phải chuyển quy trình làm việc hằng ngày của bạn sang một giao diện khác.
+
+## Cài đặt và khởi động {#install-and-start}
+
+Trên Linux x86-64 hoặc macOS chạy Apple Silicon, hãy cài bản đóng gói ổn định trên máy tính sẽ lưu trữ bộ điều khiển của bạn. Bạn cần Git, một trình duyệt hiện đại và CLI tác nhân đã đăng nhập hoặc nhà cung cấp API. Thay `~/repos` bằng một thư mục có sẵn chứa các dự án của bạn.
+
+```sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+garcon-controller --project-base-dir ~/repos
+```
+
+Bản đóng gói bao gồm bộ điều khiển, trình thực thi và CLI viết bằng Rust. Cài bất kỳ CLI tác nhân lập trình nào riêng trên máy tính chạy tác nhân đó. Trên Linux arm64, hãy dùng [Docker](/vi/installation/#docker) hoặc [build từ mã nguồn](/vi/installation/#source-installation). Xem [bản cập nhật Canary](/vi/installation/#updates) để biết về các bản thử nghiệm (prerelease).
+
+Mở `http://127.0.0.1:8080`. Trong lần khởi chạy đầu tiên, hãy tạo tài khoản tại `/setup`. Garcon tự động đăng nhập bạn và mở không gian làm việc. Xác thực được bật theo mặc định. Để dùng trình duyệt của một máy tính khác, hãy cấu hình địa chỉ bind có thể truy cập được cùng HTTPS thay vì tắt xác thực. Xem [triển khai](/vi/deployment/).
+
+## Kết nối tác nhân {#connect-an-agent}
+
+Mở **Cài đặt > Máy chủ > Nhà cung cấp**. Đăng nhập vào Claude Code, Codex hoặc Google Antigravity. Bạn cũng có thể thêm nhà cung cấp API tùy chỉnh. Với Amp, Cursor Agent, Factory Droid, OpenCode hoặc Pi, hãy dùng **Tác nhân khác** và cấu hình CLI tương ứng trên máy tính chạy tác nhân.
+
+Sự khả dụng của nhà cung cấp gắn với từng trình thực thi. Trên bản cài đặt một máy tính, hãy chọn Local. Với các máy từ xa, hãy chọn đúng trình thực thi dự định và gán các nhà cung cấp tùy chỉnh cho trình thực thi đó. Đăng nhập trên laptop của bạn không xác thực được cho worker từ xa. Xem [nhà cung cấp và mô hình](/vi/providers/).
+
+## Bắt đầu cuộc trò chuyện đầu tiên {#start-your-first-chat}
+
+<Steps>
+
+1. Chọn **Cuộc trò chuyện mới**.
+2. Chọn trình thực thi, rồi chọn thư mục dự án trên máy tính đó. Local được chọn ngầm khi đó là trình thực thi duy nhất được cấu hình.
+3. Chọn tác nhân, mô hình, mức suy luận được hỗ trợ và chế độ quyền. Chọn chỉ dẫn mở đầu nếu bạn cần các chỉ dẫn dùng lại được.
+4. Nhập một tác vụ có phạm vi rõ ràng, chẳng hạn như “Giải thích trình xử lý yêu cầu và chỉ ra các bài kiểm thử của nó. Không thay đổi tệp nào.”
+5. Gửi prompt. Kiểm tra các lệnh gọi công cụ và phản hồi yêu cầu phê duyệt trong bản ghi hội thoại.
+
+</Steps>
+
+Thư mục dự án là ngữ cảnh thực thi, không phải bản sao được tải lên. Tác nhân, tệp, terminal và các thao tác Git đều chạy trực tiếp trên bản checkout của máy tính đó.
+
+## Xem lại kết quả {#review-the-result}
+
+Mở Git cạnh cuộc trò chuyện để kiểm tra các thay đổi. Dùng terminal để chạy các bước kiểm tra liên quan. Chỉ stage những thay đổi bạn định commit, rồi commit và push. Việc đóng chế độ xem cuộc trò chuyện không có nghĩa là công việc của nó đã dừng; hãy dùng nút Dừng của cuộc trò chuyện khi cần.
+
+Để một tác nhân khác hành động dựa trên phần giải thích, hãy [chuyển tác nhân trong cùng cuộc trò chuyện](/vi/switching-agents/) và yêu cầu nó triển khai cùng kiểm thử thay đổi.
+
+Để làm việc song song, hãy tạo một cuộc trò chuyện khác và dùng worktree riêng khi các tác nhân có thể cùng sửa những tệp trùng nhau. [Điều hướng không gian làm việc](/vi/workspace/) giải thích cửa sổ và tab; [trình thực thi](/vi/executors/) giải thích cách thêm một máy tính khác.

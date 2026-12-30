@@ -252,6 +252,9 @@ describe('QueuedInputEditorDialog', () => {
 
 		await fireEvent.input(textarea, { target: { value: 'Updated content' } });
 		expect((save as HTMLButtonElement).disabled).toBe(false);
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: true });
+		await fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true, keyCode: 229 });
+		expect(onReplace).not.toHaveBeenCalled();
 		await fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
 		await waitFor(() => {
 			expect(onReplace).toHaveBeenCalledWith('entry-0', 'Updated content', 1);

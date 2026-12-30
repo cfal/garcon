@@ -18,7 +18,7 @@ The controller, executor and CLI are native Rust programs. You only need Rust an
 Install Git and the agent CLIs you plan to use separately. Workbench Push needs Git 2.29 or newer. For pull requests, install and authenticate GitHub CLI (`gh`). Sign in under the account that runs Garcon. Replace `~/repos` with an existing directory containing your projects.
 
 ```sh
-curl -q -fsSL https://garconcode.com/install.sh | sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```
@@ -84,7 +84,7 @@ docker compose exec garcon gh auth login
 The [installer for Linux x86-64 and macOS on Apple Silicon](#linux-and-macos) installs the latest stable release. To try the rolling [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary), run
 
 ```sh
-curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- --canary
 ```
 
 Canary assets are replaced in place. Back up first, rerun the installer for your chosen channel on each machine and restart Garcon. Run the stable command again to return to stable.

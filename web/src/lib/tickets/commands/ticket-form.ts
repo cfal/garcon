@@ -83,5 +83,6 @@ export function submitTicketForm(draft: TicketDraftState): Promise<void> {
 }
 
 export function isTicketSubmitKey(event: KeyboardEvent, title = false): boolean {
-	return !event.isComposing && event.key === 'Enter' && (title || event.metaKey || event.ctrlKey);
+	if (event.isComposing || event.keyCode === 229) return false;
+	return event.key === 'Enter' && (title || event.metaKey || event.ctrlKey);
 }

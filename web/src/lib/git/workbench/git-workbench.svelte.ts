@@ -26,6 +26,7 @@ import {
 import { GitVirtualReviewDocumentController } from '$lib/git/review/git-virtual-review-document.svelte.js';
 import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';
 import { readGarconDebugFlag } from '$lib/utils/debug-flags.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface GitWorkbenchStoreOptions {
 	runMutation?: GitWorkbenchMutationRunner;
@@ -325,7 +326,7 @@ export class GitWorkbenchStore {
 
 	ensureFreshForGitMutation(): boolean {
 		if (this.target && !this.isExternallyStale && (this.options.canMutate?.() ?? true)) return true;
-		this.surfaceError('Refresh the Git workbench before modifying changes.');
+		this.surfaceError(m.git_workbench_refresh_first());
 		return false;
 	}
 
@@ -360,7 +361,7 @@ export class GitWorkbenchStore {
 		if (!this.isCurrentTarget(project)) return;
 		const nextTab = this.treeState.preferredTabForFile(filePath);
 		if (!nextTab) {
-			this.surfaceError(`File is not available in the current Git target: ${filePath}`);
+			this.surfaceError(m.git_workbench_file_unavailable({ path: filePath }));
 			return;
 		}
 		if (this.treeState.activeTab !== nextTab) this.setActiveTab(nextTab);
@@ -497,7 +498,7 @@ export class GitWorkbenchStore {
 			this.repositoryError = null;
 			if (this.loadedWorkbenchFingerprint !== null) this.freshness.isStale = true;
 			this.surfaceError(
-				`Failed to load Git workbench: ${error instanceof Error ? error.message : String(error)}`,
+				m.git_workbench_load_failed({ detail: error instanceof Error ? error.message : String(error) }),
 			);
 		} finally {
 			if (this.snapshotLoadAbort === controller) this.snapshotLoadAbort = null;

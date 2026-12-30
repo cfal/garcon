@@ -25,7 +25,7 @@ async function recordReadiness(context: BrowserContext, reports: ReadySurface[])
         let surface: ReadySurface = 'other';
         if (document.querySelector('[data-auth-recovery]')) surface = 'recovery';
         else if (document.querySelector('button[aria-label="More actions"]')) surface = 'shell';
-        else if (document.querySelector('input#username') && location.pathname === '/setup') surface = 'setup';
+        else if (document.querySelector('input[name="language"]') && location.pathname === '/setup') surface = 'setup';
         else if (document.querySelector('input[name="username"]') && location.pathname === '/login') surface = 'login';
         void window.recordNativeReady(surface);
       },
@@ -106,7 +106,7 @@ test('native readiness follows mounted login, setup, shell and recovery, not aut
     try {
       const setup = await setupContext.newPage();
       await setup.goto(`${base}/setup`);
-      await browserExpect(setup.locator('input#username')).toBeVisible();
+      await browserExpect(setup.getByRole('heading', { name: 'Welcome to Garcon', exact: true })).toBeVisible();
       await browserExpect.poll(() => setupReports).toEqual(['setup']);
     } finally { await setupContext.close(); }
   });

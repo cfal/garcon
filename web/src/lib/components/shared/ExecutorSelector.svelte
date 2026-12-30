@@ -81,7 +81,7 @@
 
 	function unavailableLabel(executor: ExecutorsStore['executors'][number]): string {
 		if (!executors.isReady(executor.id)) return executorStatus(executor);
-		return service === 'files' ? 'Files unavailable' : 'Git unavailable';
+		return service === 'files' ? m.workspace_files_unavailable() : m.workspace_git_unavailable();
 	}
 </script>
 

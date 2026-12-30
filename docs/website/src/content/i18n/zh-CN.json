@@ -1,0 +1,22 @@
+{
+  "search.label": "搜索手册",
+  "diagram.browser": "你的浏览器",
+  "diagram.browserLink": "HTTPS 和 WebSocket",
+  "diagram.controller": "Garcon 控制器",
+  "diagram.localExecutor": "控制器主机上的本地执行器",
+  "diagram.executorLink": "加密的执行器连接",
+  "diagram.developmentMachine": "开发机",
+  "diagram.buildMachine": "构建机",
+  "diagram.remoteExecutor": "远程执行器",
+  "diagram.caption": "每个执行器使用自己的文件、凭据和工具。",
+  "sidebar.start": "入门",
+  "sidebar.workspace": "工作区",
+  "sidebar.context": "上下文",
+  "sidebar.development": "开发",
+  "sidebar.agents": "智能体与提供商",
+  "sidebar.machines": "机器",
+  "sidebar.automation": "自动化",
+  "sidebar.operations": "运维",
+  "sidebar.reference": "参考",
+  "sidebar.website": "Garcon 网站"
+}

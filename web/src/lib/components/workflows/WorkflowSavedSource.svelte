@@ -8,7 +8,7 @@
 </script>
 
 {#if chat}
-	<p>Saved by <WorkflowSavingChat id={chat} /></p>
+	<p><WorkflowSavingChat id={chat} /></p>
 {/if}
 <details>
 	<summary class="cursor-pointer font-medium">{m.workflow_source_label()}</summary>

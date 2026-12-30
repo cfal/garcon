@@ -417,7 +417,7 @@
 						</div>
 					</CollapsibleBody>
 					{#if asUser.images}
-						<UserMessageAttachments attachments={asUser.images} />
+						<UserMessageAttachments attachments={asUser.images} {acquireTransientActivity} />
 					{/if}
 				</div>
 				{/snippet}

@@ -108,6 +108,7 @@
 		isMobile?: boolean;
 		keyboardHeight?: number;
 		inheritsQueuedOwner?: boolean;
+		hasPendingHandoff?: boolean;
 		steerWithCtrlEnter?: boolean;
 		chatMaxWidth?: ChatMaxWidth;
 		snippetTrigger?: string;
@@ -166,6 +167,7 @@
 		isMobile = false,
 		keyboardHeight = 0,
 		inheritsQueuedOwner = false,
+		hasPendingHandoff = false,
 		steerWithCtrlEnter = true,
 		chatMaxWidth = 'medium',
 		snippetTrigger = ';;',
@@ -627,6 +629,7 @@
 	{isPresented}
 	{composerEditorOpenRequestId}
 	{inheritsQueuedOwner}
+	{hasPendingHandoff}
 	{directAdmissionPending}
 	{requiresQueuedSubmission}
 	{onChooseProjectFolder}

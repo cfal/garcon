@@ -9,6 +9,9 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_agents_common::{
+    execution::admission::check_signal, shared::shared_probe::wait_unless_aborted,
+};
 use garcon_base::{
     log::AgentLogger,
     panic_containment::{defer, test_fault},
@@ -18,6 +21,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use serde_json::{Map, json};
 use tokio::{sync::oneshot, task::spawn_local};
+use tokio_util::sync::CancellationToken;
 
 use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
@@ -32,6 +36,7 @@ use super::{
 use crate::logging::log_fields;
 
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const MAX_STALE_AGE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[async_trait(?Send)]
@@ -88,22 +93,53 @@ impl OpenCodeModelDiscovery {
     }
 
     pub async fn get_models(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
-        let available = match self.host() {
-            Some(host) => host.is_available().await,
-            None => false,
-        };
+        self.get_models_for_catalog(true, None)
+            .await
+            .unwrap_or_default()
+    }
+
+    pub(crate) async fn get_models_for_catalog(
+        self: &Rc<Self>,
+        allow_stale: bool,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
+        check_signal(signal)?;
+        let available = wait_unless_aborted(
+            async {
+                Ok::<_, Box<dyn std::error::Error>>(match self.host() {
+                    Some(host) => host.is_available().await,
+                    None => false,
+                })
+            },
+            signal,
+        )
+        .await?;
         if !available {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        if self
-            .host()
-            .is_some_and(|host| host.is_temporarily_unavailable())
-            || self.cache_is_fresh()
+        if self.cache_is_fresh()
+            || self
+                .host()
+                .is_some_and(|host| host.is_temporarily_unavailable())
         {
-            return self.models();
+            return Ok(self.models());
         }
+        let has_warm_catalog = allow_stale && self.cache_can_revalidate();
+        let pending = self.start_refresh();
+        if has_warm_catalog {
+            drop(pending);
+            return Ok(self.models());
+        }
+        wait_unless_aborted(
+            async move { Ok::<_, Box<dyn std::error::Error>>(pending.await) },
+            signal,
+        )
+        .await
+    }
+
+    fn start_refresh(self: &Rc<Self>) -> PendingModels {
         let pending = self.pending.borrow().clone();
-        let pending = pending.unwrap_or_else(|| {
+        pending.unwrap_or_else(|| {
             let (send, receive) = oneshot::channel();
             let pending = async move { receive.await.unwrap_or_default() }
                 .boxed_local()
@@ -125,8 +161,7 @@ impl OpenCodeModelDiscovery {
                 }
             });
             pending
-        });
-        pending.await
+        })
     }
 
     pub async fn declared_thinking_modes(
@@ -137,7 +172,9 @@ impl OpenCodeModelDiscovery {
         if cached.is_some() || self.cache_is_fresh() {
             return cached;
         }
-        self.get_models().await;
+        self.get_models_for_catalog(false, None)
+            .await
+            .unwrap_or_default();
         self.cached_modes(model)
     }
 
@@ -185,17 +222,29 @@ impl OpenCodeModelDiscovery {
         self.host().map(|host| host.instance_generation())
     }
 
-    fn cache_is_fresh(&self) -> bool {
-        let ttl = self.options.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL);
+    fn cache_age(&self) -> Option<Duration> {
         let now = self.options.clock.now_ms();
         self.cache
             .borrow()
             .as_ref()
             .and_then(|cache| cache.fetched_at)
-            .is_some_and(|fetched_at| {
+            .map(|fetched_at| {
                 Duration::from_millis(u64::try_from(now.saturating_sub(fetched_at)).unwrap_or(0))
-                    < ttl
             })
+    }
+
+    fn cache_is_fresh(&self) -> bool {
+        let ttl = self.options.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL);
+        self.cache_age().is_some_and(|age| age < ttl)
+    }
+
+    fn cache_can_revalidate(&self) -> bool {
+        self.cache_age().is_some_and(|age| age < MAX_STALE_AGE)
+            && self
+                .cache
+                .borrow()
+                .as_ref()
+                .is_some_and(|cache| !cache.models.is_empty())
     }
 
     async fn load(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {

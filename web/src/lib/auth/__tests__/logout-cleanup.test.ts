@@ -31,6 +31,7 @@ it('clears Garcon credentials, drafts, snapshots and paths without clearing unre
 		'workspace_layout_v2',
 		'garcon-tickets-preferences-v1',
 		'garcon.credential-update-pending',
+		'pref_language',
 	])
 		localStorage.setItem(key, 'private');
 	for (const key of [

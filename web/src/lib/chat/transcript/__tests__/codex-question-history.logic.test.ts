@@ -38,7 +38,7 @@ describe('Codex question history round-trip', () => {
 
   test('shows a skipped native result without a raw JSON reason', () => {
     expect(reconstruct({ answers: {}, toolUseResult: { answers: {}, textAnswers: {} } }))
-      .toMatchObject({ allowed: false, reason: 'User skipped question' });
+      .toMatchObject({ allowed: false, reason: 'Question skipped' });
   });
 
   test('round-trips selected options and notes without converting them to Other', () => {

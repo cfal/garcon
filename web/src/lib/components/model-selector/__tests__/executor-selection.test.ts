@@ -18,7 +18,7 @@ function metadata(id: string): AgentMetadata {
 	};
 }
 
-function fixture(remoteAgent = 'sample', executor: 'fixed' | 'select' = 'select') {
+function fixture(remoteAgent = 'sample', executor: 'fixed' | 'select' = 'select', effort?: 'select') {
 	const executors = new ExecutorsStore();
 	executors.applySnapshot([localExecutor, remoteExecutor]);
 	const catalog = new ModelCatalogStore();
@@ -32,7 +32,7 @@ function fixture(remoteAgent = 'sample', executor: 'fixed' | 'select' = 'select'
 	const onChange = vi.fn();
 	const selector = new ModelSelectorState({
 		modelCatalog: catalog, executors, value: { executorId: 'local', agentId: 'sample', model: 'same' },
-		mode: { executor, agent: 'select', source: 'select', surface: 'composer' },
+		mode: { executor, agent: 'select', source: 'select', surface: 'composer', ...(effort ? { effort } : {}) },
 		getRecents: (executorId) => buildModelSelectorRecents(catalog.forExecutor(executorId), [
 			{ agentId: 'sample', model: 'same', apiProviderId: null, modelEndpointId: null, modelProtocol: null },
 			{ executorId: remoteExecutor.id, agentId: remoteAgent, model: 'same', apiProviderId: null, modelEndpointId: null, modelProtocol: null },
@@ -121,6 +121,84 @@ describe('model selector executor selection', () => {
 		expect(selector.agentId).toBe('remote-only');
 		selector.selectModel('same');
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ executorId: remoteExecutor.id, agentId: 'remote-only' }));
+	});
+
+	it('retains the preferred agent when an empty first refresh is followed by a populated catalog', async () => {
+		const { selector, remote } = fixture();
+		selector.openDraft();
+		remote.agentMetadata = {};
+		remote.agentModels = {};
+		await selector.selectExecutor(remoteExecutor.id);
+		expect(selector.agentId).toBe('sample');
+		vi.mocked(remote.refreshIfStale).mockImplementationOnce(async () => {
+			remote.agentMetadata = { sample: metadata('sample') };
+			remote.agentModels = { sample: [{ value: 'same', label: 'Recovered worker model' }] };
+			remote.lastValidatedAt = Date.now();
+			remote.version += 1;
+		});
+		await remote.refreshIfStale();
+		expect(selector.agentId).toBe('sample');
+		expect(selector.filteredModelRows.items.map(row => row.label)).toContain('Recovered worker model');
+	});
+
+	it('clears a disappearing agent and its pending model during refresh reconciliation', async () => {
+		const { selector, remote, onChange } = fixture('sample', 'select', 'select');
+		selector.openDraft();
+		const response = Promise.withResolvers<void>();
+		remote.agentMetadata = {
+			sample: metadata('sample'),
+			other: { ...metadata('other'), supportedThinkingModes: ['none', 'high'] },
+		};
+		remote.agentModels = {
+			sample: [{ value: 'same', label: 'Worker model' }],
+			other: [{ value: 'other', label: 'Other model' }],
+		};
+		vi.mocked(remote.refreshIfStale).mockReturnValue(response.promise);
+		const pending = selector.selectExecutor(remoteExecutor.id);
+		selector.selectAgent('other');
+		selector.selectModel('other');
+		remote.agentMetadata = { sample: metadata('sample') };
+		remote.agentModels = { sample: [{ value: 'same', label: 'Worker model' }] };
+		remote.version += 1;
+		response.resolve();
+		await pending;
+		expect(selector.agentId).toBe('sample');
+		expect(selector.currentModelValue).toBe('');
+		expect(selector.filteredModelRows.items.map(row => row.label)).toContain('Worker model');
+		selector.commitAndClose();
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: 'keeps an unchanged list', initial: ['A', 'B'], replacement: ['A', 'B'], bumpVersion: false, expectedIndex: 1, expected: 'B' },
+		{ name: 'shifts the highlighted model earlier', initial: ['A', 'B', 'C'], replacement: ['B', 'C'], bumpVersion: true, expectedIndex: 0, expected: 'B' },
+		{ name: 'reorders the highlighted model later', initial: ['A', 'B', 'C'], replacement: ['A', 'C', 'B'], bumpVersion: true, expectedIndex: 2, expected: 'B' },
+		{ name: 'shrinks the highlighted model list', initial: ['A', 'B'], replacement: ['B'], bumpVersion: true, expectedIndex: 0, expected: 'B' },
+		{ name: 'removes the highlighted model', initial: ['A', 'B', 'C'], replacement: ['A', 'C'], bumpVersion: true, expectedIndex: 0, expected: 'A' },
+	])('maintains the active row when a warm executor refresh $name', async ({ initial, replacement, bumpVersion, expectedIndex, expected }) => {
+		const { selector, remote, onChange } = fixture();
+		selector.openDraft();
+		remote.agentMetadata = { sample: metadata('sample') };
+		remote.agentModels = {
+			sample: initial.map(value => ({ value, label: value })),
+		};
+		remote.lastValidatedAt = Date.now();
+		const response = Promise.withResolvers<void>();
+		vi.mocked(remote.refreshIfStale).mockReturnValue(response.promise);
+		const pending = selector.selectExecutor(remoteExecutor.id);
+		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), 6);
+		expect(selector.activeModelIndex).toBe(1);
+		if (bumpVersion) {
+			remote.agentModels = { sample: replacement.map(value => ({ value, label: value })) };
+			remote.version += 1;
+		}
+		response.resolve();
+		await pending;
+		expect(selector.activeModelIndex).toBe(expectedIndex);
+		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'Enter' }), 6);
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			executorId: remoteExecutor.id, agentId: 'sample', model: expected,
+		}));
 	});
 
 	it('discards a pending executor selection on close and rejects offline commits', async () => {

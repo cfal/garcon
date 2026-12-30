@@ -822,7 +822,7 @@ export class CommitController implements PortableSingletonController {
 				runningMode: null,
 				desiredSelected: intent.error ? intent.desiredSelected : intent.actualSelected,
 				error: intent.isRunning
-					? 'Git operation was interrupted. Inspect the repository before trying again.'
+					? m.git_operation_interrupted()
 					: intent.error,
 			};
 		}

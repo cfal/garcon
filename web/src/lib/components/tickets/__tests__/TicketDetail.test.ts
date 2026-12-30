@@ -207,6 +207,7 @@ it.each(['create', 'fields'] as const)(
 		view.fields(kind);
 		const title = screen.getByRole('textbox', { name: 'Title' });
 		await fireEvent.keyDown(title, { key: 'Enter', ctrlKey: true, isComposing: true });
+		await fireEvent.keyDown(title, { key: 'Enter', ctrlKey: true, keyCode: 229 });
 		expect(view.onSubmitted).not.toHaveBeenCalled();
 		await fireEvent.keyDown(title, { key: 'Enter' });
 		expect(view.onSubmitted).toHaveBeenCalledTimes(kind === 'create' ? 1 : 0);

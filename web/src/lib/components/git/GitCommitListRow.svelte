@@ -4,6 +4,7 @@
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import type { GitHistoryCommitListItem } from '$lib/api/git.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	interface GitCommitListRowProps {
 		commit: GitHistoryCommitListItem;
@@ -35,7 +36,7 @@
 	function formatDate(value: string): string {
 		const date = new Date(value);
 		if (Number.isNaN(date.getTime())) return value;
-		return new Intl.DateTimeFormat(undefined, {
+		return new Intl.DateTimeFormat(formatLocale(), {
 			month: 'short',
 			day: 'numeric',
 			hour: '2-digit',
@@ -132,8 +133,8 @@
 			type="button"
 			class="pointer-events-auto self-center rounded p-1 text-muted-foreground opacity-70 hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-interactive-accent"
 			tabindex={active ? 0 : -1}
-			title={copied ? 'Copied commit hash' : 'Copy commit hash'}
-			aria-label={copied ? 'Copied commit hash' : 'Copy commit hash'}
+			title={copied ? m.git_commit_copied_hash() : m.git_commit_copy_hash()}
+			aria-label={copied ? m.git_commit_copied_hash() : m.git_commit_copy_hash()}
 			onpointerdown={onActivate}
 			onclick={copyCommitHash}
 		>

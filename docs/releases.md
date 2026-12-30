@@ -165,13 +165,13 @@ No GitHub login is required.
 To install or update to the latest stable release, run
 
 ```sh
-curl -q -fsSL https://garconcode.com/install.sh | sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
 ```
 
 To install or update to the rolling [Canary prerelease](#rolling-canary), run
 
 ```sh
-curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- --canary
 ```
 
 The positional `canary` also works. Use `-h` or `--help` to print usage.

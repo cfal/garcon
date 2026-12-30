@@ -41,6 +41,11 @@
 		onFormSubmit?: () => void;
 		executors?: readonly ExecutorSnapshot[];
 		catalogError?: string | null;
+		catalogValidated?: boolean;
+		catalogRefreshing?: boolean;
+		catalogEmpty?: boolean;
+		catalogVersion?: number;
+		claudeModelValues?: readonly string[];
 		onRetryCatalog?: () => void;
 	}
 
@@ -60,6 +65,11 @@
 		onFormSubmit = () => {},
 		executors,
 		catalogError = null,
+		catalogValidated = true,
+		catalogRefreshing = false,
+		catalogEmpty = false,
+		catalogVersion,
+		claudeModelValues,
 		onRetryCatalog = () => {},
 	}: Props = $props();
 	const executorInventory = setExecutorsTestContext(untrack(() => executors));
@@ -68,10 +78,12 @@
 	}
 
 	let claudeModels = $derived.by<ModelOption[]>(() => {
-		const generated = Array.from({ length: modelCount }, (_, index): ModelOption => ({
-			value: `model-${index}`,
-			label: `Model ${index}`,
-		}));
+		const generated = claudeModelValues
+			? claudeModelValues.map((value): ModelOption => ({ value, label: value }))
+			: Array.from({ length: modelCount }, (_, index): ModelOption => ({
+					value: `model-${index}`,
+					label: `Model ${index}`,
+				}));
 		const withDuplicate = includeDuplicateModel
 			? [...generated, { value: 'same-model', label: 'same-model' }]
 			: generated;
@@ -119,6 +131,7 @@
 	] as SessionAgentId[]);
 
 	function modelsFor(agentId: string): ModelOption[] {
+		if (catalogEmpty) return [];
 		if (agentId === 'amp') return ampModels;
 		if (agentId === 'codex') return codexModels;
 		return directModelsByAgent[agentId] ?? claudeModels;
@@ -138,9 +151,18 @@
 		get error() {
 			return catalogError;
 		},
+		get isValidated() {
+			return catalogValidated;
+		},
+		get isRefreshing() {
+			return catalogRefreshing;
+		},
+		get version() {
+			return catalogVersion ?? (catalogEmpty ? 1 : 0);
+		},
 		forceRefresh: async () => onRetryCatalog(),
-		getSelectableAgents: () => selectableAgents,
-		getAgent: (agentId: string) => ({
+		getSelectableAgents: () => catalogEmpty ? [] : selectableAgents,
+		getAgent: (agentId: string) => catalogEmpty ? null : ({
 			id: agentId,
 			label: agentId === 'codex' ? 'Codex' : agentId === 'amp' ? 'Amp' : 'Claude',
 			description: '',
@@ -160,7 +182,7 @@
 		getAgentLabel: (agentId: string) =>
 			agentLabelFor(agentId, agentId === 'amp' ? 'Amp' : 'Claude'),
 		getModels: (agentId: string) => modelsFor(agentId),
-		getThinkingModes: (agentId: string, model?: string) => agentId === 'amp' ? [] :
+		getThinkingModes: (agentId: string, model?: string) => catalogEmpty || agentId === 'amp' ? [] :
 			THINKING_MODE_VALUES.filter((mode) => mode !== 'persistent' || model === 'model-0'),
 		getDefaultModel: (agentId: string) => modelsFor(agentId)[0]?.value ?? '',
 		getModelForSelection: modelForSelection,

@@ -28,6 +28,7 @@ export interface PromptComposerProps {
 	executionSettingsLocked?: boolean;
 
 	inheritsQueuedOwner?: boolean;
+	hasPendingHandoff?: boolean;
 	restoringQueuedSettings?: boolean;
 	requiresQueuedSubmission?: boolean;
 	isVisible?: boolean;

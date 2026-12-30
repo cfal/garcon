@@ -1,0 +1,50 @@
+---
+title: "Conceptos básicos"
+description: "Comprende controladores, ejecutores, proveedores, proyectos y chats, y cómo Garcon separa la ejecución de la organización del espacio de trabajo."
+---
+
+import ExecutionDiagram from '../../../components/ExecutionDiagram.astro';
+
+Garcon separa el lugar donde coordinas el trabajo de los equipos que lo ejecutan. Entender esa frontera evita la mayoría de los errores de configuración y de destino.
+
+## Controlador y ejecutores {#controller-and-executors}
+
+<ExecutionDiagram />
+
+El **controlador** sirve la interfaz del navegador y posee los chats del espacio de trabajo, las transcripciones conservadas, los tickets, las programaciones y la configuración compartida. Por defecto, el controlador inicia un proceso `garcon-executor` separado en su propio equipo para el trabajo en **Local**. Un **ejecutor remoto** es un proceso worker de confianza en otro equipo, con su propia cuenta, directorios, herramientas y sesiones nativas de agente.
+
+El navegador se conecta al controlador. Los ejecutores se conectan a él, o el controlador se conecta a ejecutores que escuchan conexiones. Ambas direcciones usan WebSockets autenticados y cifrados. Es un controlador con varios destinos de ejecución, no una flota de sesiones de navegador independientes.
+
+| Aspecto | Dónde pertenece |
+| --- | --- |
+| Cuenta del navegador, tickets del espacio de trabajo, programaciones | Controlador |
+| Perfiles personalizados de proveedores y sus asignaciones | Controlador |
+| Inicios de sesión nativos de agentes, procesos e historiales | Equipo que ejecuta |
+| Archivos, checkout de Git, shell y cadenas de herramientas instaladas | Equipo que ejecuta |
+| Tema, atajos y preferencias de la interfaz | Navegador actual |
+
+Dos equipos pueden tener ambos `/work/api` y contener archivos completamente distintos. Un destino de ejecución es el ejecutor **y** la ruta, nunca solo la ruta. Un destino remoto sin conexión no se convierte silenciosamente en Local.
+
+## Chats y sesiones nativas {#chats-and-native-sessions}
+
+Un chat de Garcon tiene un ID de chat estable, ejecutor, directorio, ajustes de agente y una transcripción visible. Su sesión nativa pertenece a la integración seleccionada. La transcripción conservada y el historial nativo del proveedor están relacionados, pero no son intercambiables.
+
+**Bifurcación** inicia una rama de una conversación. **Traspaso** lleva el contexto a una continuación o a una configuración de ejecución nueva. Ninguno copia tu repositorio.
+
+**Delegación** establece un chat principal para el anidamiento en la barra lateral y los filtros `parent:<id>`. Usa `--parent` al iniciar un chat desde la CLI o `set-parent` para cambiar la relación más tarde. La función `start_child_chat` de un script crea un chat hijo nuevo por defecto. Con `copy_history=True`, también registra una bifurcación.
+
+Una ejecución de [flujo de trabajo](/es/workflows/) es un elemento del espacio de trabajo junto a los chats. Comparte la barra lateral, el orden y el espacio de ID, y se abre en el panel principal con su grafo y sus pasos. Los chats que crea una ejecución se sitúan debajo de ella.
+
+## Tres formas de organizar el trabajo {#three-ways-to-organize-work}
+
+- **Mapa de chats:** sigue el linaje inmutable de bifurcaciones y traspasos. Cambiar el chat principal de una delegación deja el mapa sin cambios.
+- **Lienzo:** ordena espacialmente chats seleccionados, agrúpalos en cajas y conecta trabajos relacionados.
+- **Tablero de chats:** coloca chats en columnas que coinciden por etiquetas y aplica transiciones de etiquetas cuando el trabajo avanza.
+
+Los **Tickets** son distintos: registros duraderos de trabajo que pueden existir antes que cualquier chat, con estado, responsable, comentarios y dependencias. Un tablero de tickets cambia el estado del ticket; un tablero de chats cambia las etiquetas de los chats.
+
+## Cuatro interfaces de comandos {#four-command-surfaces}
+
+Los comandos con barra del editor de mensajes actúan sobre el chat actual. Los comandos de Garcon emitidos por el asistente solicitan operaciones al controlador desde un chat. La CLI controla los chats visibles a través de un controlador en ejecución. Garcon Skills enseña a los agentes compatibles cuándo y cómo usar esas interfaces. Instalar una skill no concede acceso a un worker ni omite una aprobación.
+
+Empieza por los [controles del chat](/es/chats/) y luego lee [skills](/es/skills/) cuando quieras que los agentes coordinen el trabajo.

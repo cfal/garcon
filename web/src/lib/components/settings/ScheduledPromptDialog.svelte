@@ -222,6 +222,7 @@
 	const optionGridClass = 'grid grid-cols-2 gap-2';
 
 	function handlePromptKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey)) return;
 		event.preventDefault();
 		void save();

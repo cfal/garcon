@@ -62,6 +62,13 @@ interface SelectionView {
 	modelLabel: string;
 }
 
+interface ModelSelectorDraft {
+	executorId: string;
+	agentId: SessionAgentId;
+	modelValue: string;
+	sourceKey: string | null;
+}
+
 let nextModelSelectorInstanceId = 0;
 
 export class ModelSelectorState {
@@ -69,14 +76,9 @@ export class ModelSelectorState {
 
 	open = $state(false);
 	query = $state('');
-	activeSourceKey = $state<string | null>(null);
-	activeModelIndex = $state(0);
-	draftAgentId = $state<SessionAgentId | null>(null);
-	draftExecutorId = $state<string | null>(null);
-	draftModelValue = $state<string | null>(null);
-	draftThinkingMode = $state<ThinkingMode | null>(null);
 	contentPane = $state<ModelSelectorContentPane>('browse');
-	#draftTargetChanged = false;
+	#draft = $state.raw<ModelSelectorDraft | null>(null);
+	#activeModelSelection = $state.raw<{ targetKey: string; value: string } | null>(null);
 	#draftOriginExecutorId: string | null = null;
 
 	readonly #options: ModelSelectorStateOptions;
@@ -111,7 +113,6 @@ export class ModelSelectorState {
 	}
 
 	get thinkingMode(): ThinkingMode {
-		if (this.open && this.draftThinkingMode !== null) return this.draftThinkingMode;
 		return normalizeThinkingMode(this.value.thinkingMode);
 	}
 
@@ -145,9 +146,7 @@ export class ModelSelectorState {
 	}
 
 	get executorId(): string {
-		if (this.executorSelectionEnabled && this.open && this.draftExecutorId !== null) {
-			return this.draftExecutorId;
-		}
+		if (this.executorSelectionEnabled && this.open && this.#draft) return this.#draft.executorId;
 		return this.committedExecutorId;
 	}
 
@@ -159,14 +158,22 @@ export class ModelSelectorState {
 		return this.#options.executors?.isReady(this.executorId) ?? true;
 	}
 
+	get isCatalogLoading(): boolean {
+		return this.executorReady && !this.modelCatalog.isValidated && !this.modelCatalog.error;
+	}
+
+	get isCatalogCold(): boolean {
+		return this.isCatalogLoading && this.selectableAgentIds.length === 0 && this.availableModels.length === 0;
+	}
+
 	get executorLabel(): string | null {
 		const executors = this.#options.executors;
 		if (this.committedExecutorId !== 'local' && !executors?.hasSnapshot) return null;
-		return executors?.label(this.committedExecutorId) ?? 'Local';
+		return executors?.label(this.committedExecutorId) ?? m.executors_local();
 	}
 
 	get draftExecutorLabel(): string {
-		return this.#options.executors?.label(this.executorId) ?? 'Local';
+		return this.#options.executors?.label(this.executorId) ?? m.executors_local();
 	}
 	private get committedCatalog(): ModelCatalogStore {
 		return effectiveExecutorId(this.value.executorId) === 'local' ? this.#options.modelCatalog : this.#options.modelCatalog.forExecutor(this.value.executorId);
@@ -179,18 +186,19 @@ export class ModelSelectorState {
 			executorId === this.executorId ||
 			!this.#options.executors?.isReady(executorId)
 		) return;
-		this.draftExecutorId = executorId;
-		this.#draftTargetChanged = true;
-		this.draftModelValue = '';
-		this.activeSourceKey = null;
+		this.#draft = { executorId, agentId: this.agentId, modelValue: '', sourceKey: null };
 		this.query = '';
 		this.#rowsCache.clear();
 		this.showBrowsePane();
-		const catalog = this.modelCatalog;
-		await catalog.refreshIfStale();
-		if (!this.open || this.executorId !== executorId) return;
-		if (!this.selectableAgentIds.includes(this.agentId)) this.draftAgentId = this.selectableAgentIds[0] ?? null;
 		this.resetActiveModelIndex();
+		await this.modelCatalog.refreshIfStale();
+		const latestDraft = this.#draft;
+		if (!latestDraft || latestDraft.executorId !== executorId) return;
+		const fallbackAgentId = this.selectableAgentIds[0];
+		if (fallbackAgentId && !this.selectableAgentIds.includes(latestDraft.agentId)) {
+			this.#draft = { executorId, agentId: fallbackAgentId, modelValue: '', sourceKey: null };
+			this.resetActiveModelIndex();
+		}
 	}
 
 	reconcileExecutor(): void {
@@ -365,6 +373,20 @@ export class ModelSelectorState {
 		return result;
 	}
 
+	get #activeTargetKey(): string {
+		return `${this.executorId}\0${this.agentId}\0${this.sourceKey ?? ''}`;
+	}
+
+	activeModelIndex: number = $derived.by(() => {
+		const rows = this.filteredModelRows.items;
+		const selection = this.#activeModelSelection;
+		if (selection && selection.targetKey === this.#activeTargetKey) {
+			const index = rows.findIndex((row) => row.value === selection.value);
+			if (index >= 0) return index;
+		}
+		return Math.max(rows.findIndex((row) => row.value === this.currentModelValue), 0);
+	});
+
 	private get activeModelRow(): ModelSelectorRow | null {
 		return this.filteredModelRows.items[this.activeModelIndex] ?? null;
 	}
@@ -387,18 +409,12 @@ export class ModelSelectorState {
 	}
 
 	draftSelection: SelectionView = $derived.by(() => {
-		const agentId = this.open && this.draftAgentId ? this.draftAgentId : this.value.agentId;
-		const modelValue =
-			this.open && this.draftModelValue !== null
-				? this.draftModelValue
-				: this.open
-					? ''
-					: currentModelValue(this.modelCatalog, this.value);
+		if (this.open && this.#draft) return this.#selectionView(this.#draft);
 		return this.#selectionView({
-			agentId,
-			modelValue,
-			modelEndpointId: this.open ? null : this.value.modelEndpointId,
-			sourceKey: this.activeSourceKey,
+			agentId: this.value.agentId,
+			modelValue: currentModelValue(this.modelCatalog, this.value),
+			modelEndpointId: this.value.modelEndpointId,
+			sourceKey: null,
 		});
 	});
 
@@ -419,14 +435,14 @@ export class ModelSelectorState {
 		this.open = true;
 		this.query = '';
 		this.contentPane = this.#options.preferRecentsOnOpen && this.recentOptions.length > 1 ? 'recents' : 'browse';
-		this.#startDraftFromValue();
+		this.#draftOriginExecutorId = this.committedExecutorId;
 		this.resetActiveModelIndex();
 		if (this.executorReady) void this.modelCatalog.refreshIfStale();
 	}
 
 	commitAndClose(): void {
 		if (!this.open) return;
-		this.#commitDraftSelection();
+		if (this.#draft) this.#commitDraftSelection();
 		this.#finishClose();
 	}
 
@@ -438,9 +454,9 @@ export class ModelSelectorState {
 	#finishClose(): void {
 		this.open = false;
 		this.query = '';
-		this.activeModelIndex = 0;
 		this.contentPane = 'browse';
-		this.#clearDraft();
+		this.#draft = null;
+		this.#activeModelSelection = null;
 	}
 
 	showRecentsPane(): void {
@@ -459,27 +475,21 @@ export class ModelSelectorState {
 	}
 
 	resetActiveModelIndex(): void {
-		const rows = this.filteredModelRows.items;
-		const selectedIndex = rows.findIndex((row) => row.value === this.currentModelValue);
-		this.activeModelIndex = selectedIndex >= 0 ? selectedIndex : 0;
+		this.#activeModelSelection = null;
 	}
 
 	moveActiveModel(delta: number): void {
-		const rows = this.filteredModelRows.items;
-		if (rows.length === 0) return;
-		this.activeModelIndex = Math.min(Math.max(this.activeModelIndex + delta, 0), rows.length - 1);
+		this.setActiveModelIndex(this.activeModelIndex + delta);
 	}
 
 	setActiveModelIndex(index: number): void {
 		const rows = this.filteredModelRows.items;
-		if (rows.length === 0) {
-			this.activeModelIndex = 0;
-			return;
-		}
-		this.activeModelIndex = Math.min(Math.max(index, 0), rows.length - 1);
+		const row = rows[Math.min(Math.max(index, 0), rows.length - 1)];
+		this.#activeModelSelection = row ? { targetKey: this.#activeTargetKey, value: row.value } : null;
 	}
 
 	handleModelKeydown(event: KeyboardEvent, visiblePageSize: number): boolean {
+		if (event.isComposing || event.keyCode === 229) return false;
 		const rows = this.filteredModelRows.items;
 		if (rows.length === 0) return false;
 
@@ -520,9 +530,8 @@ export class ModelSelectorState {
 		if (!this.isAgentSelectable(agentId)) return;
 		this.showBrowsePane();
 		if (agentId === this.agentId) return;
-		this.#draftTargetChanged = true;
-		const sources = this.sourcesFor(agentId);
 		const currentSourceKey = this.sourceKey;
+		const sources = this.sourcesFor(agentId);
 		const source = sources.find((entry) => entry.key === currentSourceKey) ?? sources[0] ?? null;
 		const modelValue = this.#committedModelValueFor(agentId, source?.key ?? null);
 		this.query = '';
@@ -533,7 +542,6 @@ export class ModelSelectorState {
 	selectSource(sourceKey: string): void {
 		this.showBrowsePane();
 		if (sourceKey === this.sourceKey) return;
-		this.#draftTargetChanged = true;
 		const source = this.sources.find((entry) => entry.key === sourceKey) ?? null;
 		const modelValue = this.#committedModelValueFor(this.agentId, source?.key ?? null);
 		this.query = '';
@@ -543,7 +551,6 @@ export class ModelSelectorState {
 
 	selectModel(modelValue: string): void {
 		this.showBrowsePane();
-		this.#draftTargetChanged = true;
 		this.#setDraftSelection(this.agentId, modelValue, this.sourceKey);
 		this.resetActiveModelIndex();
 		if (!this.effortSelectionEnabled) {
@@ -554,8 +561,7 @@ export class ModelSelectorState {
 
 	selectThinkingMode(thinkingMode: ThinkingMode): void {
 		if (!this.effortSelectionEnabled) return;
-		this.draftThinkingMode = normalizeThinkingMode(thinkingMode);
-		this.#commitDraftSelection();
+		this.#commitDraftSelection(thinkingMode);
 		this.#finishClose();
 	}
 
@@ -563,7 +569,6 @@ export class ModelSelectorState {
 		if (!this.executorReady || effectiveExecutorId(recent.executorId) !== this.executorId) return;
 		if (!this.isAgentSelectable(recent.agentId)) return;
 		if (this.effortSelectionEnabled) {
-			this.#draftTargetChanged = true;
 			this.#setDraftSelection(
 				recent.agentId,
 				recent.modelValue,
@@ -592,7 +597,7 @@ export class ModelSelectorState {
 			this.executorId === effectiveExecutorId(this.value.executorId) &&
 			agentId === this.value.agentId &&
 			modelValue === currentModelValue(this.modelCatalog, this.value);
-		if (effortOnlyChange && this.value.modelEndpointId && !this.#draftTargetChanged) {
+		if (effortOnlyChange && this.value.modelEndpointId && !this.#draft) {
 			next = {
 				...next,
 				model: this.value.model,
@@ -612,46 +617,34 @@ export class ModelSelectorState {
 		return this.#options.getSelectableAgentIds?.(this.executorId).includes(agentId) ?? true;
 	}
 
-	#commitDraftSelection(): void {
-		if (!this.draftAgentId || this.draftModelValue === null || !this.draftModelValue) return;
+	#commitDraftSelection(thinkingMode = this.thinkingMode): void {
+		const agentId = this.draftSelection.agentId;
+		const modelValue = this.draftSelection.modelValue;
+		if (!agentId || !modelValue) return;
 		const committedModelValue = currentModelValue(this.modelCatalog, this.value);
 		const committedThinkingMode = normalizeThinkingMode(this.value.thinkingMode);
-		const draftThinkingMode = this.draftThinkingMode === 'persistent' && !this.supportedThinkingModes.includes('persistent')
+		const nextThinkingMode = thinkingMode === 'persistent' && !this.supportedThinkingModes.includes('persistent')
 			? 'none'
-			: normalizeThinkingMode(this.draftThinkingMode);
+			: normalizeThinkingMode(thinkingMode);
 		const selection = this.modelCatalog.selectionFor(
-			this.draftAgentId,
-			this.draftModelValue,
+			agentId,
+			modelValue,
 		);
-		const routingChanged = this.#draftTargetChanged && (
+		const routingChanged = this.#draft !== null && (
 			selection.apiProviderId !== (this.value.apiProviderId ?? null) ||
 			selection.modelEndpointId !== (this.value.modelEndpointId ?? null) ||
 			selection.modelProtocol !== (this.value.modelProtocol ?? null)
 		);
 		if (
 			this.executorId === effectiveExecutorId(this.value.executorId) &&
-			this.draftAgentId === this.value.agentId &&
-			this.draftModelValue === committedModelValue &&
+			agentId === this.value.agentId &&
+			modelValue === committedModelValue &&
 			!routingChanged &&
-			(!this.effortSelectionEnabled || draftThinkingMode === committedThinkingMode)
+			(!this.effortSelectionEnabled || nextThinkingMode === committedThinkingMode)
 		) {
 			return;
 		}
-		this.emit(this.draftAgentId, this.draftModelValue, draftThinkingMode);
-	}
-
-	#startDraftFromValue(): void {
-		this.#draftOriginExecutorId = this.committedExecutorId;
-		this.draftExecutorId = effectiveExecutorId(this.value.executorId);
-		this.#draftTargetChanged = false;
-		const agentId = this.value.agentId;
-		const modelValue = currentModelValue(this.modelCatalog, this.value);
-		this.#setDraftSelection(
-			agentId,
-			modelValue,
-			this.#sourceKeyForModel(agentId, modelValue, this.value.modelEndpointId),
-		);
-		this.draftThinkingMode = normalizeThinkingMode(this.value.thinkingMode);
+		this.emit(agentId, modelValue, nextThinkingMode);
 	}
 
 	#setDraftSelection(
@@ -659,9 +652,7 @@ export class ModelSelectorState {
 		modelValue: string | null,
 		sourceKey: string | null,
 	): void {
-		this.draftAgentId = agentId;
-		this.draftModelValue = modelValue;
-		this.activeSourceKey = sourceKey;
+		this.#draft = { executorId: this.executorId, agentId, modelValue: modelValue ?? '', sourceKey };
 	}
 
 	#committedModelValueFor(agentId: SessionAgentId, sourceKey: string | null): string | null {
@@ -678,15 +669,6 @@ export class ModelSelectorState {
 		if (this.mode.source === 'hidden') return modelValue;
 		if (!sourceKey) return null;
 		return modelSourceKeyFor(agentId, selectedModel) === sourceKey ? modelValue : null;
-	}
-
-	#clearDraft(): void {
-		this.draftExecutorId = null;
-		this.#draftTargetChanged = false;
-		this.draftAgentId = null;
-		this.draftModelValue = null;
-		this.activeSourceKey = null;
-		this.draftThinkingMode = null;
 	}
 
 	#selectionView(input: {

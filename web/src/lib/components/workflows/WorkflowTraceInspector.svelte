@@ -104,7 +104,7 @@
 				· {operationKindLabel(node.kind)} · {operationStatusLabel(node.status, node.awaiting)}
 			</p>
 			{#if node.operation.answeredBy}
-				<p class="break-all" data-workflow-answered-by>Answered by {node.operation.answeredBy}</p>
+				<p class="break-all" data-workflow-answered-by>{m.workflow_inspector_answered_by({ name: node.operation.answeredBy })}</p>
 			{/if}
 			{#if node.operation.turn || node.operation.receipt}
 				{@const evidence = node.operation.turn ?? node.operation.receipt}

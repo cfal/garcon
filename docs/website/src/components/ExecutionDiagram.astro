@@ -1,16 +1,20 @@
+---
+const { t } = Astro.locals;
+---
+
 <figure data-pagefind-ignore>
-  <strong>Your browser</strong>
-  <span>HTTPS and WebSocket</span>
+  <strong>{t('diagram.browser')}</strong>
+  <span>{t('diagram.browserLink')}</span>
   <div class="controller">
-    <strong>Garcon controller</strong>
-    <div>Local executor on the controller host</div>
+    <strong>{t('diagram.controller')}</strong>
+    <div>{t('diagram.localExecutor')}</div>
   </div>
-  <span>Encrypted executor connections</span>
+  <span>{t('diagram.executorLink')}</span>
   <div class="machines">
-    <div><strong>Development machine</strong>Remote executor</div>
-    <div><strong>Build machine</strong>Remote executor</div>
+    <div><strong>{t('diagram.developmentMachine')}</strong>{t('diagram.remoteExecutor')}</div>
+    <div><strong>{t('diagram.buildMachine')}</strong>{t('diagram.remoteExecutor')}</div>
   </div>
-  <figcaption>Each executor uses its own files, credentials and tools.</figcaption>
+  <figcaption>{t('diagram.caption')}</figcaption>
 </figure>
 
 <style>

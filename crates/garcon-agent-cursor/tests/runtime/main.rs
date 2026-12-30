@@ -605,12 +605,18 @@ async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
                 r#"{"auth":{"authenticated":true,"canReauth":false,"label":"dev@example.test","source":"cli"},"models":[{"value":"gpt-5.5-extra-high","label":"GPT-5.5 Extra High","supportsImages":false},{"value":"auto","label":"Auto","supportsImages":false}],"warnings":[]}"#
             };
             let config = CursorConfig::new(peer.environment(None));
-            let warnings = RecordingLogger::default();
+            let warnings = Rc::new(RecordingLogger::default());
             let auth = garcon_agent_cursor::auth::get_cursor_auth_status(&config)
                 .await
                 .unwrap();
-            let models =
-                garcon_agent_cursor::models::get_cursor_models(&config, &warnings).await;
+            let models = garcon_agent_cursor::models::CursorModelCatalogService::new(
+                config,
+                warnings.clone(),
+                Rc::new(garcon_js::SystemClock),
+            )
+            .get_models_with_policy(false, false, None)
+            .await
+            .unwrap();
             let actual = json!({"auth":auth,"models":models,"warnings":warning_errors(&warnings)});
             assert_eq!(
                 serde_json::to_string(&actual).unwrap(),

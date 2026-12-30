@@ -19,6 +19,7 @@ import {
 	type TranscriptPageState,
 	type TranscriptRawFetchBudget,
 } from './transcript-page-progress.js';
+import * as m from '$lib/paraglide/messages.js';
 
 interface TranscriptPageHost {
 	readonly combineMessages: boolean;
@@ -226,7 +227,7 @@ export class TranscriptPageLoader {
 			if (this.host.combineMessages || await canApply()) {
 				this.host.pageStates[direction] = {
 					status: 'error',
-					error: error instanceof Error ? error.message : 'Page load failed',
+					error: error instanceof Error ? error.message : m.chat_transcript_page_load_failed(),
 				};
 			}
 			console.error(`Error loading ${direction} messages:`, error);

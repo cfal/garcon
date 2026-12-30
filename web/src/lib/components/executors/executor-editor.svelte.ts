@@ -1,6 +1,7 @@
 import * as api from '$lib/api/executors.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { isExecutorSecret, type ExecutorDirection, type ExecutorSnapshot, type UpdateExecutorRequest } from '$shared/executors';
+import * as m from '$lib/paraglide/messages.js';
 
 export class ExecutorEditor {
 	id = $state<string | null>(null);
@@ -69,7 +70,7 @@ export class ExecutorEditor {
 			this.noTls = this.#originalNoTls = connection.noTls;
 			this.allowUnverifiedTls = this.#originalUnverifiedTls = connection.allowUnverifiedTls;
 		} catch (error) {
-			if (version === this.#version) this.error = error instanceof Error ? error.message : 'Unable to load connection';
+			if (version === this.#version) this.error = error instanceof Error ? error.message : m.executors_connection_load_failed();
 		} finally {
 			if (version === this.#version) this.busy = false;
 		}
@@ -122,7 +123,7 @@ export class ExecutorEditor {
 			this.#originalEnabled = this.enabled;
 			return true;
 		} catch (error) {
-			if (version === this.#version) this.error = error instanceof Error ? error.message : 'Unable to save executor';
+			if (version === this.#version) this.error = error instanceof Error ? error.message : m.executors_save_failed();
 			return false;
 		} finally {
 			if (version === this.#version) this.busy = false;
@@ -142,7 +143,7 @@ export class ExecutorEditor {
 			this.clear();
 			return true;
 		} catch (error) {
-			if (version === this.#version) this.error = error instanceof Error ? error.message : 'Unable to remove executor';
+			if (version === this.#version) this.error = error instanceof Error ? error.message : m.executors_remove_failed();
 			return false;
 		} finally {
 			if (version === this.#version) this.busy = false;

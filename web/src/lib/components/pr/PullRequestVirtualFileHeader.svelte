@@ -6,7 +6,8 @@
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import type { GitVirtualFileHeaderRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
 	import { cn } from '$lib/utils/cn.js';
-	import { fileStatusClass, fileStatusLabel } from './pr-display.js';
+	import { gitFileStatusLabel } from '$lib/components/git/git-file-labels';
+	import { fileStatusClass } from './pr-display.js';
 
 	interface PullRequestVirtualFileHeaderProps {
 		row: GitVirtualFileHeaderRow;
@@ -50,7 +51,7 @@
 				'flex-shrink-0 text-[10px] font-semibold uppercase',
 				fileStatusClass(row.file.workTreeStatus),
 			)}
-			title={fileStatusLabel(row.file.workTreeStatus)}
+			title={gitFileStatusLabel(row.file.workTreeStatus)}
 		>
 			{row.file.workTreeStatus}
 		</span>
@@ -62,7 +63,7 @@
 		{#if threadCount > 0}
 			<span
 				class="flex flex-shrink-0 items-center gap-0.5 rounded-full bg-accent px-1.5 text-[10px] font-medium text-accent-foreground"
-				title={`${threadCount} review ${threadCount === 1 ? 'thread' : 'threads'}`}
+				title={m.pull_request_review_threads({ count: threadCount })}
 			>
 				<MessageSquare class="h-2.5 w-2.5" />
 				{threadCount}

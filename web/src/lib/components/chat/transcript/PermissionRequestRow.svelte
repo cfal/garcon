@@ -324,7 +324,7 @@
 						onclick={() =>
 							onDecision(request.permissionOccurrenceId, {
 								allow: false,
-								message: m.chat_permission_revise_plan_message(),
+								message: 'Keep in plan mode -- revise the plan based on feedback',
 							})}
 						class="inline-flex items-center gap-1.5 rounded-md text-xs font-medium px-3 py-1.5 transition-colors border border-status-info-border text-status-info hover:bg-status-info/15 disabled:opacity-50 disabled:cursor-not-allowed"
 						title={m.chat_permission_tooltip_revise_plan()}

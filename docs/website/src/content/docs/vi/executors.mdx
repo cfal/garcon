@@ -1,0 +1,53 @@
+---
+title: "Máy và trình thực thi"
+description: "Dùng một bộ điều khiển Garcon với trình thực thi Local và từ xa. Hiểu vị trí chạy, trạng thái thuộc về máy và hành vi khi ngắt kết nối."
+---
+
+import ExecutionDiagram from '../../../components/ExecutionDiagram.astro';
+
+Dùng trình thực thi để làm việc trên laptop, máy chủ phát triển, máy build hoặc máy chủ GPU từ một giao diện Garcon. Bộ điều khiển vẫn là điểm điều phối của bạn; mỗi trình thực thi chạy công việc trên hệ thống tệp và tài khoản riêng của nó.
+
+## Chọn đúng ranh giới {#choose-the-right-boundary}
+
+<ExecutionDiagram />
+
+Dùng Local khi bộ điều khiển đã có bản checkout và công cụ bạn cần. Thêm trình thực thi từ xa khi công việc thuộc về nơi khác. Trình thực thi chạy tác nhân, truy cập tệp, Git, lệnh GitHub và terminal; chúng không chỉ là endpoint mô hình từ xa.
+
+Với bộ điều khiển chỉ điều phối công việc từ xa, hãy khởi động `garcon-controller --without-local-executor`. Local vẫn hiển thị là không khả dụng. Hãy chọn một trình thực thi từ xa đã sẵn sàng cho cuộc trò chuyện và mọi việc tạo tự động mà nếu không sẽ dùng Local.
+
+Endpoint nhà cung cấp chọn nơi yêu cầu mô hình được gửi đến. Trình thực thi chọn nơi tác nhân và công cụ của nó chạy. Trình thực thi từ xa có thể dùng nhà cung cấp đám mây, và Local có thể dùng máy chủ mô hình trên một máy khác.
+
+## Thêm một máy {#add-a-machine}
+
+Mở **Cài đặt > Máy chủ > Trình thực thi**. Đặt cho máy một nhãn duy nhất và chọn chiều kết nối:
+
+| Chiều | Dùng khi | Yêu cầu mạng |
+| --- | --- | --- |
+| Trình thực thi kết nối đến bộ điều khiển | Worker có thể tạo kết nối ra ngoài, kể cả sau NAT | Endpoint WebSocket của bộ điều khiển truy cập được |
+| Bộ điều khiển kết nối đến trình thực thi | Bộ điều khiển truy cập được một listener worker ổn định | Listener TLS của worker hoặc proxy TLS được bảo vệ, truy cập được |
+
+Làm theo [thiết lập kết nối](/vi/executors/connect/). Lưu cấu hình không có nghĩa là trình thực thi đã sẵn sàng. Hãy chờ trình thực thi sẵn sàng trước khi bắt đầu công việc, rồi xác nhận danh mục tác nhân và thư mục dự án của nó.
+
+Mỗi trình thực thi mới nhận bản sao của quyền ban đầu. **Mặc định** trong cài đặt Trình thực thi chứa các quyền đó. Quy tắc Script tích hợp là **Đặc quyền** cho Local và cho trình thực thi từ xa mới. Local cũng có CLI riêng, trong khi trình thực thi từ xa mới bắt đầu với quy tắc CLI **Tắt**. Chọn **Quyền** cạnh bất kỳ máy nào, kể cả máy đang ngoại tuyến, để thay đổi [quy tắc Script và CLI](/vi/permissions/#script-rules) của nó. Việc thay đổi mặc định sau này không làm thay đổi các trình thực thi hiện có.
+
+## Chọn đích {#select-a-target}
+
+Trong Cuộc trò chuyện mới, hãy chọn trình thực thi cạnh trường thư mục. Duyệt, gợi ý hoàn thành, thư mục gần đây, worktree và mô hình đều thuộc phạm vi máy đó. Chuyển máy vẫn giữ prompt và tệp đính kèm của bạn, nhưng có thể cần chọn mô hình khác.
+
+Đường dẫn đã ghim thường hiển thị các thư mục của trình thực thi đã chọn. **Trình thực thi khác…** hiển thị các ghim được nhóm theo chủ sở hữu; chọn ghim của một máy đã sẵn sàng sẽ đổi cả trình thực thi lẫn thư mục. Các ghim không khả dụng vẫn hiển thị nhưng không thể bắt đầu công việc.
+
+Các chế độ xem Tệp, Git và terminal cũng cho biết đích của chúng. Các chuỗi đường dẫn giống nhau trên các máy khác nhau không phải cùng một bản checkout. Tùy chọn tạo một lần có lựa chọn trình thực thi riêng; tạo thông điệp commit ở nơi khác không di chuyển thao tác Git của kho mã.
+
+## Máy ngoại tuyến và mất kết nối {#offline-and-disconnected-machines}
+
+Công việc từ xa không bao giờ tự động chuyển về Local. Cuộc trò chuyện và lựa chọn đã lưu vẫn hiển thị khi worker không khả dụng. Kết nối chính mang lưu lượng điều khiển; một kết nối bulk riêng mang nội dung tệp, hầu hết thao tác Git và các lần truyền dữ liệu lớn hơn. Kết nối chính khỏe mạnh với kết nối bulk bị ngắt vẫn có thể có lượt đang chạy trong khi việc đọc tệp hoặc Git phải chờ và thất bại.
+
+Trong khi worker hiển thị **Đang kết nối lại**, các lượt gốc có thể tiếp tục trong tối đa ba giờ mất kết nối trước khi Garcon làm hết hạn các ràng buộc của chúng. Các phê duyệt đang chờ vẫn mở, các lượt trong hàng đợi chờ sẵn sàng và lệnh Dừng có hiệu lực sau khi kết nối lại. Nếu worker khởi động lại hoặc thời gian chờ kết nối lại kết thúc, hãy kiểm tra lịch sử gốc và bản checkout trước khi tiếp tục. Thông báo khoảng trống nghĩa là một phần đầu ra đã đệm đã bị mất.
+
+Trong một cuộc trò chuyện đã bắt đầu, `/rename`, `/move`, `/tag` và `/in` vẫn hoạt động qua bộ điều khiển trong khi trình thực thi ngoại tuyến.
+
+Sau một thao tác chưa chắc chắn, hãy kiểm tra bản ghi hội thoại và tệp thực tế trước khi thử lại. Kết nối lại không chứng minh một lệnh đã không chạy. Đừng tự động lặp lại các thao tác thay đổi.
+
+## Gỡ hoặc thay đổi đích {#remove-or-change-a-target}
+
+Dừng công việc liên quan trước khi thay đổi một kết nối đang hoạt động hoặc xóa một trình thực thi. Garcon có thể từ chối thay đổi khi trình thực thi đang được sử dụng. Việc xóa giữ các tham chiếu đã lưu ở trạng thái không khả dụng và không xóa dữ liệu của worker. Để tiếp tục một cuộc trò chuyện trên máy khác, hãy chủ động [bàn giao](/vi/executors/handoffs/), không phải đổi nhãn.

@@ -1,0 +1,20 @@
+.inline-image-thumbnail {
+	--inline-image-max-width: 640px;
+	--inline-image-max-height: 320px;
+	max-width: min(100%, var(--inline-image-max-width));
+}
+
+html[data-inline-image-thumbnail-size='small'] .inline-image-thumbnail {
+	--inline-image-max-width: 320px;
+	--inline-image-max-height: 180px;
+}
+
+html[data-inline-image-thumbnail-size='large'] .inline-image-thumbnail {
+	--inline-image-max-width: 960px;
+	--inline-image-max-height: 480px;
+}
+
+html[data-inline-image-thumbnail-size='full'] .inline-image-thumbnail {
+	--inline-image-max-width: 100%;
+	--inline-image-max-height: none;
+}

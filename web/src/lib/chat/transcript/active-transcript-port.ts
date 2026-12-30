@@ -8,7 +8,12 @@ import type { ConversationFeedMutationClock } from './conversation-feed-mutation
 export interface ChatLoadMessagesOptions {
 	minimumLimit?: number;
 	purpose?: TranscriptReadPurpose;
+	signal?: AbortSignal;
 }
+
+export type ChatSnapshotLoadOptions = Omit<ChatLoadMessagesOptions, 'signal'> & {
+	force?: boolean;
+};
 
 export interface ChatRestoreResult {
 	count: number;

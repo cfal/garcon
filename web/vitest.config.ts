@@ -16,6 +16,7 @@ export default defineConfig({
 		include: TEST_OPTIMIZED_DEPENDENCIES,
 	},
 	test: {
+		vmMemoryLimit: '2GB',
 		maxWorkers: TESTS_RUN_ON_BUN ? 4 : undefined,
 		coverage: {
 			provider: 'v8',

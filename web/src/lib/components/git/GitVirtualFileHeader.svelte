@@ -5,6 +5,7 @@
 	import type { GitDiffTab } from '$lib/api/git.js';
 	import type { GitVirtualFileHeaderRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { GIT_FILE_CATEGORY_LABELS, gitFileStatusLabel } from './git-file-labels';
 
 	interface GitVirtualFileHeaderProps {
 		row: GitVirtualFileHeaderRow;
@@ -34,20 +35,7 @@
 
 	let statusLabel = $derived.by(() => {
 		const status = row.file.workTreeStatus.trim() || row.file.indexStatus.trim() || 'M';
-		switch (status) {
-			case '?':
-				return 'Untracked';
-			case 'A':
-				return 'Added';
-			case 'D':
-				return 'Deleted';
-			case 'R':
-				return 'Renamed';
-			case 'C':
-				return 'Copied';
-			default:
-				return 'Modified';
-		}
+		return status === '?' ? m.git_changes_untracked() : gitFileStatusLabel(status);
 	});
 	let unstagedStatus = $derived(
 		row.file.indexStatus === '?' ? row.file.indexStatus : row.file.workTreeStatus,
@@ -77,7 +65,7 @@
 	</span>
 	{#if row.file.category !== 'normal'}
 		<span class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-			{row.file.category}
+			{GIT_FILE_CATEGORY_LABELS[row.file.category]()}
 		</span>
 	{/if}
 	<span class="hidden rounded bg-muted px-1.5 py-0.5 text-[10px] text-git-added sm:inline">

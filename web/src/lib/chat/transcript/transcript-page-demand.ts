@@ -41,6 +41,7 @@ type Failure =
 interface Demand {
 	request: PageRequest;
 	isCurrent(): boolean;
+	signal?: AbortSignal;
 	throughOrdinal?: number;
 	knownHeads?: readonly ChatCursor[];
 	isDisjoint?: (page: TranscriptPage) => boolean;
@@ -94,14 +95,21 @@ function forwardRequest(
 	return { chatId, transcriptViewId, limit, beforeOrdinal: after + limit + 1 };
 }
 
+function fetchPage(request: PageRequest, signal?: AbortSignal) {
+	if ('anchorsRemaining' in request) {
+		return signal
+			? getCombinedChatMessages(request, { signal })
+			: getCombinedChatMessages(request);
+	}
+	return signal ? getChatMessages(request, { signal }) : getChatMessages(request);
+}
+
 async function readPage(request: PageRequest, options: Demand): Promise<
 	Failure | { kind: 'complete'; page: CompletePage | TranscriptAnchorPage }
 > {
 	const anchored = 'anchorsRemaining' in request;
 	try {
-		const page = anchored
-			? await getCombinedChatMessages(request)
-			: await getChatMessages(request);
+		const page = await fetchPage(request, options.signal);
 		if (!options.isCurrent()) return { kind: 'invalidated' };
 		if (page.transcriptViewId === undefined) return { kind: 'unavailable', response: page };
 		if (request.transcriptViewId && page.transcriptViewId !== request.transcriptViewId) {

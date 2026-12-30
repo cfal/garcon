@@ -1,10 +1,15 @@
 <script lang="ts">
 	import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 	import type { TicketSource } from '$shared/tickets';
-	import { ticketActivityLabel, type TicketChatSummary } from './ticket-presentation.js';
+	import {
+		ticketActivityLabel,
+		ticketFieldLabel,
+		type TicketChatSummary,
+	} from './ticket-presentation.js';
 	import TicketActor from './TicketActor.svelte';
 	import TicketMarkdown from './TicketMarkdown.svelte';
 	import * as m from '$lib/paraglide/messages.js';
+	import { formatLocale } from '$lib/utils/format-locale';
 	let {
 		controller,
 		chats,
@@ -42,9 +47,9 @@
 					<TicketActor actor={entry.actor} {chats} {username} {onOpenChat} />
 					{ticketActivityLabel(entry.action)}
 				</p>
-				<time class="ticket-muted" datetime={entry.at}>{new Date(entry.at).toLocaleString()}</time>
+				<time class="ticket-muted" datetime={entry.at}>{new Date(entry.at).toLocaleString(formatLocale())}</time>
 				{#if 'changes' in entry}<dl class="ticket-changes">
-						{#each entry.changes as change (change.field)}<dt>{change.field}</dt>
+						{#each entry.changes as change (change.field)}<dt>{ticketFieldLabel(change.field)}</dt>
 							<dd>
 								<span>{JSON.stringify(change.before)}</span> →
 								<span>{JSON.stringify(change.after)}</span>
@@ -59,7 +64,7 @@
 							</h4>
 							<TicketMarkdown text={entry.after} />{/if}
 					</details>
-				{:else if 'targetId' in entry}<p>{entry.sourceId} → {entry.targetId} · {entry.kind}</p>{/if}
+				{:else if 'targetId' in entry}<p>{entry.sourceId} → {entry.targetId} · {entry.kind === 'blocks' ? m.tickets_blocks() : m.tickets_related()}</p>{/if}
 				{#if entry.source}<p class="ticket-muted">
 						{m.tickets_source_address({
 							chat: entry.source.chatId,

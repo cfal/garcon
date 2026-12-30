@@ -1,0 +1,50 @@
+---
+title: "Primeros pasos"
+description: "Instala Garcon, crea tu cuenta, conecta un agente y completa tu primer chat en un espacio de trabajo autohospedado en el navegador."
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Garcon ejecuta agentes de programación en un espacio de trabajo en el navegador. Empieza en un equipo y luego añade ejecutores remotos sin mover tu flujo de trabajo diario a otra interfaz.
+
+## Instalar e iniciar {#install-and-start}
+
+En Linux x86-64 o macOS en Apple Silicon, instala el paquete estable en el equipo que alojará tu controlador. Necesitas Git, un navegador moderno y una CLI de agente con sesión iniciada o un proveedor de API. Sustituye `~/repos` por un directorio existente que contenga tus proyectos.
+
+```sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+garcon-controller --project-base-dir ~/repos
+```
+
+El paquete incluye el controlador, el ejecutor y la CLI nativos en Rust. Instala la CLI de cualquier agente de programación por separado en el equipo que la ejecuta. En Linux arm64, usa [Docker](/es/installation/#docker) o [compila desde el código fuente](/es/installation/#source-installation). Consulta [Actualizaciones Canary](/es/installation/#updates) para las versiones preliminares.
+
+Abre `http://127.0.0.1:8080`. En el primer inicio, crea tu cuenta en `/setup`. Garcon inicia tu sesión automáticamente y abre el espacio de trabajo. La autenticación está activada por defecto. Para usar el navegador de otro equipo, configura una dirección de escucha accesible y HTTPS en lugar de desactivar la autenticación. Consulta [despliegue](/es/deployment/).
+
+## Conectar un agente {#connect-an-agent}
+
+Abre **Configuración > Servidor > Proveedores**. Inicia sesión en Claude Code, Codex o Google Antigravity. También puedes añadir un proveedor de API personalizado. Para Amp, Cursor Agent, Factory Droid, OpenCode o Pi, usa **Otros agentes** y configura la CLI correspondiente en el equipo que ejecuta el agente.
+
+La disponibilidad de los proveedores pertenece a un ejecutor. En una instalación de un solo equipo, elige Local. Con equipos remotos, selecciona el ejecutor previsto y asígnale proveedores personalizados. Iniciar sesión en tu equipo portátil no autentica un worker remoto. Consulta [proveedores y modelos](/es/providers/).
+
+## Iniciar tu primer chat {#start-your-first-chat}
+
+<Steps>
+
+1. Selecciona **Nuevo chat**.
+2. Elige el ejecutor y luego un directorio de proyecto en ese equipo. Local está implícito cuando es el único ejecutor configurado.
+3. Elige un agente, un modelo, un nivel de razonamiento compatible y un modo de permisos. Selecciona preámbulos si necesitas instrucciones reutilizables.
+4. Escribe una tarea acotada, como “Explica el manejador de solicitudes e identifica sus pruebas. No modifiques archivos.”
+5. Envía el prompt. Inspecciona las llamadas a herramientas y responde a las solicitudes de aprobación en la transcripción.
+
+</Steps>
+
+El directorio del proyecto es un contexto de ejecución, no una copia subida. El agente, los archivos, el terminal y las operaciones de Git se ejecutan sobre el checkout de ese equipo.
+
+## Revisar el resultado {#review-the-result}
+
+Abre Git al lado del chat para inspeccionar los cambios. Usa un terminal para ejecutar las comprobaciones pertinentes. Prepara únicamente los cambios que quieras incluir en el commit, y luego haz commit y push. Cerrar una vista de chat no significa que su trabajo se haya detenido; usa el control Detener del chat cuando haga falta.
+
+Para que otro agente actúe a partir de la explicación, [cambia de agente en el mismo chat](/es/switching-agents/) y pídele que implemente y pruebe el cambio.
+
+Para trabajar en paralelo, crea otro chat y usa un worktree separado cuando varios agentes puedan editar los mismos archivos. [Navegación del espacio de trabajo](/es/workspace/) explica las ventanas y las pestañas; [ejecutores](/es/executors/) explica cómo añadir otro equipo.

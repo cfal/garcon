@@ -52,8 +52,8 @@
 		pageTitleElement?.focus();
 	});
 
-	const pageText: Record<OnboardingPageId, { title: () => string; description: () => string }> = {
-		welcome: { title: m.onboarding_welcome_title, description: m.onboarding_welcome_description },
+	const pageText: Record<OnboardingPageId, { title: () => string; description?: () => string }> = {
+		welcome: { title: m.onboarding_welcome_title },
 		theme: { title: m.onboarding_theme_title, description: m.onboarding_theme_description },
 		'chat-layout': {
 			title: m.onboarding_layout_title,
@@ -71,6 +71,8 @@
 		done: { title: m.onboarding_done_title, description: m.onboarding_done_description },
 	};
 
+	const pageDescription = $derived(pageText[wizard.pageId].description);
+
 	const chatMaxWidthOptions: Array<{
 		value: ChatMaxWidth;
 		label: () => string;
@@ -87,11 +89,10 @@
 	<Dialog.Content
 		bind:ref={dialogElement}
 		class="flex max-h-[calc(var(--app-height,100dvh)*0.9)] flex-col gap-0 overflow-hidden p-0 max-sm:w-[calc(var(--app-width,100%)-1rem)] max-sm:max-w-[calc(var(--app-width,100%)-1rem)] sm:max-w-xl [@media(max-height:30rem)]:block [@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:[scrollbar-gutter:stable]"
-		aria-describedby="onboarding-description"
 		onOpenAutoFocus={handleOpenAutoFocus}
 	>
 		<Dialog.Header class="shrink-0 px-4 pt-5 pb-3 text-left sm:px-6 sm:pt-6 sm:pb-4">
-			<div class="flex items-center justify-between gap-3 pr-6 text-xs text-muted-foreground">
+			<div class="mb-2 flex items-center justify-between gap-3 pr-6 text-xs text-muted-foreground">
 				<p class="font-medium">{m.onboarding_wizard_title()}</p>
 				<span aria-live="polite" aria-atomic="true">
 					{m.onboarding_step_label({ current: wizard.pageIndex + 1, total: wizard.pageCount })}
@@ -102,12 +103,11 @@
 				tabindex={-1}
 				class="text-xl font-semibold outline-none">{pageText[wizard.pageId].title()}</Dialog.Title
 			>
-			<Dialog.Description
-				id="onboarding-description"
-				class={wizard.pageId === 'chat-layout' ? 'sr-only' : undefined}
-			>
-				{pageText[wizard.pageId].description()}
-			</Dialog.Description>
+			{#if pageDescription}
+				<Dialog.Description class={wizard.pageId === 'chat-layout' ? 'sr-only' : undefined}>
+					{pageDescription()}
+				</Dialog.Description>
+			{/if}
 		</Dialog.Header>
 
 		<div

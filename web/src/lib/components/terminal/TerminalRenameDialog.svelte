@@ -7,7 +7,7 @@
 
 	let {
 		terminal,
-		hostLabel = 'Local',
+		hostLabel = m.executors_local(),
 		onClose,
 		onRename,
 	}: {

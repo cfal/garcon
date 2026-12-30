@@ -13,7 +13,21 @@ bun run dev
 
 Run `bun run check` to build and validate the static site. Use `bun run preview` to try Pagefind search against the built index. Both servers listen on all interfaces.
 
-Edit articles in `src/content/docs/` and keep the sidebar in `astro.config.mjs` in reading order. Link to the manual root as `/` and articles as `/installation/`, including the trailing slash. Edit the CLI reference in [docs/cli.md](../cli.md). Development startup and production builds regenerate its manual page. Restart the dev server after changing that source.
+Edit articles in `src/content/docs/` and keep the sidebar in `sidebar.mjs` in reading order. Link to the manual root as `/` and articles as `/installation/`, including the trailing slash. Edit the CLI reference in [docs/cli.md](../cli.md). Development startup and production builds regenerate its manual page. Restart the dev server after changing that source.
+
+## Translations
+
+`languages` in `metadata.mjs` configures the language selector. Each translated article mirrors the English path under `src/content/docs/<prefix>/`. Translated labels for the search box, diagrams and sidebar groups live in `src/content/i18n/<locale>.json`; `sidebar.mjs` builds the sidebar from those catalogs. Translate the CLI reference in `docs/cli.<prefix>.md`, which keeps its own `title` and `description`.
+
+Give each translated heading its English anchor, and prefix internal links and card addresses with the language:
+
+```md
+## 安装 {#install}
+
+[配置提供商](/zh-cn/providers/)
+```
+
+`bun run check` compares every translation with English and reports missing pages, changed anchors, code samples, links and images. Starlight silently shows English for a missing page, so the check looks at source files as well as built pages.
 
 ## Shared images
 

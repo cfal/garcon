@@ -17,9 +17,9 @@ For a delayed prompt in an established chat, use:
 
 Durations use ordered days, hours and minutes, such as `1d2h30m`, without spaces. One-off delays range from one minute through 365 days. Agent-created recurrence supports one minute through 3,650 days. Explicit times require timezone-aware values; recurring end times are inclusive.
 
-If the chat is busy, has pending input or has a paused queue, **Queue** saves the input for later and **Skip** drops that occurrence. The editor defaults to **Queue** for new schedules targeting an existing chat. Pausing a schedule leaves already queued input in place.
+If the chat is busy, has pending input or has a paused queue, **Queue message** saves the input for later and **Skip sending** drops that occurrence. The editor defaults to **Queue message** for new schedules targeting an existing chat. Pausing a schedule leaves already queued input in place.
 
-**`/in` always uses Skip** in every chat mode. Use the editor and choose **Queue** if you want the prompt to wait.
+**`/in` always skips sending** in every chat mode. Use the editor and choose **Queue message** if you want the prompt to wait.
 
 ## Delayed Shell commands and Notes
 

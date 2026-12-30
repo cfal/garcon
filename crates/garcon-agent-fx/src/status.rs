@@ -1,9 +1,15 @@
-use std::{cell::RefCell, error::Error, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    error::Error,
+    rc::Rc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
+use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::{
     execution::admission::check_signal,
-    shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
+    shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_interface::{
@@ -11,6 +17,7 @@ use garcon_interface::{
     resources::ExecutorResult,
     services::{AgentAuth, AgentAuthLoginCapabilities},
 };
+use garcon_js::{Clock, SystemClock};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +31,8 @@ const SIGNED_OUT_AUTH: &str = "missing";
 const SIGNED_OUT_DETAIL: &str = "Run fx login on this executor.";
 const ENVIRONMENT_SOURCES: [&str; 2] = ["AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"];
 const OAUTH_SOURCE: &str = "fx login";
+const STATUS_REUSE: Duration = Duration::from_secs(5 * 60);
+const STATUS_MAX_STALE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FxStatus {
@@ -125,29 +134,101 @@ fn auth_status(status: &FxStatus) -> AgentAuthStatus {
     }
 }
 
+#[derive(Clone)]
+struct CachedStatus {
+    binary: String,
+    status: FxStatus,
+    fetched_at: i64,
+}
+
+impl CachedStatus {
+    fn fresh(&self, now: i64) -> bool {
+        now.saturating_sub(self.fetched_at) < STATUS_REUSE.as_millis() as i64
+    }
+
+    fn can_revalidate(&self, now: i64) -> bool {
+        now.saturating_sub(self.fetched_at) < STATUS_MAX_STALE.as_millis() as i64
+    }
+}
+
+pub(crate) struct FxStatusSnapshot {
+    pub binary: String,
+    pub status: FxStatus,
+    pub generation: u64,
+    pub cached: bool,
+    pub refresh: Option<SharedProbe<FxStatus>>,
+}
+
+pub(crate) type RunFxStatus = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<FxStatus>>;
+
 pub(crate) struct FxProbes {
     pub config: FxConfig,
     version: InFlightProbes<()>,
     status: InFlightProbes<FxStatus>,
-    version_checked_path: RefCell<Option<String>>,
+    version_checked_path: Rc<RefCell<Option<String>>>,
+    status_cache: Rc<RefCell<Option<CachedStatus>>>,
+    status_generation: Rc<Cell<u64>>,
+    run_status: Rc<RunFxStatus>,
+    clock: Rc<dyn Clock>,
 }
 
 impl FxProbes {
     pub(crate) fn new(config: FxConfig) -> Self {
+        let run_config = config.clone();
+        Self::with_status_runner_and_clock(
+            config,
+            Rc::new(move |binary| {
+                let config = run_config.clone();
+                async move {
+                    let stdout = run_fx(&config, &binary, FxCommand::Status).await?;
+                    parse_fx_status(&stdout)
+                }
+                .boxed_local()
+            }),
+            Rc::new(SystemClock),
+        )
+    }
+
+    pub(crate) fn with_status_runner_and_clock(
+        config: FxConfig,
+        run_status: Rc<RunFxStatus>,
+        clock: Rc<dyn Clock>,
+    ) -> Self {
         Self {
             config,
             version: Rc::default(),
             status: Rc::default(),
-            version_checked_path: RefCell::new(None),
+            version_checked_path: Rc::new(RefCell::new(None)),
+            status_cache: Rc::default(),
+            status_generation: Rc::default(),
+            run_status,
+            clock,
         }
     }
 
-    async fn version_checked_binary(
+    pub(crate) fn is_current_binary(&self, binary: &str) -> bool {
+        self.version_checked_path.borrow().as_deref() == Some(binary)
+    }
+
+    pub(crate) fn is_current_status(&self, binary: &str, generation: u64) -> bool {
+        self.is_current_binary(binary) && self.status_generation.get() == generation
+    }
+
+    pub(crate) fn current_cached_status(&self, binary: &str) -> Option<FxStatus> {
+        self.status_cache
+            .borrow()
+            .as_ref()
+            .filter(|cached| cached.binary == binary)
+            .map(|cached| cached.status.clone())
+    }
+
+    pub(crate) async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<String> {
         let binary = wait_unless_aborted(self.config.binary_async(), signal).await?;
         if self.version_checked_path.borrow().as_deref() != Some(binary.as_str()) {
+            self.advance_status_generation();
             let probe = shared_probe(&self.version, &binary, || {
                 let config = self.config.clone();
                 let binary = binary.clone();
@@ -159,20 +240,100 @@ impl FxProbes {
         Ok(binary)
     }
 
+    fn refresh_status(&self, binary: &str, generation: u64) -> SharedProbe<FxStatus> {
+        let cached = self.status_cache.clone();
+        let current_binary = self.version_checked_path.clone();
+        let current_generation = self.status_generation.clone();
+        let run_status = self.run_status.clone();
+        let clock = self.clock.clone();
+        shared_probe(&self.status, &format!("{generation}:{binary}"), || {
+            let binary = binary.to_owned();
+            Box::pin(async move {
+                let result = run_status(binary.clone()).await;
+                if let Ok(status) = &result
+                    && current_generation.get() == generation
+                    && current_binary.borrow().as_deref() == Some(binary.as_str())
+                {
+                    cached.replace(Some(CachedStatus {
+                        binary: binary.clone(),
+                        status: status.clone(),
+                        fetched_at: clock.now_ms(),
+                    }));
+                }
+                result
+            })
+        })
+    }
+
+    fn advance_status_generation(&self) -> u64 {
+        let generation = self.status_generation.get().wrapping_add(1);
+        self.status_generation.set(generation);
+        self.status_cache.take();
+        generation
+    }
+
+    pub(crate) fn revalidate_status(&self, binary: &str, generation: u64) -> SharedProbe<FxStatus> {
+        self.refresh_status(binary, generation)
+    }
+
     pub(crate) async fn status(
         &self,
         signal: Option<&CancellationToken>,
-    ) -> ExecutorResult<(String, FxStatus)> {
+    ) -> ExecutorResult<FxStatusSnapshot> {
         let binary = self.version_checked_binary(signal).await?;
-        let probe = shared_probe(&self.status, &binary, || {
-            let config = self.config.clone();
-            let binary = binary.clone();
-            Box::pin(async move {
-                let stdout = run_fx(&config, &binary, FxCommand::Status).await?;
-                parse_fx_status(&stdout)
-            })
-        });
-        Ok((binary, wait_unless_aborted(probe, signal).await?))
+        let generation = self.advance_status_generation();
+        let probe = self.refresh_status(&binary, generation);
+        Ok(FxStatusSnapshot {
+            binary,
+            status: wait_unless_aborted(probe, signal).await?,
+            generation,
+            cached: false,
+            refresh: None,
+        })
+    }
+
+    pub(crate) async fn cached_status(
+        &self,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<FxStatusSnapshot> {
+        let binary = self.version_checked_binary(signal).await?;
+        let now = self.clock.now_ms();
+        let generation = self.status_generation.get();
+        let cached = self
+            .status_cache
+            .borrow()
+            .as_ref()
+            .filter(|cached| cached.binary == binary)
+            .cloned();
+        if let Some(cached) = cached {
+            if cached.fresh(now) {
+                return Ok(FxStatusSnapshot {
+                    binary,
+                    status: cached.status,
+                    generation,
+                    cached: true,
+                    refresh: None,
+                });
+            }
+            if cached.can_revalidate(now) {
+                let refresh = self.refresh_status(&binary, generation);
+                return Ok(FxStatusSnapshot {
+                    binary,
+                    status: cached.status,
+                    generation,
+                    cached: true,
+                    refresh: Some(refresh),
+                });
+            }
+        }
+        let refreshing = self.refresh_status(&binary, generation);
+        Ok(FxStatusSnapshot {
+            binary,
+            status: wait_unless_aborted(refreshing, signal).await?,
+            generation,
+            cached: false,
+            refresh: None,
+        })
     }
 }
 
@@ -195,7 +356,7 @@ impl AgentAuth for FxAuth {
         check_signal(Some(&signal))?;
         shutdown.assert_open()?;
         Ok(match result {
-            Ok((_, status)) => auth_status(&status),
+            Ok(snapshot) => auth_status(&snapshot.status),
             Err(error) => signed_out(auth_detail(error.as_ref())),
         })
     }
@@ -363,5 +524,186 @@ mod tests {
         ] {
             assert_eq!(parse_fx_version(other), None, "{other:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ordinary_status_reuses_and_revalidates_while_strict_and_auth_reads_stay_fresh() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                let calls = Rc::new(Cell::new(0));
+                let auth = Rc::new(RefCell::new("AI_GATEWAY_API_KEY".to_owned()));
+                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let (release_second, held_second) = oneshot::channel();
+                let held_second = Rc::new(RefCell::new(Some(held_second)));
+                let attempts = calls.clone();
+                let runner: Rc<RunFxStatus> = Rc::new({
+                    let auth = auth.clone();
+                    let attempts = attempts.clone();
+                    move |_| {
+                        let attempt = attempts.replace(attempts.get() + 1);
+                        let auth = auth.borrow().clone();
+                        let held = if attempt == 1 {
+                            held_second.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        async move {
+                            if let Some(held) = held {
+                                held.await?;
+                            }
+                            parse_fx_status(&format!(
+                                "{{\"kind\":\"status\",\"permission_mode\":\"ask\",\"auth\":\"{auth}\"}}"
+                            ))
+                        }
+                        .boxed_local()
+                    }
+                });
+                let clock = Rc::new(garcon_js::ManualClock::new(0));
+                let probes = Rc::new(FxProbes::with_status_runner_and_clock(
+                    FxConfig::new(Rc::new(environment)),
+                    runner,
+                    clock.clone(),
+                ));
+                let first = probes.cached_status(None).await.unwrap().status;
+                assert_eq!(first.auth, "AI_GATEWAY_API_KEY");
+                assert_eq!(probes.cached_status(None).await.unwrap().status, first);
+                assert_eq!(calls.get(), 1);
+
+                *auth.borrow_mut() = "fx login".to_owned();
+                clock.advance(STATUS_REUSE.as_millis() as i64);
+                assert_eq!(probes.cached_status(None).await.unwrap().status, first);
+                assert_eq!(probes.cached_status(None).await.unwrap().status, first);
+                let refresh = probes.status.borrow().values().next().cloned().unwrap();
+                release_second.send(()).unwrap();
+                assert_eq!(refresh.await.unwrap().auth, "fx login");
+                assert_eq!(calls.get(), 2);
+                assert_eq!(probes.cached_status(None).await.unwrap().status.auth, "fx login");
+
+                *auth.borrow_mut() = "VERCEL_OIDC_TOKEN".to_owned();
+                assert_eq!(
+                    probes.status(None).await.unwrap().status.auth,
+                    "VERCEL_OIDC_TOKEN"
+                );
+                assert_eq!(
+                    probes.cached_status(None).await.unwrap().status.auth,
+                    "VERCEL_OIDC_TOKEN"
+                );
+                *auth.borrow_mut() = "fx login".to_owned();
+                let status = FxAuth(probes.clone())
+                    .status(CancellationToken::new())
+                    .await
+                    .unwrap();
+                assert_eq!(status.label, "fx login");
+                assert_eq!(probes.cached_status(None).await.unwrap().status.auth, "fx login");
+                assert_eq!(calls.get(), 4);
+
+                *auth.borrow_mut() = "AI_GATEWAY_API_KEY".to_owned();
+                clock.advance(STATUS_MAX_STALE.as_millis() as i64);
+                assert_eq!(
+                    probes.cached_status(None).await.unwrap().status.auth,
+                    "AI_GATEWAY_API_KEY"
+                );
+                assert_eq!(calls.get(), 5);
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn strict_status_does_not_join_or_accept_an_older_generation_probe() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let config = FxConfig::new(Rc::new(environment));
+                let (release, held) = oneshot::channel();
+                let (started, running) = oneshot::channel();
+                let started = Rc::new(RefCell::new(Some(started)));
+                let held = Rc::new(RefCell::new(Some(held)));
+                let calls = Rc::new(Cell::new(0));
+                let runner: Rc<RunFxStatus> = Rc::new({
+                    let calls = calls.clone();
+                    move |_| {
+                        let attempt = calls.replace(calls.get() + 1);
+                        let held = if attempt == 0 {
+                            held.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        let started = if attempt == 0 {
+                            started.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        async move {
+                            if attempt == 0 {
+                                if let Some(started) = started {
+                                    let _ = started.send(());
+                                }
+                                return Ok(held.unwrap().await?);
+                            }
+                            Ok(FxStatus {
+                                auth: "new".to_owned(),
+                                auth_help: None,
+                                build_revision: None,
+                                model_source: None,
+                                provider_endpoint: None,
+                                team: None,
+                            })
+                        }
+                        .boxed_local()
+                    }
+                });
+                let probes = Rc::new(FxProbes::with_status_runner_and_clock(
+                    config,
+                    runner,
+                    Rc::new(SystemClock),
+                ));
+                let ordinary = tokio::task::spawn_local({
+                    let probes = probes.clone();
+                    async move { probes.cached_status(None).await }
+                });
+                running.await.unwrap();
+                let strict = probes.status(None).await.unwrap().status;
+                assert_eq!(strict.auth, "new");
+                release
+                    .send(FxStatus {
+                        auth: "old".to_owned(),
+                        auth_help: None,
+                        build_revision: None,
+                        model_source: None,
+                        provider_endpoint: None,
+                        team: None,
+                    })
+                    .unwrap();
+                assert_eq!(ordinary.await.unwrap().unwrap().status.auth, "old");
+                assert_eq!(probes.cached_status(None).await.unwrap().status.auth, "new");
+                assert_eq!(calls.get(), 2);
+            })
+            .await;
     }
 }

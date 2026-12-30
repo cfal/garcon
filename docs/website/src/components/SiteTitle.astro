@@ -1,4 +1,5 @@
 ---
+import LanguageSelect from 'virtual:starlight/components/LanguageSelect';
 import { repository, sourceRef } from '../../metadata.mjs';
 
 const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
@@ -11,6 +12,7 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 <a class="revision" href={`${repository}/commit/${sourceRef}`} data-pagefind-ignore>
   dev · {sourceRef.slice(0, 8)}
 </a>
+<div class="mobile-language"><LanguageSelect /></div>
 
 <style>
   .brand, .revision {
@@ -31,13 +33,27 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
     font-size: var(--sl-text-xs);
     font-family: var(--sl-font-mono);
   }
+  .mobile-language {
+    display: inline-flex;
+    align-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-inline-start: 0.5rem;
+  }
+  .mobile-language :global(starlight-lang-select label) { --sl-label-icon-size: 1.25rem; }
+  .mobile-language :global(starlight-lang-select select) {
+    width: 2.5rem;
+    color: transparent;
+  }
+  .mobile-language :global(starlight-lang-select .label-icon) { inset-inline-start: 0.625rem; }
+  .mobile-language :global(starlight-lang-select .caret) { display: none; }
   a:hover { color: var(--sl-color-text-accent); }
+  @media (min-width: 50rem) {
+    .mobile-language { display: none; }
+  }
   @media (max-width: 32rem) {
     .brand { font-size: var(--sl-text-base); }
     .brand img { width: 1.6rem; height: 1.6rem; }
-    .revision { margin-inline-start: 0.5rem; }
-  }
-  @media (max-width: 23rem) {
     .revision { display: none; }
   }
 </style>

@@ -266,6 +266,21 @@ describe('GitTargetDialog', () => {
 		});
 	});
 
+	it('leaves Enter in the project path to an active input method', async () => {
+		const onConfirm = vi.fn();
+		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });
+		renderDialog({ onConfirm });
+		const pathInput = screen.getByLabelText('Project Path') as HTMLInputElement;
+		await waitFor(() => {
+			expect((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(false);
+		});
+		await fireEvent.keyDown(pathInput, { key: 'Enter', isComposing: true });
+		await fireEvent.keyDown(pathInput, { key: 'Enter', keyCode: 229 });
+		expect(onConfirm).not.toHaveBeenCalled();
+		await fireEvent.keyDown(pathInput, { key: 'Enter' });
+		await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
+	});
+
 	it('requests unpinning the current target path when it is already pinned', async () => {
 		const onTogglePinnedProjectPath = vi.fn();
 		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });

@@ -91,6 +91,7 @@
 				if (disableAutocorrect) element.setAttribute('autocorrect', 'off');
 				else element.removeAttribute('autocorrect');
 			}}
+			autocapitalize={disableAutocorrect ? 'none' : undefined}
 			spellcheck={disableAutocorrect ? false : undefined}
 			writingsuggestions={disableAutocorrect ? 'false' : undefined}
 			data-composer-plain-input

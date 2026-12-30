@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { createRequire } from 'node:module';
-import webConfig from '../../web/vite.config.ts';
+import viteConfig from '../../web/vite.config.ts';
 
+const webConfig = viteConfig({ command: 'build', mode: 'production' });
 const requireWeb = createRequire(new URL('../../web/package.json', import.meta.url));
 const requireVite = createRequire(requireWeb.resolve('vite'));
 const { rolldown } = await import(requireVite.resolve('rolldown'));

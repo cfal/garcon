@@ -12,6 +12,7 @@ import {
 	type ProjectResolutionSnapshot,
 } from '$lib/project-paths/project-resolution-store.svelte.js';
 import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export type GitProjectState =
 	| { kind: 'absent' }
@@ -203,7 +204,7 @@ export class GitProjectSelectionController {
 			this.#publish({
 				kind: 'request-failed',
 				context: target,
-				message: 'Git is unavailable on this executor.',
+				message: m.workspace_git_unavailable_on_executor(),
 			});
 			return;
 		}
@@ -219,7 +220,7 @@ export class GitProjectSelectionController {
 		let requestedTarget = target;
 		try {
 			if (!this.#available(target.executorId)) {
-				throw new Error('Git is unavailable on this executor.');
+				throw new Error(m.workspace_git_unavailable_on_executor());
 			}
 			if (!requestedTarget.projectPath) {
 				throw new Error('The executor has no project base directory.');

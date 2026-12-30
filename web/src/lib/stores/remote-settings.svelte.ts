@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import type { RemoteSettingsSnapshot, UpdateRemoteSettingsInput } from '$shared/settings';
 import { getRemoteSettings, updateRemoteSettings } from '$lib/api/settings.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export type RemoteSettingsStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -48,7 +49,7 @@ export class RemoteSettingsStore {
 				const settings = await getRemoteSettings();
 				return this.applySnapshot(settings);
 			} catch (error) {
-				const message = error instanceof Error ? error.message : 'Failed to load remote settings';
+				const message = error instanceof Error ? error.message : m.settings_remote_load_failed();
 				this.error = message;
 				if (!this.snapshot) {
 					this.status = 'error';

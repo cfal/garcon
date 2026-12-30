@@ -162,8 +162,13 @@
 	"tickets_open_ticket": "Open {id}",
 	"tickets_deleted_chat": "Deleted chat · {id}",
 	"tickets_chat": "Chat {id}",
-	"tickets_declared": "declared for",
+	"tickets_declared": "declared for {chat}",
 	"tickets_you": "You",
+	"tickets_resolution": "Resolution",
+	"tickets_draft_kind_fields": "Ticket edit",
+	"tickets_draft_kind_comment": "New comment",
+	"tickets_draft_kind_comment_edit": "Comment edit",
+	"tickets_draft_kind_mutation": "Unconfirmed change",
 	"tickets_actor_created": "created this ticket",
 	"tickets_actor_updated": "updated this ticket",
 	"tickets_actor_claimed": "claimed this ticket",
@@ -218,12 +223,9 @@
 	"auth_persistence_warning": "Signed in for this tab. Browser storage is unavailable; other tabs and reloads may require sign-in.",
 	"auth_login_loading": "Signing in...",
 	"auth_login_password": "Password",
-	"auth_login_placeholders_password": "Password",
-	"auth_login_placeholders_username": "Username",
 	"auth_login_submit": "Sign in",
 	"auth_login_title": "Sign in",
 	"auth_login_username": "Username",
-	"auth_setup_confirm_password": "Confirm password",
 	"auth_setup_confirm_password_placeholder": "Confirm your password",
 	"auth_setup_create_account": "Create account",
 	"auth_setup_errors_password_mismatch": "Passwords don't match",
@@ -233,10 +235,10 @@
 	"auth_setup_errors_username_required": "Username is required",
 	"auth_setup_errors_username_too_long": "Username must be 64 characters or fewer",
 	"auth_setup_setting_up": "Setting up...",
-	"auth_setup_badge": "Single-user setup",
-	"auth_setup_internet_exposure_notice": "This is a single user app. If this server is exposed to the internet, configure credentials to protect access.",
-	"auth_setup_disable_auth_hint": "Authentication can be disabled via an environment variable or CLI flag.",
 	"auth_setup_title": "Welcome to Garcon",
+	"auth_setup_account_title": "Set your password",
+	"auth_setup_account_description": "You'll use your username and password to sign in to Garcon from any browser. They protect your chats and files if others can reach this server.",
+	"auth_setup_password_hint": "Use at least 8 characters.",
 	"auth_errors_auth_disabled": "Authentication is disabled by server configuration.",
 	"auth_errors_invalid_credentials": "Invalid credentials. Please try again.",
 	"auth_errors_network": "Network error. Please check your connection.",
@@ -245,7 +247,7 @@
 	"auth_reconnecting_session_description": "Your session is still saved. Garcon will retry when your network returns.",
 	"chat_empty_no_chat_selected": "No chat selected",
 	"chat_empty_press_new_chat": "Press New Chat to start.",
-	"chat_empty_shortcut_hint": "or press",
+	"chat_empty_shortcut_hint": "or press {shortcut}",
 	"chat_feed_failed_to_load": "Failed to load messages",
 	"chat_feed_failed_to_refresh": "Failed to refresh messages",
 	"chat_history_unavailable": "Archived history for this chat is unavailable.",
@@ -273,7 +275,6 @@
 	"chat_composer_attach_image_files": "Attach images or files supported by this agent.",
 	"chat_composer_cancel_pending_agent_switch": "Cancel agent switch",
 	"chat_composer_catalog_failed": "Failed to load model catalog",
-	"chat_composer_catalog_loading_detail": "Waiting for available models from this executor.",
 	"chat_composer_drop_images": "Drop files here",
 	"chat_composer_executor_removed_detail": "This chat's executor is no longer configured.",
 	"chat_composer_executor_unavailable": "Executor unavailable",
@@ -498,7 +499,6 @@
 	"chat_permission_tooltip_bypass": "Continue in this session with bypass permissions",
 	"chat_permission_tooltip_approve_edits": "Continue in this session in Accept Edits mode, auto-approving file edits",
 	"chat_permission_tooltip_revise_plan": "Stay in plan mode -- type feedback to revise the plan",
-	"chat_permission_revise_plan_message": "Keep in plan mode -- revise the plan based on feedback",
 	"chat_permission_requested_permissions": "Requested permissions",
 	"chat_permission_revise_plan": "Revise plan",
 	"chat_permission_todos": "Todos",
@@ -1044,11 +1044,8 @@
 	"git_branch_switch_confirm": "Switch branch",
 	"git_branch_switch_description": "Uncommitted changes may carry over or block the switch.",
 	"git_branch_switch_switching": "Switching branch...",
-	"git_branch_switch_title_after": "?",
-	"git_branch_switch_title_before": "Switch to branch ",
 	"git_ref_checkout_checking_out": "Checking out ref...",
 	"git_ref_checkout_confirm": "Checkout ref",
-	"git_ref_checkout_title_before": "Checkout ",
 	"git_ref_kind_local_branch": "branch",
 	"git_ref_kind_other": "ref",
 	"git_ref_kind_remote_branch": "remote",
@@ -1096,6 +1093,9 @@
 	"image_open": "Open image {name}",
 	"image_retry": "Retry image {name}",
 	"image_unable_to_load": "Unable to load image",
+	"image_viewer_title": "Image attachment",
+	"image_viewer_description": "Expanded image with zoom and pan controls",
+	"image_viewer_viewport": "Image viewport; drag to pan, pinch or Control- or Command-wheel to zoom",
 	"image_zoom_in": "Zoom in (+)",
 	"image_zoom_out": "Zoom out (-)",
 	"layout_chat_list": "Chats",
@@ -1466,8 +1466,7 @@
 	"notifications_ws_reconnected": "Reconnected.",
 	"notifications_ws_reconnecting": "Connection lost. Reconnecting...",
 	"onboarding_wizard_title": "Setup",
-	"onboarding_welcome_title": "Welcome to Garcon",
-	"onboarding_welcome_description": "One workspace for your coding agents, wherever they run.",
+	"onboarding_welcome_title": "One workspace for your agents",
 	"onboarding_welcome_executors": "With remote executors, run chats on your laptop, in the cloud, or on the PC in your mom's basement. Coordinate them all from this workspace.",
 	"onboarding_welcome_search": "With transcript search, an agent can look up chats across the workspace, even conversations from another computer.",
 	"onboarding_search_title": "Search your conversations",
@@ -1724,7 +1723,7 @@
 	"settings_app_title_refresh_hint": "Changes take effect after you refresh the page.",
 	"settings_app_title_required": "Title is required.",
 	"settings_chat_allow_direct_chats": "Allow direct chats",
-	"settings_chat_allow_direct_chats_description": "Enables chat sessions directly against configured LLM APIs. These sessions are not connected to a project and cannot read or modify your filesystem.",
+	"settings_chat_allow_direct_chats_description": "Enables chat sessions directly against configured LLM APIs. These sessions cannot read or modify your filesystem.",
 	"settings_chat_auto_expand_tools": "Always expand tool calls",
 	"settings_chat_combine_tool_use_messages": "Combine tool use messages",
 	"settings_chat_always_expand_cli_messages": "Always expand CLI messages",
@@ -1852,8 +1851,13 @@
 	"settings_chat_hidden_tools": "Hide tool calls",
 	"chat_tool_group_commands": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "execute a command",
 				"countPlural=other": "execute {count} commands"
@@ -1862,8 +1866,13 @@
 	],
 	"chat_tool_group_file_reads": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "read a file",
 				"countPlural=other": "read {count} files"
@@ -1872,8 +1881,13 @@
 	],
 	"chat_tool_group_file_edits": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "edit a file",
 				"countPlural=other": "edit {count} files"
@@ -1882,8 +1896,13 @@
 	],
 	"chat_tool_group_other_actions": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "an action",
 				"countPlural=other": "{count} actions"
@@ -1892,8 +1911,13 @@
 	],
 	"chat_tool_group_garcon_scripts": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "execute garcon-script",
 				"countPlural=other": "execute {count} garcon-scripts"
@@ -2201,7 +2225,7 @@
 	"preambles_discard_and_open_chat": "Discard and open chat",
 	"preamble_storage_open": "Stored data",
 	"preamble_storage_title": "Stored data of {title}",
-	"preamble_storage_description": "Values this script keeps for every chat. They are plain text, so do not store secrets here.",
+	"preamble_storage_description": "Values this script shares across all chats. They are plain text, so do not store secrets here.",
 	"preamble_storage_offline": "Disconnected from the controller. You can change data again once the connection is back.",
 	"preamble_storage_total": "{used} of {limit} used",
 	"preamble_storage_empty": "This preamble has no stored data.",
@@ -2904,8 +2928,14 @@
 	"editor_search_result_position": "{current} of {total}",
 	"editor_search_match_count": [
 		{
-			"declarations": ["input count", "input total", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"input total",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "{total} match",
 				"countPlural=other": "{total} matches"
@@ -3001,7 +3031,7 @@
 	"git_revert_action": "Revert",
 	"git_push_title": "Push to remote",
 	"git_push_remote": "Remote",
-	"git_push_progress": "Pushing",
+	"git_push_progress": "Push {branch}",
 	"git_push_action": "Push",
 	"git_commit_merge": "merge",
 	"git_commit_history_back": "Back to commit history",
@@ -3098,11 +3128,6 @@
 	"executors_named_unavailable": "{label} is unavailable.",
 	"settings_executor_display_failed": "Unable to display settings for {label}.",
 	"files_executor_unavailable": "Files unavailable on {label}. Unsaved edits are retained.",
-	"settings_agent_cli_switch_prefix": "Authenticated via CLI. To switch accounts, run",
-	"settings_agent_cli_switch_suffix": "in your terminal.",
-	"settings_agent_cli_login_prefix": "Run",
-	"settings_agent_cli_login_suffix": "in your terminal to authenticate.",
-	"git_revert_description_prefix": "This creates a new commit that undoes",
 	"git_commit_committer": "committed by {name}",
 	"git_commit_changed_files": "{count} changed files",
 	"git_diff_lines": "{count} lines",
@@ -3120,8 +3145,13 @@
 	"chat_permission_tool_label": "Tool:",
 	"pull_request_changed_files": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "{count} file changed",
 				"countPlural=other": "{count} files changed"
@@ -3130,16 +3160,32 @@
 	],
 	"pull_request_comment_count": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
-			"match": { "countPlural=one": "{count} comment", "countPlural=other": "{count} comments" }
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} comment",
+				"countPlural=other": "{count} comments"
+			}
 		}
 	],
 	"git_worktree_count": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
-			"match": { "countPlural=one": "{count} worktree", "countPlural=other": "{count} worktrees" }
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} worktree",
+				"countPlural=other": "{count} worktrees"
+			}
 		}
 	],
 	"scheduled_prompts_snippet_help": "Snippets insert editable text. Arguments and project path are filled now; {token} is filled when the prompt runs.",
@@ -3293,8 +3339,14 @@
 	"usage_unpriced_tokens": "{tokens} tokens have no known price and are excluded from cost.",
 	"usage_sessions": [
 		{
-			"declarations": ["input count", "input formatted", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"input formatted",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "{formatted} session",
 				"countPlural=other": "{formatted} sessions"
@@ -3646,6 +3698,7 @@
 	"workflow_manifest_from_disk": "from disk",
 	"workflow_manifest_open": "Open",
 	"workflow_manifest_add_label": "Helper file",
+	"workflow_manifest_helper_placeholder": "helpers/review.py",
 	"workflow_manifest_add": "Add",
 	"workflow_manifest_invalid_path": "Use a relative path inside the folder.",
 	"workflow_manifest_duplicate_path": "That file is already listed.",
@@ -3671,8 +3724,13 @@
 	"workflow_detail_history_empty": "No earlier saves.",
 	"workflow_detail_saves_earlier": [
 		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
 			"match": {
 				"countPlural=one": "1 save earlier",
 				"countPlural=other": "{count} saves earlier"
@@ -3826,7 +3884,7 @@
 	"workflow_run_origin_schedule": "Scheduled",
 	"workflow_preview_point_available": "Native checkpoint forks available",
 	"workflow_preview_point_unavailable": "Native checkpoint forks unavailable",
-	"workflow_preview_script_permissions": "Child script permissions: {mode}",
+	"workflow_preview_script_permissions": "Script permissions for child chats: {mode}",
 	"workflow_launch_version_simulation_only": "Live execution is unavailable. You can still simulate this workflow.",
 	"workflow_outline": "Outline",
 	"workflow_insert": "Insert Python snippet",
@@ -4038,5 +4096,173 @@
 	"sidebar_run_details_definition_id": "Definition ID",
 	"sidebar_run_details_origin": "Origin",
 	"sidebar_run_details_last_updated": "Last updated",
-	"sidebar_run_details_owned_chats": "Owned chats ({count})"
+	"sidebar_run_details_owned_chats": "Owned chats ({count})",
+	"model_catalog_executor_changed": "Executor changed during model discovery.",
+	"common_unknown_error": "Unknown error",
+	"settings_agents_login_timed_out": "Sign-in status timed out.",
+	"permission_mode_default_label": "Default",
+	"permission_mode_default_description": "Asks before high-impact operations.",
+	"permission_mode_accept_edits_label": "Accept Edits",
+	"permission_mode_accept_edits_description": "Allows safe file edits without interruption.",
+	"permission_mode_manual_bypass_label": "Manual Bypass",
+	"permission_mode_manual_bypass_description": "Starts normally and auto-approves permission prompts.",
+	"permission_mode_bypass_label": "Bypass Permissions",
+	"permission_mode_bypass_description": "Runs without permission prompts.",
+	"permission_mode_plan_label": "Plan Mode",
+	"permission_mode_plan_description": "Focuses on planning before execution.",
+	"slash_command_clear": "Clear displayed chat history without resetting agent context",
+	"slash_command_handoff": "Continue in a new chat with the same agent and a compacted transcript",
+	"chat_permission_request_stale": "Permission request is stale",
+	"chat_permission_catalog_unavailable": "Executor or model catalog is unavailable",
+	"chat_permission_settings_unavailable": "Chat execution settings are unavailable",
+	"subagent_status_starting": "Starting",
+	"subagent_status_not_found": "Not found",
+	"subagent_status_interrupted": "Interrupted",
+	"subagent_status_waiting": "Waiting",
+	"subagent_status_closed": "Closed",
+	"subagent_status_observed": "Observed",
+	"chat_transcript_page_load_failed": "Page load failed",
+	"chat_transcript_changed_while_loading": "Chat generation changed while loading messages",
+	"chat_board_column_tags_placeholder": "ready, review",
+	"share_dialog_revoke_failed": "Failed to revoke share",
+	"chat_composer_draft_image": "Image",
+	"script_approval_steps_in_on": "All steps run in {folder} on {executor}.",
+	"script_approval_steps_in": "All steps run in {folder}.",
+	"script_approval_steps_on": "All steps run on {executor}.",
+	"script_approval_chats_use": "Chats use {route}.",
+	"script_approval_step_resume": "Resume a chat started by this workflow",
+	"script_approval_step_command": "Command",
+	"script_approval_uses_one_of": "Uses one of",
+	"script_approval_target_at_runtime": "Target resolved at runtime",
+	"script_approval_script_permissions": "Script permissions · {permissions}",
+	"script_approval_outside_project": "Outside this project",
+	"script_approval_adds_data": "Adds data",
+	"executors_local": "Local",
+	"executors_copy_failed": "Unable to copy connection URL",
+	"executors_connection_load_failed": "Unable to load connection",
+	"executors_save_failed": "Unable to save executor",
+	"executors_remove_failed": "Unable to remove executor",
+	"executors_load_failed": "Unable to load executors",
+	"executors_status_disabled": "Disabled",
+	"executors_status_ready": "Ready",
+	"executors_status_reconnecting": "Reconnecting",
+	"executors_status_waiting": "Waiting for connection",
+	"executors_status_offline": "Offline",
+	"git_branch_label": "Branch",
+	"git_branch_switch_title": "Switch to branch {name}?",
+	"git_ref_checkout_title": "Checkout {name}?",
+	"git_revert_description": "This creates a new commit that undoes {commit}.",
+	"git_graph_title": "Graph",
+	"git_conflicts_working_preview_limited": "Working content exceeds the conflict preview limit.",
+	"git_conflicts_confirm_ours": "Accept ours for {path}? This replaces the working conflict content with that side and stages the file.",
+	"git_conflicts_confirm_theirs": "Accept theirs for {path}? This replaces the working conflict content with that side and stages the file.",
+	"git_stash_confirm_drop": "Drop {ref}? This removes the stash entry and cannot be undone from this panel.",
+	"git_history_blame_truncated": "Blame (truncated)",
+	"git_review_no_filter_matches": "No files match the current filters.",
+	"git_discard_confirm": "Are you sure you want to discard changes in \"{name}\"? This cannot be undone.",
+	"git_changes_unstaged": "Unstaged",
+	"pull_request_review_threads": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} review thread",
+				"countPlural=other": "{count} review threads"
+			}
+		}
+	],
+	"pull_request_state_merged": "Merged",
+	"pull_request_state_closed": "Closed",
+	"pull_request_state_open": "Open",
+	"pull_request_checks_state_passing": "Checks passing",
+	"pull_request_checks_state_failing": "Checks failing",
+	"pull_request_checks_state_running": "Checks running",
+	"settings_agents_ready": "Ready",
+	"settings_agents_open_verification_link": "Open verification link",
+	"settings_agent_cli_switch": "Authenticated via CLI. To switch accounts, run {command} in your terminal.",
+	"settings_agent_cli_login": "Run {command} in your terminal to authenticate.",
+	"settings_api_provider_dialog_test_from": "Test from {executor}",
+	"settings_telegram_create_link": "Create link",
+	"settings_api_provider_access_changed": "Executor access changed while this profile was open. Reopen it before saving.",
+	"settings_api_provider_save_unconfirmed": "Save could not be confirmed. Close this editor and reload providers before trying again.",
+	"executors_remote_label": "Remote",
+	"sidebar_saved_searches_visibility_required": "At least one visibility option is required",
+	"sidebar_saved_searches_move_up": "Move {search} up",
+	"sidebar_saved_searches_move_down": "Move {search} down",
+	"sidebar_search_role_user": "User",
+	"sidebar_search_role_assistant": "Assistant",
+	"sidebar_search_role_tool": "Tool",
+	"sidebar_search_role_system": "System",
+	"workflow_saved_by": "Saved by {chat}",
+	"workflow_version": "Version {revision}",
+	"workflow_saved_in_browser": "Saved in the browser",
+	"workflow_inspector_answered_by": "Answered by {name}",
+	"editor_vim_load_failed_detail": "Vim mode could not load: {detail}",
+	"git_operation_interrupted": "Git operation was interrupted. Inspect the repository before trying again.",
+	"git_initial_commit_failed_detail": "Initial commit failed: {detail}",
+	"git_initial_commit_failed": "Initial commit failed",
+	"git_refs_load_failed": "Load refs failed: {detail}",
+	"git_ref_checkout_failed_detail": "Checkout ref failed: {detail}",
+	"git_ref_checkout_failed": "Checkout ref failed",
+	"git_branch_create_failed_detail": "Create branch failed: {detail}",
+	"git_branch_create_failed": "Create branch failed",
+	"git_action_failed_detail": "Git action failed: {detail}",
+	"git_action_failed": "Git action failed",
+	"git_workbench_load_failed": "Failed to load Git workbench: {detail}",
+	"git_targets_load_failed": "Failed to load Git targets: {detail}",
+	"git_target_refresh_failed": "Failed to refresh Git target after branch change: {detail}",
+	"git_workbench_refresh_first": "Refresh the Git workbench before modifying changes.",
+	"git_workbench_file_unavailable": "File is not available in the current Git target: {path}",
+	"git_porcelain_load_conflicts_failed": "Failed to load conflicts: {detail}",
+	"git_porcelain_load_conflict_details_failed": "Failed to load conflict details: {detail}",
+	"git_porcelain_accept_conflict_side_failed": "Failed to accept conflict side: {detail}",
+	"git_porcelain_mark_conflict_resolved_failed": "Failed to mark conflict resolved: {detail}",
+	"git_porcelain_load_stashes_failed": "Failed to load stashes: {detail}",
+	"git_porcelain_create_stash_failed": "Failed to create stash: {detail}",
+	"git_porcelain_apply_stash_failed": "Failed to apply stash: {detail}",
+	"git_porcelain_pop_stash_failed": "Failed to pop stash: {detail}",
+	"git_porcelain_drop_stash_failed": "Failed to drop stash: {detail}",
+	"git_porcelain_load_file_history_failed": "Failed to load file history: {detail}",
+	"git_porcelain_load_commit_graph_failed": "Failed to load commit graph: {detail}",
+	"settings_gh_check_failed": "Failed to check GitHub CLI status.",
+	"git_review_index_failed": "Diff indexing failed.",
+	"git_review_budget_exceeded": "Diff exceeds the loaded review budget.",
+	"git_review_collection_patch_bytes_limit": "Cannot load this file within the collection patch byte limit.",
+	"git_review_collection_rows_limit": "Stopped loading after {count} rendered rows.",
+	"workspace_git_unavailable_on_executor": "Git is unavailable on this executor.",
+	"preambles_load_failed": "Failed to load preambles",
+	"snippets_load_failed": "Failed to load snippets",
+	"project_check_failed": "Project check failed",
+	"scheduled_prompts_local_time": "Local time",
+	"settings_remote_load_failed": "Failed to load remote settings",
+	"terminal_input_byte_limit": "Terminal input exceeds {limit} KiB.",
+	"terminal_output_interrupted": "Terminal output interrupted. Reattach to resume.",
+	"tickets_load_failed": "Could not load Tickets",
+	"tickets_activity_load_failed": "Could not load activity",
+	"tickets_page_load_failed": "Could not load the next page",
+	"tickets_mutation_retained": "Finish or discard the retained request before starting another mutation.",
+	"tickets_project_required": "Enter a project to continue",
+	"tickets_draft_save_unconfirmed": "Save not confirmed. Retry the same request or copy the draft.",
+	"tickets_draft_invalid_input": "Invalid ticket input",
+	"tickets_draft_store_changed": "The ticket store changed. Copy or discard this draft; it cannot be submitted into the replacement store.",
+	"tickets_draft_saved_refresh": "Saved. Refresh Tickets to load the current server values.",
+	"tickets_draft_recovery_copy_text": "Draft recovery is unavailable. Copy the text before leaving.",
+	"tickets_draft_recovery_keep_tab": "Draft recovery is unavailable. Keep this tab open and copy unsaved text before leaving.",
+	"tickets_draft_recovery_full": "Ticket draft recovery is full. Copy or discard a retained draft before opening another editor.",
+	"tickets_draft_recovery_remove_failed": "Could not remove this recovery entry. Its text has been retained.",
+	"settings_language": "Language",
+	"settings_language_automatic": "Automatic",
+	"settings_language_description": "Garcon reloads when you change this. Unsent attachments are lost.",
+	"settings_language_save_failed": "Could not save the language. Check that browser storage is available and try again.",
+	"settings_language_reload_needed": "Reload to use the language you chose.",
+	"settings_language_reload": "Reload",
+	"git_file_category_generated": "generated",
+	"git_file_category_lockfile": "lockfile",
+	"git_file_category_binary": "binary",
+	"git_file_category_large": "large"
 }

@@ -60,7 +60,7 @@ export function assertLazyRendererAssets(
 }
 
 export function assertEagerAssetBudget(javascriptBytes: number, cssBytes: number): void {
-	if (javascriptBytes > 730_000 || cssBytes > 290_000) {
+	if (javascriptBytes > 400_000 || cssBytes > 290_000) {
 		throw new Error(`Eager asset budget exceeded: ${javascriptBytes} JS bytes, ${cssBytes} CSS bytes`);
 	}
 }

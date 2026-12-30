@@ -2,6 +2,7 @@ import { Compartment } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { copyToClipboard } from '$lib/utils/clipboard.js';
 import './file-vim-mode.css';
+import * as m from '$lib/paraglide/messages.js';
 
 type VimModule = typeof import('@replit/codemirror-vim');
 const VIM_CONTROL_KEYS = new Set(['b', 'd', 'e', 'r', 'u', 'y', 'o', 'i', 'w', 'v', 'c', '[', ']']);
@@ -62,7 +63,7 @@ export class FileVimMode {
 			})
 			.catch((error: unknown) => {
 				if (generation === this.#generation && view === this.host.getView()) {
-					this.error = `Vim mode could not load: ${error instanceof Error ? error.message : String(error)}`;
+					this.error = m.editor_vim_load_failed_detail({ detail: error instanceof Error ? error.message : String(error) });
 				}
 			});
 	}

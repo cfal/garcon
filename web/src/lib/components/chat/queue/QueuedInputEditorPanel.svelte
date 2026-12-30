@@ -123,6 +123,7 @@
 	}
 
 	function handleEditorKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key !== 'Enter' || (!event.metaKey && !event.ctrlKey) || !canCommit) return;
 		event.preventDefault();
 		void saveEdit();
