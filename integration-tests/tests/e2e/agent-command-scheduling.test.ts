@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Page } from 'puppeteer-core';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
+import { clickOnNextFrame } from '../../support/lightpanda-action.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
 async function selectRadio(page: Page, name: string, value: string): Promise<void> {
@@ -171,9 +172,7 @@ describe('Lightpanda minute scheduling', () => {
         'Synthetic scheduled preamble task.',
       );
 
-      await fixture.page.$eval('[data-slot="new-chat-preambles-configure"]', (element) =>
-        (element as HTMLButtonElement).click(),
-      );
+      await clickOnNextFrame(fixture.page, '[data-slot="new-chat-preambles-configure"]');
       await waitForTextSequence(fixture.page, '[data-slot="chat-preamble-selection-row-title"]', [
         ...initialCatalog.preambles.map((preamble) => preamble.title),
         'Scheduled alpha rules',
@@ -275,9 +274,7 @@ describe('Lightpanda minute scheduling', () => {
         'Scheduled beta rules',
         'Scheduled alpha rules',
       ]);
-      await fixture.page.$eval('[data-slot="new-chat-preambles-configure"]', (element) =>
-        (element as HTMLButtonElement).click(),
-      );
+      await clickOnNextFrame(fixture.page, '[data-slot="new-chat-preambles-configure"]');
       await fixture.page.waitForFunction(
         () => {
           const betaRow = [

@@ -1,6 +1,6 @@
 import type { Page } from 'puppeteer-core';
 import { clickInlineComposerButton } from './composer-actions.js';
-import { performLightpandaAction } from './lightpanda-action.js';
+import { clickOnNextFrame, performLightpandaAction } from './lightpanda-action.js';
 
 export async function openModelSelector(page: Page, scope = '[role="dialog"]'): Promise<void> {
   const trigger = `${scope} button[data-slot="model-selector-trigger"]:not(:disabled)`;
@@ -14,7 +14,7 @@ export async function openModelSelector(page: Page, scope = '[role="dialog"]'): 
       () => page.$eval(overflowTrigger, (button) => (button as HTMLButtonElement).click()),
       () => page.waitForSelector(modelItem),
     );
-    await page.$eval(modelItem, (item) => (item as HTMLElement).click());
+    await clickOnNextFrame(page, modelItem);
   }
 
   await performLightpandaAction(clickModelControl, () => page.waitForSelector(`${trigger}[aria-expanded="true"]`));

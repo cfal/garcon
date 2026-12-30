@@ -4,6 +4,7 @@ import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { ChatListResponse } from '../../../contract/chat-list.js';
 import { TranscriptNoticeMessage } from '../../../contract/chat-types.js';
+import { clickOnNextFrame } from '../../support/lightpanda-action.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 import {
   type E2eFixture,
@@ -83,13 +84,7 @@ describe('Lightpanda per-chat preambles', () => {
         { timeout: 20_000 },
       );
 
-      await fixture.page.evaluate(() => {
-        const button = document.querySelector<HTMLButtonElement>(
-          '[data-slot="new-chat-preambles-configure"]',
-        );
-        if (!button) throw new Error('Missing new-chat preambles configure action');
-        button.click();
-      });
+      await clickOnNextFrame(fixture.page, '[data-slot="new-chat-preambles-configure"]');
       await fixture.page.waitForFunction(
         (title) => [...document.querySelectorAll<HTMLElement>('[data-slot="chat-preamble-selection-row-title"]')]
           .some((element) => element.textContent?.trim() === title),
