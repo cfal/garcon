@@ -25,7 +25,10 @@ use garcon_contract::{
         ScriptErrorPhase, ScriptResultEnvelope, ScriptResultError, script_tool_id,
     },
 };
-use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    errors::{AgentIntegrationErrorCode, executor_disconnect::as_agent_integration_error},
+    resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult},
+};
 use garcon_ledger::{contracts::TranscriptViewId, store::LedgerKey};
 use tokio::time::{Instant, timeout_at};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -1242,8 +1245,13 @@ impl ScriptInvocations {
                 () = signal.cancelled() => Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script was cancelled.")),
                 () = origin.lifetime.cancelled() => Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script origin changed.")),
                 result = timeout_at(step_deadline, step) => result.map_err(|_| deadline_error())
-                    .and_then(|result| result
-                        .map_err(|_| diagnostic(ScriptErrorPhase::Transport, "STEP_UNAVAILABLE", "The originating executor could not evaluate the script."))),
+                    .and_then(|result| result.map_err(|error| if as_agent_integration_error(&*error)
+                        .is_some_and(|error| error.code == AgentIntegrationErrorCode::TIMEOUT)
+                    {
+                        deadline_error()
+                    } else {
+                        diagnostic(ScriptErrorPhase::Transport, "STEP_UNAVAILABLE", "The originating executor could not evaluate the script.")
+                    })),
             };
             let elapsed = began.elapsed();
             drop(guard);
