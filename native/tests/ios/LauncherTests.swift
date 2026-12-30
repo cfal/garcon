@@ -31,6 +31,34 @@ final class LauncherTests: XCTestCase {
     }
 
     @MainActor
+    func enterURL(_ url: String, into field: XCUIElement, clearWith reset: XCUIElement, tapFirst: Bool) {
+        let deadline = Date().addingTimeInterval(30)
+        var attempt = 0
+        while Date() < deadline {
+            if attempt == 0 {
+                if tapFirst { field.tap() }
+            } else {
+                app.staticTexts["Garcon"].firstMatch.tap()
+                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
+                if (field.value as? String) == url { return }
+                let current = field.value as? String
+                let placeholder = field.placeholderValue
+                if let current = current, !current.isEmpty, current != placeholder {
+                    waitForEnabled(reset, timeout: 15)
+                    reset.tap()
+                }
+                waitForEnabled(field, timeout: 15)
+                field.tap()
+            }
+            field.typeText(url)
+            let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", url), object: field)
+            if XCTWaiter.wait(for: [typed], timeout: 2) == .completed { return }
+            attempt += 1
+        }
+        XCTAssertEqual(field.value as? String, url)
+    }
+
+    @MainActor
     func expectTimeout() {
         let failure = app.staticTexts["Connection not ready"]
         let timeoutDetail = app.staticTexts["The server did not respond in time."]
@@ -46,14 +74,14 @@ final class LauncherTests: XCTestCase {
         app.launch()
         let input = app.textFields.firstMatch
         let nameInput = app.textFields.element(boundBy: 1)
+        let addServer = app.buttons["Add Server"]
         let submit = app.buttons["Open server"]
         for field in [input, nameInput, submit] {
             waitForEnabled(field, timeout: 15)
             XCTAssertTrue(field.isHittable)
             XCTAssertTrue(app.frame.contains(field.frame))
         }
-        input.tap()
-        input.typeText(fixtureURL)
+        enterURL(fixtureURL, into: input, clearWith: addServer, tapFirst: true)
         app.staticTexts["Garcon"].firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         rotate(to: .landscapeLeft, settling: submit)
@@ -98,11 +126,10 @@ final class LauncherTests: XCTestCase {
         waitForEnabled(input, timeout: 15)
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", fixtureURL), object: input)
         XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 15), .completed)
-        let addServer = app.buttons["Add Server"]
         waitForEnabled(addServer, timeout: 15)
         addServer.tap()
         waitForEnabled(input, timeout: 15)
-        input.typeText(stalledURL)
+        enterURL(stalledURL, into: input, clearWith: addServer, tapFirst: false)
         app.staticTexts["Garcon"].firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         waitForEnabled(submit, timeout: 15)
