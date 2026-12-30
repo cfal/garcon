@@ -343,6 +343,11 @@ test('CI builds all five platform families without distribution secrets', () => 
   expect(verify).toBeLessThan(commands.indexOf(android.run));
   expect(commands.indexOf('bun run test:android:prepare')).toBeGreaterThan(commands.indexOf(android.run));
   const smoke = workflow.jobs.android.steps.find(step => step.name === 'Android navigation guard and lifecycle regressions').with.script;
+  expect(smoke).toContain('for attempt in {1..15}');
+  expect(smoke).toContain('test "$ready" = true');
+  expect(smoke).toContain('adb shell rm -f /sdcard/r8-ui.xml || true');
+  const enabled = 'text="Open server"[^>]*enabled="true"|enabled="true"[^>]*text="Open server"';
+  expect(smoke.replaceAll('\\"', '"')).toContain('grep -Eq "' + enabled + '"');
   for (const marker of ['NoSuchMethodError', 'Fatal signal', 'uiautomator dump', 'Update Android System WebView',
     'WebView stopped unexpectedly', 'dumpsys window displays', 'com.garconcode.garcon/.MainActivity']) expect(smoke).toContain(marker);
   expect(android.run).toContain('--debug --apk');

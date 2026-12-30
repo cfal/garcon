@@ -224,7 +224,7 @@ jobs:
             src-tauri/gen/android/gradlew -p src-tauri/gen/android :app:connectedUniversalDebugAndroidTest -x :app:rustBuildUniversalDebug --no-daemon --max-workers=1 &&
             bash -euo pipefail -c '
             umask 077;
-            trap "rm -f -- \"$RUNNER_TEMP\"/r8-smoke.* \"$RUNNER_TEMP/r8-ui.xml\"; adb shell rm -f /sdcard/r8-ui.xml" EXIT;
+            trap "rm -f -- \"$RUNNER_TEMP\"/r8-smoke.* \"$RUNNER_TEMP/r8-ui.xml\"; adb shell rm -f /sdcard/r8-ui.xml || true" EXIT;
             export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH";
             adb uninstall com.garconcode.garcon || true;
             export SMOKE_PASSWORD=$(openssl rand -hex 24);
@@ -240,9 +240,19 @@ jobs:
             sleep 5;
             pid=$(adb shell pidof com.garconcode.garcon);
             test -n "$pid";
-            adb shell uiautomator dump /sdcard/r8-ui.xml && adb shell cat /sdcard/r8-ui.xml > "$RUNNER_TEMP/r8-ui.xml";
-            grep -q "<hierarchy" "$RUNNER_TEMP/r8-ui.xml";
+            ready=false;
+            for attempt in {1..15}; do
+            if adb shell rm -f /sdcard/r8-ui.xml &&
+            adb shell uiautomator dump /sdcard/r8-ui.xml &&
+            adb shell cat /sdcard/r8-ui.xml > "$RUNNER_TEMP/r8-ui.xml" &&
+            grep -q "<hierarchy" "$RUNNER_TEMP/r8-ui.xml"; then
             if grep -E "Update Android System WebView|WebView stopped unexpectedly" "$RUNNER_TEMP/r8-ui.xml"; then exit 1; fi;
+            if grep -Eq "text=\"Open server\"[^>]*enabled=\"true\"|enabled=\"true\"[^>]*text=\"Open server\"" "$RUNNER_TEMP/r8-ui.xml"; then
+            ready=true; break; fi;
+            fi;
+            sleep 1;
+            done;
+            test "$ready" = true;
             adb shell dumpsys window displays > "$RUNNER_TEMP/r8-smoke.windows";
             grep -E "mCurrentFocus|mFocusedApp" "$RUNNER_TEMP/r8-smoke.windows" > "$RUNNER_TEMP/r8-smoke.focus";
             grep -Fq "com.garconcode.garcon/.MainActivity" "$RUNNER_TEMP/r8-smoke.focus";

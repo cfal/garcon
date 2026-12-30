@@ -183,6 +183,11 @@ class MainActivity : TauriActivity() {
             Bridge.decideMainFrameRequest(epoch, url) != Bridge.DENY) it.loadUrl(url)
     }
 
+    fun reloadOnUi(epoch: Long, target: String) = post(epoch) {
+        if (it.url == target && Bridge.decideMainFrameRequest(epoch, target) == Bridge.ALLOW_REMOTE) it.reload()
+        else loadUrlOnUi(epoch, target)
+    }
+
     fun stopLoadingOnUi(epoch: Long) = post(epoch) { it.stopLoading() }
     fun emitChooserUpdateOnUi(epoch: Long) = post(epoch) {
         it.evaluateJavascript("window.dispatchEvent(new Event('garcon-chooser-update'))", null)

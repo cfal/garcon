@@ -195,6 +195,7 @@ const dex = [
   "name : 'route'\n type : '(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;JJJ)I'",
   "Class descriptor : 'Lcom/garconcode/garcon/MainActivity;'",
   "name : 'loadUrlOnUi'\n type : '(JLjava/lang/String;)V'",
+  "name : 'reloadOnUi'\n type : '(JLjava/lang/String;)V'",
   "name : 'stopLoadingOnUi'\n type : '(J)V'",
   "name : 'emitChooserUpdateOnUi'\n type : '(J)V'",
   "name : 'showExternalLinkDialogOnUi'\n type : '(JLjava/lang/String;JJJ)V'",
@@ -204,11 +205,14 @@ const dex = [
 test('R8 must keep the bridge and all JNI entry points on MainActivity', () => {
   const classes = dex.join('\n').split(/Class descriptor\s*:\s*/);
   verifyJniClasses(classes);
-  for (const signature of ['(J)V', 'JJJ)I', 'JZ)Ljava/lang/String;']) {
-    expect(() => verifyJniClasses(classes.map(text => text.replace(signature, '()V')))).toThrow('Missing JNI method');
+  const methods = dex.filter(line => line.startsWith('name :'));
+  expect(methods).toHaveLength(8);
+  for (const method of methods) {
+    for (const invalid of [method.replace(/name : '[^']+'/, "name : 'renamed'"), method.replace(/type : '[^']+'/, "type : '()V'")]) {
+      expect(() => verifyJniClasses(classes.map(text => text.replace(method, invalid)))).toThrow('Missing JNI method');
+    }
   }
   expect(() => verifyJniClasses(classes.slice(2))).toThrow('Missing JNI class');
-  expect(() => verifyJniClasses(classes.map(text => text.replace('stopLoadingOnUi', 'renamed')))).toThrow('Missing JNI method');
 });
 
 function commands(overrides = {}, calls = []) {

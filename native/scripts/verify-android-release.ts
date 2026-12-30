@@ -256,7 +256,8 @@ export function verifyJniClasses(classes: string[]) {
     }
   }
   verify('MainActivity', {
-    loadUrlOnUi: '(JLjava/lang/String;)V', stopLoadingOnUi: '(J)V', emitChooserUpdateOnUi: '(J)V',
+    loadUrlOnUi: '(JLjava/lang/String;)V', reloadOnUi: '(JLjava/lang/String;)V',
+    stopLoadingOnUi: '(J)V', emitChooserUpdateOnUi: '(J)V',
     showExternalLinkDialogOnUi: '(JLjava/lang/String;JJJ)V', requestLocalNetworkPermissionOnUi: '(JLjava/lang/String;JJ)V',
   });
   verify('GarconAndroidBridge', {

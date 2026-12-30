@@ -77,6 +77,29 @@ class NavigationBoundaryTest {
         fun js(script: String) = evaluate(view, script)
         fun await(script: String) = eventually(script) { js(script) == "true" }
         fun launcher() = await("document.querySelector('#server-form button')?.disabled === false && !document.querySelector('#server-selection').hidden")
+        fun intercept(path: String, main: Boolean = false, headers: Map<String, String> = emptyMap()): Int {
+            lateinit var client: android.webkit.WebViewClient
+            scenario.onActivity { client = view.webViewClient }
+            val request = object : WebResourceRequest {
+                override fun getUrl() = android.net.Uri.parse("http://tauri.localhost/$path")
+                override fun isForMainFrame() = main
+                override fun isRedirect() = false
+                override fun hasGesture() = false
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = headers.toMutableMap()
+            }
+            val response = requireNotNull(client.shouldInterceptRequest(view, request))
+            response.data?.close()
+            return response.statusCode
+        }
+        launcher()
+        assertEquals(200, intercept("", main = true))
+        assertEquals(200, intercept("launcher.js"))
+        assertEquals(403, intercept(""))
+        assertEquals(403, intercept("index.html"))
+        assertEquals(403, intercept("launcher.js", headers = mapOf("sEc-FeTcH-DeSt" to "IFRAME")))
+        assertEquals(403, intercept("launcher.js", headers = mapOf("ORIGIN" to "https://example.org")))
+        assertEquals(403, intercept("launcher.js", headers = mapOf("referer" to "http://tauri.localhost.example.org/")))
         fun connect(target: String) {
             launcher()
             js("""
@@ -115,6 +138,7 @@ class NavigationBoundaryTest {
                 val external = url(outside, "/sibling/escape")
                 val escapeCount = java.util.concurrent.atomic.AtomicInteger()
                 val redirectCount = java.util.concurrent.atomic.AtomicInteger()
+                val autoPost = java.util.concurrent.atomic.AtomicBoolean()
                 val forbiddenPosts = java.util.concurrent.atomic.AtomicInteger()
                 val redirect = java.util.concurrent.atomic.AtomicReference<Pair<Int, String>?>()
                 outside.dispatcher = object : Dispatcher() {
@@ -126,6 +150,10 @@ class NavigationBoundaryTest {
                         val path = request.path
                         if (request.method == "POST" && path != "/allowed/api") forbiddenPosts.incrementAndGet()
                         if (path == "/sibling/escape") escapeCount.incrementAndGet()
+                        if (path == "/allowed/" && autoPost.compareAndSet(true, false)) {
+                            return response.setHeader("Content-Type", "text/html")
+                                .setBody("<form method='POST' action='/sibling/escape'></form><script>document.forms[0].submit()</script>")
+                        }
                         if (path == "/allowed/api") return response.setBody("ok")
                         if (path == "/allowed/frame") return response.setHeader("Content-Type", "text/html")
                             .setBody("<script>parent.postMessage(typeof window.ipc, '*');window.garconAppearance?.postMessage('#ff0000')</script>")
@@ -165,6 +193,11 @@ class NavigationBoundaryTest {
                     assertEquals(marker, js("window.marker"))
                     noEscape()
                 }
+                autoPost.set(true)
+                connect(base)
+                failed()
+                assertFalse(autoPost.get())
+                noEscape()
                 val unreachable = server().use { url(it, "/allowed/") }
                 connect(unreachable)
                 failed()
@@ -223,20 +256,7 @@ class NavigationBoundaryTest {
                     }
                 }
                 installLauncherProbe()
-                val denied = java.util.concurrent.atomic.AtomicInteger()
-                scenario.onActivity {
-                    val client = view.webViewClient
-                    val request = object : WebResourceRequest {
-                        override fun getUrl() = android.net.Uri.parse("http://tauri.localhost/")
-                        override fun isForMainFrame() = false
-                        override fun isRedirect() = false
-                        override fun hasGesture() = false
-                        override fun getMethod() = "GET"
-                        override fun getRequestHeaders() = mutableMapOf<String, String>()
-                    }
-                    denied.set(client.shouldInterceptRequest(view, request)?.statusCode ?: 0)
-                }
-                assertEquals(403, denied.get())
+                assertEquals(403, intercept(""))
                 js("""
                     const local = document.createElement('iframe');
                     window.addEventListener('message', event => {
@@ -288,7 +308,15 @@ class NavigationBoundaryTest {
                 remote()
                 assertNotNull(takeRequest(origin, "/allowed/chat"))
                 eventually("Restored appearance missing") { color() == android.graphics.Color.parseColor("#141719") }
+                js("history.pushState(null, '', '/allowed/chat/2')")
+                await("location.pathname === '/allowed/chat/2'")
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                remote()
+                assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, scenario.state)
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                eventually("Back did not background the task") {
+                    scenario.state == androidx.lifecycle.Lifecycle.State.CREATED
+                }
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
                 remote()
                 probePost(sibling)
