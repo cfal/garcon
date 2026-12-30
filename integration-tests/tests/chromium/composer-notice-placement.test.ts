@@ -52,6 +52,12 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         await client.waitForProcessing(idleChatId, false);
         await page.addInitScript(() => {
           const originalFetch = globalThis.fetch.bind(globalThis);
+          document.addEventListener('click', (event) => {
+            const target = event.target;
+            if (target instanceof Element && target.closest('[data-composer-availability-notice="catalog-failed"] button')) {
+              document.documentElement.dataset.repairCatalog = 'true';
+            }
+          }, true);
           const failingFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = new URL(input instanceof Request ? input.url : String(input), location.href);
             if (url.pathname === '/api/v1/models' && document.documentElement.dataset.repairCatalog !== 'true') {
@@ -133,7 +139,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           const composerTopBeforeRetry = (await composer.boundingBox())!.y;
           const editorTopBeforeRetry = (await editor.boundingBox())!.y;
           await browserExpect(composer.getByRole('button', { name: 'Formatted', exact: true })).toHaveCount(0);
-          await page.evaluate(() => { document.documentElement.dataset.repairCatalog = 'true'; });
           await notice.getByRole('button', { name: 'Retry', exact: true }).click();
           await browserExpect(notice).toHaveCount(0);
           await browserExpect(composer.getByRole('button', { name: 'Formatted', exact: true })).toHaveCount(0);

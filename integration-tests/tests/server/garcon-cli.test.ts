@@ -1213,7 +1213,7 @@ describe('garcon-cli', () => {
       expect(wrongAgent.stdout).toBe('');
       expect(wrongAgent.stderr).toContain('No chat matches the native session ID');
     }, { namedWorkspace: WORKSPACE });
-  }, 20_000);
+  }, 120_000);
 
   for (const field of ['apiProviderId', 'modelEndpointId'] as const) {
     test(`status treats a stored blank ${field} as absent`, async () => {

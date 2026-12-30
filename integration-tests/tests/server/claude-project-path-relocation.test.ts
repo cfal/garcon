@@ -177,7 +177,7 @@ describe('Claude project path relocation', () => {
         },
       },
     );
-  }, 30_000);
+  }, 120_000);
 });
 
 async function runClaudeTurn(

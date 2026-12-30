@@ -162,7 +162,7 @@ export async function waitForPersistedNativeSession(input: {
   return waitForPersistedChat({
     directories: input.directories,
     chatId: input.chatId,
-    timeoutMs: input.timeoutMs,
+    timeoutMs: input.timeoutMs ?? 30_000,
     timeoutMessage: `Chat ${input.chatId} did not persist its ${input.agentId} native session.`,
     select: (chat) => {
       if (chat.agentId !== input.agentId) {

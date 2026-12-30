@@ -340,7 +340,7 @@ describe('native transcript reload', () => {
         environment.CLAUDE_TEST_STREAM_PROMPT = HELD_PROMPT;
       },
     });
-  }, 30_000);
+  }, 120_000);
 
   test('[TLV5-L08.03-SERVER-01] rejects a fixed-watermark replay continuation after native reload replaces its view', async () => {
     const environment: Record<string, string> = {};

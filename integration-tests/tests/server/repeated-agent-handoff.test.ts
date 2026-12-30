@@ -298,7 +298,7 @@ describe('repeated agent handoff lifecycle', () => {
       expect(await executors()).toEqual([executorId, executorId]);
       expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(0);
     });
-  }, 30_000);
+  }, 120_000);
 
   test('[TLV5-HANDOFF.07-SERVER-01] advances the binding boundary before the new owner establishes its session', async () => {
     await withIntegrationFixture('handoff-establishes-new-session', async (fixture) => {

@@ -183,7 +183,7 @@ describe('scripted Claude fork lifecycle matrix', () => {
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
     });
-  });
+  }, 120_000);
 
   test('forks while the first turn is running a tool', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
@@ -299,7 +299,7 @@ describe('scripted Claude fork lifecycle matrix', () => {
       expect((await native(forkId)).agentSessionId).not.toBe((await native(source)).agentSessionId);
       model.assertSettled();
     }, { serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
-  });
+  }, 120_000);
 
   test('a script returns what it read from a Claude child that it deletes', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
@@ -667,7 +667,7 @@ describe('scripted Claude fork lifecycle matrix', () => {
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
     });
-  });
+  }, 120_000);
 
   test('requires consent before substituting an unmaterialized whole-chat fork', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');

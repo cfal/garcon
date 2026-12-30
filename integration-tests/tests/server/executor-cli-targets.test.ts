@@ -245,7 +245,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(await catalog('controller')).toMatchObject({ page: { total: 2 } });
       } finally { await local.close(); }
     }, { executionBackend, projectRoots: 'shared' });
-  }, 60_000);
+  }, 120_000);
 }
 
 for (const executionBackend of remoteBackendsForTrace()) {

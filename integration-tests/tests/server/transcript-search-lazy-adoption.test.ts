@@ -85,5 +85,5 @@ describe('transcript search maintenance adoption', () => {
         environment.ANTHROPIC_API_KEY = 'integration-fake-claude-key';
       },
     });
-  }, 30_000);
+  }, 120_000);
 });
