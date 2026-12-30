@@ -14,8 +14,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import CollapsibleBody from './CollapsibleBody.svelte';
 	import InterAgentMessageRow from './InterAgentMessageRow.svelte';
-	import PreambleApplicationRow from './PreambleApplicationRow.svelte';
-	import PreambleSelectionChangedRow from './PreambleSelectionChangedRow.svelte';
+	import PreambleNoticeRow from './PreambleNoticeRow.svelte';
 	import TicketCommandOutcomeRow from './TicketCommandOutcomeRow.svelte';
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import type { MarkdownLinkNavigateEvent } from '$lib/components/rich-text/Markdown.svelte';
@@ -54,11 +53,11 @@
 	const isStartupFailure = $derived(
 		message.detail?.type === 'agent-start-progress' && message.detail.phase === 'failed',
 	);
-	const preambleApplication = $derived(
-		isPreambleApplicationNoticeDetail(message.detail) ? message.detail : null,
-	);
-	const preambleSelectionChanged = $derived(
-		isPreambleSelectionChangedNoticeDetail(message.detail) ? message.detail : null,
+	const preambleNotice = $derived(
+		isPreambleApplicationNoticeDetail(message.detail) ||
+			isPreambleSelectionChangedNoticeDetail(message.detail)
+			? message.detail
+			: null,
 	);
 	const interAgentDetail = $derived.by(() => {
 		if (isInterAgentMessageOutcomeNoticeDetail(message.detail)) return message.detail;
@@ -85,10 +84,8 @@
 	</ChatEventCard>
 {:else if message.detail?.type === 'ticket-command-outcome'}
 	<TicketCommandOutcomeRow detail={message.detail} {onOpenTicket} />
-{:else if preambleApplication}
-	<PreambleApplicationRow detail={preambleApplication} />
-{:else if preambleSelectionChanged}
-	<PreambleSelectionChangedRow detail={preambleSelectionChanged} />
+{:else if preambleNotice}
+	<PreambleNoticeRow detail={preambleNotice} />
 {:else if interAgentDetail}
 	<InterAgentMessageRow
 		{message}

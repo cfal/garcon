@@ -1,13 +1,13 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import PreambleApplicationRow from '../rows/PreambleApplicationRow.svelte';
+import PreambleNoticeRow from '../rows/PreambleNoticeRow.svelte';
 
 const PREAMBLE_A = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const PREAMBLE_B = '80becfa6-c9c7-4b31-9190-fd23c0bedf9c';
 
-describe('PreambleApplicationRow', () => {
+describe('PreambleNoticeRow', () => {
 	it('renders immutable title snapshots as wrapping pills without catalog content', () => {
-		const { container } = render(PreambleApplicationRow, {
+		const { container } = render(PreambleNoticeRow, {
 			detail: {
 				type: 'preamble-application',
 				preambles: [

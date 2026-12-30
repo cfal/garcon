@@ -87,7 +87,7 @@ export const [getSidebarProjectCollapse, setSidebarProjectCollapse] =
 export const [getAppTitle, setAppTitle] = createContext<AppTitleStore>();
 export const [getMinuteClock, setMinuteClock] = createContext<MinuteClockStore>();
 export const [getScheduledPrompts, setScheduledPrompts] = createContext<ScheduledPromptsStore>();
-export const [getPreambles, setPreambles] = createContext<PreamblesStore>();
+export const [getPreambles, setPreambles, hasPreambles] = createContext<PreamblesStore>();
 export const [getChatPreambleSelectionInvalidationHub, setChatPreambleSelectionInvalidationHub] =
 	createContext<ChatPreambleSelectionInvalidationHub>();
 export const [getSnippets, setSnippets] = createContext<SnippetsStore>();

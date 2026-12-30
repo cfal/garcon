@@ -749,7 +749,7 @@ describe('NewChatForm', () => {
 		expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalledTimes(2);
 	});
 
-	it('refreshes the preview after an invalidation without loading the catalog', async () => {
+	it('refreshes the preview after an invalidation while icons load the catalog once', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
@@ -760,7 +760,9 @@ describe('NewChatForm', () => {
 		vi.mocked(preamblesApi.preambleSelectionPreview)
 			.mockResolvedValueOnce(previewResponse(1, firstId, 'First'))
 			.mockResolvedValueOnce(previewResponse(2, secondId, 'Second'));
-		const loadPreambles = vi.fn();
+		const loadPreambles = vi.fn()
+			.mockResolvedValueOnce({ revision: 1, preambles: [], restorablePreambles: [] })
+			.mockResolvedValueOnce({ revision: 2, preambles: [], restorablePreambles: [] });
 		let preambles!: PreamblesStore;
 
 		render(NewChatFormTestHost, {
@@ -772,10 +774,12 @@ describe('NewChatForm', () => {
 		});
 
 		expect(await screen.findByText('First')).toBeTruthy();
+		await waitFor(() => expect(loadPreambles).toHaveBeenCalledTimes(1));
 		await preambles.refreshIfLoaded();
 		expect(await screen.findByText('Second')).toBeTruthy();
+		for (let i = 0; i < 10; i++) await Promise.resolve();
 		expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalledTimes(2);
-		expect(loadPreambles).not.toHaveBeenCalled();
+		expect(loadPreambles).toHaveBeenCalledTimes(2);
 	});
 
 	it.each([

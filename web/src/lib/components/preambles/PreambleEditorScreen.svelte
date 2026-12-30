@@ -51,7 +51,8 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
 	import * as m from '$lib/paraglide/messages.js';
-	import { PreambleFormState, ScriptCheck, isManualOnly } from './preamble-form-state.svelte.js';
+	import { PreambleFormState, ScriptCheck } from './preamble-form-state.svelte.js';
+	import { isManualOnly } from './preamble-kind.js';
 	import PreambleAutomaticFilters from './PreambleAutomaticFilters.svelte';
 	import PreambleStoragePanel from './PreambleStoragePanel.svelte';
 
