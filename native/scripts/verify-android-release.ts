@@ -1,7 +1,7 @@
 import { randomBytes, X509Certificate } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { version } from '../../package.json';
 import { apkSignerFingerprint } from './distribution.js';
@@ -12,8 +12,10 @@ type Metadata = { package: string; versionName: string; versionCode: string; tar
 type Options = { unsigned?: boolean; expectedVersion: string; expectedVersionCode?: number; expectedCertSha256?: string };
 type Run = (args: string[], env?: Record<string, string>) => Buffer;
 
+export class AndroidReleaseError extends Error {}
+
 function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(message);
+  if (!condition) throw new AndroidReleaseError(message);
 }
 
 export function buildTool(name: string) {
@@ -29,9 +31,11 @@ export function artifact(kind: 'apk' | 'aab') {
 }
 
 export function run(args: string[], env = {}) {
-  const result = Bun.spawnSync(args, { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
-  check(result.exitCode === 0, 'Failed running ' + args[0]);
-  return result.stdout;
+  try {
+    const result = Bun.spawnSync(args, { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
+    if (result.exitCode === 0) return result.stdout;
+  } catch {}
+  throw new AndroidReleaseError('Failed running ' + basename(args[0]!));
 }
 
 export const temporaryRoot = process.env.TMPDIR || (process.platform === 'linux' ? '/var/tmp' : tmpdir());
@@ -50,7 +54,7 @@ function fields(data: Buffer) {
       value += (byte & 127) * 2 ** shift;
       if (byte < 128 && Number.isSafeInteger(value)) return value;
     }
-    throw new Error('Invalid manifest varint');
+    throw new AndroidReleaseError('Invalid manifest varint');
   }
   const bytes = new Map<number, Buffer[]>();
   const numbers = new Map<number, number>();
@@ -73,7 +77,7 @@ function fields(data: Buffer) {
   return { all, first, numbers, text: (id: number) => first(id)?.toString() ?? '' };
 }
 
-function element(node: Buffer) {
+function element(node: Buffer, policy = false) {
   const data = fields(node).first(1);
   if (!data) return;
   const xml = fields(data);
@@ -81,7 +85,7 @@ function element(node: Buffer) {
   for (const entry of xml.all(4)) {
     const attr = fields(entry);
     const name = attr.text(2);
-    if (attr.text(1) !== (name === 'package' ? '' : 'http://schemas.android.com/apk/res/android')) continue;
+    if (attr.text(1) !== (policy || name === 'package' ? '' : 'http://schemas.android.com/apk/res/android')) continue;
     check(!attrs.has(name), 'Duplicate manifest attribute');
     let value = attr.text(3);
     const compiled = attr.first(6);
@@ -91,8 +95,10 @@ function element(node: Buffer) {
       if (prim) {
         const n = fields(prim).numbers;
         value = n.has(8) ? String(n.get(8) !== 0) : String(n.get(6) ?? n.get(7));
-      } else if (item.first(1)) value = fields(item.first(1)!).numbers.get(2) ? '@resource' : '';
-      else if (item.first(2)) value = fields(item.first(2)!).text(1);
+      } else if (item.first(1)) {
+        const id = fields(item.first(1)!).numbers.get(2);
+        value = id ? '@0x' + id.toString(16) : '';
+      } else if (item.first(2)) value = fields(item.first(2)!).text(1);
     }
     attrs.set(name, value);
   }
@@ -102,7 +108,7 @@ function element(node: Buffer) {
 export function decodeProtobufManifest(data: Uint8Array) {
   const root = element(Buffer.from(data));
   check(root?.name === 'manifest', 'Missing bundle manifest');
-  const children = root.children.map(element);
+  const children = root.children.map(child => element(child));
   function attributes(name: string) {
     const matches = children.filter(child => child?.name === name);
     check(matches.length === 1, 'Expected one ' + name);
@@ -114,6 +120,7 @@ export function decodeProtobufManifest(data: Uint8Array) {
     versionCode: root.attrs.get('versionCode') ?? '', targetSdkVersion: attributes('uses-sdk').get('targetSdkVersion') ?? '',
     debuggable: app.has('debuggable') && app.get('debuggable') !== 'false',
     allowBackup: app.get('allowBackup') !== 'false', networkSecurityConfig: app.get('networkSecurityConfig'),
+    dataExtractionRules: app.get('dataExtractionRules'),
   };
 }
 
@@ -154,15 +161,82 @@ export function extractSinglePemCertSha256(output: string) {
   return new X509Certificate(blocks[0]!).fingerprint256.replaceAll(':', '').toLowerCase();
 }
 
+export function resolveBundleResourcePath(resourcesPb: Uint8Array, resourceId: string): string {
+  check(/^@0x[0-9a-f]{1,8}$/i.test(resourceId), 'Invalid bundle resource ID');
+  const id = Number(resourceId.slice(1));
+  function select(parent: ReturnType<typeof fields>, tag: number, expected: number) {
+    const matches = parent.all(tag).map(fields).filter(record => {
+      const wrapper = record.first(1);
+      return wrapper && (fields(wrapper).numbers.get(1) ?? 0) === expected;
+    });
+    check(matches.length === 1, 'Missing or ambiguous bundle resource ID');
+    return matches[0]!;
+  }
+  function single(parent: ReturnType<typeof fields>, tag: number) {
+    const children = parent.all(tag);
+    check(children.length === 1, 'Missing or ambiguous bundle resource value');
+    return fields(children[0]!);
+  }
+  const pkg = select(fields(Buffer.from(resourcesPb)), 2, id >>> 24);
+  const type = select(pkg, 3, (id >>> 16) & 255);
+  const entry = select(type, 3, id & 0xffff);
+  const config = single(entry, 6);
+  const value = single(config, 2);
+  const item = single(value, 4);
+  const file = single(item, 5);
+  const path = file.text(1);
+  check(file.all(1).length === 1 && /^res\/(?:[\w-]+\/)*[\w-]+\.xml$/.test(path), 'Invalid bundle XML path');
+  return path;
+}
+
+export function verifyBundleNetworkSecurity(data: Buffer) {
+  function only(node: Buffer, name: string) {
+    const config = element(node, true);
+    check(config?.name === name, 'Unexpected bundle network policy at ' + name);
+    const children = config.children.filter(child => fields(child).first(1));
+    check(children.length === (name === 'certificates' ? 0 : 1), 'Unexpected bundle policy children');
+    return { attrs: config.attrs, child: children[0]! };
+  }
+  const root = only(data, 'network-security-config');
+  const base = only(root.child, 'base-config');
+  check(base.attrs.get('cleartextTrafficPermitted') === 'true', 'Wrong bundle cleartext policy');
+  const anchors = only(base.child, 'trust-anchors');
+  check(only(anchors.child, 'certificates').attrs.get('src') === 'system', 'Unexpected bundle trust anchor');
+}
+
+export function verifyElf16kAlignment(output: string) {
+  const loads = output.split(/\r?\n/).filter(line => /^\s*LOAD\b/.test(line));
+  check(loads.length && loads.every(line => {
+    const align = line.trim().split(/\s+/).at(-1)!;
+    return /^0x[0-9a-f]+$/i.test(align) && Number(align) >= 0x4000;
+  }), 'Expected ELF LOAD alignment of at least 16 KB');
+}
+
+function readelf() {
+  if (process.env.NDK_HOME === undefined) return 'llvm-readelf';
+  const dir = join(process.env.NDK_HOME, 'toolchains/llvm/prebuilt');
+  const tools = existsSync(dir) ? readdirSync(dir).map(host => join(dir, host, 'bin/llvm-readelf')).filter(path => existsSync(path)) : [];
+  check(tools.length === 1, 'Expected llvm-readelf in NDK_HOME');
+  return tools[0]!;
+}
+
 function libraries(path: string, prefix: string, exec: Run) {
   const names = exec(['unzip', '-Z1', path]).toString().split(/\r?\n/);
-  for (const abi of ['arm64-v8a', 'x86_64']) check(names.includes(prefix + 'lib/' + abi + '/libgarcon_native.so'), 'Missing ' + abi);
+  const tool = readelf();
+  scratch(dir => {
+    for (const abi of ['arm64-v8a', 'x86_64']) {
+      const entry = prefix + 'lib/' + abi + '/libgarcon_native.so';
+      check(names.filter(name => name === entry).length === 1, 'Expected one native library for ' + abi);
+      const file = join(dir, abi + '.so');
+      writeFileSync(file, exec(['unzip', '-p', path, entry]));
+      verifyElf16kAlignment(exec([tool, '-lW', file]).toString());
+    }
+  });
   return names;
 }
 
 function verifyDex(apk: string, entries: string[], exec: Run) {
   const tool = buildTool('dexdump');
-  if (!Bun.which(tool) && !existsSync(tool)) return;
   const classes = scratch(dir => entries.filter(name => /^classes\d*\.dex$/.test(name)).flatMap(name => {
     const file = join(dir, name);
     writeFileSync(file, exec(['unzip', '-p', apk, name]));
@@ -172,12 +246,23 @@ function verifyDex(apk: string, entries: string[], exec: Run) {
 }
 
 export function verifyJniClasses(classes: string[]) {
-  const find = (name: string) => classes.find(text => text.startsWith("'Lcom/garconcode/garcon/" + name + ";'"));
-  const activity = find('MainActivity');
-  check(activity && find('GarconAndroidBridge'), 'Missing JNI class');
-  for (const method of ['loadUrlOnUi', 'stopLoadingOnUi', 'emitChooserUpdateOnUi', 'showExternalLinkDialogOnUi', 'requestLocalNetworkPermissionOnUi']) {
-    check(activity.includes("'" + method + "'"), 'Missing JNI method ' + method);
+  function verify(name: string, methods: Record<string, string>) {
+    const body = classes.find(text => text.startsWith("'Lcom/garconcode/garcon/" + name + ";'"));
+    check(body, 'Missing JNI class ' + name);
+    const found = new Set(Array.from(body.matchAll(/^\s*name\s*:\s*'([^']+)'\s+type\s*:\s*'([^']+)'/gm),
+      match => match[1]! + match[2]!));
+    for (const [method, descriptor] of Object.entries(methods)) {
+      check(found.has(method + descriptor), 'Missing JNI method ' + name + '.' + method + descriptor);
+    }
   }
+  verify('MainActivity', {
+    loadUrlOnUi: '(JLjava/lang/String;)V', stopLoadingOnUi: '(J)V', emitChooserUpdateOnUi: '(J)V',
+    showExternalLinkDialogOnUi: '(JLjava/lang/String;JJJ)V', requestLocalNetworkPermissionOnUi: '(JLjava/lang/String;JJ)V',
+  });
+  verify('GarconAndroidBridge', {
+    attach: '(Lcom/garconcode/garcon/MainActivity;JZ)Ljava/lang/String;',
+    route: '(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;JJJ)I',
+  });
 }
 
 function signer(actual: string, options: Options) {
@@ -198,7 +283,7 @@ export function verifyApk(apk: string, options: Options, exec: Run = run) {
   return signer(apkSignerFingerprint(exec([buildTool('apksigner'), 'verify', '--verbose', '--print-certs', apk]).toString()), options);
 }
 
-export function verifyAab(aab: string, options: Options, exec: Run = run) {
+function verifyBundleSignature(aab: string, options: Options, exec: Run) {
   const output = exec(['keytool', '-printcert', '-rfc', '-jarfile', aab]).toString();
   const fingerprint = signer(extractSinglePemCertSha256(output), options);
   scratch(dir => {
@@ -209,15 +294,24 @@ export function verifyAab(aab: string, options: Options, exec: Run = run) {
     exec(['keytool', '-importcert', '-noprompt', '-storetype', 'PKCS12', '-keystore', store, '-storepass:env', 'TRUST_PASSWORD', '-file', cert], env);
     exec(['jarsigner', '-verify', '-strict', '-keystore', store, '-storepass:env', 'TRUST_PASSWORD', aab], env);
   });
+  return fingerprint;
+}
+
+export function verifyAab(aab: string, options: Options, exec: Run = run) {
+  const fingerprint = options.unsigned ? undefined : verifyBundleSignature(aab, options, exec);
   const meta = decodeProtobufManifest(exec(['unzip', '-p', aab, 'base/manifest/AndroidManifest.xml']));
   validate(meta, options);
-  check(!meta.allowBackup && meta.networkSecurityConfig?.startsWith('@'), 'Unsafe bundle policy');
+  check(!meta.allowBackup && meta.networkSecurityConfig, 'Unsafe bundle policy');
+  check(meta.dataExtractionRules?.startsWith('@'), 'Missing bundle data extraction rules');
+  const table = exec(['unzip', '-p', aab, 'base/resources.pb']);
+  const path = resolveBundleResourcePath(table, meta.networkSecurityConfig);
+  verifyBundleNetworkSecurity(exec(['unzip', '-p', aab, 'base/' + path]));
   libraries(aab, 'base/', exec);
   return fingerprint;
 }
 
 export function verifyAndroidRelease(options: Options & { apk: string; aab?: string }, exec: Run = run) {
-  check(options.unsigned ? !options.aab : options.aab && options.expectedVersionCode !== undefined, 'Invalid verification mode');
+  check(options.unsigned || (options.aab && options.expectedVersionCode !== undefined), 'Invalid verification mode');
   const fingerprint = verifyApk(options.apk, options, exec);
   if (options.aab) verifyAab(options.aab, options, exec);
   return fingerprint;
@@ -225,10 +319,11 @@ export function verifyAndroidRelease(options: Options & { apk: string; aab?: str
 
 if (import.meta.main) {
   const { values } = parseArgs({ options: {
-    unsigned: { type: 'boolean' }, apk: { type: 'string' }, aab: { type: 'string' },
+    unsigned: { type: 'boolean' }, 'include-aab': { type: 'boolean' }, apk: { type: 'string' }, aab: { type: 'string' },
     'expected-version': { type: 'string' }, 'expected-version-code': { type: 'string' }, 'expected-cert-sha256': { type: 'string' },
   } });
-  verifyAndroidRelease({ apk: values.apk ?? artifact('apk'), aab: values.aab, unsigned: values.unsigned,
+  verifyAndroidRelease({ apk: values.apk ?? artifact('apk'), aab: values.aab ?? (values['include-aab'] ? artifact('aab') : undefined),
+    unsigned: values.unsigned,
     expectedVersion: values['expected-version'] ?? version, expectedCertSha256: values['expected-cert-sha256'],
     expectedVersionCode: values['expected-version-code'] === undefined ? undefined : Number(values['expected-version-code']) });
 }

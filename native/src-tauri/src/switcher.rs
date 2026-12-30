@@ -65,6 +65,15 @@ pub(crate) struct PendingReload {
 
 #[cfg(target_os = "android")]
 impl PendingReload {
+    pub(crate) fn matches_android_target(&self, window: &WindowState, url: &Url) -> bool {
+        window.windows.contains_key(&self.capture.id)
+            && self.capture.generation == window.generation
+            && self.capture.document_generation == window.document_generation
+            && self.dispatched
+            && !self.from_termination
+            && self.target[..url::Position::AfterQuery] == url[..url::Position::AfterQuery]
+    }
+
     pub(crate) fn android(capture: SingleWebviewCapture, target: Url) -> Self {
         Self {
             capture,
@@ -214,6 +223,14 @@ impl Switcher {
         name: Option<String>,
         dev: Option<&Url>,
     ) -> Result<u64, String> {
+        self.check_generation(generation)?;
+        if self.chooser_return_pending {
+            self.windows.clear();
+            self.clear_mobile_navigation_state();
+            self.chooser_open = true;
+        }
+        self.chooser_return_pending = false;
+        self.clear_restore();
         self.desktop
             .begin_single_webview(&mut self.selection, generation, deployment, name, dev)
     }
@@ -1349,6 +1366,30 @@ mod tests {
             Switcher::new(ServerSelection::load(directory.join("servers.json"))),
             directory,
         )
+    }
+
+    #[test]
+    fn android_selection_preempts_return_and_restore() {
+        let (mut host, path) = fixture("android-early-selection");
+        for returning in [true, false] {
+            open(&mut host, "https://first.test/", None);
+            if returning {
+                host.chooser_return_pending = true;
+            } else {
+                host.snapshot_android();
+                assert!(host.pending_restore.is_some());
+            }
+            let next = Deployment::parse("https://second.test/").unwrap();
+            let id = host
+                .begin_android(host.generation, next.clone(), None, None)
+                .unwrap();
+            assert_eq!(host.windows.len(), 1);
+            assert!(host.active_deployment().unwrap().allows(next.url()));
+            assert!(!host.chooser_return_pending);
+            assert!(host.consume_restore().is_none());
+            host.cancel_attempt(id).unwrap();
+        }
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]

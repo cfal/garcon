@@ -23,10 +23,10 @@ internal class GarconWebViewClient(
     private var expectedUrl: String? = null
     private var loadFailed = false
     private var loadCommitted = false
-    private var finished = false
-    private var document = Bridge.DENY
+    @Volatile private var document = Bridge.DENY
     private var clearHistoryOnFinish = false
     private var queued: Pair<String, String>? = null
+    val localDocument get() = document == Bridge.ALLOW_LOCAL
     val canNavigateBack get() = document == Bridge.ALLOW_REMOTE && !clearHistoryOnFinish && loadCommitted && !loadFailed
 
     private fun stripFragment(url: String?) = url?.substringBefore('#')
@@ -58,15 +58,21 @@ internal class GarconWebViewClient(
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         if (!activity.live(epoch)) return
         expectedUrl = stripFragment(url)
+        if (document == Bridge.ALLOW_REMOTE && expectedUrl == stripFragment(launcher)) {
+            clearHistoryOnFinish = true
+        }
         loadFailed = false
         loadCommitted = false
-        finished = false
         queued = null
         Bridge.onPageStarted(epoch, ++loadSeq, expectedUrl ?: return)
     }
 
     private fun recover(kind: String, url: String, status: Int = 0): Boolean {
         if (!Bridge.failure(epoch, kind, url, status)) return false
+        if (kind == "blocked" && localDocument) {
+            activity.emitChooserUpdateOnUi(epoch)
+            return true
+        }
         activity.stopLoadingOnUi(epoch)
         activity.loadUrlOnUi(epoch, launcher)
         return true
@@ -74,6 +80,7 @@ internal class GarconWebViewClient(
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (request.isForMainFrame && activity.live(epoch)) {
+            if (error.description.toString().contains("ERR_ABORTED") && reconcileIdle(view)) return
             loadFailed = true
             recover("error", request.url.toString())
         }
@@ -87,25 +94,38 @@ internal class GarconWebViewClient(
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         handler.cancel()
-        if (recover("ssl", error.url)) loadFailed = true
+        val target = error.url ?: ""
+        if (recover("ssl", target)) loadFailed = true
+    }
+
+    private fun reconcileIdle(view: WebView): Boolean {
+        val current = view.url ?: return false
+        if (document != Bridge.ALLOW_REMOTE || !Bridge.idle(epoch, loadSeq, current)) return false
+        expectedUrl = stripFragment(current)
+        loadCommitted = true
+        replay(view)
+        return true
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
         if (!activity.live(epoch) || loadFailed || loadCommitted || expectedUrl != stripFragment(url) ||
-            stripFragment(view.url) != expectedUrl || url.startsWith("chrome-error://")) return
-        val kind = Bridge.onPageCommitted(epoch, loadSeq, expectedUrl ?: return)
+            url.startsWith("chrome-error://") || view.url?.startsWith("chrome-error://") == true) return
+        val kind = Bridge.onPageCommitted(epoch, loadSeq, expectedUrl ?: return, view.url)
         if (kind == Bridge.DENY) return
         loadCommitted = true
         clearHistoryOnFinish = clearHistoryOnFinish || document != kind
         document = kind
-        if (kind == Bridge.ALLOW_LOCAL) activity.launcherColor()
+        if (localDocument) activity.launcherColor()
         replay(view)
-        if (finished) finish(view)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
-        if (!activity.live(epoch) || loadFailed || expectedUrl != stripFragment(url) || stripFragment(view.url) != expectedUrl) return
-        finished = true
+        if (!activity.live(epoch) || loadFailed || url.startsWith("chrome-error://") ||
+            view.url?.startsWith("chrome-error://") == true) return
+        if (!loadCommitted) {
+            if (expectedUrl == stripFragment(url)) onPageCommitVisible(view, url)
+            else reconcileIdle(view)
+        }
         if (loadCommitted) finish(view)
     }
 
@@ -115,7 +135,6 @@ internal class GarconWebViewClient(
             clearHistoryOnFinish = view.copyBackForwardList().currentIndex != 0
         }
         replay(view)
-        if (document == Bridge.ALLOW_LOCAL) activity.emitChooserUpdateOnUi(epoch)
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {

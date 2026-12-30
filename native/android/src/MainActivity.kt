@@ -21,7 +21,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
 import androidx.core.view.*
 import androidx.webkit.*
-import java.net.URI
+import androidx.activity.enableEdgeToEdge
 import java.util.concurrent.Executors
 import com.garconcode.garcon.GarconAndroidBridge as Bridge
 
@@ -38,18 +38,29 @@ class MainActivity : TauriActivity() {
     private var owned: WebView? = null
     private var rendererDead = false
     private lateinit var frame: FrameLayout
+    private var client: GarconWebViewClient? = null
     private var dialog: AlertDialog? = null
     private var afterPermission: (() -> Unit)? = null
     private lateinit var permission: androidx.activity.result.ActivityResultLauncher<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             val callback = afterPermission
             afterPermission = null
             callback?.invoke()
         }
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (live(epoch)) Bridge.syncPermission(epoch, missingPermission())
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (live(epoch) && client?.localDocument == true) launcherColor()
     }
 
     private fun missingPermission() = Build.VERSION.SDK_INT >= 37 && checkSelfPermission(LAN) != PackageManager.PERMISSION_GRANTED
@@ -111,6 +122,7 @@ class MainActivity : TauriActivity() {
                 message.data?.let { client.appearance(view, origin.toString(), it) }
             }
         }
+        this.client = client
         view.webViewClient = client
         frame = FrameLayout(this)
         frame.addView(view)
@@ -126,7 +138,10 @@ class MainActivity : TauriActivity() {
         launcherColor()
         val backCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (!live(token)) return
+                if (!live(token)) {
+                    moveTaskToBack(true)
+                    return
+                }
                 val list = view.copyBackForwardList()
                 if (client.canNavigateBack && list.currentIndex > 0 && (0 until list.currentIndex).all {
                         Bridge.canGoBackInDeployment(token, list.getItemAtIndex(it).url)
@@ -149,7 +164,7 @@ class MainActivity : TauriActivity() {
 
     fun launcherColor() {
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        paint(if (dark) Color.rgb(20, 23, 25) else Color.WHITE)
+        paint(if (dark) Color.rgb(20, 23, 25) else Color.rgb(244, 246, 249))
     }
 
     fun paint(color: Int) {
@@ -163,8 +178,8 @@ class MainActivity : TauriActivity() {
     }
 
     fun loadUrlOnUi(epoch: Long, url: String) = post(epoch) {
-        val uri = runCatching { URI(url) }.getOrNull() ?: return@post
-        if (uri.scheme in listOf("http", "https") && uri.host != null &&
+        val uri = Uri.parse(url)
+        if (uri.scheme in listOf("http", "https") && !uri.host.isNullOrEmpty() &&
             Bridge.decideMainFrameRequest(epoch, url) != Bridge.DENY) it.loadUrl(url)
     }
 
@@ -185,7 +200,7 @@ class MainActivity : TauriActivity() {
     }
 
     fun showExternalLinkDialogOnUi(epoch: Long, url: String, captureId: Long, generation: Long, documentGeneration: Long) = post(epoch) {
-        if (dialog != null || isFinishing) return@post
+        if (dialog != null || isFinishing || isDestroyed) return@post
         dialog = AlertDialog.Builder(this).setTitle("Open external link?").setMessage(url)
             .setNegativeButton("Cancel", null).setPositiveButton("Open") { _, _ ->
                 if (live(epoch) && Bridge.confirmExternalOpen(epoch, url, captureId, generation, documentGeneration)) {
@@ -203,12 +218,15 @@ class MainActivity : TauriActivity() {
         val now = android.os.SystemClock.elapsedRealtime()
         val repeated = lastCrash != 0L && now - lastCrash < 15000
         lastCrash = now
-        if (repeated) super.setContentView(TextView(this).apply { text = "Update Android System WebView" })
+        if (repeated) super.setContentView(TextView(this).apply { text = "WebView stopped unexpectedly. Reopen Garcon to try again." })
         else main.post { if (!isDestroyed) recreate() }
     }
 
     override fun onDestroy() {
         if (activeEpoch == epoch) activeEpoch = 0
+        dialog?.dismiss()
+        dialog = null
+        client = null
         super.onDestroy()
         val view = owned ?: return
         owned = null

@@ -3,7 +3,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirS
 import { basename, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { version } from '../../package.json';
-import { artifact, buildTool, run, temporaryRoot, verifyAndroidRelease } from './verify-android-release';
+import { AndroidReleaseError, artifact, buildTool, run, temporaryRoot, verifyAndroidRelease } from './verify-android-release';
 
 const root = realpathSync(resolve(import.meta.dir, '../..'));
 const gradle = '-Dorg.gradle.workers.max=1 -Dorg.gradle.daemon=false -Dorg.gradle.configuration-cache=false';
@@ -14,37 +14,45 @@ export function options(args: string[]) {
   } });
   const code = values['version-code'];
   if (!values.sha || !/^[a-f0-9]{40}$/.test(values.sha) || !code || !/^[1-9]\d*$/.test(code)
-    || Number(code) > 2100000000 || !values.output?.trim()) throw new Error('Invalid release arguments');
+    || Number(code) > 2100000000 || !values.output?.trim()) throw new AndroidReleaseError('Invalid release arguments');
   return { sha: values.sha, versionCode: Number(code), output: resolve(values.output) };
 }
 
 function outside(path: string) {
   const real = realpathSync(path);
-  if (real === root || real.startsWith(root + sep)) throw new Error('Expected external path');
+  if (real === root || real.startsWith(root + sep)) throw new AndroidReleaseError('Expected external path');
   return real;
 }
 
 export function signingInputs(env: Record<string, string | undefined>) {
   function required(name: string) {
     const value = env[name];
-    if (!value?.trim()) throw new Error('Missing ' + name);
+    if (!value?.trim()) throw new AndroidReleaseError('Missing ' + name);
     return value;
   }
   function file(name: string, password = false) {
     const path = required(name);
-    const stat = lstatSync(path);
-    if (!stat.isFile() || !stat.size || (stat.mode & 0o077)) throw new Error('Expected private signing file');
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile() || !stat.size || (stat.mode & 0o077)) throw new AndroidReleaseError('Expected private signing file');
     if (password) {
       const value = readFileSync(path, 'utf8').replace(/[\r\n]+$/, '');
-      if (!value || /[\r\n\0]/.test(value)) throw new Error('Invalid password file');
+      if (!value || /[\r\n\0]/.test(value)) throw new AndroidReleaseError('Invalid password file');
     }
     return outside(path);
   }
   const expectedCertSha256 = required('ANDROID_SIGNING_CERT_SHA256').toLowerCase();
   const alias = required('ANDROID_KEY_ALIAS');
-  if (!/^[a-f0-9]{64}$/.test(expectedCertSha256) || alias.startsWith('-')) throw new Error('Invalid signing identity');
+  if (!/^[a-f0-9]{64}$/.test(expectedCertSha256) || alias.startsWith('-')) throw new AndroidReleaseError('Invalid signing identity');
   return { keystore: file('ANDROID_KEYSTORE_FILE'), alias, expectedCertSha256,
     store: file('ANDROID_STORE_PASSWORD_FILE', true), key: file('ANDROID_KEY_PASSWORD_FILE', true) };
+}
+
+type ApkSigning = { keystore: string; alias: string; store: string; key: string; out: string; input: string };
+
+export function apksignerArgs({ keystore, alias, store, key, out, input }: ApkSigning) {
+  const args = [buildTool('apksigner'), 'sign', '--ks', keystore, '--ks-key-alias', alias, '--ks-pass', 'file:' + store];
+  if (key !== store) args.push('--key-pass', 'file:' + key);
+  return [...args, '--out', out, input];
 }
 
 export function buildArguments(versionCode: number) {
@@ -62,14 +70,14 @@ function release() {
   process.env.TMPDIR = temporaryRoot;
   process.chdir(root);
   if (run(['git', 'rev-parse', 'HEAD']).toString().trim() !== sha || run(['git', 'status', '--porcelain']).length
-    || JSON.parse(readFileSync('native/package.json', 'utf8')).version !== version) throw new Error('Checkout mismatch');
+    || JSON.parse(readFileSync('native/package.json', 'utf8')).version !== version) throw new AndroidReleaseError('Checkout mismatch');
   if (!lstatSync(output, { throwIfNoEntry: false })) {
     outside(resolve(output, '..'));
     mkdirSync(output, { mode: 0o700 });
   }
-  if (!lstatSync(output).isDirectory() || readdirSync(outside(output)).length) throw new Error('Expected empty output directory');
+  if (!lstatSync(output).isDirectory() || readdirSync(outside(output)).length) throw new AndroidReleaseError('Expected empty output directory');
   const generated = resolve('native/src-tauri/gen');
-  if (lstatSync(generated, { throwIfNoEntry: false }) && realpathSync(generated) !== generated) throw new Error('Unexpected generated path');
+  if (lstatSync(generated, { throwIfNoEntry: false }) && realpathSync(generated) !== generated) throw new AndroidReleaseError('Unexpected generated path');
   rmSync('native/src-tauri/gen/android', { recursive: true, force: true });
   const native = ['bun', 'run', '--cwd', 'native'];
   run([...native, 'build']);
@@ -84,8 +92,7 @@ function release() {
     const apk = join(dir, name + '-universal.apk');
     const aab = join(dir, name + '.aab');
     run([buildTool('zipalign'), '-P', '16', '-f', '4', artifact('apk'), aligned]);
-    run([buildTool('apksigner'), 'sign', '--ks', keystore, '--ks-key-alias', alias, '--ks-pass', 'file:' + store,
-      '--key-pass', 'file:' + key, '--out', apk, aligned]);
+    run(apksignerArgs({ keystore, alias, store, key, out: apk, input: aligned }));
     run(['jarsigner', '-keystore', keystore, '-storepass:file', store, '-keypass:file', key,
       '-digestalg', 'SHA-256', '-signedjar', aab, artifact('aab'), alias]);
     const signerCertificateSha256 = verifyAndroidRelease({ apk, aab, expectedVersion: version, expectedVersionCode: versionCode, expectedCertSha256 });
@@ -104,8 +111,8 @@ function release() {
 }
 
 if (import.meta.main) {
-  try { release(); } catch {
-    console.error('Android release failed. Check checkout, signing inputs, toolchain and artifacts.');
+  try { release(); } catch (error) {
+    console.error(error instanceof AndroidReleaseError ? error.message : 'Android release failed. Check checkout, signing inputs, toolchain and artifacts.');
     process.exitCode = 1;
   }
 }

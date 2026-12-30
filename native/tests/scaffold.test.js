@@ -334,9 +334,17 @@ test('CI builds all five platform families without distribution secrets', () => 
   const overlay = commands.indexOf('bun scripts/android-prepare.js');
   expect(overlay).toBeGreaterThan(commands.indexOf('bun run tauri android init --ci --skip-targets-install'));
   expect(overlay).toBeLessThan(commands.indexOf(android.run));
-  const release = commands.indexOf('bun run tauri android build --ci --apk --target aarch64 --target x86_64');
-  expect(release).toBeGreaterThan(commands.indexOf(android.run));
-  expect(commands.indexOf('bun scripts/verify-android-release.ts --unsigned')).toBeGreaterThan(release);
+  const release = commands.indexOf('bun run tauri android build --ci --apk --aab --target aarch64 --target x86_64');
+  const verify = commands.indexOf('bun scripts/verify-android-release.ts --unsigned --include-aab');
+  expect(workflow.jobs.android.steps[release]?.name).toBe('Build unsigned release APK and AAB (R8)');
+  expect(workflow.jobs.android.steps[verify]?.name).toBe('Verify unsigned release APK and AAB');
+  expect(release).toBeGreaterThan(overlay);
+  expect(verify).toBeGreaterThan(release);
+  expect(verify).toBeLessThan(commands.indexOf(android.run));
+  expect(commands.indexOf('bun run test:android:prepare')).toBeGreaterThan(commands.indexOf(android.run));
+  const smoke = workflow.jobs.android.steps.find(step => step.name === 'Android navigation guard and lifecycle regressions').with.script;
+  for (const marker of ['NoSuchMethodError', 'Fatal signal', 'uiautomator dump', 'Update Android System WebView',
+    'WebView stopped unexpectedly', 'dumpsys window displays', 'com.garconcode.garcon/.MainActivity']) expect(smoke).toContain(marker);
   expect(android.run).toContain('--debug --apk');
   expect(android.run).toContain('--target aarch64 --target x86_64');
   const ios = workflow.jobs.ios.steps.find(step => step.name === 'Build unsigned simulator app');

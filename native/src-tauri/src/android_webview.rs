@@ -32,6 +32,7 @@ pub(crate) struct Session {
     activity: Option<Arc<Activity>>,
     epoch: i64,
     seq: i64,
+    local_document: bool,
     missing_permission: bool,
     gate: LaunchGate,
 }
@@ -198,13 +199,13 @@ pub(crate) fn connect(id: u64, retry: bool) {
     }
 }
 
-fn fail(h: &mut Switcher, mut message: String) {
-    if h.android.missing_permission {
+fn fail(h: &mut Switcher, mut message: String, network_error: bool) {
+    if network_error && h.android.missing_permission {
         message.push_str(
             " Allow local network access in Android settings or tap Retry to request permission.",
         );
     }
-    if h.reload_pending.is_some() && h.attempt.is_none() {
+    if h.active_deployment().is_some() && h.attempt.is_none() {
         h.snapshot_android();
         let _ = h.consume_restore();
     }
@@ -229,7 +230,7 @@ fn timeout(epoch: i64, g: u64, chooser: bool) {
                 if h.attempt.is_none() && h.reload_pending.is_none() {
                     return None;
                 }
-                fail(h, "The server did not respond in time.".into());
+                fail(h, "The server did not respond in time.".into(), true);
                 Url::parse(&launcher()).ok()?
             };
             Some((a, url))
@@ -276,6 +277,7 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_attach(
                 Session {
                     activity: Some(peer.clone()),
                     epoch,
+                    local_document: true,
                     missing_permission: missing != 0,
                     ..Session::default()
                 },
@@ -320,12 +322,22 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
             }
             let a = h.android.activity.clone()?;
             let remote = decision(h, &url) == REMOTE;
-            let committed = h.attempt.is_none()
+            let active = h.attempt.is_none()
                 && h.committed_url.is_some()
-                && !h.navigation_pending
                 && !h.chooser_return_pending
                 && h.reload_pending.is_none();
+            let committed = active && !h.navigation_pending;
             let code = match op.as_str() {
+                "syncPermission" => {
+                    h.android.missing_permission = x != 0;
+                    1
+                }
+                "idle" if active && h.android.seq == x && remote => {
+                    h.navigation_pending = false;
+                    h.provisional_url = None;
+                    h.document_url = Some(url);
+                    1
+                }
                 "destroy" | "gone" => {
                     if op == "gone" {
                         h.clear_restore();
@@ -338,7 +350,8 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
                 "resource" => {
                     if !platform::is_reserved_launcher_origin(&url, dev()) {
                         REMOTE
-                    } else if h.can_allow_launcher_subresources()
+                    } else if h.android.local_document
+                        && h.can_allow_launcher_subresources()
                         && (local(&url)
                             || (url.username().is_empty()
                                 && url.password().is_none()
@@ -392,14 +405,18 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
                     };
                     match nav {
                         Nav::Allow => i32::from(decision(h, &url) != DENY),
-                        Nav::ReturnToChooser if committed => {
+                        Nav::ReturnToChooser if active => {
+                            h.provisional_url = None;
+                            h.navigation_pending = false;
                             h.chooser_return_pending = true;
                             h.generation += 1;
                             action = Some(Action::Load(launcher()));
                             timer = Some((h.generation, true));
                             0
                         }
-                        Nav::Reload if committed => {
+                        Nav::Reload if active => {
+                            h.provisional_url = None;
+                            h.navigation_pending = false;
                             let target = current
                                 .filter(|u| decision(h, u) == REMOTE)
                                 .or_else(|| h.document_url.clone())?;
@@ -431,8 +448,14 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
                         }
                         _ => {
                             if y != 0 && (h.attempt.is_some() || h.reload_pending.is_some()) {
-                                fail(h, "Server redirected outside its mount.".into());
-                                action = Some(Action::Load(launcher()));
+                                let stay_on_launcher =
+                                    h.android.local_document && !h.navigation_pending;
+                                fail(h, "Server redirected outside its mount.".into(), false);
+                                action = Some(if stay_on_launcher {
+                                    Action::Update
+                                } else {
+                                    Action::Load(launcher())
+                                });
                             }
                             0
                         }
@@ -457,6 +480,10 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
                         return None;
                     }
                     h.android.seq = x;
+                    h.android.local_document = decision(h, &url) == LAUNCHER;
+                    if h.android.local_document && h.chooser_return_pending {
+                        h.reset_single_webview_to_launcher();
+                    }
                     h.provisional_url = Some(url);
                     h.navigation_pending = true;
                     1
@@ -482,8 +509,10 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
                             h.commit_document();
                         }
                         h.reload_pending = None;
+                        h.android.local_document = false;
                         h.committed_url = Some(url.clone());
-                        h.document_url = Some(url);
+                        let live = current.filter(|u| decision(h, u) == REMOTE).unwrap_or(url);
+                        h.document_url = Some(live);
                     } else if kind == LAUNCHER {
                         if h.chooser_return_pending {
                             h.reset_single_webview_to_launcher();
@@ -495,16 +524,24 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
                     kind
                 }
                 "error" | "http" | "ssl" | "blocked" => {
-                    if op == "ssl"
-                        && h.attempt.as_ref().is_none_or(|a| {
-                            let mut target = a.target.url.clone();
-                            target.set_fragment(None);
-                            target != url
-                        })
-                    {
-                        return None;
-                    }
-                    if op != "error" && h.attempt.is_none() && h.reload_pending.is_none() {
+                    if op == "ssl" {
+                        let matches_target = |target: &Url| {
+                            target[..url::Position::AfterQuery] == url[..url::Position::AfterQuery]
+                        };
+                        if !remote
+                            || !(h
+                                .attempt
+                                .as_ref()
+                                .is_some_and(|a| a.target.server.deployment.allows(&url))
+                                || h.reload_pending
+                                    .as_ref()
+                                    .is_some_and(|r| r.matches_android_target(h, &url))
+                                || (h.navigation_pending
+                                    && h.provisional_url.as_ref().is_some_and(matches_target)))
+                        {
+                            return None;
+                        }
+                    } else if op != "error" && h.attempt.is_none() && h.reload_pending.is_none() {
                         return None;
                     }
                     if matches!(op.as_str(), "error" | "http") && !remote {
@@ -520,6 +557,7 @@ extern "system" fn Java_com_garconcode_garcon_GarconAndroidBridge_route(
                         } else {
                             "Unable to load the server.".into()
                         },
+                        op == "error",
                     );
                     1
                 }

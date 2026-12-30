@@ -59,6 +59,14 @@ fn launcher(window: &WebviewWindow) -> Result<(), String> {
     };
     #[cfg(not(target_os = "ios"))]
     let allowed = window.label() == "main";
+    #[cfg(target_os = "android")]
+    let allowed = allowed && {
+        let host = locked(window.state::<Host>().inner())?;
+        host.active_deployment().is_none()
+            || host.chooser_open
+            || host.chooser_return_pending
+            || host.attempt.is_some()
+    };
     if !allowed {
         return Err("Only the host chooser can open servers.".into());
     }

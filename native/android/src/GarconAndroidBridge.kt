@@ -29,7 +29,9 @@ object GarconAndroidBridge {
         route(epoch, "navigate", url, current, main.flag(), redirect.flag(), gesture.flag()) == 1
     private fun Boolean.flag() = if (this) 1L else 0L
     fun onPageStarted(epoch: Long, seq: Long, url: String) = route(epoch, "started", url, null, seq, 0, 0)
-    fun onPageCommitted(epoch: Long, seq: Long, url: String) = route(epoch, "commit", url, null, seq, 0, 0)
+    fun onPageCommitted(epoch: Long, seq: Long, url: String, current: String?) = route(epoch, "commit", url, current, seq, 0, 0)
+    fun idle(epoch: Long, seq: Long, current: String) = route(epoch, "idle", current, null, seq, 0, 0) == 1
+    fun syncPermission(epoch: Long, missing: Boolean) = route(epoch, "syncPermission", LOCAL, null, missing.flag(), 0, 0)
     fun history(epoch: Long, url: String) = route(epoch, "history", url, null, 0, 0, 0)
     fun failure(epoch: Long, kind: String, url: String, status: Int = 0) = route(epoch, kind, url, null, status.toLong(), 0, 0) == 1
     fun permission(epoch: Long, url: String, id: Long, generation: Long, missing: Boolean) =

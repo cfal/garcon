@@ -85,12 +85,20 @@ class NavigationBoundaryTest {
             """)
         }
         fun failed() {
-            await("document.querySelector('#connection-heading')?.textContent === 'Connection not ready' && !document.querySelector('#retry-connection').disabled && !document.querySelector('#cancel-connection').disabled")
-            js("document.querySelector('#cancel-connection').click()")
+            await("""
+                (() => {
+                    const retry = document.querySelector('#retry-connection');
+                    const cancel = document.querySelector('#cancel-connection');
+                    if (document.querySelector('#connection-heading')?.textContent !== 'Connection not ready' ||
+                        retry?.disabled !== false || cancel?.disabled !== false) return false;
+                    cancel.click();
+                    return true;
+                })()
+            """)
             launcher()
         }
         fun remote() {
-            await("document.body?.id === 'fixture' && typeof window.ipc === 'undefined'")
+            await("document.body?.id === 'fixture' && location.pathname + location.hash === '/allowed/chat#top' && typeof window.ipc === 'undefined'")
             await("""
                 (() => {
                   const h = window.__GARCON_NATIVE__;
@@ -121,14 +129,15 @@ class NavigationBoundaryTest {
                         if (path == "/allowed/api") return response.setBody("ok")
                         if (path == "/allowed/frame") return response.setHeader("Content-Type", "text/html")
                             .setBody("<script>parent.postMessage(typeof window.ipc, '*');window.garconAppearance?.postMessage('#ff0000')</script>")
-                        if (path == "/allowed/" || path == "/allowed/redirect") {
+                        if (path == "/allowed/" || path == "/allowed/chat" || path == "/allowed/redirect") {
                             redirect.get()?.let { (status, target) ->
                                 redirectCount.incrementAndGet()
                                 if (status == 502) return response.setResponseCode(502)
                                 return response.setResponseCode(status).setHeader("Location", target)
                             }
+                            val bootstrap = if (path == "/allowed/") "history.replaceState(null, '', '/allowed/chat#top');" else ""
                             return response.setHeader("Content-Type", "text/html").setHeader("Set-Cookie", "probe=yes; Path=/")
-                                .setBody("<body id='fixture'><script>window.marker = Math.random();window.__GARCON_NATIVE__.appearance.setBackgroundColor('#141719')</script></body>")
+                                .setBody("<body id='fixture'><script>$bootstrap window.marker = Math.random();window.__GARCON_NATIVE__.appearance.setBackgroundColor('#141719')</script></body>")
                         }
                         return response.setResponseCode(404)
                     }
@@ -161,10 +170,20 @@ class NavigationBoundaryTest {
                 failed()
                 redirect.set(502 to sibling)
                 connect(base)
-                await("document.querySelector('#connection-status')?.textContent.includes('HTTP 502') && !document.querySelector('#retry-connection').disabled")
+                await("document.querySelector('#connection-status')?.textContent.includes('HTTP 502')")
                 val failedRequests = redirectCount.get()
-                js("document.querySelector('#retry-connection').click()")
+                await("""
+                    (() => {
+                        const retry = document.querySelector('#retry-connection');
+                        if (!document.querySelector('#connection-status')?.textContent.includes('HTTP 502') ||
+                            retry?.disabled !== false || window.beforeRetry) return false;
+                        window.beforeRetry = true;
+                        retry.click();
+                        return true;
+                    })()
+                """)
                 eventually("Retry did not issue another request") { redirectCount.get() == failedRequests + 1 }
+                await("window.beforeRetry === undefined")
                 failed()
                 for (target in listOf(sibling, external)) {
                     for (status in listOf(302, 307, 308)) {
@@ -195,6 +214,15 @@ class NavigationBoundaryTest {
                 """)
                 await("window.frameIpc === 'undefined'")
                 assertEquals(android.graphics.Color.parseColor("#141719"), color())
+                fun installLauncherProbe() {
+                    scenario.onActivity {
+                        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view, """
+                            window.launcherProbe = typeof window.ipc;
+                            if (window !== top) parent.postMessage('launcher:' + window.launcherProbe, '*');
+                        """.trimIndent(), setOf("http://tauri.localhost"))
+                    }
+                }
+                installLauncherProbe()
                 val denied = java.util.concurrent.atomic.AtomicInteger()
                 scenario.onActivity {
                     val client = view.webViewClient
@@ -211,13 +239,20 @@ class NavigationBoundaryTest {
                 assertEquals(403, denied.get())
                 js("""
                     const local = document.createElement('iframe');
-                    local.onload = () => window.localFinished = true;
+                    window.addEventListener('message', event => {
+                        if (event.source === local.contentWindow) window.launcherMessage = event.data;
+                    });
+                    local.onload = () => {
+                        window.localFinished = true;
+                        window.launcherAccessible = !!local.contentDocument?.querySelector('#server-form');
+                    };
                     local.src = 'http://tauri.localhost/';
                     document.body.append(local);
                 """)
                 await("window.localFinished === true && typeof window.ipc === 'undefined'")
                 js("fetch('/allowed/api',{method:'POST', body:'synthetic=payload'}).then(r=>r.text()).then(t=>window.reply=t)")
                 await("window.reply === 'ok'")
+                assertEquals("true", js("window.launcherAccessible === false && window.launcherMessage === undefined"))
                 val post = requireNotNull(takeRequest(origin, "/allowed/api"))
                 assertEquals("POST", post.method)
                 assertEquals("synthetic=payload", post.body.readUtf8())
@@ -238,13 +273,21 @@ class NavigationBoundaryTest {
                     }
                 }
                 redirect.set(null)
+                js("window.__GARCON_NATIVE__.requestServerChooser()")
+                launcher()
+                await("window.launcherProbe === 'object' && typeof window.ipc.postMessage === 'function'")
+                connect(base)
+                remote()
                 val old = js("window.marker")
                 js("window.__GARCON_NATIVE__.lifecycle.requestReload()")
                 eventually("Reload missing") { js("window.marker").let { it != old && it != "null" } }
                 remote()
+                assertNotNull(takeRequest(origin, "/allowed/chat"))
                 scenario.recreate()
                 view = webView()
                 remote()
+                assertNotNull(takeRequest(origin, "/allowed/chat"))
+                eventually("Restored appearance missing") { color() == android.graphics.Color.parseColor("#141719") }
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
                 remote()
