@@ -653,18 +653,45 @@ fn target_choices(
     Ok(choices)
 }
 
-fn inputs_for(
+type InputFieldTable = &'static [(&'static str, &'static str, bool)];
+
+const PROJECT_INPUT_FIELDS: InputFieldTable = &[
+    ("project_path", "projectPath", true),
+    ("executor_id", "executorId", false),
+];
+
+const MODEL_INPUT_FIELDS: InputFieldTable = &[
+    ("agent_id", "agentId", true),
+    ("model", "model", true),
+    ("executor_id", "executorId", false),
+    ("provider_id", "apiProviderId", false),
+    ("endpoint_id", "modelEndpointId", false),
+    ("reasoning_effort", "thinkingMode", false),
+];
+
+fn input_field_spec(kind: &WorkflowFieldType) -> Option<(&'static str, InputFieldTable)> {
+    match kind {
+        WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew => {
+            Some(("project", PROJECT_INPUT_FIELDS))
+        }
+        WorkflowFieldType::Model => Some(("model", MODEL_INPUT_FIELDS)),
+        _ => None,
+    }
+}
+
+pub(super) fn inputs_for(
     input: &ScriptStartWorkflow,
     bundle: &WorkflowBundle,
-    program: &WorkflowProgram,
+    schema: &garcon_contract::workflows::WorkflowSchema,
+    executor: &str,
 ) -> Result<WorkflowData, String> {
     let mut data = bundle
         .run_defaults
         .as_ref()
         .map(|d| d.input_defaults.clone())
         .unwrap_or_default();
-    merge_fields(&mut data, &input.inputs, &program.inputs);
-    check_workflow_record(&program.inputs, &data, "input")?;
+    merge_fields(&mut data, &input.inputs, schema, Some(executor))?;
+    check_workflow_record(schema, &data, "input")?;
     Ok(data)
 }
 
@@ -672,44 +699,38 @@ pub(super) fn merge_fields(
     data: &mut WorkflowData,
     fields: &garcon_contract::script::ScriptObject,
     schema: &garcon_contract::workflows::WorkflowSchema,
-) {
+    executor: Option<&str>,
+) -> Result<(), String> {
     for (name, value) in fields {
         let mut value = serde_json::json!(value);
-        if let Some(
-            kind @ (WorkflowFieldType::Project
-            | WorkflowFieldType::ProjectAllowNew
-            | WorkflowFieldType::Model),
-        ) = schema.get(name)
+        if let Some(kind) = schema.get(name)
+            && let Some((tag, table)) = input_field_spec(kind)
             && let Some(obj) = value.as_object_mut()
         {
-            obj.insert(
-                "kind".into(),
-                Value::from(if *kind == WorkflowFieldType::Model {
-                    "model"
-                } else {
-                    "project"
-                }),
-            );
-            for (from, to) in [
-                ("executor_id", "executorId"),
-                ("project_path", "projectPath"),
-                ("agent_id", "agentId"),
-                ("provider_id", "apiProviderId"),
-                ("endpoint_id", "modelEndpointId"),
-                ("reasoning_effort", "thinkingMode"),
-            ] {
-                if let Some(v) = obj.remove(from) {
-                    obj.insert(to.into(), v);
+            for key in obj.keys() {
+                if !table.iter().any(|(from, _, _)| key == from) {
+                    return Err(format!("Input {name:?} has an unknown field {key:?}."));
                 }
             }
-            if *kind == WorkflowFieldType::Model {
-                for key in ["apiProviderId", "modelEndpointId", "thinkingMode"] {
-                    obj.entry(key).or_insert(Value::Null);
-                }
+            for (from, to, required) in table {
+                let value = match obj.remove(*from) {
+                    Some(value) => value,
+                    None if *required => {
+                        return Err(format!("Input {name:?} is missing field {from:?}."));
+                    }
+                    None if *to == "executorId" => continue,
+                    None => Value::Null,
+                };
+                obj.insert((*to).into(), value);
             }
+            if let Some(executor) = executor {
+                obj.entry("executorId").or_insert_with(|| executor.into());
+            }
+            obj.insert("kind".into(), Value::from(tag));
         }
         data.insert(name.clone(), value);
     }
+    Ok(())
 }
 
 impl WorkflowRunService {
@@ -816,7 +837,18 @@ impl WorkflowRunService {
             return Err(diagnostic(d));
         }
         let program = validation.program.ok_or("Invalid workflow.")?;
-        let inputs = inputs_for(input, &bundle, &program)
+        let target = self
+            .script_target(chat, input, &bundle, &stored.source, &rights)
+            .await
+            .map_err(|msg| {
+                let line = program
+                    .actions
+                    .iter()
+                    .find_map(|a| a.source.as_ref())
+                    .map_or(registration, |s| s.line as usize);
+                format!("{entry}:{line}: {msg}")
+            })?;
+        let inputs = inputs_for(input, &bundle, &program.inputs, &target.executor_id)
             .map_err(|msg| format!("{entry}:{registration}: {msg}"))?;
         let check_inputs = |rights: &Rights<'_>| -> Result<(), String> {
             for (key, value) in &inputs {
@@ -837,17 +869,6 @@ impl WorkflowRunService {
             Ok(())
         };
         check_inputs(&rights)?;
-        let target = self
-            .script_target(chat, input, &bundle, &stored.source, &rights)
-            .await
-            .map_err(|msg| {
-                let line = program
-                    .actions
-                    .iter()
-                    .find_map(|a| a.source.as_ref())
-                    .map_or(registration, |s| s.line as usize);
-                format!("{entry}:{line}: {msg}")
-            })?;
         let budget = WorkflowBudget {
             max_launches: input.max_launches.unwrap_or(100),
         };

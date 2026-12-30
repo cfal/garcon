@@ -458,7 +458,6 @@
 	"script_approval_title": "需要审批 Garcon Script",
 	"script_approval_allow_session": "本次会话内允许",
 	"script_approval_changed": "无法确认此次 Garcon Script 审批。",
-	"script_approval_expired": "此审批请求已过期。",
 	"chat_permission_accept_plan": "接受计划",
 	"chat_permission_cursor_plan_approved": "已接受计划",
 	"chat_permission_cursor_plan_ready": "计划待审批",

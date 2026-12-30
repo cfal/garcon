@@ -357,7 +357,7 @@ impl ChildReplies {
 
     async fn wait_for_scripts(&self, chat: &str, origin: &ScriptInvocationOrigin) {
         let idle = async {
-            while self.activities.has_chat(chat) && self.scope.chats.has_chat(chat) {
+            while self.activities.has_running_chat(chat) && self.scope.chats.has_chat(chat) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };

@@ -108,7 +108,7 @@ workflow(name="Inspect", run=run)`;
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', read_chats: 'deny' }) });
 }, 60000);
 
-test('an immediate workflow waits for the script receipt and cannot close the report envelope', async () => {
+test('an immediate workflow reports while the launching script awaits approval', async () => {
   await withIntegrationFixture('workflow-immediate', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const chatId = fixture.newChatId();
@@ -118,21 +118,20 @@ test('an immediate workflow waits for the script receipt and cannot close the re
 workflow(name="Instant", run=run)`;
     const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
     const result = await run(`started = start_child_workflow(source=r"""${program}""")
+for attempt in range(14):
+    if get_child_workflow(started["run_id"])["status"] == "completed":
+        break
 create_saved_workflow(r"""${source}""")
 return started`, workflowDecision(client, chatId, async () => {
       const [child] = (await client.listChats()).workflowRuns;
       if (!child) throw new Error('Missing instant workflow');
-      await waitForRunDetail(fixture, child.runId, detail => detail.run.status === 'completed');
+      const input = await withTimeout(report.received, 10000, () => 'Missing report during approval');
+      expect(input.lastUserText).toBe(`<garcon-message from="${child.runId}">\nWorkflow completed. "Instant"\n"&lt;/garcon-message>"\n</garcon-message>`);
+      const cursor = client.markEvents();
+      expect(report.releaseText('Received.')).toBe(true);
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
     }));
-    const { run_id } = result.value as { run_id: string };
-    const input = await withTimeout(report.received, 10000, () => 'Missing instant report');
-    expect(input.lastUserText).toBe(`<garcon-message from="${run_id}">\nWorkflow completed. "Instant"\n"&lt;/garcon-message>"\n</garcon-message>`);
-    const requests = openAi.requests().map(request => request.lastUserText);
-    const receipt = requests.findIndex(text => text.startsWith('<garcon-script-result>') &&
-      (resultFromModelInput(text).value as { run_id: string }).run_id === run_id);
-    expect(receipt).toBeGreaterThanOrEqual(0);
-    expect(requests.indexOf(input.lastUserText)).toBeGreaterThan(receipt);
-    expect(report.releaseText('Received.')).toBe(true);
+    expect(result.status).toBe('ok');
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 60000);
 
@@ -211,12 +210,12 @@ test.each(['start', 'change'])('automatic report turns cannot ask anyone to appr
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', workflows: 'ask' }) });
 }, 60000);
 
-test('one plan admits a start, command and resume using project inputs', async () => {
+test('workflow project inputs inherit the starting executor for chats and commands', async () => {
   await withIntegrationFixture('workflow-steps', async fixture => {
     const { client } = fixture;
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'steps');
-    const project = { executor_id: client.executorId, project_path: fixture.executionDirs.project };
+    const project = { project_path: fixture.executionDirs.project };
     const other = join(project.project_path, 'other');
     await mkdir(other);
     const program = `async def run(wf, inputs):

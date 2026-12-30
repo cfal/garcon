@@ -338,9 +338,7 @@ impl Ports {
             .as_ref()
             .map_err(|error| {
                 let code = match error.code.as_str() {
-                    "PERMISSION_DENIED" | "USER_DENIED" | "APPROVAL_EXPIRED" => {
-                        ErrorCode::TICKET_FORBIDDEN
-                    }
+                    "PERMISSION_DENIED" | "USER_DENIED" => ErrorCode::TICKET_FORBIDDEN,
                     other => parse_ticket_error_code(&serde_json::Value::String(other.to_owned()))
                         .map_or(ErrorCode::TICKET_INTERNAL_ERROR, ErrorCode::from),
                 };

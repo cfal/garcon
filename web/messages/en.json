@@ -458,7 +458,6 @@
 	"script_approval_title": "Script approval required",
 	"script_approval_allow_session": "Allow for this session",
 	"script_approval_changed": "This script approval could not be confirmed.",
-	"script_approval_expired": "This approval has expired.",
 	"chat_permission_accept_plan": "Accept plan",
 	"chat_permission_cursor_plan_approved": "Plan accepted",
 	"chat_permission_cursor_plan_ready": "Plan approval requested",

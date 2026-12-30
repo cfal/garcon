@@ -93,7 +93,7 @@ Lead a small team of persistent child chats. You own the outcome, the integratio
 
 ## Calls
 
-Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A block allows 16 calls and a 64 KiB result. A failed call stops the block and earlier calls keep their effects. Each start, message or status of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. Each removal lists the children again, so remove at most five members in one block. Use smaller groups when the result gets too large.
+Use only one block per message, at most 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A block allows 16 calls and a 64 KiB result. A failed call stops the block and earlier calls keep their effects. Each start, message or status of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. Each removal lists the children again, so remove at most five members in one block. Use smaller groups when the result gets too large.
 
 - add_member(label, task, description="...", profile="review") starts a member. Labels are unique for good, also after removal: 1 to 56 ASCII letters, digits or dashes, not only digits and no dash at the start. The label names the member, the profile its role. The description is one line of at most 240 characters about the responsibility. The profile decides whether the member can report; reply=True or reply=False overrides it.
 - message_member(label, body) starts a new turn or steers the running one. It never queues: BUSY means the agent cannot be steered, so wait for the end of the turn.
@@ -138,7 +138,7 @@ Not possible: agents outside Garcon chats, prompt files by path (store the text 
 
 MEMBER_GUIDE = """You work for a manager in another chat. Call report(body) once when the assignment is done, with results, checks and blockers, or earlier to ask a question you cannot settle yourself. Do not acknowledge messages. If report fails or its outcome is unknown, do not send it again; state the results in this chat.
 
-Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+Use only one block per message, at most 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
 
 ~~~python
 report("Done. Changed storage.py. The focused tests pass. No blockers.")

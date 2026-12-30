@@ -247,7 +247,6 @@
 }
 
 :root {
-	--desktop-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
 	--sidebar-chat-error: 0 84% 50%;
 	--chat-board-shadow: 0 1px 2px color-mix(in oklab, hsl(var(--foreground)) 10%, transparent);
 	--safe-area-inset-top: env(safe-area-inset-top, 0px);
@@ -270,11 +269,6 @@
 	--app-shell-transform: none;
 	--processing-pulse-duration: 2.4s;
 	--processing-motion-timing: steps(12, end);
-}
-
-.mobile-shell,
-[data-mobile-sidebar-drawer] {
-	--desktop-safe-area-inset-bottom: 0px;
 }
 
 :root[data-display-density='compact'] {

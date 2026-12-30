@@ -35,8 +35,9 @@ Arguments and `chat_data` accept neither, so leave an optional argument out
 instead of passing `None`.
 
 An assistant message carries one complete block on its own lines outside
-Markdown fences. The block must be the last thing in the assistant's response,
-with no tool call after it. Some providers condense text written before a tool
+Markdown fences. Put it at the end, after the last tool call. If the block
+comes first, text may follow it on the next line. Only a multiline block
+allows text on the closing line. Some providers condense text written before a tool
 call, and a block inside that text never reaches Garcon. Keep legacy commands
 out of that response. Condensed progress updates never run commands.
 
@@ -275,7 +276,9 @@ These three catalog calls need no rule.
 - `list_agents(*, limit?, offset?, executor_id?)` returns
   `{items, total, next_offset?, executor_id}` with up to 25 items by default. Each item
   has `agent_id, label, permission_modes, reasoning_efforts, default_model,
-  supports_steering, supports_fork`. Pass `executor_id` for another executor in
+  supports_steering, supports_fork`. If the catalog fails to load or takes more
+  than five seconds, the agent stays in the list with an empty `default_model`.
+  Pass `executor_id` for another executor in
   Script scope. Choose `permission_mode` from `permission_modes` and
   `reasoning_effort` from `reasoning_efforts`.
 - `list_models(agent_id, *, provider_id?, endpoint_id?, limit?, offset?, executor_id?)`
@@ -468,7 +471,7 @@ The `workflows` rule controls all three writes. Ask shows the source, changes or
 
 ## Child workflows
 
-Workflow steps take records for `model=` and `project=`. Use a typed input or a constructor such as `model=create_model_spec(executor_id="local", agent_id="claude", model="haiku")` or `project=create_project_spec(executor_id="local", project_path="/work")`. Put `reasoning_effort` on the model and `project_path` on the project. Garcon checks literal settings before the run starts and computed values when the step runs.
+Workflow steps take records for `model=` and `project=`. Use a typed input or a constructor such as `model=create_model_spec(executor_id="local", agent_id="claude", model="haiku")` or `project=create_project_spec(executor_id="local", project_path="/work")`. Put `reasoning_effort` on the model and `project_path` on the project. Both constructors require a literal executor ID. Get the current ID from `list_agents()["executor_id"]` in the outer block. Garcon checks literal settings before the run starts and computed values when the step runs.
 
 The [workflow calls](workflow-engine.md#turn-calls) run within the starting chat's permissions. A chat-started workflow can resume, steer, stop or checkpoint only chats it started. It cannot write tickets or schedule work. [Workspace reads](workflow-engine.md#workspace-operations) require the corresponding read permission. Commands must be written literally. An approval can cover prompts written during the run and data from earlier steps. If a step needs approval, its model and folder must match a choice shown on the card. Without that requirement, a person can choose a different permitted model or folder during the run.
 
@@ -499,7 +502,7 @@ The same call lists up to 16 `steps` needing attention with `step_id`, `status`,
 
 `get_child_workflow(run_id, offset=0, limit_bytes=32768)` returns the status, launch counts and up to 100 `chat_ids` with `total_chats`. While the chat retains ownership, its executor and script access, this includes pending questions, an error or a result. Otherwise the call returns only the name and status. If the JSON result comes as `text`, concatenate the pages in order, passing each `next_offset` as `offset` until absent. Do not pass run IDs to chat functions.
 
-`title` names a run and `ref` labels it for later lookup. The default `max_launches` is 100. Starts, resumes, forks and commands each count. A person can raise the limit in the run view. Use the same setting names as `start_child_chat` for the executor, project, agent, provider, endpoint, model, effort, permission mode and script permissions. A setting in a step takes precedence. Model and project inputs use script names such as `executor_id` and `project_path`.
+`title` names a run and `ref` labels it for later lookup. The default `max_launches` is 100. Starts, resumes, forks and commands each count. A person can raise the limit in the run view. Use the same setting names as `start_child_chat` for the executor, project, agent, provider, endpoint, model, effort, permission mode and script permissions. A setting in a step takes precedence. In the outer block, use `inputs={"folder": {"project_path": "/repo"}, "reviewer": {"agent_id": "codex", "model": "..."}}`. Each project or model input uses its own `executor_id` if supplied, then the call’s `executor_id`, then the saved project’s executor, the saved model’s executor and finally the starting chat’s executor.
 
 ## Schedule prompts
 
@@ -646,6 +649,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
+| `BUSY` | Without a function name, wait for the earlier script’s result before sending another script. For a call such as `resume_chat`, the recipient is busy. |
 | `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |

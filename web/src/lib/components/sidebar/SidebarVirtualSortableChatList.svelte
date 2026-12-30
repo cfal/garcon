@@ -48,7 +48,7 @@
 	{@attach list.touchAttachment}
 	bind:clientWidth={listWidth}
 	class="relative min-h-full"
-	style={isMobile ? `height:${list.totalHeight}px;` : `height:calc(${list.totalHeight}px + env(safe-area-inset-bottom, 0px));`}
+	style={`height:calc(${list.totalHeight}px + env(safe-area-inset-bottom, 0px));`}
 	data-sidebar-virtual-list
 	data-sidebar-drag-active={list.draggingChatId !== null ? 'true' : undefined}
 	data-sidebar-filtered={isFiltered ? 'true' : 'false'}
@@ -81,7 +81,9 @@
 			<div
 				data-sidebar-drop-offscreen-cue={list.cue.edge}
 				class="pointer-events-none absolute inset-x-2 z-30 truncate rounded-full bg-primary px-3 py-1 text-sm text-primary-foreground"
-				style:top={`${list.cue.edge === 'top' ? list.sample.viewportTop : list.sample.viewportBottom}px`}
+				style:top={list.cue.edge === 'top'
+					? `${list.sample.viewportTop}px`
+					: `calc(${list.sample.viewportBottom}px - env(safe-area-inset-bottom, 0px))`}
 				class:-translate-y-full={list.cue.edge === 'bottom'}
 			>
 				{list.cue.position === 'before'

@@ -301,12 +301,7 @@ pub(super) async fn workspace_authority_with_details(
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     let permit = approvals
-        .authorize(
-            &approvals.snapshot(&origin)?,
-            operation.clone(),
-            deadline,
-            signal,
-        )
+        .authorize(&approvals.snapshot(&origin)?, operation.clone(), signal)
         .await?;
     let signal = signal.clone();
     Ok(Authorized {
@@ -510,6 +505,33 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
             store.close_for_test().await.unwrap();
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn workspace_read_reports_an_expired_script_deadline() {
+    use super::super::map_read_deadline_error;
+    let signal = CancellationToken::new();
+    let authority = workspace_authority(
+        Rc::new(Cell::new(ScriptPermissionValue::Allow)),
+        ScriptPermissionKey::ReadChats,
+        &(),
+        &signal,
+    )
+    .await
+    .unwrap();
+    authority.admit().unwrap();
+    let Err(mut error) = authority
+        .run_read(0, Rc::new(|| true), |_| std::future::pending())
+        .await
+    else {
+        panic!("a read without an answer must end at the deadline");
+    };
+    map_read_deadline_error(&mut error, authority.deadline);
+    assert_eq!(error.code, "DEADLINE_EXCEEDED");
+    assert!(error.message.contains("deadline"));
+    let mut in_time = read_error(0);
+    map_read_deadline_error(&mut in_time, Instant::now() + Duration::from_secs(60));
+    assert_eq!(in_time.code, "WORKSPACE_READ_REFUSED");
 }
 
 #[tokio::test]

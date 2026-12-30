@@ -223,11 +223,10 @@ impl Approval {
         };
         let deadline = Instant::now() + std::time::Duration::from_secs(10);
         let policy = self.broker.snapshot(&self.origin).unwrap();
-        let mut pending =
-            Box::pin(
-                self.broker
-                    .authorize(&policy, operation.clone(), deadline, &self.signal),
-            );
+        let mut pending = Box::pin(
+            self.broker
+                .authorize(&policy, operation.clone(), &self.signal),
+        );
         assert!(futures::poll!(&mut pending).is_pending());
         let card = self.broker.views(&self.origin, &self.stamp).0.unwrap();
         drift.await;

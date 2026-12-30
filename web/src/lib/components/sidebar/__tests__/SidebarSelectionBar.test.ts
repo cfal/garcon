@@ -24,6 +24,13 @@ function renderSelectionBar() {
 }
 
 describe('SidebarSelectionBar', () => {
+	it('keeps floating selection controls above the bottom safe area', () => {
+		const { container } = renderSelectionBar();
+		expect(container.firstElementChild?.classList).toContain(
+			'pb-[max(calc(var(--spacing)*2),env(safe-area-inset-bottom,0px))]',
+		);
+	});
+
 	it('keeps compact action buttons accessible when labels collapse', () => {
 		renderSelectionBar();
 

@@ -1,11 +1,13 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::io::{self, ErrorKind};
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use garcon_base::log::{Logger, create_logger};
+use garcon_contract::executor_path::to_executor_path;
 use garcon_contract::git::{
     BranchOptions, CheckoutOptions, CommitIndexOptions, CommitMessageContextOptions, CommitOptions,
     FileOptions, GIT_REF_RESULT_LIMITS, GitBranchesResult, GitCommitMessageContextResult,
@@ -35,7 +37,7 @@ use super::ref_validation::{
 use super::repository_coordination::with_repository_mutation;
 use super::run::{
     assert_git_repository, read_only_git_options, resolve_path_within_project, run_git,
-    run_git_with_stdin,
+    run_git_bytes, run_git_with_stdin,
 };
 use super::selected_file_commit::commit_selected_files;
 use super::temporary_index::TemporaryGitIndexEnvironment;
@@ -1045,12 +1047,88 @@ fn pathspec_stdin(paths: &[String]) -> String {
     input
 }
 
+fn covers(paths: &IndexSet<&str>, path: &str) -> bool {
+    paths.contains(path)
+        || path
+            .match_indices('/')
+            .any(|(i, _)| paths.contains(&path[..i]) || paths.contains(&path[..=i]))
+}
+
+async fn unstage_pathspec_stdin(project: &str, paths: &[String]) -> ExecutorResult<String> {
+    let mut input = pathspec_stdin(paths);
+    let read = |argv| run_git_bytes(project, argv, readonly(None));
+    let bytes = read(args(["status", "--porcelain=v1", "-z", "-uno"])).await?;
+    let status = String::from_utf8_lossy(&bytes);
+    let entries = parse_porcelain_v1_z(&status);
+    if !entries.iter().any(|entry| entry.index_status == 'R') {
+        return Ok(input);
+    }
+    if matches!(status, Cow::Owned(_)) {
+        return Err(invalid("Git paths must be valid UTF-8.").into());
+    }
+
+    let prefix = read(args(["rev-parse", "--show-prefix"])).await?;
+    let prefix = str::from_utf8(&prefix).map_err(|_| invalid("Git paths must be valid UTF-8."))?;
+    let prefix = strip_git_line_ending(prefix);
+    let mut recursive: IndexSet<_> = paths.iter().map(String::as_str).collect();
+    let mut files = IndexSet::new();
+    for entry in &entries {
+        if entry.index_status == 'R'
+            && let Some(path) = entry.path.strip_prefix(prefix)
+            && recursive.swap_remove(path)
+        {
+            files.insert(path);
+        }
+    }
+    let all = recursive.contains(".");
+    let is_selected = |path: &str| {
+        path.strip_prefix(prefix)
+            .is_some_and(|p| all || files.contains(p) || covers(&recursive, p))
+    };
+    let mut renames = IndexSet::new();
+    let mut restored = Vec::new();
+    let mut protected = IndexSet::new();
+    for entry in &entries {
+        let path = entry.path.as_str();
+        let old = entry.original_path.as_deref();
+        let source = old.filter(|_| entry.index_status == 'R');
+        if !is_selected(path) {
+            if entry.index_status == 'D'
+                && let Some(child) = path.strip_prefix(prefix)
+                && covers(&files, child)
+            {
+                input.push_str(&format!(":(exclude,literal){child}\0"));
+                continue;
+            }
+            protected.insert(path);
+            protected.extend(source);
+        } else if let Some(old) = source {
+            let Some(relative) = old.strip_prefix(prefix) else {
+                return Err(invalid("Rename source is outside the project.").into());
+            };
+            input.push_str(&literal_git_pathspec(relative));
+            input.push('\0');
+            renames.extend([old, path]);
+            restored.push(old);
+        } else if entry.index_status == 'D' {
+            restored.push(path);
+        }
+    }
+    let affected = |p: &&str| is_selected(p) || covers(&renames, p);
+    if protected.iter().any(affected) || restored.iter().any(|p| covers(&protected, p)) {
+        return Err(invalid("Cannot unstage this rename without unstaging other paths.").into());
+    }
+    Ok(input)
+}
+
 pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutationResult> {
     let project = &request.project_path;
     assert_git_repository(project, None).await?;
     if request.paths.is_empty() {
         return Err(invalid("At least one path is required.").into());
     }
+    let root = resolve_path_within_project(project, ".")?;
+    let mut reset_paths = Vec::new();
     for path in &request.paths {
         if path.is_empty() {
             return Err(invalid("Pathspecs cannot be empty.").into());
@@ -1058,8 +1136,22 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
         if path.contains('\0') {
             return Err(invalid("Pathspecs cannot contain NUL bytes.").into());
         }
-        resolve_path_within_project(project, path)?;
+        let resolved = resolve_path_within_project(&root, path)?;
+        if request.mode == GitStageMode::Unstage {
+            let mut relative = to_executor_path(&native::relative(&root, &root, &resolved), None);
+            let last = path.rsplit(std::path::is_separator).next();
+            if relative.is_empty() {
+                relative.push('.');
+            } else if matches!(last, Some("" | "." | "..")) {
+                relative.push('/');
+            }
+            reset_paths.push(relative);
+        }
     }
+    let input = match request.mode {
+        GitStageMode::Stage => pathspec_stdin(&request.paths),
+        GitStageMode::Unstage => unstage_pathspec_stdin(project, &reset_paths).await?,
+    };
     let argv = match request.mode {
         GitStageMode::Stage => args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]),
         GitStageMode::Unstage => args([
@@ -1070,13 +1162,7 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
             "--pathspec-file-nul",
         ]),
     };
-    run_git_with_stdin(
-        project,
-        argv,
-        pathspec_stdin(&request.paths),
-        GitCommandOptions::default(),
-    )
-    .await?;
+    run_git_with_stdin(project, argv, input, GitCommandOptions::default()).await?;
     Ok(success(None))
 }
 

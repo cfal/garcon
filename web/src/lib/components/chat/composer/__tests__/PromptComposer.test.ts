@@ -1202,6 +1202,23 @@ describe('PromptComposer focus', () => {
 		expect(onsubmit).not.toHaveBeenCalled();
 	});
 
+	it('disables writing assistance on mount with an attached hardware keyboard', () => {
+		window.__GARCON_NATIVE__ = {
+			version: 1,
+			requestServerChooser() {},
+			keyboard: {
+				setSteerShortcutActive() {},
+				environment: () => ({ hardwareConnected: true, softwareHeight: 0 }),
+			},
+		};
+		render(PromptComposerTestHost);
+		const editor = screen.getByRole('textbox');
+		expect(editor.getAttribute('autocorrect')).toBe('off');
+		expect(editor.getAttribute('autocapitalize')).toBe('none');
+		expect(editor.getAttribute('spellcheck')).toBe('false');
+		expect(editor.getAttribute('writingsuggestions')).toBe('false');
+	});
+
 	it('changes writing assistance only while a native hardware keyboard is connected', async () => {
 		let update!: (connected: boolean) => void;
 		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {

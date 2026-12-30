@@ -458,7 +458,6 @@
 	"script_approval_title": "需要 Script 核准",
 	"script_approval_allow_session": "在此工作階段中允許",
 	"script_approval_changed": "無法確認這項 Script 核准。",
-	"script_approval_expired": "這項核准已過期。",
 	"chat_permission_accept_plan": "接受計畫",
 	"chat_permission_cursor_plan_approved": "已接受計畫",
 	"chat_permission_cursor_plan_ready": "已要求核准計畫",

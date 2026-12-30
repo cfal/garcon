@@ -170,8 +170,15 @@ operation and target on that chat for the rest of the session. Delete has no
 session grant. One action has one decision, so an alias of the same operation
 reuses it.
 
+The card shows when the request was made. It stays open across turns without a time limit.
+An archived chat cannot open a new card.
+An open card blocks other scripts in this chat, but workflow reports and helper notices still arrive.
+
+When Telegram notifications are enabled, a pending script approval sends the
+chat and the operation summary to Telegram. Decide in Garcon.
+
 Decisions cannot be submitted through the CLI, agent messages or provider
-permission prompts. Stop, loss of authority, deletion, shutdown or expiry
+permission prompts. Stop, archive, loss of authority, deletion or shutdown
 clears a pending approval without performing its operation. A change to the
 executor's Script rules or scope, a change to the chat's Script permissions, a
 handoff to another executor, or a changed destination invalidates the affected
@@ -203,7 +210,7 @@ A proven policy denial carries a plain-language cause in the outcome.
 | `turn-profile` | The turn is unattended or emit-only, so approval is unavailable |
 | `rule` | The rule is Deny |
 
-User denials, expired approvals, stale requests and uncertain failures carry
+User denials, stale requests and uncertain failures carry
 no cause.
 
 ## Child workflow approvals

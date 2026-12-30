@@ -11,7 +11,7 @@ import { parseGarconScriptResultContent } from '../../../contract/chat-types.js'
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { effectiveExecutorId, parseExecutors } from '../../../contract/executors.js';
-import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, runAfterScript, waitForApproval } from '../../support/garcon-script.js';
+import { completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, runAfterScript, waitForApproval } from '../../support/garcon-script.js';
 import { runCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executorLaunch, remoteBackendsForTrace } from '../../support/execution-backend.js';
@@ -152,6 +152,7 @@ test('fail stops at the block line and keeps only the last saved chat data', asy
       status: 'error', error: { phase: 'runtime', code: 'SCRIPT_FAILED', line: 4, message: 'Unknown alias: opsu' },
       chatDataStatus: 'partlySaved', effects: [{ kind: 'ticket_write', status: 'accepted' }],
     });
+    expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [{ title: 'Saved' }] });
     expect(await run('return chat_data["n"]')).toMatchObject({ value: 1 });
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 60_000);
@@ -422,6 +423,12 @@ test('Stop cancels an unanswered script approval after its provider turn finishe
     expect(await policy()).toMatchObject({ approval: null, sessionGrants: [] });
     expect(await client.getScheduledPrompts()).toEqual(schedules);
     expect(openAi.requests()).toHaveLength(1);
+    const next = openAi.holdNext({ lastUserText: 'After Stop' });
+    const resumed = await runAfterScript(client, client.directRunRequest({
+      chatId, content: 'After Stop', agent: fixture.directAgents.openAi,
+    }));
+    await withTimeout(next.received, 15_000, () => 'Missing turn after Stop');
+    expect(await completeScript(fixture, chatId, resumed.turnId, next, 'return 1')).toMatchObject({ status: 'ok', value: 1 });
   }, { prepareControllerWorkspace: scheduleWorkspace });
 }, 60_000);
 

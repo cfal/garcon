@@ -1,4 +1,4 @@
-use crate::telegram::TelegramNotifier;
+use crate::{script_permissions::broker::ScriptApprovalBroker, telegram::TelegramNotifier};
 use garcon_base::{
     log::{Logger, create_logger},
     subscription::Subscription,
@@ -188,6 +188,25 @@ impl AttentionTracker {
             *tracker.subscriptions.get_mut() = Self::subscribe(owner, agents, queue, &chats).into();
             tracker
         })
+    }
+
+    pub(crate) fn watch_script_approvals(self: &Rc<Self>, broker: &Rc<ScriptApprovalBroker>) {
+        let owner = Rc::downgrade(self);
+        let source = Rc::downgrade(broker);
+        let subscription = broker.opened.subscribe(Rc::new(move |chat, id, summary| {
+            let Some(tracker) = owner.upgrade() else {
+                return;
+            };
+            let source = source.clone();
+            let key = chat.clone();
+            let id = id.to_owned();
+            tracker.notify_permission(chat, &truncate(summary, DETAIL_EXCERPT_LENGTH), move || {
+                source
+                    .upgrade()
+                    .is_some_and(|broker| broker.has_pending_approval(&key, Some(&id)))
+            });
+        }));
+        self.subscriptions.borrow_mut().push(subscription);
     }
 
     pub(crate) fn stop(&self) {
@@ -419,7 +438,7 @@ impl AttentionTracker {
             state.cleanup(chat);
             user
         };
-        self.notify(chat, user.as_deref(), None, Some("Stopped"));
+        self.notify(chat, user.as_deref(), None, Some("Stopped"), || true);
     }
 
     pub(crate) fn chat_removed(&self, chat: &str) {
@@ -458,27 +477,31 @@ impl AttentionTracker {
             user.as_deref(),
             assistant.as_deref(),
             status.as_deref(),
+            || true,
         );
     }
 
     fn track_permission(&self, chat: &str, id: &str, tool: &str) {
-        let user = {
-            let mut state = self.state.borrow_mut();
-            if !state
-                .pending_permissions
-                .entry(chat.to_owned())
-                .or_default()
-                .insert(id.to_owned())
-            {
-                return;
-            }
-            state.last_user_message.get(chat).cloned()
-        };
+        if self
+            .state
+            .borrow_mut()
+            .pending_permissions
+            .entry(chat.to_owned())
+            .or_default()
+            .insert(id.to_owned())
+        {
+            self.notify_permission(chat, tool, || true);
+        }
+    }
+
+    fn notify_permission(&self, chat: &str, tool: &str, current: impl FnOnce() -> bool + 'static) {
+        let user = self.state.borrow().last_user_message.get(chat).cloned();
         self.notify(
             chat,
             user.as_deref(),
             None,
             Some(&format!("Needs permission: {tool}")),
+            current,
         );
     }
 
@@ -540,16 +563,17 @@ impl AttentionTracker {
         user: Option<&str>,
         assistant: Option<&str>,
         status: Option<&str>,
+        current: impl FnOnce() -> bool + 'static,
     ) {
         if self.deliveries.is_closed() || !self.telegram.is_configured() {
             return;
         }
         match self.notification(chat, user, assistant, status) {
             Ok(Some((recipient, html))) => {
-                let delivery = self.telegram.send_html(&recipient, &html);
+                let telegram = self.telegram.clone();
                 let (logger, chat) = (self.logger.clone(), chat.to_owned());
                 self.deliveries.spawn_local(async move {
-                    if !delivery.await {
+                    if current() && !telegram.send_html(&recipient, &html).await {
                         logger.warn(&format!(
                             "attention: telegram delivery failed for chat {chat}"
                         ));
@@ -685,4 +709,4 @@ fn format_message(
 #[cfg(test)]
 pub(crate) mod startup_probe;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

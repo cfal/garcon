@@ -11,6 +11,7 @@ use garcon_contract::{
     },
 };
 use std::future::Future;
+use tokio::sync::oneshot;
 
 const PREVIEW_BYTES: u32 = 480;
 
@@ -308,54 +309,71 @@ impl ChildReplies {
         let invocation_id = request.invocation.invocation_id.clone();
         let at = request.invocation.at.clone();
         let call_index = request.index;
-        Some(Box::new(move || {
-            let tasks = owner.tasks.clone();
-            tasks.spawn_local(async move {
-                let _permit = permit;
-                let _cancel = cancel;
-                let mut members = tokio::select! {
-                    biased;
-                    () = owner.stop.cancelled() => return,
-                    () = signal.cancelled() => return,
-                    () = origin.lifetime.cancelled() => return,
-                    results = join_all(waits) => results,
-                };
-                for member in &mut members {
-                    member.title =
-                        watch_title(owner.scope.settings.chat_name(&member.result.chat_id));
-                }
-                let output = watch_reply(
-                    origin.view_id.to_string(),
+        let (after_result, result) = oneshot::channel();
+        self.tasks.spawn_local(async move {
+            let _cancel = cancel;
+            let members = tokio::select! {
+                biased;
+                () = owner.stop.cancelled() => return,
+                () = signal.cancelled() => return,
+                () = origin.lifetime.cancelled() => return,
+                results = collect_before_reply(permit, join_all(waits), result) => results,
+            };
+            let Some(mut members) = members else {
+                return;
+            };
+            for member in &mut members {
+                member.title = watch_title(owner.scope.settings.chat_name(&member.result.chat_id));
+            }
+            let output = watch_reply(
+                origin.view_id.to_string(),
+                ordinal,
+                call_index,
+                id,
+                reference,
+                members,
+                guards,
+                row,
+            );
+            if owner.stop.is_cancelled() {
+                return;
+            }
+            owner
+                .deliver(
+                    origin,
+                    invocation_id,
                     ordinal,
-                    call_index,
-                    id,
-                    reference,
-                    members,
-                    guards,
-                    row,
-                );
-                if owner.stop.is_cancelled() {
-                    return;
-                }
-                owner
-                    .deliver(
-                        origin,
-                        invocation_id,
-                        ordinal,
-                        output,
-                        at,
-                        signal,
-                        disclosure,
-                    )
-                    .await;
-            });
+                    output,
+                    at,
+                    signal,
+                    disclosure,
+                )
+                .await;
+        });
+        Some(Box::new(move || {
+            let _ = after_result.send(());
         }))
     }
+}
+
+async fn collect_before_reply<T>(
+    permit: OwnedSemaphorePermit,
+    turns: impl Future<Output = T>,
+    result: oneshot::Receiver<()>,
+) -> Option<T> {
+    let collect = async move {
+        let members = turns.await;
+        drop(permit);
+        Ok(members)
+    };
+    let (members, ()) = tokio::try_join!(collect, result).ok()?;
+    Some(members)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use garcon_contract::cli_presentation::CliPresentation;
     use garcon_contract::script_result::{
         ScriptResultStatus, ScriptUpdateKind, parse_script_result_control,
@@ -753,5 +771,21 @@ mod tests {
                 "x".repeat(PREVIEW_BYTES as usize)
             ))
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn settled_turns_free_permits_while_approval_delays_the_block_result() {
+        let pool = Arc::new(Semaphore::new(128));
+        let permit = pool.clone().try_acquire_many_owned(128).unwrap();
+        let (settle, turns) = oneshot::channel();
+        let (after_result, result) = oneshot::channel();
+        let mut notice = Box::pin(collect_before_reply(permit, turns, result));
+        assert!(futures::poll!(&mut notice).is_pending());
+        assert_eq!(pool.available_permits(), 0);
+        settle.send("finished").unwrap();
+        assert!(futures::poll!(&mut notice).is_pending());
+        assert_eq!(pool.available_permits(), 128);
+        after_result.send(()).unwrap();
+        assert_eq!(notice.await.unwrap().unwrap(), "finished");
     }
 }

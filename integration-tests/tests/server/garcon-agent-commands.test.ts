@@ -367,7 +367,9 @@ describe('assistant start and schedule commands', () => {
         { type: 'agent-start-request', command: { prompt: literal } },
         { type: 'agent-schedule-request', command: { firstRun: { type: 'after', minutes: 10 } } },
       ]);
-      expect((await client.getScheduledPrompts()).prompts).toHaveLength(1);
+      const parentPrompts = (await client.getScheduledPrompts()).prompts
+        .filter(prompt => prompt.target.type === 'existing-chat' && prompt.target.chatId === chatId);
+      expect(parentPrompts).toHaveLength(1);
     });
   }, 45_000);
 

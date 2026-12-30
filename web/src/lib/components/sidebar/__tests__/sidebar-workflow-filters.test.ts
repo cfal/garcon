@@ -280,6 +280,9 @@ describe('sidebar workflow list states', () => {
 		const alert = screen.getByRole('alert');
 		expect(alert.getAttribute('data-slot')).toBe('sidebar-list-status');
 		expect(alert.getAttribute('data-sidebar-list-status')).toBe('failed');
+		expect(alert.classList).toContain('min-h-full');
+		expect(alert.classList).not.toContain('h-full');
+		expect(alert.classList).toContain('pb-[calc(1rem+env(safe-area-inset-bottom,0px))]');
 		expect(alert.textContent).toContain('Workflow storage unavailable');
 		expect(screen.queryByText('No chats yet')).toBeNull();
 		expect(screen.queryByText('No matching chats or workflow runs')).toBeNull();

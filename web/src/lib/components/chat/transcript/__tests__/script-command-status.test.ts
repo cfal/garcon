@@ -4,7 +4,6 @@ import { ScriptPolicySession } from '$lib/chat/conversation/script-policy-sessio
 import {
   scriptActivityStateFor,
   scriptCommandStatus,
-  scriptGroupStatus,
   scriptPolicyTargetMatchesCurrent,
   scriptRequestViewIdForRow,
   type ScriptPolicyView,
@@ -104,17 +103,6 @@ describe('script command status', () => {
       effectCount: 0,
     };
     expect(scriptCommandStatus(state, request, result)).toEqual({ kind: 'terminal', result });
-    expect(scriptGroupStatus(state, [
-      { ...request, result, updates: [] },
-      { ...request, toolId: 'garcon-script:other', result: null, updates: [] },
-    ])).toEqual({
-      waiting: false,
-      running: false,
-      error: true,
-      unknown: false,
-      pendingRefresh: false,
-      unavailable: true,
-    });
   });
 
   it('matches activity by tool id, request view and request ordinal', () => {
@@ -132,33 +120,5 @@ describe('script command status', () => {
       .toEqual({ kind: 'unavailable' });
     expect(scriptCommandStatus(state, { ...request, toolId: 'garcon-script:other' }, null))
       .toEqual({ kind: 'unavailable' });
-  });
-
-  it('lets a terminal result win over matching activity for that member only', () => {
-    const state = {
-      status: 'fresh' as const,
-      activities: [
-        { requestViewId: VIEW, requestOrdinal: 4, toolId: TOOL_ID, phase: 'waiting' as const },
-      ],
-    };
-    const result = {
-      type: 'garcon-script-result' as const,
-      requestViewId: VIEW,
-      requestOrdinal: 4,
-      status: 'error' as const,
-      returnKind: 'silent' as const,
-      effectCount: 0,
-    };
-    const status = scriptGroupStatus(state, [
-      { toolId: TOOL_ID, requestViewId: VIEW, requestOrdinal: 4, result, updates: [] },
-    ]);
-    expect(status).toEqual({
-      waiting: false,
-      running: false,
-      error: true,
-      unknown: false,
-      pendingRefresh: false,
-      unavailable: false,
-    });
   });
 });

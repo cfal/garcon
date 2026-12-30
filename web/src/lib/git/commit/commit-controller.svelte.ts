@@ -85,6 +85,8 @@ export class CommitController implements PortableSingletonController {
 	private treeRequestGeneration = 0;
 	private sessionGeneration = 0;
 	private treeValidated = $state(false);
+	private awaitingRenameRefresh = $state(false);
+	private canRunQueuedMutation = $derived(!this.projectIdentityPending && this.treeValidated);
 	private loadedTargetIdentity: string | null = null;
 	private selectedChangeStats = $derived.by(() => {
 		let additions = 0;
@@ -107,6 +109,7 @@ export class CommitController implements PortableSingletonController {
 			invalidationVersion: deps.invalidationVersion,
 			onUnavailable: () => {
 				this.treeRequestGeneration++;
+				this.treeLoadState = 'idle';
 				this.sessionGeneration++;
 				this.treeValidated = false;
 				this.isGeneratingMessage = false;
@@ -138,7 +141,7 @@ export class CommitController implements PortableSingletonController {
 	}
 
 	get isRepositoryReady(): boolean {
-		return !this.projectIdentityPending && this.treeValidated;
+		return this.canRunQueuedMutation && !this.awaitingRenameRefresh;
 	}
 
 	get isRefreshingTree(): boolean {
@@ -290,7 +293,7 @@ export class CommitController implements PortableSingletonController {
 	async refreshTree(): Promise<void> {
 		if (this.projectIdentityPending || !this.projectPath) return;
 		await Promise.all([
-			this.tree.length === 0 ? this.loadInitialTree() : this.refreshTreeSnapshot(),
+			this.loadTreeSnapshot(this.tree.length === 0 ? 'initial-loading' : 'refreshing'),
 			this.deps.refreshSummary?.() ?? Promise.resolve(),
 		]);
 	}
@@ -465,7 +468,6 @@ export class CommitController implements PortableSingletonController {
 			if (generation === this.contextGeneration) {
 				this.isProcessingQueue = false;
 				if (this.shouldRefreshAfterDrain) {
-					this.shouldRefreshAfterDrain = false;
 					this.queue.finish(this.hasPendingStageOperations);
 					this.startRefreshAfterMutation();
 				} else {
@@ -489,8 +491,15 @@ export class CommitController implements PortableSingletonController {
 		}));
 		this.pendingMutationCount += 1;
 		try {
-			if (!this.isRepositoryReady)
+			if (!this.canRunQueuedMutation)
 				throw new Error('Executor is unavailable. Inspect the repository before staging again.');
+			if (batch.mode === 'unstage' && !this.awaitingRenameRefresh) {
+				const paths = new Set(batch.paths);
+				this.awaitingRenameRefresh =
+					this.shouldRefreshAfterDrain ||
+					this.isRefreshingTree ||
+					this.fileNodes.some((node) => node.indexStatus === 'R' && paths.has(node.path));
+			}
 			const execute = () => gitStagePaths(project, batch.paths, batch.mode);
 			const result = this.deps.runMutation
 				? await this.deps.runMutation({
@@ -536,31 +545,7 @@ export class CommitController implements PortableSingletonController {
 		}
 	}
 
-	private async loadInitialTree(): Promise<void> {
-		const generation = this.contextGeneration;
-		this.treeLoadState = 'initial-loading';
-		try {
-			await this.loadTreeSnapshot({ preserveDesired: false, clearOnNotReady: true });
-		} finally {
-			if (generation === this.contextGeneration) this.treeLoadState = 'idle';
-		}
-	}
-
-	private async refreshTreeSnapshot(): Promise<void> {
-		if (!this.projectPath) return;
-		const generation = this.contextGeneration;
-		this.treeLoadState = 'refreshing';
-		try {
-			await this.loadTreeSnapshot({ preserveDesired: true, clearOnNotReady: false });
-		} finally {
-			if (generation === this.contextGeneration) this.treeLoadState = 'idle';
-		}
-	}
-
-	private async loadTreeSnapshot(options: {
-		preserveDesired: boolean;
-		clearOnNotReady: boolean;
-	}): Promise<void> {
+	private async loadTreeSnapshot(mode: 'initial-loading' | 'refreshing'): Promise<void> {
 		const project = this.target.requestTarget;
 		const projectPath = project?.projectPath;
 		const effectiveProjectKey = this.effectiveProjectKey;
@@ -573,8 +558,11 @@ export class CommitController implements PortableSingletonController {
 			!projectPath ||
 			!effectiveProjectKey ||
 			!targetIdentity
-		)
+		) {
+			this.treeLoadState = 'idle';
 			return;
+		}
+		this.treeLoadState = mode;
 		try {
 			const snapshot = await measureGitReviewSnapshot(() =>
 				getGitWorkbenchSnapshot(project, 'unstaged', 0, {
@@ -590,15 +578,19 @@ export class CommitController implements PortableSingletonController {
 			}
 			if (snapshot.status !== 'ready') {
 				this.treeValidated = false;
-				if (options.clearOnNotReady) {
+				if (mode === 'initial-loading') {
 					this.tree = [];
 					this.intents = pathIntents();
 				}
 				this.lastError = snapshot.message;
 				return;
 			}
-			this.applyTree(snapshot.tree.root, options.preserveDesired);
+			this.applyTree(snapshot.tree.root, mode === 'refreshing');
 			this.treeValidated = true;
+			if (!this.isProcessingQueue) {
+				this.shouldRefreshAfterDrain = false;
+				this.awaitingRenameRefresh = false;
+			}
 			this.lastError = null;
 		} catch (error) {
 			if (
@@ -611,6 +603,9 @@ export class CommitController implements PortableSingletonController {
 					detail: error instanceof Error ? error.message : String(error),
 				});
 			}
+		} finally {
+			if (generation === this.contextGeneration && requestGeneration === this.treeRequestGeneration)
+				this.treeLoadState = 'idle';
 		}
 	}
 
@@ -642,7 +637,7 @@ export class CommitController implements PortableSingletonController {
 
 	private async refreshAfterMutation(): Promise<void> {
 		const results = await Promise.allSettled([
-			this.refreshTreeSnapshot(),
+			this.loadTreeSnapshot('refreshing'),
 			this.deps.refreshSummary?.() ?? Promise.resolve(),
 		]);
 		const failure = results.find(
@@ -705,6 +700,7 @@ export class CommitController implements PortableSingletonController {
 		const message = preserveMessage ? this.message : '';
 		this.contextGeneration += 1;
 		this.treeValidated = false;
+		this.awaitingRenameRefresh = false;
 		this.queue.reset();
 		this.loadedTargetIdentity = identity;
 		this.tree = [];
@@ -746,7 +742,7 @@ export class CommitController implements PortableSingletonController {
 			const generation = this.contextGeneration;
 			await this.waitForQueue();
 			if (generation === this.contextGeneration && identity === this.target.identity) {
-				await this.refreshTreeSnapshot();
+				await this.loadTreeSnapshot('refreshing');
 			}
 		}
 	}
@@ -772,8 +768,7 @@ export class CommitController implements PortableSingletonController {
 				}
 			}
 			if (generation !== this.contextGeneration) return;
-			if (this.tree.length === 0) await this.loadInitialTree();
-			else await this.refreshTreeSnapshot();
+			await this.loadTreeSnapshot(this.tree.length === 0 ? 'initial-loading' : 'refreshing');
 		})();
 		const trackedActivation = activation.finally(() => {
 			if (this.activationPromise === trackedActivation) this.activationPromise = null;

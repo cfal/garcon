@@ -187,8 +187,8 @@ impl Operations {
             return Err(error(
                 request.index,
                 function,
-                "DEADLINE_EXCEEDED",
-                "The script operation exceeded its deadline.",
+                DEADLINE_EXCEEDED.0,
+                DEADLINE_EXCEEDED.1,
             ));
         }
         if request.signal.is_cancelled()
@@ -251,13 +251,8 @@ impl Operations {
         }
         let permit = authorize_with_prior_disclosure(
             request.prior_disclosure.as_ref(),
-            self.approvals.authorize_with_mode(
-                &policy,
-                operation.clone(),
-                mode,
-                request.budget.approval_deadline(),
-                request.signal,
-            ),
+            self.approvals
+                .authorize_with_mode(&policy, operation.clone(), mode, request.signal),
         )
         .await
         .map_err(|error| {
@@ -545,6 +540,7 @@ impl Operations {
         });
         if let Err(error) = &mut outcome.answer {
             error.function = Some(function_name(&request.call).into());
+            map_read_deadline_error(error, request.budget.deadline());
         }
         self.usage.operation(
             ScriptUsageKind::from_legacy(request.invocation.origin.legacy),
@@ -957,7 +953,6 @@ fn refused(index: u32) -> ScriptResultError {
 fn policy_error(index: u32, function: &str, policy: ScriptPolicyError) -> ScriptResultError {
     let code = match policy {
         ScriptPolicyError::UserDenied => "USER_DENIED",
-        ScriptPolicyError::ApprovalExpired => "APPROVAL_EXPIRED",
         _ => "PERMISSION_DENIED",
     };
     error(index, function, code, &policy.to_string())
@@ -1009,6 +1004,18 @@ fn selection_error(
         Failure::InvalidCatalog | Failure::PermissionOverrideRequired => fallback,
     };
     error(index, function, code, message)
+}
+
+const DEADLINE_EXCEEDED: (&str, &str) = (
+    "DEADLINE_EXCEEDED",
+    "The script operation exceeded its deadline.",
+);
+
+pub(super) fn map_read_deadline_error(error: &mut ScriptResultError, deadline: Instant) {
+    if error.code == "WORKSPACE_READ_REFUSED" && Instant::now() >= deadline {
+        error.code = DEADLINE_EXCEEDED.0.into();
+        error.message = DEADLINE_EXCEEDED.1.into();
+    }
 }
 
 pub(super) fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {

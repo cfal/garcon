@@ -113,10 +113,16 @@ the pinned generated `objc2-web-kit::WKWebView` type is macOS-only.
 
 Each scene accepts indirect input and restores scroll bounce. The WebView
 follows the docked keyboard layout guide and extends to the bottom edge when
-the keyboard hides. The bridge reports hardware keyboard availability and
-docked height. On iPad the host clears populated assistant groups at setup,
-document changes, process recovery, hardware keyboard connection, keyboard frame changes and keyboard presentation, with one deferred
-check on presentation. Foreground activation refreshes the docked height from the layout guide.
+the keyboard hides. The bridge starts with hardware keyboard availability at
+window creation and zero docked height, then requests live values on each
+page. Hardware keyboard connection changes update the document-start seed
+for subsequent reloads and navigations in that WebView. Foreground
+activation refreshes docked height from the layout guide.
+
+On iPad the public `inputAssistantItem` getter clears populated groups in
+place. The host checks again at setup, before keyboard presentation and
+frame changes, on the following main-thread turn and after frame changes.
+iPhone keeps its standard keyboard controls.
 
 The app window handles pure Control+Return while the shortcut is active and
 routes secondary pointer clicks outside registered passthrough regions to
