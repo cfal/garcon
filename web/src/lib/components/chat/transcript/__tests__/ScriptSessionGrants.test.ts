@@ -5,6 +5,7 @@ import { getChatScriptPolicy, revokeScriptGrant } from '$lib/api/script-permissi
 import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
 import { scriptPolicyFixture } from '../../../../../test/script-policy';
 import { installResizeObserverHarness } from '$lib/components/shared/__tests__/resize-observer-harness.js';
+import * as virtualItems from '../conversation-feed-virtual-items.js';
 import ConversationFeedTestHost from './ConversationFeedTestHost.svelte';
 
 vi.mock('$lib/api/script-permissions', () => ({
@@ -40,6 +41,7 @@ afterAll(() => restore());
 afterEach(() => {
 	cleanup();
 	vi.resetAllMocks();
+	vi.restoreAllMocks();
 });
 function show() {
 	return render(ConversationFeedTestHost, {
@@ -57,6 +59,7 @@ it('uses the existing feed snapshot and removes the control after the last revoc
 	expect(await screen.findByText('Synthetic project')).toBeTruthy();
 	const button = screen.getByRole('button', { name: 'Revoke Start a child' });
 	button.focus();
+	const buildFeed = vi.spyOn(virtualItems, 'buildConversationVirtualFeedModel');
 	await fireEvent.click(button);
 	expect(revoke).toHaveBeenCalledExactlyOnceWith(
 		{ chatId: target.chatId, grantId: grant.grantId },
@@ -68,6 +71,7 @@ it('uses the existing feed snapshot and removes the control after the last revoc
 	expect(screen.queryByText('Synthetic project')).toBeNull();
 	expect(document.activeElement?.hasAttribute('data-chat-scroll-viewport')).toBe(true);
 	expect(read).toHaveBeenCalledOnce();
+	expect(buildFeed).not.toHaveBeenCalled();
 });
 it('supports closing with Escape and revoking just one of several grants', async () => {
 	const other = { grantId: 'grant-2', operation: { summary: 'Send message', details: [] } };
