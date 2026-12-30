@@ -144,11 +144,28 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     await expect(feed.locator(`time[datetime="${pending!.requestedAt}"]`)).toBeVisible();
     await client.waitForTurnTerminal(source, turnId);
     const content = 'Synthetic later message';
+    const reply = 'Synthetic distinctive later reply';
+    const laterHeld = fakeProviders.openAi.holdNext({ lastUserText: content });
     const later = await client.runDirectChat({ chatId: source, content, agent: directAgents.openAi });
-    await client.waitForTurnTerminal(source, later.turnId);
-    await expect(feed.getByText(content, { exact: true })).toBeVisible();
+    await laterHeld.received;
+    const cursor = client.markEvents();
+    expect(laterHeld.releaseText(reply)).toBe(true);
+    expect((await client.waitForTurnTerminal(source, later.turnId, { afterIndex: cursor })).type)
+      .toBe('agent-run-finished');
     await expect(request).toBeVisible();
-    expect((await request.boundingBox())!.y).toBeGreaterThan((await feed.getByText(content, { exact: true }).boundingBox())!.y);
+    await expect.poll(() => page.evaluate(({ content, reply }) => {
+      const feed = document.querySelector('[data-chat-feed-content]');
+      if (!feed) return false;
+      const byText = (text: string) =>
+        Array.from(feed.querySelectorAll('div, p, span')).filter(el => el.textContent === text).at(-1);
+      const card = byText('Script approval required');
+      const message = byText(content);
+      const answer = byText(reply);
+      if (!card || !message || !answer) return false;
+      const top = card.getBoundingClientRect().top;
+      return top >= message.getBoundingClientRect().bottom
+        && top >= answer.getBoundingClientRect().bottom;
+    }, { content, reply })).toBe(true);
     await page.locator(`[data-sidebar-virtual-row="${target}"] button`).first().click();
     await expect(request).toHaveCount(0);
     await page.locator(`[data-sidebar-virtual-row="${source}"] button`).first().click();
@@ -164,9 +181,19 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     await expect.poll(async () => (await readPolicy()).approval).toBeNull();
 
     phase('granting and reusing the exact session approval');
+    const liveRegion = page.locator('[data-chat-feed-announcement-sequence]');
+    await expect(liveRegion).toHaveAttribute('aria-live', 'polite');
+    await expect(liveRegion).toContainText('Synthetic denial acknowledged.');
+    const announced = await liveRegion.evaluateHandle((live) => {
+      const texts: string[] = [];
+      new MutationObserver(() => texts.push(live.textContent ?? '')).observe(live, { childList: true, subtree: true });
+      return texts;
+    });
+    const approvalAnnouncements = () => announced.evaluate(texts => texts.join('\n').split('Script approval required').length - 1);
     const grantedTurn = await requestRead('Synthetic session grant');
     const allowSession = feed.getByRole('button', { name: 'Allow for this session', exact: true });
     await expect(allowSession).toBeEnabled();
+    await expect.poll(approvalAnnouncements).toBe(1);
     const approval = (await readPolicy()).approval;
     expect(approval?.allowsSession).toBe(true);
     const [decision] = await Promise.all([
@@ -219,6 +246,8 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     expect(next).toMatchObject({ allowsSession: true, operation: grant.operation });
     expect(next?.approvalId).not.toBe(approval?.approvalId);
     await denyRead(retryTurn);
+    await expect(liveRegion).toContainText('Synthetic denial acknowledged.');
+    expect(await approvalAnnouncements()).toBe(2);
     expect(await countSuccesses()).toBe(2);
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'local' });

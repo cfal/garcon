@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { isRecord } from '../../../contract/json.js';
+import type { PreambleDataResponse } from '../../../contract/preamble-data.js';
 import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -465,10 +466,12 @@ test('a tool-running chat in Bypass writes without a card when preamble data is 
 
 test('a stale second key is refused before presenting another approval', async () => {
   await withIntegrationFixture('script-data-stale', async fixture => {
+    const { client } = fixture;
     const id = await save(fixture, 'Shared settings', settingsLibrary);
     const chatId = fixture.newChatId();
-    const approve = workflowDecision(fixture.client, chatId, async () => {
-      await fixture.client.put(catalog + '/data', {
+    const approve = workflowDecision(client, chatId, async card => {
+      expect(card.operation.details).toEqual(['Key: "first"', 'Old value: Absent', 'New value: "one"']);
+      await client.put(catalog + '/data', {
         id, key: 'next', expected: null, value: { type: 'text', text: 'other' },
       });
     });
@@ -476,7 +479,42 @@ test('a stale second key is refused before presenting another approval', async (
       'change_setting("first", "one")\nreturn change_setting("next", "two")', [id], approve,
     );
     expect(result).toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_CHANGED' } });
+    const stored = await client.post<PreambleDataResponse>(catalog + '/data', { id });
+    if (stored.state !== 'ready') throw new Error(stored.error);
+    expect(Object.fromEntries(stored.entries.map(({ key, value }) => [key, value.text]))).toEqual({
+      first: 'one', next: 'other',
+    });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'ask' }) });
+}, 60_000);
+
+test('script preamble guidance and functions carry across direct handoff and fork', async () => {
+  await withIntegrationFixture('script-preamble-handoff-fork', async fixture => {
+    const { client, directAgents, fakeProviders: { anthropic, openAi } } = fixture;
+    const id = await save(fixture, 'Synthetic team', library);
+    const chatId = fixture.newChatId();
+    const first = anthropic.holdNext({ model: directAgents.anthropic.provider.model });
+    const start = await client.startDirectChat({
+      chatId, content: 'Start on anthropic', projectPath: fixture.executionDirs.project,
+      agent: directAgents.anthropic, orderedPreambleIds: [id],
+    });
+    await first.received;
+    expect(first.releaseText('Synthetic first reply')).toBe(true);
+    await client.waitForTurnTerminal(chatId, start.turnId);
+
+    const switchedContent = 'After agent switch';
+    const switched = openAi.holdNext({ matchesLastUserText: text => text.endsWith(switchedContent) });
+    const handoff = await client.handoffDirectChat({ chatId, content: switchedContent, agent: directAgents.openAi });
+    const firstSwitch = await withTimeout(switched.received, 15_000, () => 'Missing handoff request');
+    expect(firstSwitch.lastUserText).toContain(`Coordinate ${chatId}`);
+    expect(await completeScript(fixture, chatId, handoff.turnId, switched, 'return remember()'))
+      .toMatchObject({ status: 'ok', value: 'original' });
+
+    const fork = fixture.newChatId();
+    await client.forkChat({ sourceChatId: chatId, chatId: fork });
+    const afterFork = await scripts(fixture, fork)('return remember()');
+    expect(afterFork.prompt).toContain(`Coordinate ${fork}`);
+    expect(afterFork.result).toMatchObject({ status: 'ok', value: 'original' });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 60_000);
 
 test('a changed preamble cannot read defaults from an older pinned export', async () => {
