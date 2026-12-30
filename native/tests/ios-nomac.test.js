@@ -204,7 +204,11 @@ test('isolated REST jobs seal once, assemble ordered segments and retry teardown
     if (pathname.endsWith('/sessions')) {
       expect(body.access).toEqual({ drive: 'none' });
       expect(body.limits).toEqual({ max_duration_seconds: 2700, idle_timeout_seconds: 600, spend_cap_microunits: '1125000' });
-      buildId = init.headers['Idempotency-Key'];
+      if (!buildId) {
+        buildId = init.headers['Idempotency-Key'];
+        return Response.json({ error: { code: 'operation_pending' } }, { status: 409 });
+      }
+      expect(init.headers['Idempotency-Key']).toBe(buildId);
       files[0] = Buffer.from(JSON.stringify({ sha, buildId, version, build: release.build, hashes }));
       return Response.json({ session: { id: 'owned', state: 'queued' } });
     }
@@ -315,19 +319,46 @@ test('terminal jobs without an exit code fail immediately and a confirmed DELETE
   }
 });
 
-test('start preserves the request key after a lost response or pending operation and reports only safe refusals', async () => {
-  for (const code of ['conflict', 'operation_pending', 'insufficient_compute_credit', 'invalid code']) {
+test('start retains the same request key unless the first response is a definite refusal', async () => {
+  for (const [status, code, attempts, refusal] of [
+    [409, 'conflict', 2],
+    [402, 'after_network_failure', 2],
+    [409, 'operation_pending', 4],
+    [409, null, 1],
+    [408, 'invalid code', 1],
+    [402, 'insufficient_compute_credit', 1, 'NoMac HTTP 402 insufficient_compute_credit'],
+    [422, 'invalid code', 1, 'NoMac HTTP 422'],
+  ]) {
     const keys = [];
     const mac = new NoMac('test', async (url, init) => {
       if (url.endsWith('/secrets')) return Response.json({ secrets: [] });
       keys.push(init.headers['Idempotency-Key']);
-      if (code === 'conflict' && keys.length === 1) throw new TypeError();
-      return Response.json({ error: { code } }, { status: code === 'insufficient_compute_credit' ? 402 : 409 });
+      if (attempts === 2 && keys.length === 1) throw new TypeError();
+      if (code === null) return new Response('{"error":', { status });
+      return Response.json({ error: { code } }, { status });
     }, async () => {});
     const failure = await mac.build(release, {}, new AbortController().signal).catch(error => error.message);
-    expect(keys).toEqual(code === 'conflict' ? [keys[0], keys[0]] : [keys[0]]);
-    if (code === 'insufficient_compute_credit') expect(failure).toBe('NoMac HTTP 402 insufficient_compute_credit');
-    else if (code === 'invalid code') expect(failure).toBe('NoMac HTTP 409');
-    else expect(failure).toBe('Reconcile uncertain NoMac start for request ' + keys[0]);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual(Array(attempts).fill(keys[0]));
+    expect(failure).toBe(refusal ?? 'Reconcile uncertain NoMac start for request ' + keys[0]);
+  }
+});
+
+test('archive diagnostics emit only fixed markers even beside truncated multiline signing material', async () => {
+  const log = spyOn(console, 'error').mockImplementation(() => {});
+  const stderr = 'Failed: ARCHIVE\n-----BEGIN PRIVATE KEY-----\nsynthetic-line\ntruncated-fragment';
+  const mac = new NoMac('test', async (url, init) => {
+    if (url.endsWith('/secrets')) return Response.json({ secrets: [] });
+    if (url.includes('/jobs')) {
+      const archive = JSON.parse(init.body).argv[2].includes('archive');
+      return Response.json({ id: 'job01', state: 'exited', exit_code: archive ? 1 : 0, stderr });
+    }
+    return Response.json({ session: { id: 'owned', state: 'ready', cleanup_confirmed: init.method === 'DELETE' } });
+  }, async () => {});
+  try {
+    await expect(mac.build(release, {}, new AbortController().signal)).rejects.toThrow('NoMac archive failed');
+    expect(log.mock.calls).toEqual([['Failed: ARCHIVE']]);
+  } finally {
+    log.mockRestore();
   }
 });

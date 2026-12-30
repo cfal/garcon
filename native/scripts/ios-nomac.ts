@@ -34,7 +34,7 @@ export class NoMac {
       const detail = await response.json().catch(() => null) as { error?: { code?: unknown }; code?: unknown } | null;
       const value = detail?.error?.code ?? detail?.code;
       const code = typeof value === 'string' && /^[a-z0-9_]{1,64}$/.test(value) ? value : '';
-      if (response.status >= 500 || response.status === 429 || code === 'guest_busy' || code === 'host_unavailable') throw new Error();
+      if (response.status >= 500 || response.status === 429 || ['guest_busy', 'host_unavailable', 'operation_pending'].includes(code)) throw new Error();
       throw new NoMacError(response.status, code);
     }
     return response.json() as Promise<T>;
@@ -94,8 +94,7 @@ export class NoMac {
         return this.api<Allocation>('/mac/sessions', signal.aborted ? undefined : signal, body, key);
       });
     } catch (error) {
-      if (attempts === 1 && error instanceof NoMacError && error.status >= 400 && error.status < 500
-        && error.code !== 'operation_pending') throw error;
+      if (attempts === 1 && error instanceof NoMacError && [400, 401, 402, 403, 422].includes(error.status)) throw error;
       throw new SafeReleaseError('Reconcile uncertain NoMac start for request ' + key);
     }
     const id = start?.session?.id;
@@ -167,8 +166,12 @@ export class NoMac {
         if (job.id !== id) throw new SafeReleaseError('Unexpected job');
       }
       if (job.exit_code !== 0 || (phase === 'archive' && !sent)) {
-        let detail = job.stderr?.trim();
-        if (detail) {
+        if (phase === 'archive') {
+          const marker = /^(?:Failed: [A-Z0-9_]+|Manual signing configuration failed|VerificationError: [A-Za-z0-9 ,./_-]{1,120})$/;
+          const lines = job.stderr?.split(/\r?\n/).filter(line => marker.test(line));
+          if (lines?.length) console.error(lines.slice(-20).join('\n'));
+        } else if (job.stderr?.trim()) {
+          let detail = job.stderr.trim();
           for (const value of [this.token, ...Object.values(material)]) {
             if (typeof value === 'string' && value) detail = detail.replaceAll(value, '[redacted]');
           }
