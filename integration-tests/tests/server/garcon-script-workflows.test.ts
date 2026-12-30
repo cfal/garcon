@@ -211,12 +211,12 @@ test.each(['start', 'change'])('automatic report turns cannot ask anyone to appr
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', workflows: 'ask' }) });
 }, 60000);
 
-test('one plan admits a start, command and resume using project inputs', async () => {
+test('workflow project inputs inherit the starting executor for chats and commands', async () => {
   await withIntegrationFixture('workflow-steps', async fixture => {
     const { client } = fixture;
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'steps');
-    const project = { executor_id: client.executorId, project_path: fixture.executionDirs.project };
+    const project = { project_path: fixture.executionDirs.project };
     const other = join(project.project_path, 'other');
     await mkdir(other);
     const program = `async def run(wf, inputs):

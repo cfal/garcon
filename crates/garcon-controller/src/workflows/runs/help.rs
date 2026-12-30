@@ -206,7 +206,7 @@ impl WorkflowRunService {
             .ok_or("This choice is unavailable. Check get_child_workflow.")?
             .fields;
         let mut fields = WorkflowData::new();
-        script::merge_fields(&mut fields, values, schema);
+        script::merge_fields(&mut fields, values, schema, None)?;
         validate_workflow_decision(action, choice, &fields)?;
         for (name, kind) in schema {
             if matches!(

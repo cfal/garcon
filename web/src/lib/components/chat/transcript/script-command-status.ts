@@ -1,5 +1,5 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { GarconScriptUpdateMessage, ScriptResultContent } from '$shared/chat-types';
+import type { ScriptResultContent } from '$shared/chat-types';
 import type { ScriptActivity, ScriptActivityPhase } from '$shared/script-permissions';
 
 export type ScriptActivityState =
@@ -15,21 +15,10 @@ export type ScriptCommandStatus =
 	| { readonly kind: 'pending-refresh' }
 	| { readonly kind: 'unavailable' };
 
-export interface ScriptCommandMember {
+interface ScriptCommandMember {
 	readonly toolId: string;
 	readonly requestViewId: string | null;
 	readonly requestOrdinal: number | undefined;
-	readonly result: ScriptResultContent | null;
-	readonly updates: readonly GarconScriptUpdateMessage[];
-}
-
-export interface ScriptGroupStatus {
-	waiting: boolean;
-	running: boolean;
-	error: boolean;
-	unknown: boolean;
-	pendingRefresh: boolean;
-	unavailable: boolean;
 }
 
 export interface ScriptPolicyViewTarget {
@@ -87,63 +76,22 @@ export function scriptRequestViewIdForRow(rowId: string): string | null {
 	return separator > 0 ? rowId.slice(0, separator) : null;
 }
 
-function matchingActivity(
-	state: ScriptActivityState,
-	member: Pick<ScriptCommandMember, 'toolId' | 'requestViewId' | 'requestOrdinal'>,
-): ScriptActivity | null {
-	if (state.status !== 'fresh' || member.requestViewId === null || member.requestOrdinal === undefined) {
-		return null;
-	}
-	return state.activities.find((activity) =>
-		activity.toolId === member.toolId &&
-		activity.requestViewId === member.requestViewId &&
-		activity.requestOrdinal === member.requestOrdinal,
-	) ?? null;
-}
-
 export function scriptCommandStatus(
 	state: ScriptActivityState,
-	member: Pick<ScriptCommandMember, 'toolId' | 'requestViewId' | 'requestOrdinal'>,
+	member: ScriptCommandMember,
 	result: ScriptResultContent | null,
 ): ScriptCommandStatus {
 	if (result) return { kind: 'terminal', result };
-	const activity = matchingActivity(state, member);
-	if (activity) return { kind: 'active', phase: activity.phase };
+	if (state.status === 'fresh') {
+		const activity = state.activities.find((item) =>
+			item.toolId === member.toolId &&
+			item.requestViewId === member.requestViewId &&
+			item.requestOrdinal === member.requestOrdinal,
+		);
+		if (activity) return { kind: 'active', phase: activity.phase };
+	}
 	if (state.status === 'pending-refresh') return { kind: 'pending-refresh' };
 	return { kind: 'unavailable' };
-}
-
-export function scriptGroupStatus(
-	state: ScriptActivityState,
-	members: readonly ScriptCommandMember[],
-): ScriptGroupStatus {
-	const status: ScriptGroupStatus = {
-		waiting: false,
-		running: false,
-		error: false,
-		unknown: false,
-		pendingRefresh: false,
-		unavailable: false,
-	};
-	for (const member of members) {
-		const command = scriptCommandStatus(state, member, member.result);
-		if (command.kind === 'active') {
-			if (command.phase === 'waiting') status.waiting = true;
-			else status.running = true;
-		} else if (command.kind === 'pending-refresh') {
-			status.pendingRefresh = true;
-		} else if (command.kind === 'unavailable') {
-			status.unavailable = true;
-		} else {
-			if (command.result.status === 'error') status.error = true;
-			if (command.result.status === 'unknown') status.unknown = true;
-		}
-		for (const update of member.updates) {
-			if (update.status === 'error') status.error = true;
-			if (update.status === 'unknown') status.unknown = true;
-		}
-	}
-	return status;
 }
 
 function scriptActivityPhaseLabel(phase: ScriptActivityPhase): string {

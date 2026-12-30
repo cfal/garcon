@@ -74,6 +74,7 @@ interface ConversationFeedAnnouncerInput {
 	detachedStatus: string;
 	hiddenToolTypes: readonly string[];
 	hiddenBashCommands: BashCommandMatcher | null;
+	scriptApprovalId?: string;
 	floatingPermissionOccurrences: readonly string[];
 }
 
@@ -216,17 +217,21 @@ export class ConversationFeedAnnouncerState {
 	reconcileUpdate(
 		input: ConversationFeedAnnouncerInput,
 	): ConversationFeedAnnouncementUpdate | null {
+		const approval = input.scriptApprovalId && `script:${input.scriptApprovalId}`;
+		const floating = approval
+			? [...input.floatingPermissionOccurrences, approval]
+			: input.floatingPermissionOccurrences;
 		const tailRows = input.rows.slice(-ANNOUNCEMENT_LINEAGE_LIMIT);
 		if (input.surfaceIdentity !== this.#surfaceIdentity) {
 			this.#surfaceIdentity = input.surfaceIdentity;
 			this.#contentByRowId = this.#visibleContentByRowId(tailRows);
 			this.#rowIds = new Set(tailRows.map((row) => row.id));
 			this.#tailRowId = tailRows.at(-1)?.id ?? null;
-			this.#floatingPermissionOccurrences = new Set(input.floatingPermissionOccurrences);
+			this.#floatingPermissionOccurrences = new Set(floating);
 			this.#observedUserRequestIds = this.#userRequestIds(tailRows);
 			this.#observedPermissionOccurrences = this.#permissionOccurrences(
 				tailRows,
-				input.floatingPermissionOccurrences,
+				floating,
 			);
 			this.#dataRevision = input.mutationClock.dataRevision;
 			this.#detachedStatusAnnounced = false;
@@ -245,8 +250,8 @@ export class ConversationFeedAnnouncerState {
 		const priorRowIds = this.#rowIds;
 		const priorTailRowId = this.#tailRowId;
 		const nextContent = this.#visibleContentByRowId(tailRows);
-		const nextFloatingPermissionOccurrences = new Set(input.floatingPermissionOccurrences);
-		const addedFloatingPermissionOccurrences = input.floatingPermissionOccurrences.filter(
+		const nextFloatingPermissionOccurrences = new Set(floating);
+		const addedFloatingPermissionOccurrences = floating.filter(
 			(occurrence) => !this.#floatingPermissionOccurrences.has(occurrence),
 		);
 		this.#contentByRowId = nextContent;
@@ -263,11 +268,11 @@ export class ConversationFeedAnnouncerState {
 			return true;
 		});
 		if (!input.visible) {
-			this.#rememberLineages(tailRows, input.floatingPermissionOccurrences);
+			this.#rememberLineages(tailRows, floating);
 			return { kind: 'clear' };
 		}
 		if (!input.isLiveWindow) {
-			this.#rememberLineages(tailRows, input.floatingPermissionOccurrences);
+			this.#rememberLineages(tailRows, floating);
 			const responseUpdatedOutsideWindow = Object.entries(
 				input.mutationClock.lastResponseRevisionByMessageType,
 			).some(
@@ -356,10 +361,10 @@ export class ConversationFeedAnnouncerState {
 				return content ? [{ kind: 'discrete', text: content }] : [];
 			},
 		);
-		for (const _occurrence of addedPermissionAnnouncements) {
+		for (const occurrence of addedPermissionAnnouncements) {
 			announcements.push({
 				kind: 'discrete',
-				text: m.chat_permission_permission_required(),
+				text: occurrence === approval ? m.script_approval_title() : m.chat_permission_permission_required(),
 			});
 		}
 		if (announcements.length > 0) return { kind: 'announce', chunks: announcements };

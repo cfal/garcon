@@ -3,7 +3,6 @@
 	import { onDestroy, untrack } from 'svelte';
 	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
 	import type { ScriptPolicySession, LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
-	import type { ScriptActivityPhase } from '$shared/script-permissions';
 	import {
 		scriptActivityStateFor,
 		scriptPolicyTargetMatchesCurrent,
@@ -65,7 +64,6 @@
 	const EMPTY_PENDING_PERMISSIONS: PendingPermissionRequest[] = [];
 	const EMPTY_TOOL_MEMBER_IDS: ReadonlySet<string> = new Set();
 	const EMPTY_PROTECTED_KEYS: readonly string[] = [];
-	const EMPTY_SCRIPT_ACTIVITIES: ReadonlyMap<string, ScriptActivityPhase> = new Map();
 
 	interface Props {
 		chatContext: ConversationMessageChatContext;
@@ -154,15 +152,6 @@
 			chatState.activeChatId,
 			chatState.transcriptViewId,
 		),
-	);
-	const scriptActivities = $derived(
-		scriptActivityState.status === 'fresh'
-			? new Map(
-					scriptActivityState.activities.map(
-						(activity) => [activity.toolId, activity.phase] as const,
-					),
-				)
-			: EMPTY_SCRIPT_ACTIVITIES,
 	);
 	async function loadScriptRequest(target: ScriptRequestTarget): Promise<ScriptRequestLoadStatus> {
 		return chatState.loadScriptRequestWindow(target);
@@ -371,7 +360,6 @@
 				? projectedPendingPermissionRequests
 				: EMPTY_PENDING_PERMISSIONS,
 		scriptApprovalId: currentScriptApproval?.approvalId,
-		scriptActivities,
 	});
 	let projection = $state.raw(projectionState.reconcile(untrack(() => projectionInput)));
 	let virtualRoot: HTMLDivElement | null = $state(null);
@@ -394,6 +382,7 @@
 			detachedStatus: m.chat_feed_new_response_available(),
 			hiddenToolTypes: localSettings.hiddenToolTypes,
 			hiddenBashCommands,
+			scriptApprovalId: currentScriptApproval?.approvalId,
 			floatingPermissionOccurrences: projectionInput.pendingPermissions.map(
 				(request) => request.permissionOccurrenceId,
 			),
@@ -653,13 +642,6 @@
 	>
 		{#key announcement.sequence}<span>{announcement.text}</span>{/key}
 	</div>
-	{#if scriptPolicyTarget}
-		<div class="sr-only" aria-live={announcementsEnabled ? 'polite' : 'off'} aria-atomic="true">
-			{#if currentScriptApproval}
-				{#key currentScriptApproval.approvalId}<span>{m.script_approval_title()}</span>{/key}
-			{/if}
-		</div>
-	{/if}
 {/snippet}
 
 {#if isIosWebKit()}

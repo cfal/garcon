@@ -77,8 +77,10 @@ and so does a new remote executor. For permission-aware
 examples, select `Script: all calls` as described in the
 [preamble guide](garcon-script-preambles.md#choose-a-preamble-for-a-chat). Put the opening
 and closing tags on separate lines outside Markdown fences.
-The block must be the last thing in the assistant's response, with no tool
-call after it. Some providers condense text written before a tool call, and a
+Put the block at the end of the response, after the last tool call.
+If the block comes first, Garcon runs it and displays any following text
+as the message. Only a multiline block allows text on the closing line.
+Garcon rejects text on both sides of the block. Some providers condense text written before a tool call, and a
 block inside that text never reaches Garcon. Keep legacy command directives
 out of that message. Garcon ignores fenced examples and assistant messages
 with structured questions. Multiple blocks and mixed commands are rejected.

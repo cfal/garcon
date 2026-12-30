@@ -18,7 +18,6 @@ import {
 	type ConversationFeedRenderModel,
 } from '$lib/chat/transcript/conversation-feed-items.js';
 import type { PendingPermissionRequest } from '$lib/types/chat';
-import type { ScriptActivityPhase } from '$shared/script-permissions';
 import type { BashCommandMatcher } from '$lib/chat/transcript/hidden-bash-commands.js';
 import {
 	buildConversationVirtualFeedModel,
@@ -49,7 +48,6 @@ export interface ConversationFeedProjectionInput {
 	combineToolUseMessages: boolean;
 	expandedToolMemberIds: ReadonlySet<string>;
 	protectedVirtualKeys: readonly string[];
-	scriptActivities?: ReadonlyMap<string, ScriptActivityPhase>;
 }
 
 export interface ConversationVirtualGeometrySnapshot {
@@ -167,7 +165,6 @@ function sameInput(
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
 		left.scriptApprovalId === right.scriptApprovalId &&
-		left.scriptActivities === right.scriptActivities &&
 		left.pendingPermissions === right.pendingPermissions,
 	);
 }
@@ -194,7 +191,6 @@ function sameProjectionConfiguration(
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
 		left.scriptApprovalId === right.scriptApprovalId &&
-		left.scriptActivities === right.scriptActivities &&
 		left.pendingPermissions.length === right.pendingPermissions.length &&
 		left.pendingPermissions.every(
 			(permission, index) => permission === right.pendingPermissions[index],

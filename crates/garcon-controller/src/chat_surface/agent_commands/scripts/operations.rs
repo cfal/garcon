@@ -187,8 +187,8 @@ impl Operations {
             return Err(error(
                 request.index,
                 function,
-                "DEADLINE_EXCEEDED",
-                "The script operation exceeded its deadline.",
+                DEADLINE_EXCEEDED.0,
+                DEADLINE_EXCEEDED.1,
             ));
         }
         if request.signal.is_cancelled()
@@ -545,6 +545,7 @@ impl Operations {
         });
         if let Err(error) = &mut outcome.answer {
             error.function = Some(function_name(&request.call).into());
+            map_read_deadline_error(error, request.budget.deadline());
         }
         self.usage.operation(
             ScriptUsageKind::from_legacy(request.invocation.origin.legacy),
@@ -1009,6 +1010,18 @@ fn selection_error(
         Failure::InvalidCatalog | Failure::PermissionOverrideRequired => fallback,
     };
     error(index, function, code, message)
+}
+
+const DEADLINE_EXCEEDED: (&str, &str) = (
+    "DEADLINE_EXCEEDED",
+    "The script operation exceeded its deadline.",
+);
+
+pub(super) fn map_read_deadline_error(error: &mut ScriptResultError, deadline: Instant) {
+    if error.code == "WORKSPACE_READ_REFUSED" && Instant::now() >= deadline {
+        error.code = DEADLINE_EXCEEDED.0.into();
+        error.message = DEADLINE_EXCEEDED.1.into();
+    }
 }
 
 pub(super) fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {
