@@ -347,10 +347,12 @@ async fn project_read(
                 .read(project.file_target(url)?, options)
                 .await?;
             if matches!(operation, Text) {
+                let content = String::from_utf8(result.bytes)
+                    .map_err(|_| DomainError::new_validation("File is not valid UTF-8"))?;
                 return Ok(json_response(
                     StatusCode::OK,
                     &ReadTextResponse {
-                        content: String::from_utf8_lossy(&result.bytes).into_owned(),
+                        content,
                         path: result.path,
                         revision: result.revision,
                     },

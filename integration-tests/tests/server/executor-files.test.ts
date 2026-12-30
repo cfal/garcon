@@ -52,7 +52,8 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const privateDirectory = join(projectPath, 'private');
       await mkdir(privateDirectory);
       await chmod(privateDirectory, 0);
-      const content = 'x'.repeat(MAX_FILE_VIEW_BYTES - 5);
+      const prefix = 'café\uFFFD';
+      const content = prefix + 'x'.repeat(MAX_FILE_VIEW_BYTES - Buffer.byteLength(prefix) - 5);
       await writeFile(join(projectPath, 'file.txt'), content);
       await writeFile(join(fixture.dirs.project, 'file.txt'), 'controller file');
       const query = new URLSearchParams({ executorId, projectPath, path: 'file.txt' });
@@ -75,6 +76,12 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       expect(await rejectionOf(client.put(`/api/v1/files/text?${query}`, { content: 'stale', expectedRevision: result.revision, conflictResolution: 'reject' }))).toMatchObject({ status: 409, body: { errorCode: 'FILE_REVISION_CONFLICT' } });
       expect(await rejectionOf(client.put(`/api/v1/files/text?${query}`, { content: 'x'.repeat(MAX_FILE_VIEW_BYTES + 1), expectedRevision: saved.revision, conflictResolution: 'reject' }))).toMatchObject({ status: 413, body: { errorCode: 'FILE_TOO_LARGE' } });
       expect(await readFile(join(projectPath, 'file.txt'), 'utf8')).toBe(`${content}saved`);
+      const latin1 = Buffer.from('café\n', 'latin1');
+      await writeFile(join(projectPath, 'latin1.txt'), latin1);
+      const invalid = new URLSearchParams({ executorId, projectPath, path: 'latin1.txt' });
+      expect(await rejectionOf(client.get(`/api/v1/files/text?${invalid}`))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED' } });
+      const raw = await client.fetch(`/api/v1/files/content?${invalid}`);
+      expect(Buffer.from(await raw.arrayBuffer())).toEqual(latin1);
       await writeFile(join(projectPath, 'large.txt'), 'x'.repeat(MAX_FILE_VIEW_BYTES + 1));
       const oversized = new URLSearchParams({ executorId, projectPath, path: 'large.txt' });
       expect(await rejectionOf(client.get(`/api/v1/files/text?${oversized}`))).toMatchObject({ status: 413, body: { errorCode: 'FILE_TOO_LARGE' } });
