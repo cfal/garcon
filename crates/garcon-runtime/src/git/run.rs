@@ -298,35 +298,34 @@ async fn output_attempt(
     let output_limit = RefCell::new(None);
     let capture = async {
         let read_stdout = async {
-            let on_truncate = || {
-                if diagnostic {
-                    mark_git_output_truncated();
-                    Ok(())
-                } else {
+            let result = if diagnostic {
+                read_byte_stream_prefix(
+                    stdout.as_mut(),
+                    stdout_limit,
+                    Some(|| {
+                        mark_git_output_truncated();
+                        Ok(())
+                    }),
+                )
+                .await
+            } else {
+                let on_limit = || {
                     Err(GitOutputLimitError {
                         stream: "stdout",
                         max_bytes: stdout_limit,
                     }
                     .into())
-                }
+                };
+                read_byte_stream_prefix(stdout.as_mut(), stdout_limit, Some(on_limit)).await
             };
-            let result =
-                read_byte_stream_prefix(stdout.as_mut(), stdout_limit, Some(on_truncate)).await;
             match result {
-                Ok(bytes) if options.options.strict_stdout => {
-                    String::from_utf8(bytes).map_err(|_| {
-                        GitDomainError::new("INVALID_INPUT", "Git paths must be valid UTF-8.")
-                            .into()
-                    })
-                }
-                Ok(bytes) => ExecutorResult::Ok(decode_text_prefix(&bytes)),
-                Err(OutputError::Io(error)) if options.options.strict_stdout => Err(error.into()),
+                Ok(bytes) => Ok(bytes),
                 Err(OutputError::Limit(error)) => {
                     *output_limit.borrow_mut() = Some(error);
                     limit_reached.cancel();
-                    Ok(String::new())
+                    Ok(Vec::new())
                 }
-                Err(OutputError::Io(_)) => Ok(String::new()),
+                Err(OutputError::Io(error)) => Err(error),
             }
         };
         let read_stderr = async {
@@ -346,8 +345,15 @@ async fn output_attempt(
         };
         let (stdout, stderr, status, ()) =
             tokio::join!(read_stdout, read_stderr, child.wait(), write_stdin);
+        let stdout = if options.options.strict_stdout {
+            String::from_utf8(stdout?).map_err(|_| {
+                GitDomainError::new("INVALID_INPUT", "Git paths must be valid UTF-8.")
+            })?
+        } else {
+            decode_text_prefix(&stdout.unwrap_or_default())
+        };
         ExecutorResult::Ok(Attempt {
-            stdout: stdout?,
+            stdout,
             stderr,
             exit_code: exit_code(status?),
         })

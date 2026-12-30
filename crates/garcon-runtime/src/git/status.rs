@@ -2,7 +2,6 @@
 mod tests;
 
 use std::io::{self, ErrorKind};
-use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -1038,94 +1037,69 @@ pub async fn commit_index(
     .await
 }
 
-async fn pathspec_stdin(request: &StagePathsOptions) -> ExecutorResult<String> {
+fn pathspec_stdin(paths: &[String]) -> String {
     let mut input = String::new();
-    let mut append = |path: &str| {
+    for path in paths {
         input.push_str(&literal_git_pathspec(path));
         input.push('\0');
-    };
-    let root = resolve_path_within_project(&request.project_path, ".")?;
-    let mut selected = IndexSet::new();
-    for path in &request.paths {
-        if path.is_empty() {
-            return Err(invalid("Pathspecs cannot be empty.").into());
-        }
-        if path.contains('\0') {
-            return Err(invalid("Pathspecs cannot contain NUL bytes.").into());
-        }
-        let resolved = resolve_path_within_project(&root, path)?;
-        if request.mode == GitStageMode::Stage {
-            append(path);
-            continue;
-        }
-        let mut relative = to_executor_path(&native::relative(&root, &root, &resolved), None);
-        if relative.is_empty() {
-            relative.push('.');
-        } else if matches!(
-            path.rsplit(std::path::is_separator).next(),
-            Some("" | "." | "..")
-        ) {
-            relative.push('/');
-        }
-        append(&relative);
-        selected.insert(relative);
     }
-    if request.mode == GitStageMode::Stage {
-        return Ok(input);
-    }
+    input
+}
 
+fn covers(paths: &IndexSet<&str>, path: &str) -> bool {
+    paths.contains(path)
+        || path
+            .match_indices('/')
+            .any(|(i, _)| paths.contains(&path[..i]) || paths.contains(&path[..=i]))
+}
+
+async fn rename_sources(project: &str, paths: &[String]) -> ExecutorResult<Vec<String>> {
     let read = |argv| {
         let mut options = readonly(None);
         options.strict_stdout = true;
-        run_git(&request.project_path, argv, options)
+        run_git(project, argv, options)
     };
     let status = read(args(["status", "--porcelain=v1", "-z", "-uno"])).await?;
     let entries = parse_porcelain_v1_z(&status.stdout);
     if !entries.iter().any(|entry| entry.index_status == 'R') {
-        return Ok(input);
+        return Ok(Vec::new());
     }
 
     let prefix = read(args(["rev-parse", "--show-prefix"])).await?;
     let prefix = strip_git_line_ending(&prefix.stdout);
-    let covers = |paths: &IndexSet<&Path>, path: &Path| path.ancestors().any(|p| paths.contains(p));
+    let selected: IndexSet<_> = paths.iter().map(String::as_str).collect();
     let is_selected = |path: &str| {
-        path.strip_prefix(prefix).is_some_and(|p| {
-            selected.contains(".")
-                || selected.contains(p)
-                || p.match_indices('/')
-                    .any(|(i, _)| selected.contains(&p[..i]) || selected.contains(&p[..=i]))
-        })
+        path.strip_prefix(prefix)
+            .is_some_and(|p| selected.contains(".") || covers(&selected, p))
     };
-    let overlap = || invalid("Cannot unstage this rename without unstaging other paths.");
+    let mut sources = Vec::new();
     let mut renames = IndexSet::new();
-    let mut other = IndexSet::new();
+    let mut protected = IndexSet::new();
     for entry in &entries {
-        let source = match entry.index_status {
-            ' ' if entry.work_tree_status != 'A' => continue,
-            'R' => entry.original_path.as_deref(),
-            _ => None,
-        };
-        let path = Path::new(&entry.path);
-        if !is_selected(&entry.path) {
-            if source.is_some_and(is_selected) {
-                return Err(overlap().into());
-            }
-            other.insert(path);
-            other.extend(source.map(Path::new));
-        } else if let Some(old) = source {
-            renames.extend([path, Path::new(old)]);
+        let path = entry.path.as_str();
+        let old = entry
+            .original_path
+            .as_deref()
+            .filter(|_| entry.index_status == 'R');
+        if !is_selected(path) {
+            protected.insert(path);
+            protected.extend(old);
+        } else if let Some(old) = old {
             let source = old
                 .strip_prefix(prefix)
                 .ok_or_else(|| invalid("Rename source is outside the project."))?;
-            append(source);
+            sources.push(source.to_owned());
+            renames.extend([old, path]);
         }
     }
-    if !renames.is_empty()
-        && (renames.iter().any(|p| covers(&other, p)) || other.iter().any(|p| covers(&renames, p)))
+    if protected
+        .iter()
+        .any(|p| is_selected(p) || covers(&renames, p))
+        || renames.iter().any(|p| covers(&protected, p))
     {
-        return Err(overlap().into());
+        return Err(invalid("Cannot unstage this rename without unstaging other paths.").into());
     }
-    Ok(input)
+    Ok(sources)
 }
 
 pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutationResult> {
@@ -1134,6 +1108,33 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
     if request.paths.is_empty() {
         return Err(invalid("At least one path is required.").into());
     }
+    let root = resolve_path_within_project(project, ".")?;
+    let mut reset_paths = Vec::new();
+    for path in &request.paths {
+        if path.is_empty() {
+            return Err(invalid("Pathspecs cannot be empty.").into());
+        }
+        if path.contains('\0') {
+            return Err(invalid("Pathspecs cannot contain NUL bytes.").into());
+        }
+        let resolved = resolve_path_within_project(&root, path)?;
+        if request.mode == GitStageMode::Unstage {
+            let mut relative = to_executor_path(&native::relative(&root, &root, &resolved), None);
+            let last = path.rsplit(std::path::is_separator).next();
+            if relative.is_empty() {
+                relative.push('.');
+            } else if matches!(last, Some("" | "." | "..")) {
+                relative.push('/');
+            }
+            reset_paths.push(relative);
+        }
+    }
+    let paths = if request.mode == GitStageMode::Unstage {
+        reset_paths.extend(rename_sources(project, &reset_paths).await?);
+        &reset_paths
+    } else {
+        &request.paths
+    };
     let argv = match request.mode {
         GitStageMode::Stage => args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]),
         GitStageMode::Unstage => args([
@@ -1147,7 +1148,7 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
     run_git_with_stdin(
         project,
         argv,
-        pathspec_stdin(request).await?,
+        pathspec_stdin(paths),
         GitCommandOptions::default(),
     )
     .await?;

@@ -77,7 +77,7 @@ export class CommitController implements PortableSingletonController {
 	isPresentationVisible = $state(false);
 
 	private readonly queue = new CommitStageQueue();
-	private shouldRefreshAfterDrain = false;
+	private queueRefresh = $state<'background' | 'blocking' | null>(null);
 	private readonly snapshots = new CommitDraftSnapshotCache();
 	private activationPromise: Promise<void> | null = null;
 	private disposed = false;
@@ -85,7 +85,6 @@ export class CommitController implements PortableSingletonController {
 	private treeRequestGeneration = 0;
 	private sessionGeneration = 0;
 	private treeValidated = $state(false);
-	private awaitingRenameRefresh = $state(false);
 	private loadedTargetIdentity: string | null = null;
 	private selectedChangeStats = $derived.by(() => {
 		let additions = 0;
@@ -139,7 +138,7 @@ export class CommitController implements PortableSingletonController {
 	}
 
 	get isRepositoryReady(): boolean {
-		return this.canRunQueuedMutation && !this.awaitingRenameRefresh;
+		return this.canRunQueuedMutation && this.queueRefresh !== 'blocking';
 	}
 
 	private get canRunQueuedMutation(): boolean {
@@ -469,13 +468,8 @@ export class CommitController implements PortableSingletonController {
 		} finally {
 			if (generation === this.contextGeneration) {
 				this.isProcessingQueue = false;
-				if (this.shouldRefreshAfterDrain) {
-					this.shouldRefreshAfterDrain = false;
-					this.queue.finish(this.hasPendingStageOperations);
-					this.startRefreshAfterMutation();
-				} else {
-					this.queue.finish(this.hasPendingStageOperations);
-				}
+				this.queue.finish(this.hasPendingStageOperations);
+				if (this.queueRefresh) this.startRefreshAfterMutation();
 			}
 		}
 	}
@@ -497,11 +491,13 @@ export class CommitController implements PortableSingletonController {
 			if (!this.canRunQueuedMutation)
 				throw new Error('Executor is unavailable. Inspect the repository before staging again.');
 			const paths = new Set(batch.paths);
-			if (batch.mode === 'unstage') {
-				this.awaitingRenameRefresh ||=
-					this.shouldRefreshAfterDrain ||
+			if (
+				batch.mode === 'unstage' &&
+				(this.queueRefresh ||
 					this.isRefreshingTree ||
-					this.fileNodes.some((node) => node.indexStatus === 'R' && paths.has(node.path));
+					this.fileNodes.some((node) => node.indexStatus === 'R' && paths.has(node.path)))
+			) {
+				this.queueRefresh = 'blocking';
 			}
 			const execute = () => gitStagePaths(project, batch.paths, batch.mode);
 			const result = this.deps.runMutation
@@ -526,7 +522,6 @@ export class CommitController implements PortableSingletonController {
 				actualSelected: batch.mode === 'stage',
 				error: null,
 			}));
-			this.shouldRefreshAfterDrain = true;
 			if (!this.deps.runMutation) {
 				this.deps.markProjectChanged?.(project.executorId, effectiveProjectKey, projectPath);
 			}
@@ -539,10 +534,10 @@ export class CommitController implements PortableSingletonController {
 				desiredSelected: uncertain ? current.desiredSelected : current.actualSelected,
 				error: message,
 			}));
-			this.shouldRefreshAfterDrain = true;
 		} finally {
 			this.pendingMutationCount -= 1;
 			if (this.isCurrentTarget(targetIdentity, generation)) {
+				this.queueRefresh ??= 'background';
 				this.patchIntents(batch.paths, () => ({ isRunning: false, runningMode: null }));
 			}
 		}
@@ -611,7 +606,7 @@ export class CommitController implements PortableSingletonController {
 			}
 			this.applyTree(snapshot.tree.root, options.preserveDesired);
 			this.treeValidated = true;
-			if (!this.isProcessingQueue) this.awaitingRenameRefresh = false;
+			if (!this.isProcessingQueue) this.queueRefresh = null;
 			this.lastError = null;
 		} catch (error) {
 			if (
@@ -718,12 +713,11 @@ export class CommitController implements PortableSingletonController {
 		const message = preserveMessage ? this.message : '';
 		this.contextGeneration += 1;
 		this.treeValidated = false;
-		this.awaitingRenameRefresh = false;
 		this.queue.reset();
 		this.loadedTargetIdentity = identity;
 		this.tree = [];
 		this.intents = pathIntents();
-		this.shouldRefreshAfterDrain = false;
+		this.queueRefresh = null;
 		this.activationPromise = null;
 		this.treeLoadState = this.projectPath ? 'initial-loading' : 'idle';
 		this.isProcessingQueue = false;

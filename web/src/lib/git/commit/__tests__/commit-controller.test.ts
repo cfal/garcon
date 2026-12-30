@@ -416,13 +416,13 @@ describe('CommitController', () => {
 		expect(controller.isPresentationVisible).toBe(true);
 	});
 
-	it.each(['rename', 'include edits', 'newly staged'])(
+	it.each(['rename', 'include edits', 'newly staged', 'stale refresh'])(
 		'requires a fresh selection after unstaging a rename (%s)',
 		async (scenario) => {
 			const unstage = Promise.withResolvers<{ success: boolean }>();
 			const refresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
 			const rename =
-				scenario === 'newly staged'
+				scenario === 'newly staged' || scenario === 'stale refresh'
 					? fileNode('src/new', { changeKind: 'untracked' })
 					: fileNode('src/new', {
 							staged: true,
@@ -441,6 +441,17 @@ describe('CommitController', () => {
 
 			if (scenario === 'include edits') controller.includeUnstaged('src/new');
 			if (scenario === 'newly staged') controller.togglePath('src/new', true);
+			if (scenario === 'stale refresh') {
+				const stale = Promise.withResolvers<GitWorkbenchSnapshotReady>();
+				mockedApi.getGitWorkbenchSnapshot
+					.mockReturnValueOnce(stale.promise)
+					.mockReturnValueOnce(refresh.promise);
+				const earlier = controller.refreshTree();
+				controller.togglePath('src/new', true);
+				await controller.waitForQueue();
+				stale.resolve(snapshot([directoryNode('src', [rename]), other]));
+				await earlier;
+			}
 			mockedApi.gitStagePaths.mockReturnValueOnce(unstage.promise);
 			controller.togglePath('src/new', false);
 			await vi.waitFor(() => expect(controller.intentFor('src/new')?.runningMode).toBe('unstage'));
