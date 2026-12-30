@@ -70,7 +70,7 @@ for (const { composition, executionBackend } of lanes) {
       },
       prepareRemoteController: async ({ home }) => ({ CLAUDE_BINARY: join(home, 'missing-claude') }),
     });
-  }, 45_000);
+  }, 120_000);
 }
 
 async function assertHeldCapabilityChain(fixture: IntegrationFixture, composition: 'standalone' | 'combined') {

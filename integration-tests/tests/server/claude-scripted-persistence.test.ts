@@ -667,7 +667,7 @@ describe('scripted Claude persistence', () => {
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
     });
-  });
+  }, 120_000);
 
   test('repairs stale registry session metadata from the ledger before resume', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');

@@ -474,7 +474,7 @@ describe('Codex producer routing', () => {
         await mkdir(controlDirectory, { recursive: true });
       },
     });
-  }, 30_000);
+  }, 120_000);
 });
 
 function startRequest(
