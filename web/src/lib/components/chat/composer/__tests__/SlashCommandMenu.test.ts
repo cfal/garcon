@@ -101,7 +101,7 @@ describe('SlashCommandMenu', () => {
 		});
 
 		expect(screen.getByText('/fork')).toBeTruthy();
-		expect(screen.getByText('Fork the conversation into a new chat')).toBeTruthy();
+		expect(screen.getByText('Fork the conversation into a new chat, optionally starting it with a prompt')).toBeTruthy();
 	});
 
 	it('lists the built-in rename command', () => {
@@ -128,7 +128,7 @@ describe('SlashCommandMenu', () => {
 
 		expect(screen.getByText('/move')).toBeTruthy();
 		expect(
-			screen.getByText('Move this chat to the top or bottom of its section in Manual order'),
+			screen.getByText('Move the current chat to the top or bottom of its section in Manual order'),
 		).toBeTruthy();
 	});
 
@@ -178,7 +178,7 @@ describe('SlashCommandMenu', () => {
 		});
 
 		expect(screen.getByText('/snippet')).toBeTruthy();
-		expect(screen.getByText('Expand a saved snippet into the composer')).toBeTruthy();
+		expect(screen.getByText('Expand a saved snippet into the composer for review')).toBeTruthy();
 		unmount();
 
 		render(SlashCommandMenuTestHost, {
@@ -283,7 +283,7 @@ describe('SlashCommandMenu', () => {
 			onClose: vi.fn(),
 		});
 		expect(screen.getByText('/in')).toBeTruthy();
-		expect(screen.getByText('Schedule a prompt in this chat after a delay')).toBeTruthy();
+		expect(screen.getByText('Schedule a prompt in the current chat after a delay')).toBeTruthy();
 		unmount();
 
 		render(SlashCommandMenuTestHost, {

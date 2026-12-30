@@ -1,0 +1,50 @@
+---
+title: "Khái niệm cốt lõi"
+description: "Tìm hiểu bộ điều khiển, trình thực thi, nhà cung cấp, dự án và cuộc trò chuyện, cùng cách Garcon tách việc thực thi khỏi cách tổ chức không gian làm việc."
+---
+
+import ExecutionDiagram from '../../../components/ExecutionDiagram.astro';
+
+Garcon tách nơi bạn điều phối công việc khỏi những máy tính thực thi công việc đó. Hiểu được ranh giới này giúp tránh phần lớn sai lầm khi thiết lập và chọn đích.
+
+## Bộ điều khiển và trình thực thi {#controller-and-executors}
+
+<ExecutionDiagram />
+
+**Bộ điều khiển** phục vụ giao diện trình duyệt và sở hữu các cuộc trò chuyện, bản ghi hội thoại được giữ lại, ticket, lịch chạy cùng cấu hình dùng chung của không gian làm việc. Theo mặc định, bộ điều khiển khởi chạy một tiến trình `garcon-executor` riêng trên chính máy tính của nó cho công việc **Local**. **Trình thực thi từ xa** là một tiến trình worker đáng tin cậy trên máy tính khác, với tài khoản, thư mục, công cụ và phiên tác nhân gốc riêng.
+
+Trình duyệt kết nối đến bộ điều khiển. Các trình thực thi kết nối đến bộ điều khiển, hoặc bộ điều khiển kết nối đến các trình thực thi đang lắng nghe. Cả hai chiều đều dùng WebSocket có xác thực và mã hóa. Đây là một bộ điều khiển với nhiều đích thực thi, không phải một nhóm các phiên trình duyệt độc lập.
+
+| Thành phần | Nơi thuộc về |
+| --- | --- |
+| Tài khoản trình duyệt, ticket trong không gian làm việc, lịch chạy | Bộ điều khiển |
+| Hồ sơ nhà cung cấp tùy chỉnh và việc gán hồ sơ | Bộ điều khiển |
+| Đăng nhập tác nhân gốc, tiến trình và lịch sử gốc | Máy thực thi |
+| Tệp, bản checkout Git, shell và bộ công cụ đã cài | Máy thực thi |
+| Chủ đề, phím tắt và tùy chọn giao diện | Trình duyệt hiện tại |
+
+Hai máy tính có thể cùng có `/work/api` nhưng chứa những tệp hoàn toàn khác nhau. Đích thực thi là trình thực thi **và** đường dẫn, không bao giờ chỉ riêng đường dẫn. Một đích từ xa đang ngoại tuyến không tự động chuyển thành Local.
+
+## Cuộc trò chuyện và phiên gốc {#chats-and-native-sessions}
+
+Một cuộc trò chuyện Garcon có ID cuộc trò chuyện ổn định, trình thực thi, thư mục, cài đặt tác nhân và bản ghi hội thoại hiển thị. Phiên gốc của nó thuộc về tích hợp đã chọn. Bản ghi hội thoại được giữ lại và lịch sử gốc của nhà cung cấp có liên quan nhưng không thể thay thế lẫn nhau.
+
+**Fork** tạo một nhánh của cuộc trò chuyện. **Bàn giao** mang ngữ cảnh sang một cuộc trò chuyện tiếp nối hoặc một cấu hình thực thi mới. Không cách nào sao chép kho mã nguồn của bạn.
+
+**Ủy quyền** đặt một cuộc trò chuyện mẹ để lồng nhau trong thanh bên và lọc bằng `parent:<id>`. Dùng `--parent` khi bắt đầu cuộc trò chuyện từ CLI hoặc `set-parent` để đổi quan hệ này sau. `start_child_chat` trong script tạo cuộc trò chuyện con mới từ đầu theo mặc định. Với `copy_history=True`, nó cũng ghi nhận một bản fork.
+
+Một lần chạy [quy trình](/vi/workflows/) là một mục trong không gian làm việc nằm ngang hàng với các cuộc trò chuyện. Nó dùng chung thanh bên, thứ tự và không gian ID, đồng thời mở trong khung chính với đồ thị và các bước của nó. Các cuộc trò chuyện mà lần chạy tạo ra nằm bên dưới nó.
+
+## Ba cách tổ chức công việc {#three-ways-to-organize-work}
+
+- **Bản đồ trò chuyện:** theo dõi quan hệ nguồn gốc do fork và bàn giao bất biến. Đổi cuộc trò chuyện mẹ của quan hệ ủy quyền không làm thay đổi bản đồ.
+- **Canvas:** sắp xếp các cuộc trò chuyện đã chọn trong không gian, nhóm chúng vào các hộp và nối các công việc liên quan.
+- **Bảng trò chuyện:** đặt cuộc trò chuyện vào các cột theo thẻ và áp dụng chuyển đổi thẻ khi công việc di chuyển.
+
+**Ticket** lại khác: đó là các bản ghi công việc lưu lâu dài có thể tồn tại trước mọi cuộc trò chuyện, với trạng thái, quyền sở hữu, bình luận và các phụ thuộc. Bảng ticket thay đổi trạng thái ticket; Bảng trò chuyện thay đổi thẻ cuộc trò chuyện.
+
+## Bốn nơi thực hiện lệnh {#four-command-surfaces}
+
+Lệnh bắt đầu bằng dấu gạch chéo trong ô soạn tin nhắn tác động lên cuộc trò chuyện hiện tại. Lệnh Garcon do trợ lý phát ra yêu cầu các thao tác trên bộ điều khiển từ một cuộc trò chuyện. CLI điều khiển các cuộc trò chuyện hiển thị qua một bộ điều khiển đang chạy. Garcon Skills dạy các tác nhân tương thích khi nào và cách dùng những giao diện đó. Cài một kỹ năng không cấp quyền truy cập cho worker hay bỏ qua bước phê duyệt.
+
+Bắt đầu với [các điều khiển cuộc trò chuyện](/vi/chats/), rồi đọc [kỹ năng](/vi/skills/) khi bạn muốn các tác nhân phối hợp công việc.

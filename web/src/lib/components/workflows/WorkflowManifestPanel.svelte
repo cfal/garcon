@@ -6,6 +6,7 @@
 		WorkflowManifestState,
 	} from '$lib/workflows/manifest/workflow-manifest.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	let {
 		manifest,
@@ -108,7 +109,7 @@
 			<span class="shrink-0 text-muted-foreground">{m.workflow_manifest_add_label()}</span>
 			<input
 				class="workflow-input min-w-0 flex-1 font-mono"
-				placeholder="helpers/review.py"
+				placeholder={m.workflow_manifest_helper_placeholder()}
 				bind:value={helperPath}
 				aria-invalid={helperProblem !== null}
 			/>
@@ -133,7 +134,7 @@
 			{#if manifest.captured}
 				{m.workflow_capture_summary({
 					digest: manifest.captured.bundleDigest.slice(0, 19),
-					time: new Date(manifest.captured.capturedAt).toLocaleTimeString(),
+					time: new Date(manifest.captured.capturedAt).toLocaleTimeString(formatLocale()),
 				})}
 				{#if manifest.stale}
 					<span class="ml-1 workflow-badge">{m.workflow_capture_stale()}</span>

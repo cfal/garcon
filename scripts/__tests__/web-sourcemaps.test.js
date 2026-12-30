@@ -3,8 +3,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import webConfig from '../../web/vite.config.ts';
+import viteConfig from '../../web/vite.config.ts';
 
+const webConfig = viteConfig({ command: 'build', mode: 'production' });
 const require = createRequire(new URL('../../web/package.json', import.meta.url));
 const { createBuilder, createLogger } = await import(require.resolve('vite'));
 

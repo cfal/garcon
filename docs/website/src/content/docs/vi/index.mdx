@@ -1,0 +1,35 @@
+---
+title: "Hướng dẫn Garcon"
+description: "Cài đặt Garcon, chạy các tác nhân lập trình trong dự án của bạn và quản lý công việc trên nhiều máy tính."
+sidebar:
+  label: "Tổng quan"
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+[Garcon](https://garconcode.com/) là một không gian làm việc tự lưu trữ cho các tác nhân lập trình. Chạy một bộ điều khiển trên một máy tính, mở nó trong trình duyệt của bạn và làm việc với tác nhân, tệp, Git và terminal trong cùng một dự án.
+
+<CardGrid>
+  <LinkCard title="Bắt đầu cuộc trò chuyện đầu tiên" href="/vi/getting-started/" description="Cài đặt Garcon, tạo tài khoản và giao một tác vụ cho tác nhân." />
+  <LinkCard title="Thiết lập không gian làm việc" href="/vi/workspace/" description="Giữ cuộc trò chuyện, diff và terminal cạnh nhau." />
+  <LinkCard title="Kết nối thêm máy tính khác" href="/vi/executors/connect/" description="Chạy tác nhân ở nơi kho mã nguồn và công cụ của bạn tồn tại." />
+  <LinkCard title="Tự động hóa một quy trình" href="/vi/workflows/" description="Mô phỏng một quy trình, rồi bắt đầu một lần chạy thật." />
+</CardGrid>
+
+## Thiết lập ban đầu {#first-setup}
+
+- <span id="requirements">**Yêu cầu.**</span> Chuẩn bị Git, một trình duyệt hiện đại và tài khoản đăng nhập tác nhân hoặc nhà cung cấp API.
+- <span id="install">**Cài đặt.**</span> Chọn [trình cài đặt cho Linux x86-64 hoặc macOS trên Apple Silicon](/vi/installation/), [bản build từ mã nguồn](/vi/installation/#source-installation) hoặc [Docker](/vi/installation/#docker).
+- <span id="account">**Tài khoản.**</span> [Tạo tài khoản](/vi/security/#account-and-sessions) trong lần khởi chạy đầu tiên.
+- <span id="connect">**Kết nối.**</span> Cấu hình [nhà cung cấp](/vi/providers/) trên máy tính sẽ chạy tác nhân.
+- <span id="first-chat">**Cuộc trò chuyện đầu tiên.**</span> [Chọn máy tính, dự án và mô hình](/vi/getting-started/#start-your-first-chat) hoặc [bắt đầu cuộc trò chuyện từ CLI](/vi/cli/#discover-and-start).
+
+## Tiếp tục sau cuộc trò chuyện đầu tiên {#beyond-the-first-chat}
+
+- Nhờ một tác nhân chẩn đoán lỗi, rồi [chuyển tác nhân trong cùng cuộc trò chuyện](/vi/switching-agents/) để sửa lỗi đó.
+- Dùng [Garcon Script](/vi/garcon-script/) để thu thập hai đánh giá độc lập.
+- <span id="skills">[Garcon Skills](/vi/skills/)</span> giúp các tác nhân phối hợp công việc trong không gian làm việc của bạn.
+- <span id="configuration">[Các tùy chọn máy chủ](/vi/configuration/)</span> và [Cài đặt](/vi/settings/) bao gồm tùy chọn của bộ điều khiển và trình duyệt.
+- <span id="security">[Xác thực và độ tin cậy của trình thực thi](/vi/security/)</span> giải thích những gì cần kiểm tra trước khi mở một bản cài đặt ra bên ngoài.
+
+Hướng dẫn này bám theo các bản build phát triển. Tính năng có thể khác với [bản phát hành ổn định](https://github.com/cfal/garcon/releases/latest) mới nhất. Hãy giữ bộ điều khiển, CLI và trình thực thi ở cùng một bản build.

@@ -55,7 +55,7 @@ export class ConversationPermissionService {
 			deps.chatState.appendLocalNoticeForChat(
 				chatId,
 				'error',
-				m.chat_notice_failed_permission_decision({ detail: 'Permission request is stale' }),
+				m.chat_notice_failed_permission_decision({ detail: m.chat_permission_request_stale() }),
 			);
 			return;
 		}
@@ -126,7 +126,7 @@ export class ConversationPermissionService {
 			deps.chatState.appendLocalNoticeForChat(
 				chatId,
 				'error',
-				m.chat_notice_failed_resume_plan({ detail: 'Executor or model catalog is unavailable' }),
+				m.chat_notice_failed_resume_plan({ detail: m.chat_permission_catalog_unavailable() }),
 			);
 			return;
 		}
@@ -158,7 +158,7 @@ export class ConversationPermissionService {
 				deps.chatState.appendLocalNoticeForChat(
 					chatId,
 					'error',
-					m.chat_notice_failed_resume_plan({ detail: 'Chat execution settings are unavailable' }),
+					m.chat_notice_failed_resume_plan({ detail: m.chat_permission_settings_unavailable() }),
 				);
 				return;
 			}
@@ -233,7 +233,7 @@ export class ConversationPermissionService {
 					deps.chatState.appendLocalNoticeForChat(
 						chatId,
 						'error',
-						m.chat_notice_failed_deny_permission({ detail: 'Permission request is stale' }),
+						m.chat_notice_failed_deny_permission({ detail: m.chat_permission_request_stale() }),
 					);
 				}
 				break;

@@ -10,6 +10,7 @@
 		ChatRenameConfirmation,
 	} from './chat-action-dialogs-state.svelte.ts';
 	import ChatDetailsTextField from './ChatDetailsTextField.svelte';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	interface ChatActionDialogsProps {
 		chatDeleteConfirmation: ChatDeleteConfirmation | null;
@@ -56,6 +57,7 @@
 	});
 
 	function handleRenameKeydown(e: KeyboardEvent) {
+		if (e.isComposing || e.keyCode === 229) return;
 		if (e.key === 'Enter') {
 			confirmRename();
 		} else if (e.key === 'Escape') {
@@ -81,7 +83,7 @@
 		if (!value) return m.sidebar_details_unavailable();
 		const parsed = new Date(value);
 		if (Number.isNaN(parsed.getTime())) return value;
-		return parsed.toLocaleString(undefined, {
+		return parsed.toLocaleString(formatLocale(), {
 			dateStyle: 'medium',
 			timeStyle: 'short',
 		});

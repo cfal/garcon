@@ -10,6 +10,7 @@ import { responseMessageTypesAfter } from './transcript-row-projection.js';
 import { transcriptSnapshotInstallMode, type TranscriptSnapshotInstallMode, type TranscriptWindowPage } from './transcript-window-loader.js';
 import { formatRequestErrorMessage } from '$lib/api/request-error-message.js';
 import { ApiError, isTransientRequestFailure } from '$lib/api/client.js';
+import * as m from '$lib/paraglide/messages.js';
 
 type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 	| 'abortSnapshotLoad'
@@ -251,7 +252,7 @@ export class TranscriptSnapshotLoader {
 					this.host.abortSnapshotLoad(epoch);
 					return this.host.chatMessages;
 				}
-				if (attempt === maxAttempts) throw new Error('Chat generation changed while loading messages');
+				if (attempt === maxAttempts) throw new Error(m.chat_transcript_changed_while_loading());
 				this.host.abortSnapshotLoad(epoch);
 			} catch (error) {
 				if (options.signal?.aborted || !isCurrent()) {
@@ -261,7 +262,7 @@ export class TranscriptSnapshotLoader {
 				this.host.failSnapshotLoad(
 					chatId,
 					epoch,
-					formatRequestErrorMessage(error, 'Failed to load messages'),
+					formatRequestErrorMessage(error, m.chat_feed_failed_to_load()),
 					isReplayClearableSnapshotError(error),
 				);
 				throw error;

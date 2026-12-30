@@ -80,7 +80,7 @@ workflow(name="Review", run=run)`;
     const update = `return update_saved_workflow("review", r"""${changed}""", expected_revision=1)`;
     const decide = (name: string) => async () => {
       await expect(feed.getByText("Update workflow 'Review'?", { exact: true })).toBeVisible();
-      await expect(feed.getByText(/Version 1, saved .*in the browser/)).toBeVisible();
+      await expect(feed.getByText(/Version 1 · .* · Saved in the browser/)).toBeVisible();
       await expect(feed.getByText('People can run it later with their own permissions.')).toBeVisible();
       const diff = feed.getByRole('group', { name: 'Source changes' });
       await expect(diff.locator('.cm-editor')).toHaveCount(name === 'Deny' ? 2 : 1);

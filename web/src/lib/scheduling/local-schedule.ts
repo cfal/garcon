@@ -1,3 +1,6 @@
+import * as m from '$lib/paraglide/messages.js';
+import { formatLocale } from '$lib/utils/format-locale';
+
 function pad(value: number): string {
 	return String(value).padStart(2, '0');
 }
@@ -59,8 +62,8 @@ export function nextLocalTimeUtcIso(timeValue: string, now = new Date()): string
 }
 
 export function browserTimeZoneLabel(now = new Date()): string {
-	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local time';
-	const offset = new Intl.DateTimeFormat(undefined, {
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || m.scheduled_prompts_local_time();
+	const offset = new Intl.DateTimeFormat(formatLocale(), {
 		timeZoneName: 'longOffset',
 		hour: '2-digit',
 	})
@@ -70,18 +73,18 @@ export function browserTimeZoneLabel(now = new Date()): string {
 }
 
 export function formatScheduledInstant(value: string): string {
-	return new Intl.DateTimeFormat(undefined, {
+	return new Intl.DateTimeFormat(formatLocale(), {
 		dateStyle: 'medium',
 		timeStyle: 'short',
 	}).format(new Date(value));
 }
 
 export function formatScheduledDate(value: string): string {
-	return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
+	return new Intl.DateTimeFormat(formatLocale(), { dateStyle: 'medium' }).format(new Date(value));
 }
 
 export function formatScheduledTime(value: string): string {
-	return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(value));
+	return new Intl.DateTimeFormat(formatLocale(), { timeStyle: 'short' }).format(new Date(value));
 }
 
 export function localCalendarDayOffset(value: string, now = new Date()): number {

@@ -154,6 +154,7 @@
 								dialog.validationError = null;
 							}}
 							onkeydown={(event) => {
+								if (event.isComposing || event.keyCode === 229) return;
 								if (event.key === 'Enter') {
 									event.preventDefault();
 									dialog.showBrowser = false;

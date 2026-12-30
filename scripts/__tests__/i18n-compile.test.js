@@ -12,9 +12,10 @@ test('compiles every message without network access or a plugin cache', async ()
   try {
     await fs.mkdir(path.join(directory, 'project.inlang'));
     await fs.mkdir(path.join(directory, 'messages'));
+    const settings = JSON.parse(await fs.readFile(path.join(webRoot, 'project.inlang/settings.json'), 'utf8'));
     await Promise.all([
       fs.copyFile(path.join(webRoot, 'package.json'), path.join(directory, 'package.json')),
-      fs.copyFile(path.join(webRoot, 'project.inlang/settings.json'), path.join(directory, 'project.inlang/settings.json')),
+      fs.writeFile(path.join(directory, 'project.inlang/settings.json'), JSON.stringify({ ...settings, locales: [settings.baseLocale] })),
       fs.copyFile(path.join(webRoot, 'messages/en.json'), path.join(directory, 'messages/en.json')),
       fs.symlink(path.join(webRoot, 'node_modules'), path.join(directory, 'node_modules'), 'junction'),
     ]);

@@ -541,7 +541,7 @@ test('narrow coarse-pointer screens keep dialog height steady across groupings',
         await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
         await page.getByRole('tab', { name: 'Behavior', exact: true }).click();
         await page.getByRole('button', { name: 'Restart setup wizard', exact: true }).click();
-        const welcome = page.getByRole('dialog', { name: 'Welcome to Garcon', exact: true });
+        const welcome = page.getByRole('dialog', { name: 'One workspace for your agents', exact: true });
         await browserExpect(welcome).toBeVisible();
         await welcome.getByRole('button', { name: 'Continue', exact: true }).click();
         const theme = page.getByRole('dialog', { name: 'Choose your theme', exact: true });

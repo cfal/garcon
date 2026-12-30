@@ -236,7 +236,7 @@
 
 {#snippet author(save: WorkflowDefinition)}
 	{#if save.savedByChatId}
-		<p>Saved by <WorkflowSavingChat id={save.savedByChatId} /></p>
+		<p><WorkflowSavingChat id={save.savedByChatId} /></p>
 	{/if}
 {/snippet}
 

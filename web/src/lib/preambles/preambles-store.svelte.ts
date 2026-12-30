@@ -12,6 +12,7 @@ import {
 	type PreambleDefinitionInput,
 	type PreamblesSnapshot,
 } from '$shared/preambles';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface PreamblesStoreDeps {
 	get?: typeof getPreambles;
@@ -29,7 +30,7 @@ export class PreamblesStore extends RevisionedCatalogStore<PreamblesSnapshot> {
 	constructor(private readonly deps: PreamblesStoreDeps = {}) {
 		super({
 			get: deps.get ?? getPreambles,
-			loadFailure: 'Failed to load preambles',
+			loadFailure: m.preambles_load_failed(),
 			codes: PREAMBLE_ERROR_CODES,
 		});
 	}

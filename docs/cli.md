@@ -282,8 +282,8 @@ within its original timeout, but stops on lost authority, a changed controller,
 malformed replies, or a missing or disabled executor.
 
 `update` accepts a label or connection change. Connection edits require a full
-`--connection-url`, `--direction`, and explicit `--no-tls
-true|false`. `--allow-unverified-tls true|false` applies only to outbound TLS.
+`--connection-url`, `--direction`, and explicit
+`--no-tls true|false`. `--allow-unverified-tls true|false` applies only to outbound TLS.
 Neither TLS opt-out disables Noise authentication. Changing an active executor's
 connector or deleting it can fail with an in-use conflict; no command force-stops
 work. Deletion leaves saved references unavailable and does not delete worker data.
@@ -1293,12 +1293,12 @@ retries. Check the response before resending unconfirmed guidance.
 
 Through an executor gateway, both resume commands first read a one-message
 snapshot. The chat must be in scope and the caller needs **Chat metadata**
-and **Transcripts**. Both then try Run, which requires **Execution** (Start
-and resume), even when the chat is busy.
+and **Read transcripts**. Both then try Run, which requires
+**Start and resume chats**, even when the chat is busy.
 
 - `resume-async` inherits the saved permission mode, including `manualBypass`
-  and `bypassPermissions`. An idle chat can start without **Control** (Control
-  running chats) or authority to answer provider permissions.
+  and `bypassPermissions`. An idle chat can start without
+  **Control running chats** or authority to answer provider permissions.
 - `--allow-steer` changes only busy delivery. Only a definite Run rejection
   with HTTP 409 `SESSION_BUSY` permits a Steer attempt, which also requires
   Control. Control alone cannot steer through this command. A denial ends

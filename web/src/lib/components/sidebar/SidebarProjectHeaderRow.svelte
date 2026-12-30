@@ -27,7 +27,7 @@
 	const executors = untrack(() => preview) ? null : getExecutors();
 	const executorLabel = $derived.by(() => {
 		if ((row.executorId ?? 'local') === 'local') return '';
-		return preview ? 'Remote' : executors?.label(row.executorId);
+		return preview ? m.executors_remote_label() : executors?.label(row.executorId);
 	});
 	const pathParts = $derived(
 		row.projectPath

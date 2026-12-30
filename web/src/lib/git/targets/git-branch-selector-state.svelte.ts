@@ -10,6 +10,7 @@ import {
 	type GitRefSort,
 	type GitRefSortKey,
 } from '$shared/git-refs';
+import * as m from '$lib/paraglide/messages.js';
 
 type GitBranchMutation = 'switch' | 'create';
 
@@ -213,7 +214,7 @@ export class GitBranchSelectorState {
 			)
 				return;
 			this.refs = [];
-			this.surfaceError(`Load refs failed: ${err instanceof Error ? err.message : String(err)}`);
+			this.surfaceError(m.git_refs_load_failed({ detail: err instanceof Error ? err.message : String(err) }));
 		} finally {
 			if (this.branchRefsAbort === controller) this.branchRefsAbort = null;
 			if (generation === this.branchLoadGeneration) {
@@ -262,7 +263,7 @@ export class GitBranchSelectorState {
 			)
 				return;
 			this.newBranchRefs = [];
-			this.surfaceError(`Load refs failed: ${err instanceof Error ? err.message : String(err)}`);
+			this.surfaceError(m.git_refs_load_failed({ detail: err instanceof Error ? err.message : String(err) }));
 		} finally {
 			if (this.newBranchRefsAbort === controller) this.newBranchRefsAbort = null;
 			if (
@@ -307,10 +308,10 @@ export class GitBranchSelectorState {
 				await this.options.onMutation?.(executorId, projectPath, 'switch', effectiveProjectKey);
 				return true;
 			}
-			this.surfaceError(data.error ?? 'Checkout ref failed');
+			this.surfaceError(data.error ?? m.git_ref_checkout_failed());
 			return false;
 		} catch (err) {
-			this.surfaceError(`Checkout ref failed: ${err instanceof Error ? err.message : String(err)}`);
+			this.surfaceError(m.git_ref_checkout_failed_detail({ detail: err instanceof Error ? err.message : String(err) }));
 			return false;
 		}
 	}
@@ -374,11 +375,11 @@ export class GitBranchSelectorState {
 				await this.options.onMutation?.(executorId, projectPath, 'create', effectiveProjectKey);
 				return true;
 			}
-			this.surfaceError(data.error ?? 'Create branch failed');
+			this.surfaceError(data.error ?? m.git_branch_create_failed());
 			return false;
 		} catch (err) {
 			this.surfaceError(
-				`Create branch failed: ${err instanceof Error ? err.message : String(err)}`,
+				m.git_branch_create_failed_detail({ detail: err instanceof Error ? err.message : String(err) }),
 			);
 			return false;
 		} finally {

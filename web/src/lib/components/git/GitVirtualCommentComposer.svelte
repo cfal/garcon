@@ -55,6 +55,7 @@
 	});
 
 	function handleKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
 			if (body.trim()) onSubmit?.();

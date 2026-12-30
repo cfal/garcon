@@ -36,9 +36,9 @@ jobs:
         working-directory: web
         run: bun install --frozen-lockfile
 
-      - name: Compile Paraglide messages
+      - name: Check translations
         working-directory: web
-        run: bun run i18n:compile
+        run: bun run check:translations
 
       # Svelte checks and ESLint run under Bun; Vitest stays on Node.
       - name: Run web checks

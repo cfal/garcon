@@ -9,6 +9,7 @@ import {
 	gitPush,
 } from '$lib/api/git.js';
 import type { GitBranchSelectorState } from './git-branch-selector-state.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export class GitRepositoryController {
 	remoteStatus = $state<GitRemoteStatus | null>(null);
@@ -110,12 +111,12 @@ export class GitRepositoryController {
 				await this.fetchRemoteStatus(project);
 				return true;
 			}
-			this.surfaceError(result.error ?? 'Git action failed');
+			this.surfaceError(result.error ?? m.git_action_failed());
 			return false;
 		} catch (error) {
 			if (this.isCurrentContext(project, contextGeneration)) {
 				this.surfaceError(
-					`Git action failed: ${error instanceof Error ? error.message : String(error)}`,
+					m.git_action_failed_detail({ detail: error instanceof Error ? error.message : String(error) }),
 				);
 			}
 			throw error;

@@ -19,7 +19,7 @@ import { TicketDetailState } from '../detail/ticket-detail-state.svelte.js';
 import { TicketMutationFeedback } from '../commands/ticket-mutation-feedback.svelte.js';
 import { TicketCreateState } from '../commands/ticket-create-state.svelte.js';
 import { TicketDraftStore } from '../drafts/ticket-draft-store.svelte.js';
-import { attachTicketDraftExitGuard } from '../drafts/ticket-draft-exit-guard.js';
+import { attachExitGuard } from '$lib/utils/exit-guard';
 import {
 	browserTicketRecovery,
 	type TicketDraftPartition,
@@ -42,6 +42,7 @@ import {
 } from './ticket-collection.js';
 import type { TicketsInvalidationHub } from './tickets-invalidation-hub.js';
 import { browserTicketPreferences, type TicketPreferencesPort } from './ticket-preferences.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface TicketsControllerDeps {
 	readonly invalidations: TicketsInvalidationHub;
@@ -127,7 +128,10 @@ export class TicketsController implements PortableSingletonController {
 			},
 		});
 		this.mutations = new TicketMutationFeedback(() => this.drafts.active);
-		this.#releaseExitGuard = attachTicketDraftExitGuard(this.drafts);
+		this.#releaseExitGuard = attachExitGuard(
+			() => this.drafts.needsExitGuard,
+			() => this.drafts.flush(),
+		);
 		this.#authenticated = deps.invalidations.authenticationAvailable !== false;
 		this.drafts.setAvailable(this.#authenticated);
 		this.#unsubscribe = deps.invalidations.subscribe((event) => {
@@ -437,7 +441,7 @@ export class TicketsController implements PortableSingletonController {
 			this.stale = true;
 		} catch (error) {
 			this.stale = true;
-			this.error = error instanceof Error ? error.message : 'Could not load Tickets';
+			this.error = error instanceof Error ? error.message : m.tickets_load_failed();
 		} finally {
 			this.loading = false;
 			this.#request = null;
@@ -603,7 +607,7 @@ export class TicketsController implements PortableSingletonController {
 		} catch (error) {
 			if (!request.signal.aborted && epoch === this.#epoch)
 				this.detail.historyError =
-					error instanceof Error ? error.message : 'Could not load activity';
+					error instanceof Error ? error.message : m.tickets_activity_load_failed();
 		} finally {
 			this.#finishPage(request);
 		}
@@ -617,7 +621,7 @@ export class TicketsController implements PortableSingletonController {
 		) {
 			this.#needsBootstrap ||= error.errorCode === 'TICKET_STORE_CHANGED';
 			this.#supersede();
-		} else this.error = error instanceof Error ? error.message : 'Could not load the next page';
+		} else this.error = error instanceof Error ? error.message : m.tickets_page_load_failed();
 	}
 
 	async beginCreate(directory: string | null, executorId = 'local'): Promise<void> {
@@ -655,7 +659,7 @@ export class TicketsController implements PortableSingletonController {
 		const draft = this.drafts.open('mutation', { ticket });
 		if (!draft) return false;
 		if (draft.needsExitGuard) {
-			draft.error ??= 'Finish or discard the retained request before starting another mutation.';
+			draft.error ??= m.tickets_mutation_retained();
 			return false;
 		}
 		await draft.submit(payload);

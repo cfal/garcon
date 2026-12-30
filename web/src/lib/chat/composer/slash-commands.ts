@@ -6,68 +6,31 @@ import type { ChatOrderBoundary } from '$shared/chat-order-contracts';
 import { normalizeTags } from '$shared/tags';
 import { parseForkCommand } from './fork-command.js';
 import { parseHandoffCommand } from './handoff-command.js';
+import * as m from '$lib/paraglide/messages.js';
+
+function builtin(name: string, description: () => string): SlashCommand {
+	return {
+		name,
+		source: 'command',
+		get description() {
+			return description();
+		},
+	};
+}
 
 export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [
-	{
-		name: 'clear',
-		source: 'command',
-		description: 'Clear displayed chat history without resetting agent context',
-	},
-	{
-		name: 'compact',
-		source: 'command',
-		description: 'Summarize the conversation to free up context',
-	},
-	{
-		name: 'fork',
-		source: 'command',
-		description: 'Fork the conversation into a new chat',
-	},
-	{
-		name: 'handoff',
-		source: 'command',
-		description: 'Continue in a new chat with the same agent and a compacted transcript',
-	},
-	{
-		name: 'in',
-		source: 'command',
-		description: 'Schedule a prompt in this chat after a delay',
-	},
-	{
-		name: 'rename',
-		source: 'command',
-		description: 'Rename the current chat',
-	},
-	{
-		name: 'move',
-		source: 'command',
-		description: 'Move this chat to the top or bottom of its section in Manual order',
-	},
-	{
-		name: 'tag',
-		source: 'command',
-		description: 'Add or remove tags on this chat',
-	},
-	{
-		name: 'steer',
-		source: 'command',
-		description: 'Send guidance to the active turn',
-	},
-	{
-		name: 'st',
-		source: 'command',
-		description: 'Short alias for /steer',
-	},
-	{
-		name: 's',
-		source: 'command',
-		description: 'Short alias for /snippet',
-	},
-	{
-		name: 'snippet',
-		source: 'command',
-		description: 'Expand a saved snippet into the composer',
-	},
+	builtin('clear', m.slash_command_clear),
+	builtin('compact', m.settings_slash_command_compact),
+	builtin('fork', m.settings_slash_command_fork),
+	builtin('handoff', m.slash_command_handoff),
+	builtin('in', m.settings_slash_command_in),
+	builtin('rename', m.settings_slash_command_rename),
+	builtin('move', m.settings_slash_command_move),
+	builtin('tag', m.settings_slash_command_tag),
+	builtin('steer', m.settings_slash_command_steer),
+	builtin('st', m.settings_slash_command_steer_short),
+	builtin('s', m.settings_slash_command_snippet_short),
+	builtin('snippet', m.settings_slash_command_snippet),
 ];
 
 const SNIPPET_SLASH_COMMAND_NAMES = ['s', 'snippet'] as const;

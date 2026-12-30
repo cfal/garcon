@@ -1,6 +1,6 @@
 import type { CanvasSession } from './canvas-session.svelte.js';
 import type { CanvasRecoveryPort } from './canvas-recovery.js';
-import { isBrowserDataCurrent } from '$lib/utils/browser-data-lifetime';
+import { attachExitGuard } from '$lib/utils/exit-guard';
 
 export class CanvasExitGuard {
 	#release: (() => void) | null = null;
@@ -11,22 +11,10 @@ export class CanvasExitGuard {
 	) {}
 
 	activate(): void {
-		if (this.#release || typeof window === 'undefined') return;
-		const preserve = () => {
-			if (isBrowserDataCurrent()) this.session()?.preserveForExit();
-		};
-		const beforeUnload = (event: BeforeUnloadEvent) => {
-			if (!isBrowserDataCurrent() || !this.#hasUnsavedWork()) return;
-			preserve();
-			event.preventDefault();
-			event.returnValue = '';
-		};
-		window.addEventListener('pagehide', preserve);
-		window.addEventListener('beforeunload', beforeUnload);
-		this.#release = () => {
-			window.removeEventListener('pagehide', preserve);
-			window.removeEventListener('beforeunload', beforeUnload);
-		};
+		this.#release ??= attachExitGuard(
+			() => this.#hasUnsavedWork(),
+			() => this.session()?.preserveForExit(),
+		);
 	}
 
 	dispose(): void {

@@ -333,7 +333,7 @@
 							<Input
 								bind:value={column.tagsInput}
 								aria-invalid={Boolean(fieldErrors[`tags:${column.id}`])}
-								placeholder="ready, review"
+								placeholder={m.chat_board_column_tags_placeholder()}
 							/>
 							<span class="mt-1 block text-xs text-muted-foreground"
 								>{m.chat_board_column_tags_hint()}</span

@@ -5,6 +5,7 @@ import {
 	type SnippetDefinitionInput,
 	type SnippetsSnapshot,
 } from '$shared/snippets';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface SnippetsStoreDeps {
 	get?: typeof getSnippets;
@@ -17,7 +18,7 @@ export class SnippetsStore extends RevisionedCatalogStore<SnippetsSnapshot> {
 	constructor(private readonly deps: SnippetsStoreDeps = {}) {
 		super({
 			get: deps.get ?? getSnippets,
-			loadFailure: 'Failed to load snippets',
+			loadFailure: m.snippets_load_failed(),
 			codes: SNIPPET_ERROR_CODES,
 		});
 	}

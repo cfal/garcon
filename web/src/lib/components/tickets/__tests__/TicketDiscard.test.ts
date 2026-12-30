@@ -59,6 +59,7 @@ describe('explicit ticket draft discard', () => {
 			}
 			const view = render(TicketRecovery, { controller });
 			await fireEvent.click(screen.getByText(/Recovered drafts/));
+			expect(screen.queryByText(/· create/)).toBeNull();
 			expect(controller.drafts.needsExitGuard).toBe(true);
 			await fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
 			expect(controller.drafts.needsExitGuard).toBe(false);
@@ -67,6 +68,15 @@ describe('explicit ticket draft discard', () => {
 			expect(screen.queryByRole('button', { name: 'Keep editing' })).toBeNull();
 		},
 	);
+
+	it('shows only the draft kind when a new ticket has no id', async () => {
+		const { controller } = await draftFixture();
+		const view = render(TicketRecovery, { controller });
+		await fireEvent.click(screen.getByText(/Recovered drafts/));
+		expect(view.container.querySelector('.ticket-recovery-entry strong')?.textContent).toBe(
+			'New ticket',
+		);
+	});
 
 	it('does not discard an in-flight submission', async () => {
 		const { controller, draft, api, recovery } = await draftFixture();

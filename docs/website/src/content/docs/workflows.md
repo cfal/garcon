@@ -3,7 +3,7 @@ title: "Workflows"
 description: "Author a Python workflow, simulate a scenario, set run defaults and start, inspect and manage real runs."
 ---
 
-Open **Workflows** from the sidebar's **More actions → Workflows** menu or the mobile navigation bar. To add Workflows to the mobile navigation bar, turn it on under **Settings > Appearance > Mobile navigation bar**. A workflow coordinates chats, Shell commands and human decisions. Edit the Python source to change the steps. Use the graph to inspect a run.
+Open **Workflows** from the sidebar's **More actions → Workflows** menu or the mobile navigation bar. To add Workflows to the mobile navigation bar, turn it on under **Settings > App > Appearance > Mobile navigation bar**. A workflow coordinates chats, Shell commands and human decisions. Edit the Python source to change the steps. Use the graph to inspect a run.
 
 The Workflows dialog can be maximized and lists saved workflows. **New** opens a starter draft in the editor. **Import** saves a copy of a workflow file in Workflows, and the original file stays unchanged. A workflow runs from its saved copy.
 
@@ -109,9 +109,9 @@ A failed or interrupted turn pauses the run in **Needs attention** by default, o
 Choose **Run** on a saved workflow to review its inputs and start it immediately. A schedule is optional.
 
 1. The Run dialog shows the revision and one control for each input. Text inputs take several lines. A `model` input uses the model selector from Settings. A `project` input uses the executor and **Project Path** picker from New Chat, with that executor's pinned paths underneath and actions to browse or pin.
-2. If some steps inherit their model, open **Run defaults** for **Default model for this run**. It is the same model selector as in Settings. It starts on your saved run defaults and applies to conversational steps without a model of their own. Picking another agent or model there overrides the defaults for this run only, and **Use defaults** returns to them. Your saved workflow stays unchanged, and so do its permissions.
+2. If some steps inherit their model, open **Run defaults** for **Default model for this run**. It is the same model selector as in Settings. It starts on your saved run defaults and applies to conversational steps without a model of their own. Picking another agent or model there overrides the defaults for this run only, and **Clear** returns to them. Your saved workflow stays unchanged, and so do its permissions.
 3. Fill in the inputs. A note explains that later steps can reuse these selections in this run. Then review **Steps**. It lists every call in the source, including a call that this run may skip. Each step shows its prompt or command, agent and permission mode. Open a step for its resolved executor, folder, model, provider and Script restriction. A model or project that the workflow picks later is shown as **Chosen later**.
-4. When several executors are configured, choose one for a project field to see that executor's pinned paths. Open **Advanced options** for an optional launch limit. An empty limit means no limit.
+4. When several executors are configured, choose one for a project field to see that executor's pinned paths. Open **Run defaults** and set **Launch budget** for an optional launch limit. An empty budget means no limit.
 5. Choose **Run**. When a step uses bypass, the button reads **Run with bypass** and a notice explains that those agents can use provider tools without asking. Script rules still apply.
 
 A manual workflow agent may pause on an Ask rule. Answer it in that agent's chat. Workflow questions appear in the run. A scheduled run never runs in bypass and never approves Ask on its own.

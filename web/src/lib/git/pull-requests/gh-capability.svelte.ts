@@ -1,6 +1,7 @@
 import type { GhAvailabilityReason, GhStatusResponse } from '$shared/gh';
 import { getGhStatus } from '$lib/api/gh.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface GhExecutorCapabilityContext {
 	available: boolean;
@@ -142,7 +143,7 @@ export class GhExecutorCapabilityStore implements GhExecutorCapabilityContext {
 			this.host = null;
 			this.hasChecked = true;
 			this.lastError =
-				error instanceof Error ? error.message : 'Failed to check GitHub CLI status.';
+				error instanceof Error ? error.message : m.settings_gh_check_failed();
 		} finally {
 			if (generation === this.#loadGeneration) {
 				this.isLoading = false;

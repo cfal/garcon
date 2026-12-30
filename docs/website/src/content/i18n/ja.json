@@ -1,0 +1,22 @@
+{
+  "search.label": "マニュアルを検索",
+  "diagram.browser": "ブラウザー",
+  "diagram.browserLink": "HTTPS と WebSocket",
+  "diagram.controller": "Garcon コントローラー",
+  "diagram.localExecutor": "コントローラーホスト上のローカル実行環境",
+  "diagram.executorLink": "実行環境との暗号化接続",
+  "diagram.developmentMachine": "開発マシン",
+  "diagram.buildMachine": "ビルドマシン",
+  "diagram.remoteExecutor": "リモート実行環境",
+  "diagram.caption": "各実行環境は、それぞれ独自のファイル、認証情報、ツールを使用します。",
+  "sidebar.start": "はじめに",
+  "sidebar.workspace": "ワークスペース",
+  "sidebar.context": "コンテキスト",
+  "sidebar.development": "開発",
+  "sidebar.agents": "エージェントとプロバイダー",
+  "sidebar.machines": "マシン",
+  "sidebar.automation": "自動化",
+  "sidebar.operations": "運用",
+  "sidebar.reference": "リファレンス",
+  "sidebar.website": "Garcon ウェブサイト"
+}

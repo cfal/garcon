@@ -46,9 +46,9 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       const wizard = page.getByRole('dialog');
       const body = wizard.locator(':scope > div.overflow-y-auto');
-      await browserExpect(wizard.getByRole('heading', { name: 'Welcome to Garcon' })).toBeVisible();
+      await browserExpect(wizard.getByRole('heading', { name: 'One workspace for your agents' })).toBeVisible();
       const titles = [
-        'Welcome to Garcon',
+        'One workspace for your agents',
         'Choose your theme',
         'Arrange your sidebar',
         'Chat display',
@@ -262,7 +262,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
       await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
       await page.getByRole('tab', { name: 'Behavior', exact: true }).click();
       await page.getByRole('button', { name: 'Restart setup wizard', exact: true }).click();
-      await browserExpect(wizard.getByRole('heading', { name: 'Welcome to Garcon' })).toBeVisible();
+      await browserExpect(wizard.getByRole('heading', { name: 'One workspace for your agents' })).toBeVisible();
       await page.keyboard.press('Escape');
       await browserExpect(wizard).toHaveCount(0);
       await page.reload();
@@ -297,7 +297,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
       await expectUsableWorkspace(page);
       await page.evaluate(() => localStorage.removeItem('pref_local_settings'));
       await page.reload();
-      await browserExpect(wizard.getByRole('heading', { name: 'Welcome to Garcon' })).toBeVisible();
+      await browserExpect(wizard.getByRole('heading', { name: 'One workspace for your agents' })).toBeVisible();
       await wizard.getByRole('button', { name: 'Close', exact: true }).click();
       await page.reload();
       await expectUsableWorkspace(page);

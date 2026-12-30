@@ -75,7 +75,7 @@
 									chatItemLayout={options.chatItemLayout}
 									executorLabel={!row.executorGrouped &&
 									row.chat.executorId === PREVIEW_REMOTE_EXECUTOR_ID
-										? 'Remote'
+										? m.executors_remote_label()
 										: undefined}
 								>
 									{#snippet titlePrefix()}

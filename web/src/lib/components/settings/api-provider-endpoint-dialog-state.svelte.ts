@@ -363,7 +363,7 @@ export class ApiProviderEndpointDialogState {
 	async save(): Promise<void> {
 		if (!this.canSave) return;
 		if (this.apiProviderId && !sameExecutorIds(this.#savedExecutorIds, this.options.providers.executorIdsFor(this.apiProviderId))) {
-			this.error = 'Executor access changed while this profile was open. Reopen it before saving.';
+			this.error = m.settings_api_provider_access_changed();
 			return;
 		}
 		const catalog = this.options.modelCatalog;
@@ -401,7 +401,7 @@ export class ApiProviderEndpointDialogState {
 				if (!receivedSave && (!(err instanceof ApiError) || isIntermediaryResponse(err)
 					|| err.errorCode === 'API_PROVIDER_STORAGE_UNAVAILABLE')) {
 					this.#saveUnconfirmed = true;
-					this.error = 'Save could not be confirmed. Close this editor and reload providers before trying again.';
+					this.error = m.settings_api_provider_save_unconfirmed();
 				}
 			}
 		} finally {

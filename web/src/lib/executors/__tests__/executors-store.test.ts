@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as m from '$lib/paraglide/messages.js';
+import { overwriteGetLocale } from '$lib/paraglide/runtime.js';
 import type { ExecutorSnapshot } from '$shared/executors';
-import { ExecutorsStore, executorStatus } from '../executors-store.svelte.ts';
+import {
+	ExecutorsStore,
+	executorStatus,
+	localizeExecutorLabels,
+} from '../executors-store.svelte.ts';
 import { localExecutor, remoteExecutor } from './fixtures';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -202,4 +208,35 @@ it('does not renew the retry budget when an external refresh joins a retry', asy
 	await vi.advanceTimersByTimeAsync(30_000);
 	expect(read).toHaveBeenCalledTimes(5);
 	store.destroy();
+});
+
+it('names the controller machine in the chosen language', () => {
+	overwriteGetLocale(() => 'ja');
+	try {
+		const translated = m.executors_local({}, { locale: 'ja' });
+		expect(translated).not.toBe(localExecutor.label);
+		const store = new ExecutorsStore();
+		expect(store.label('local')).toBe(translated);
+		store.applySnapshot([localExecutor, remoteExecutor]);
+		expect(store.executors.map((executor) => executor.label)).toEqual([
+			translated,
+			remoteExecutor.label,
+		]);
+	} finally {
+		overwriteGetLocale(() => 'en');
+	}
+});
+
+it('keeps the server Local label when a remote executor uses the translated name', () => {
+	const translated = 'Controller machine';
+	expect(
+		localizeExecutorLabels(
+			[localExecutor, { ...remoteExecutor, label: ` ${translated.toUpperCase()} ` }],
+			translated,
+		).map((executor) => executor.label),
+	).toEqual([localExecutor.label, ` ${translated.toUpperCase()} `]);
+	expect(localizeExecutorLabels([localExecutor, remoteExecutor], translated)).toEqual([
+		{ ...localExecutor, label: translated },
+		remoteExecutor,
+	]);
 });

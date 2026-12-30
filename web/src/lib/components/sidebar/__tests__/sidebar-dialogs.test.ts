@@ -226,7 +226,7 @@ describe('Sidebar dialogs', () => {
 		}
 	});
 
-	it('submits a validated project path and keeps server errors inline', async () => {
+	it('submits a validated project path, ignores composing Enter and keeps server errors inline', async () => {
 		vi.useFakeTimers();
 		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });
 		const onClose = vi.fn();
@@ -262,7 +262,10 @@ describe('Sidebar dialogs', () => {
 			});
 
 			const updateButton = await screen.findByRole('button', { name: 'Update path' });
-			await fireEvent.click(updateButton);
+			await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+			await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+			expect(onConfirm).not.toHaveBeenCalled();
+			await fireEvent.keyDown(input, { key: 'Enter' });
 
 			await screen.findByText(/wait for the active turn/i);
 			expect(onClose).not.toHaveBeenCalled();
