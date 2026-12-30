@@ -49,3 +49,6 @@ ignored = ["tauri-build"]
 [profile.dev]
 debug = 0
 incremental = false
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "=0.21.1"

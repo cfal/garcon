@@ -1,6 +1,6 @@
 use crate::switcher::ServerWindow;
 use serde::Serialize;
-#[cfg(any(desktop, target_os = "ios", test))]
+#[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
 use url::Url;
 
 #[cfg(any(desktop, test))]
@@ -14,7 +14,7 @@ pub(crate) struct WindowPlacement {
 #[derive(Clone)]
 pub(crate) struct ConnectionTarget {
     pub server: ServerWindow,
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub url: Url,
     #[cfg(any(desktop, test))]
     pub placement: Option<WindowPlacement>,
@@ -23,7 +23,7 @@ pub(crate) struct ConnectionTarget {
 pub(crate) struct ConnectionAttempt {
     pub id: u64,
     pub target: ConnectionTarget,
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub source: Option<u64>,
     pub prepared: bool,
     pub ready: bool,
@@ -46,7 +46,7 @@ pub(crate) struct ConnectionStatus {
 }
 
 impl ConnectionAttempt {
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub(crate) fn new(id: u64, target: ConnectionTarget, source: Option<u64>) -> Self {
         Self {
             id,

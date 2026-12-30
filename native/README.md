@@ -8,10 +8,10 @@ server-entry page, not `web/build`, Bun, providers, or a local execution runtime
 The selected server serves the existing UI and owns all execution. Its **Local**
 executor is local to that server, not the phone or desktop client.
 
-**Android is currently build-only:** its APK displays the launcher but the Rust
-host disables server connections. Android's navigation callback does not cover
-POST forms or their method-preserving redirects. A tested native request guard
-is required before enabling remote pages. **iOS retains its confined
+Android uses one guarded WebView. The host restricts launcher IPC to the
+launcher origin, blocks top-level POST and confines server navigation to
+the active mount. Unsupported WebViews require an update.
+**iOS retains its confined
 per-scene WebView connection flow** and adds an in-session server switcher, reload,
 and confirmation-gated external links through the associated app or default
 browser. Its iPad keyboard integration uses
@@ -19,7 +19,7 @@ public UIKit APIs to suppress the input accessory and shortcut bars and to
 deliver Ctrl+Enter only while the focused composer is eligible. The desktop chooser uses separate native windows; it is
 not assumed to work on mobile. Physical iPad interaction and App Store
 distribution remain unverified. See
-[platform gates and the pinned Android blocker](PLATFORM_READINESS.md) for the
+[platform gates and Android coverage](PLATFORM_READINESS.md) for the
 regression harness, distribution preflight, and readiness matrix.
 
 ```mermaid
@@ -74,9 +74,8 @@ WebView content via `NSAllowsArbitraryLoadsInWebContent`, not a general native
 networking exception. Apple runtime verification and App Store justification
 remain platform/distribution gates. No certificate bypass, native HTTP bridge,
 or controller CORS change is introduced.
-Android's upstream debug template permits cleartext subresources platform-wide;
-the launcher's URL admission rule is not a network-wide restriction, and Android
-server connections remain disabled.
+Android allows cleartext traffic for LAN deployments and trusts system TLS
+certificates. Navigation checks do not restrict all subresource traffic.
 
 ## Builds
 
@@ -91,6 +90,7 @@ export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
 rustup target add aarch64-linux-android x86_64-linux-android
 bun run build
 bun run tauri android init --ci --skip-targets-install
+bun run android:prepare
 bun run tauri android build --ci --debug --apk --target aarch64 --target x86_64
 
 # iOS simulator, on an Apple Silicon macOS host with full Xcode.
@@ -134,10 +134,10 @@ It does not publish releases or use signing secrets. Its artifacts are:
 - Linux x64: `.deb` and AppImage, built on Ubuntu 22.04.
 - Windows x64: unsigned NSIS installer.
 - macOS arm64 and x64: unsigned/unnotarized DMGs, each built on a matching Mac.
-- Android: build-only debug APK for arm64 and x86_64; connections disabled.
+- Android: CI-only debug APK for arm64 and x86_64.
 - iOS: unsigned simulator `.app` zip matching the runner architecture.
 
-The [release workflow](../docs/releases.md) attaches all six targets as separate
+The [release workflow](../docs/releases.md) attaches five non-Android targets as separate
 `garcon-native-preview-*` ZIPs, each containing its original package(s), blocker
 manifest, and license. Hosting these previews does not change their qualification
 or enable `distribution release`. Extract before installing; AppImages need
@@ -267,7 +267,7 @@ Windows, macOS, or mobile interaction correctness.
   on iPhone returns to the chooser in place. Remote pages have no native IPC grants.
   Scene identifiers retain up to 32 server bindings and in-mount routes across
   background disconnects. Explicit close removes the binding and keeps recents.
-  Android connections remain disabled independently.
+- Android uses **Open server** to return to the launcher within the same activity.
 - Opening never closes or replaces another server window. Each window has its own
   deployment-bound navigation and external-link checks. Closing one window leaves
   the others running; closing the last server window returns to the chooser.
@@ -604,9 +604,11 @@ Desktop local-server bundling, native UX parity, signing/notarization, and store
 submission are separate milestones. A website wrapper can face App Store
 minimum-functionality review even after it is signed or its assets are bundled.
 
-Android connections remain disabled until the
-[pre-network loading guard and regression requirements](PLATFORM_READINESS.md#android-loading-blocker)
-are met. JavaScript or stopping a page after load is not a request boundary.
+For signed Android releases, follow the [operator plan](ANDROID_RELEASE_PLAN.md).
+From the repository root, run `bun native/scripts/android-release.ts` with
+`--sha`, `--version-code` and `--output`. Keep signing files private outside the
+checkout. The operator verifies both APK and AAB before writing a receipt.
+Physical device and upgrade checks remain required before distribution.
 
 ## References
 

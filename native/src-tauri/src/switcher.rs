@@ -1,4 +1,4 @@
-#[cfg(any(desktop, target_os = "ios", test))]
+#[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
 use crate::connection::ConnectionTarget;
 use crate::{
     connection::{ConnectionAttempt, ConnectionStatus},
@@ -8,7 +8,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 use url::Url;
 
 #[cfg(any(target_os = "ios", test))]
@@ -24,7 +24,7 @@ pub(crate) fn parse_background_color(value: &str) -> Option<[u8; 3]> {
 #[cfg(any(desktop, target_os = "ios"))]
 pub(crate) const CHOOSER_UPDATE_EVENT: &str = "garcon-chooser-update";
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SingleWebviewCapture {
     pub id: u64,
@@ -54,7 +54,7 @@ pub(crate) struct CommittedPageLoadOutcome {
     pub return_to_launcher: bool,
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PendingReload {
     capture: SingleWebviewCapture,
@@ -63,6 +63,17 @@ pub(crate) struct PendingReload {
     from_termination: bool,
 }
 
+#[cfg(target_os = "android")]
+impl PendingReload {
+    pub(crate) fn android(capture: SingleWebviewCapture, target: Url) -> Self {
+        Self {
+            capture,
+            target,
+            dispatched: true,
+            from_termination: false,
+        }
+    }
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerChoices {
@@ -139,6 +150,10 @@ pub(crate) fn first_application_scene<T>(
 
 #[derive(Default)]
 pub(crate) struct WindowState {
+    #[cfg(any(target_os = "android", test))]
+    pending_restore: Option<ConnectionTarget>,
+    #[cfg(target_os = "android")]
+    pub android: crate::android_webview::Session,
     #[cfg(any(target_os = "ios", test))]
     pub scene_id: Option<String>,
     #[cfg(any(target_os = "ios", test))]
@@ -148,7 +163,7 @@ pub(crate) struct WindowState {
     #[cfg(any(target_os = "ios", test))]
     pub termination_history: Option<std::time::Instant>,
     pub generation: u64,
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     next_window_id: u64,
     pub windows: BTreeMap<u64, ServerWindow>,
     pub chooser_source: Option<u64>,
@@ -157,23 +172,23 @@ pub(crate) struct WindowState {
     pub chooser_open: bool,
     #[cfg(any(desktop, test))]
     pub chooser_focused: bool,
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub chooser_return_pending: bool,
     #[cfg(any(target_os = "ios", test))]
     forget_scene_on_local_commit: bool,
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub committed_url: Option<Url>,
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub document_url: Option<Url>,
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub provisional_url: Option<Url>,
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub navigation_pending: bool,
     #[cfg(any(target_os = "ios", test))]
     pub desired_steer_shortcut: bool,
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub reload_pending: Option<PendingReload>,
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub document_generation: u64,
     #[cfg(target_os = "ios")]
     pub external_launch_gate: crate::external_links::LaunchGate,
@@ -190,6 +205,17 @@ impl Switcher {
             #[cfg(any(target_os = "ios", test))]
             ios_windows: BTreeMap::new(),
         }
+    }
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn begin_android(
+        &mut self,
+        generation: u64,
+        deployment: Deployment,
+        name: Option<String>,
+        dev: Option<&Url>,
+    ) -> Result<u64, String> {
+        self.desktop
+            .begin_single_webview(&mut self.selection, generation, deployment, name, dev)
     }
     pub(crate) fn for_window(&mut self, label: &str) -> Result<&mut WindowState, String> {
         #[cfg(target_os = "ios")]
@@ -237,6 +263,61 @@ impl Switcher {
     }
 }
 impl WindowState {
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    fn begin_single_webview(
+        &mut self,
+        selection: &mut Result<ServerSelection, String>,
+        generation: u64,
+        deployment: Deployment,
+        name: Option<String>,
+        dev_url: Option<&Url>,
+    ) -> Result<u64, String> {
+        if crate::platform::is_reserved_launcher_origin(deployment.url(), dev_url) {
+            return Err("The selected URL is reserved for the Garcon launcher.".into());
+        }
+        self.begin_for(selection, generation, deployment, name)
+    }
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn snapshot_android(&mut self) {
+        if !self.chooser_return_pending
+            && self.attempt.is_none()
+            && let Some(server) = self.windows.values().next_back()
+            && let Some(url) = self
+                .document_url
+                .as_ref()
+                .filter(|u| server.deployment.allows(u))
+        {
+            self.pending_restore = Some(ConnectionTarget {
+                server: server.clone(),
+                url: url.clone(),
+                #[cfg(any(desktop, test))]
+                placement: None,
+            });
+        }
+        self.reset_single_webview_to_launcher();
+    }
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn consume_restore(&mut self) -> Option<u64> {
+        let target = self.pending_restore.take()?;
+        Some(self.start_attempt(target, None))
+    }
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn clear_restore(&mut self) {
+        self.pending_restore = None;
+    }
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn can_allow_launcher_subresources(&self) -> bool {
+        self.active_deployment().is_none() || self.chooser_return_pending || self.attempt.is_some()
+    }
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn fail_single_webview_attempt(&mut self, message: String) {
+        let mut attempt = self.attempt.take();
+        self.reset_single_webview_to_launcher();
+        if let Some(a) = attempt.as_mut() {
+            a.failure = Some(message);
+        }
+        self.attempt = attempt;
+    }
     fn new() -> Self {
         Self {
             chooser_open: true,
@@ -250,12 +331,15 @@ impl WindowState {
             .map(|window| &window.deployment)
     }
 
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub(crate) fn commit_document(&mut self) -> u64 {
-        self.forget_scene_on_local_commit = false;
+        #[cfg(any(target_os = "ios", test))]
+        {
+            self.forget_scene_on_local_commit = false;
+            self.steer_shortcut_generation += 1;
+            self.desired_steer_shortcut = false;
+        }
         self.document_generation += 1;
-        self.steer_shortcut_generation += 1;
-        self.desired_steer_shortcut = false;
         self.document_generation
     }
 
@@ -312,15 +396,15 @@ impl WindowState {
         Some(self.reset_single_webview_to_launcher().0)
     }
 
-    #[cfg(any(target_os = "ios", test))]
-    fn clear_ios_navigation_state(&mut self) {
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    fn clear_mobile_navigation_state(&mut self) {
         self.committed_url = None;
         self.document_url = None;
         self.provisional_url = None;
         self.navigation_pending = false;
         self.reload_pending = None;
     }
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub(crate) fn reset_single_webview_to_launcher(&mut self) -> (u64, u64) {
         self.windows.clear();
         self.attempt = None;
@@ -332,7 +416,7 @@ impl WindowState {
             self.chooser_focused = false;
         }
         self.chooser_return_pending = false;
-        self.clear_ios_navigation_state();
+        self.clear_mobile_navigation_state();
         self.commit_document();
         self.generation += 1;
         (self.generation, self.document_generation)
@@ -704,7 +788,7 @@ impl WindowState {
             let _ = self.cancel_attempt(id);
         }
         self.windows.clear();
-        self.clear_ios_navigation_state();
+        self.clear_mobile_navigation_state();
         self.chooser_source = None;
         self.focused_window = None;
         self.chooser_open = true;
@@ -725,7 +809,7 @@ impl WindowState {
         self.navigation_pending = false;
         self.commit_document();
         if crate::platform::is_local_launcher_url(url, dev_url) {
-            self.clear_ios_navigation_state();
+            self.clear_mobile_navigation_state();
             if self.chooser_return_pending {
                 let generation = self.generation;
                 let refresh_launcher = self.finalize_chooser_return(generation).is_some();
@@ -820,7 +904,7 @@ impl WindowState {
         Ok(())
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     fn begin_for(
         &mut self,
         selection: &mut Result<ServerSelection, String>,
@@ -836,7 +920,7 @@ impl WindowState {
         let url = deployment.url().clone();
         Ok(self.start_named_attempt(deployment, name, url))
     }
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     fn start_named_attempt(
         &mut self,
         deployment: Deployment,
@@ -878,24 +962,24 @@ impl WindowState {
         Ok(self.start_attempt(target, Some(source)))
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     fn start_attempt(&mut self, target: ConnectionTarget, source: Option<u64>) -> u64 {
         self.next_window_id += 1;
         let id = self.next_window_id;
-        #[cfg(any(target_os = "ios", test))]
+        #[cfg(any(target_os = "ios", target_os = "android", test))]
         {
-            self.clear_ios_navigation_state();
+            self.clear_mobile_navigation_state();
         }
         self.windows.insert(id, target.server.clone());
         self.attempt = Some(ConnectionAttempt::new(id, target, source));
-        #[cfg(any(target_os = "ios", test))]
+        #[cfg(any(target_os = "ios", target_os = "android", test))]
         self.commit_document();
         self.generation += 1;
         self.chooser_open = true;
         id
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub(crate) fn attempt(&self, id: u64) -> Result<&ConnectionAttempt, String> {
         self.attempt
             .as_ref()
@@ -903,28 +987,28 @@ impl WindowState {
             .ok_or_else(|| "The connection attempt changed.".into())
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub(crate) fn attempt_mut(&mut self, id: u64) -> Option<&mut ConnectionAttempt> {
         self.attempt.as_mut().filter(|attempt| attempt.id == id)
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub(crate) fn cancel_attempt(&mut self, id: u64) -> Result<(), String> {
         self.attempt(id)?;
         self.attempt = None;
         self.windows.remove(&id);
-        #[cfg(any(target_os = "ios", test))]
+        #[cfg(any(target_os = "ios", target_os = "android", test))]
         {
-            self.clear_ios_navigation_state();
+            self.clear_mobile_navigation_state();
         }
-        #[cfg(any(target_os = "ios", test))]
+        #[cfg(any(target_os = "ios", target_os = "android", test))]
         self.commit_document();
         self.generation += 1;
         self.chooser_open = true;
         Ok(())
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub(crate) fn retry_attempt(&mut self, id: u64) -> Result<u64, String> {
         let attempt = self.attempt(id)?;
         if !attempt.can_retry() {
@@ -936,11 +1020,11 @@ impl WindowState {
         Ok(self.start_attempt(target, source))
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub(crate) fn complete_attempt(&mut self, id: u64) -> Result<Option<u64>, String> {
         let source = self.attempt(id)?.source;
         self.attempt = None;
-        #[cfg(any(target_os = "ios", test))]
+        #[cfg(any(target_os = "ios", target_os = "android", test))]
         self.commit_document();
         self.chooser_open = false;
         self.generation += 1;
@@ -1130,15 +1214,13 @@ impl Switcher {
         name: Option<String>,
         dev_url: Option<&Url>,
     ) -> Result<(u64, u64), String> {
-        if crate::platform::is_reserved_launcher_origin(deployment.url(), dev_url) {
-            return Err("The selected URL is reserved for the Garcon launcher.".into());
-        }
         let w = self
             .ios_windows
             .get_mut(label)
             .filter(|w| !w.closing)
             .ok_or("Window closed.")?;
-        let id = w.begin_for(&mut self.selection, generation, deployment, name)?;
+        let id =
+            w.begin_single_webview(&mut self.selection, generation, deployment, name, dev_url)?;
         Ok((id, w.generation))
     }
     pub(crate) fn begin_ios_restore(
@@ -1269,6 +1351,37 @@ mod tests {
         )
     }
 
+    #[test]
+    fn android_recreation_and_failed_attempt_preserve_launcher_access() {
+        let (mut host, path) = fixture("android-restore");
+        let d = Deployment::parse("https://example.org/m/").unwrap();
+        assert!(
+            host.begin_android(
+                0,
+                Deployment::parse("http://ipc.localhost/").unwrap(),
+                None,
+                None
+            )
+            .is_err()
+        );
+        open(&mut host, d.url().as_str(), None);
+        assert!(!host.can_allow_launcher_subresources());
+        host.document_url = Some(d.url().join("chat").unwrap());
+        host.snapshot_android();
+        assert!(host.can_allow_launcher_subresources());
+        let id = host.consume_restore().unwrap();
+        assert!(host.consume_restore().is_none());
+        assert_eq!(host.attempt(id).unwrap().target.url.path(), "/m/chat");
+        host.fail_single_webview_attempt("offline".into());
+        assert!(host.can_allow_launcher_subresources());
+        assert!(host.attempt(id).unwrap().can_retry());
+        host.cancel_attempt(id).unwrap();
+        open(&mut host, d.url().as_str(), None);
+        host.snapshot_android();
+        host.clear_restore();
+        assert!(host.consume_restore().is_none());
+        std::fs::remove_dir_all(path).unwrap();
+    }
     fn open(host: &mut Switcher, url: &str, name: Option<&str>) -> u64 {
         let id = host
             .begin(

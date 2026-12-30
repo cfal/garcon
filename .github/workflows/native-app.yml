@@ -107,7 +107,7 @@ jobs:
           set -eo pipefail
           cargo test --locked --manifest-path native/src-tauri/Cargo.toml --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-no-debug.log"
           bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/platform-no-debug.log" \
-            platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching \
+            platform::tests::enables_mobile_single_webview_without_mobile_switching \
             platform::tests::ios_main_changes_from_local_launcher_to_the_confined_deployment \
             platform::tests::desktop_and_disabled_main_never_admit_remote_content \
             platform::tests::accepts_only_the_local_launcher_routes \
@@ -115,7 +115,7 @@ jobs:
             platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined
           cargo test --locked --manifest-path native/src-tauri/Cargo.toml --features tauri/custom-protocol --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-custom-protocol.log"
           bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/platform-custom-protocol.log" \
-            platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching \
+            platform::tests::enables_mobile_single_webview_without_mobile_switching \
             platform::tests::ios_main_changes_from_local_launcher_to_the_confined_deployment \
             platform::tests::desktop_and_disabled_main_never_admit_remote_content \
             platform::tests::accepts_only_the_local_launcher_routes \
@@ -154,14 +154,14 @@ jobs:
           if-no-files-found: ignore
 
   android:
-    name: Android build-only APK and safety regressions
+    name: Android APK and navigation regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
       run:
         working-directory: native
     env:
-      GRADLE_OPTS: -Dorg.gradle.workers.max=1 -Dorg.gradle.daemon=false
+      GRADLE_OPTS: -Dorg.gradle.workers.max=1 -Dorg.gradle.daemon=false -Dorg.gradle.configuration-cache=false
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -191,10 +191,16 @@ jobs:
         run: bun run build
       - name: Generate Android project
         run: bun run tauri android init --ci --skip-targets-install
+      - name: Prepare tracked Android host overlay
+        run: bun scripts/android-prepare.js
       - name: Use Google's Maven Central mirror for Android builds
         run: install -Dm644 scripts/android-ci.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/garcon-android.gradle"
       - name: Build Android APK
         run: bun run tauri android build --ci --debug --apk --target aarch64 --target x86_64
+      - name: Build unsigned release APK (R8)
+        run: bun run tauri android build --ci --apk --target aarch64 --target x86_64
+      - name: Verify unsigned release APK
+        run: bun scripts/verify-android-release.ts --unsigned
       - name: Prepare tracked Android safety tests
         run: bun run test:android:prepare
       - name: Compile Android safety tests against the built host
@@ -204,7 +210,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-garcon-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Android fail-closed and callback-gap regressions
+      - name: Android navigation guard and lifecycle regressions
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -214,13 +220,34 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: native
-          script: src-tauri/gen/android/gradlew -p src-tauri/gen/android :app:connectedUniversalDebugAndroidTest -x :app:rustBuildUniversalDebug --no-daemon --max-workers=1
-      - name: Validate build-only APK
+          script: >-
+            src-tauri/gen/android/gradlew -p src-tauri/gen/android :app:connectedUniversalDebugAndroidTest -x :app:rustBuildUniversalDebug --no-daemon --max-workers=1 &&
+            bash -euo pipefail -c '
+            umask 077;
+            trap "rm -f -- \"$RUNNER_TEMP\"/r8-smoke.*" EXIT;
+            export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH";
+            adb uninstall com.garconcode.garcon || true;
+            export SMOKE_PASSWORD=$(openssl rand -hex 24);
+            keytool -genkeypair -alias smoke -keyalg RSA -storetype PKCS12 -dname "CN=CI" -validity 1
+            -keystore "$RUNNER_TEMP/r8-smoke.p12" -storepass:env SMOKE_PASSWORD;
+            zipalign -P 16 -f 4 src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk "$RUNNER_TEMP/r8-smoke.aligned.apk";
+            apksigner sign --ks "$RUNNER_TEMP/r8-smoke.p12" --ks-pass env:SMOKE_PASSWORD
+            --out "$RUNNER_TEMP/r8-smoke.apk" "$RUNNER_TEMP/r8-smoke.aligned.apk";
+            unset SMOKE_PASSWORD;
+            adb install "$RUNNER_TEMP/r8-smoke.apk";
+            adb logcat -c;
+            adb shell am start -W -n com.garconcode.garcon/.MainActivity;
+            sleep 5;
+            pid=$(adb shell pidof com.garconcode.garcon);
+            test -n "$pid";
+            adb logcat -d > "$RUNNER_TEMP/r8-smoke.log";
+            if grep -E "FATAL EXCEPTION|UnsatisfiedLinkError" "$RUNNER_TEMP/r8-smoke.log"; then exit 1; fi'
+      - name: Validate preview debug APK
         run: bun run distribution preview android
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: garcon-native-android-build-only-debug
+          name: native-android-debug
           path: |
             native/src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
             native/artifacts/distribution-android.json

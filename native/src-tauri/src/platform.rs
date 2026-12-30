@@ -1,13 +1,13 @@
 use crate::deployment::Deployment;
 use url::Url;
 
-#[cfg(any(desktop, target_os = "ios", test))]
+#[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
 pub(crate) const CLOSE_WINDOW_REQUEST: &str = "garcon-host://close-window/";
-#[cfg(any(desktop, target_os = "ios", test))]
+#[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
 pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
-#[cfg(any(desktop, target_os = "ios", test))]
+#[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
 pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
-#[cfg(any(desktop, target_os = "ios", test))]
+#[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
 pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub(crate) enum ConnectionMode {
     Switcher,
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SingleWebviewNavigation {
     Allow,
@@ -53,13 +53,13 @@ pub(crate) fn plan_bridge_script_refresh<S: AsRef<str>>(
 
 pub(crate) fn connection_mode(target_os: &str) -> ConnectionMode {
     match target_os {
-        "ios" => ConnectionMode::SingleWebview,
+        "ios" | "android" => ConnectionMode::SingleWebview,
         "linux" | "windows" | "macos" => ConnectionMode::Switcher,
         _ => ConnectionMode::Disabled,
     }
 }
 
-#[cfg(any(not(target_os = "ios"), test))]
+#[cfg(any(desktop, test))]
 pub(crate) fn main_navigation_allowed(
     mode: ConnectionMode,
     active: Option<&Deployment>,
@@ -74,7 +74,7 @@ pub(crate) fn main_navigation_allowed(
     launcher_url_allowed(url, dev_url)
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) fn single_webview_navigation(
     active: Option<&Deployment>,
     chooser_return_pending: bool,
@@ -82,6 +82,27 @@ pub(crate) fn single_webview_navigation(
     url: &Url,
     dev_url: Option<&Url>,
 ) -> SingleWebviewNavigation {
+    single_webview_navigation_for_request(
+        active,
+        chooser_return_pending,
+        attempt_pending,
+        url,
+        dev_url,
+        false,
+    )
+}
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+pub(crate) fn single_webview_navigation_for_request(
+    active: Option<&Deployment>,
+    chooser_return_pending: bool,
+    attempt_pending: bool,
+    url: &Url,
+    dev_url: Option<&Url>,
+    is_redirect: bool,
+) -> SingleWebviewNavigation {
+    if is_redirect && (is_reserved_launcher_origin(url, dev_url) || url.scheme() == "garcon-host") {
+        return SingleWebviewNavigation::Deny;
+    }
     if is_reserved_launcher_origin(url, dev_url) {
         return if (active.is_none() || chooser_return_pending || attempt_pending)
             && launcher_url_allowed(url, dev_url)
@@ -103,8 +124,8 @@ pub(crate) fn single_webview_navigation(
     }
     if active.allows(url) {
         SingleWebviewNavigation::Allow
-    } else if crate::external_links::destination(active, active.url().as_str(), url.as_str())
-        .is_some()
+    } else if !is_redirect
+        && crate::external_links::destination(active, active.url().as_str(), url.as_str()).is_some()
     {
         SingleWebviewNavigation::PromptExternal
     } else {
@@ -113,27 +134,115 @@ pub(crate) fn single_webview_navigation(
 }
 
 pub(crate) fn is_reserved_launcher_origin(url: &Url, dev_url: Option<&Url>) -> bool {
-    let local = matches!(
-        (url.scheme(), url.host_str()),
-        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
-    ) && url.port().is_none();
+    let local = matches!(url.scheme(), "tauri" | "ipc")
+        || matches!(
+            (url.scheme(), url.host_str()),
+            ("http" | "https", Some("tauri.localhost" | "ipc.localhost"))
+        );
     let dev = tauri::is_dev() && dev_url.is_some_and(|dev| dev.origin() == url.origin());
-    (local || dev) && url.username().is_empty() && url.password().is_none()
+    local || dev
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) fn is_local_launcher_url(url: &Url, dev_url: Option<&Url>) -> bool {
     launcher_url_allowed(url, dev_url)
 }
 
 fn launcher_url_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
-    is_reserved_launcher_origin(url, dev_url) && matches!(url.path(), "" | "/" | "/index.html")
+    let local = matches!(
+        (url.scheme(), url.host_str()),
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+    ) && url.port().is_none();
+    let dev = tauri::is_dev() && dev_url.is_some_and(|dev| dev.origin() == url.origin());
+    (local || dev)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "" | "/" | "/index.html")
 }
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn should_prompt_local_network_permission(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => {
+            ip.is_private() || ip.is_link_local() || matches!(ip.octets(), [100, 64..=127, _, _])
+        }
+        Some(url::Host::Ipv6(ip)) => ip.is_unique_local() || ip.is_unicast_link_local(),
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name != "localhost" && (!name.contains('.') || name.ends_with(".local"))
+        }
+        None => false,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn reserved_ports_and_redirects() {
+        let d = Deployment::parse("https://example.org/").unwrap();
+        for input in [
+            "ipc://anything",
+            "tauri://other:900",
+            "http://ipc.localhost:888/",
+            "https://tauri.localhost:4000/",
+            "http://tauri.localhost/",
+        ] {
+            let url = Url::parse(input).unwrap();
+            assert!(is_reserved_launcher_origin(&url, None));
+            assert_eq!(
+                single_webview_navigation_for_request(Some(&d), false, true, &url, None, true),
+                SingleWebviewNavigation::Deny
+            );
+        }
+        let url = Url::parse("https://tauri.app/").unwrap();
+        assert!(!is_reserved_launcher_origin(&url, None));
+        assert_eq!(
+            single_webview_navigation_for_request(Some(&d), false, true, &url, None, true),
+            SingleWebviewNavigation::Deny
+        );
+    }
+    #[test]
+    fn local_network_ranges() {
+        for (hosts, prompt) in [
+            (
+                &[
+                    "10.0.0.1",
+                    "172.16.0.1",
+                    "192.168.1.1",
+                    "100.64.0.1",
+                    "100.127.255.255",
+                    "169.254.1.1",
+                    "[fc00::1]",
+                    "[fe80::2]",
+                    "nas.local",
+                    "printer",
+                ][..],
+                true,
+            ),
+            (
+                &[
+                    "localhost",
+                    "127.1.2.3",
+                    "[::1]",
+                    "100.128.0.1",
+                    "100.63.0.1",
+                    "example.com",
+                    "[2001::1]",
+                ][..],
+                false,
+            ),
+        ] {
+            for host in hosts {
+                assert_eq!(
+                    should_prompt_local_network_permission(
+                        &Url::parse(&format!("http://{host}/")).unwrap()
+                    ),
+                    prompt
+                );
+            }
+        }
+    }
     fn bridge(hardware: bool) -> String {
         format!(
             "{}(false, true, null, true, {hardware});",
@@ -174,9 +283,9 @@ mod tests {
     }
 
     #[test]
-    fn preserves_ios_connections_without_enabling_android_or_mobile_switching() {
+    fn enables_mobile_single_webview_without_mobile_switching() {
         assert_eq!(connection_mode("ios"), ConnectionMode::SingleWebview);
-        assert_eq!(connection_mode("android"), ConnectionMode::Disabled);
+        assert_eq!(connection_mode("android"), ConnectionMode::SingleWebview);
         assert_eq!(connection_mode("unknown"), ConnectionMode::Disabled);
         for platform in ["linux", "windows", "macos"] {
             assert_eq!(connection_mode(platform), ConnectionMode::Switcher);

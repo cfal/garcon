@@ -892,6 +892,7 @@ version = "0.5.2"
 dependencies = [
  "block2",
  "gtk",
+ "jni",
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",

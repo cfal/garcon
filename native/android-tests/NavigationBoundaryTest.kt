@@ -1,12 +1,9 @@
 package com.garconcode.garcon
 
-import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import okhttp3.mockwebserver.MockResponse
@@ -16,7 +13,6 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.ByteArrayInputStream
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -66,107 +62,197 @@ class NavigationBoundaryTest {
     }
 
     @Test
-    fun hostRejectsConnectionsBeforeAndAfterActivityRecreation() {
-        assertEquals("The host must outlive instrumentation reporting", "false",
-            InstrumentationRegistry.getArguments().getString("waitForActivitiesToComplete"))
-        server().use { destination ->
-            // Closing the last Tauri activity exits the runner before it can report results.
-            // The dedicated emulator owns final cleanup; guard-tests.gradle.kts disables runner finishing.
-            val scenario = ActivityScenario.launch(MainActivity::class.java)
-            repeat(2) { generation ->
-                if (generation > 0) scenario.recreate()
-                var webView: WebView? = null
-                eventually("Tauri WebView missing after recreation") {
-                    scenario.onActivity { webView = findWebView(it.window.decorView) }
-                    webView != null
-                }
-                val view = webView!!
-                eventually("Android launcher must remain disabled") {
-                    evaluate(view, "document.querySelector('#connection-error')?.textContent.includes('Android build-only') && document.querySelector('#server-form button')?.disabled") == "true"
-                }
-                val targets = listOf("/allowed/", "/sibling/", "/allowed/redirect-307", "/allowed/redirect-308")
-                    .map { url(destination, it) } + "file:///synthetic"
-                for (target in targets) {
-                    evaluate(view, """
-                        window.guardResult = null;
-                        window.__TAURI_INTERNALS__.invoke('connect_server', {url: ${JSONObject.quote(target)}, generation: 0})
-                          .then(() => window.guardResult = 'UNEXPECTED_SUCCESS', error => window.guardResult = String(error));
-                    """.trimIndent())
-                    eventually("Direct IPC must reject Android connection, including after recreation") {
-                        evaluate(view, "window.guardResult?.includes('Android build-only')") == "true"
-                    }
-                }
-                assertEquals("No connection attempt may reach a server", 0, destination.requestCount)
+    fun guardedHostConfinesNavigationsAcrossRecreation() {
+        assertEquals("false", InstrumentationRegistry.getArguments().getString("waitForActivitiesToComplete"))
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        fun webView(): WebView {
+            var found: WebView? = null
+            eventually("Missing host WebView") {
+                scenario.onActivity { found = findWebView(it.window.decorView) }
+                found != null
             }
+            return requireNotNull(found)
         }
-    }
-
-    // Exercises the Android callbacks used by pinned Wry, not a proposed production guard.
-    private fun probe(intercept: Boolean, status: Int?, external: Boolean) {
+        var view = webView()
+        fun js(script: String) = evaluate(view, script)
+        fun await(script: String) = eventually(script) { js(script) == "true" }
+        fun launcher() = await("document.querySelector('#server-form button')?.disabled === false && !document.querySelector('#server-selection').hidden")
+        fun connect(target: String) {
+            launcher()
+            js("""
+                document.querySelector('#server-url').value = ${JSONObject.quote(target)};
+                document.querySelector('#server-form').requestSubmit()
+            """)
+        }
+        fun failed() {
+            await("document.querySelector('#connection-heading')?.textContent === 'Connection not ready' && !document.querySelector('#retry-connection').disabled && !document.querySelector('#cancel-connection').disabled")
+            js("document.querySelector('#cancel-connection').click()")
+            launcher()
+        }
+        fun remote() {
+            await("document.body?.id === 'fixture' && typeof window.ipc === 'undefined'")
+            await("""
+                (() => {
+                  const h = window.__GARCON_NATIVE__;
+                  return h?.version === 1 && typeof h.requestServerChooser === 'function' &&
+                    typeof h.lifecycle.requestReload === 'function' && typeof h.appearance.setBackgroundColor === 'function' &&
+                    !('keyboard' in h) && !('titlebar' in h) && !('closeWindow' in h)
+                })()
+            """)
+        }
         server().use { origin ->
             server().use { outside ->
-                val destination = if (external) outside else origin
-                val target = url(destination, "/sibling/escape")
-                val action = if (status == null) target else url(origin, "/allowed/redirect")
-                val dispatcher = object : Dispatcher() {
-                    override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                        "/allowed/start" -> MockResponse().setHeader("Content-Type", "text/html").setBody("""
-                            <!doctype html><form method="POST" action="$action">
-                            <input name="synthetic" value="payload"></form>
-                        """.trimIndent())
-                        "/allowed/redirect" -> MockResponse().setResponseCode(status!!).setHeader("Location", target)
-                        "/sibling/escape" -> MockResponse().setHeader("Content-Type", "text/html").setBody("<!doctype html><title>escaped</title>")
-                        else -> MockResponse().setResponseCode(404)
-                    }
+                val base = url(origin, "/allowed/")
+                val sibling = url(origin, "/sibling/escape")
+                val external = url(outside, "/sibling/escape")
+                val escapeCount = java.util.concurrent.atomic.AtomicInteger()
+                val redirectCount = java.util.concurrent.atomic.AtomicInteger()
+                val forbiddenPosts = java.util.concurrent.atomic.AtomicInteger()
+                val redirect = java.util.concurrent.atomic.AtomicReference<Pair<Int, String>?>()
+                outside.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(403)
                 }
-                origin.dispatcher = dispatcher
-                outside.dispatcher = dispatcher
-                lateinit var view: WebView
-                instrumentation.runOnMainSync {
-                    view = WebView(instrumentation.targetContext)
-                    view.settings.javaScriptEnabled = true
-                    val allowed = Uri.parse(url(origin, "/allowed/"))
-                    fun disallowed(uri: Uri) = uri.authority != allowed.authority || !uri.path.orEmpty().startsWith("/allowed/")
-                    view.webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = disallowed(request.url)
-                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            return if (intercept && request.isForMainFrame && disallowed(request.url)) {
-                                WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
-                            } else null
+                origin.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val response = MockResponse().setHeader("Cache-Control", "no-store")
+                        val path = request.path
+                        if (request.method == "POST" && path != "/allowed/api") forbiddenPosts.incrementAndGet()
+                        if (path == "/sibling/escape") escapeCount.incrementAndGet()
+                        if (path == "/allowed/api") return response.setBody("ok")
+                        if (path == "/allowed/frame") return response.setHeader("Content-Type", "text/html")
+                            .setBody("<script>parent.postMessage(typeof window.ipc, '*');window.garconAppearance?.postMessage('#ff0000')</script>")
+                        if (path == "/allowed/" || path == "/allowed/redirect") {
+                            redirect.get()?.let { (status, target) ->
+                                redirectCount.incrementAndGet()
+                                if (status == 502) return response.setResponseCode(502)
+                                return response.setResponseCode(status).setHeader("Location", target)
+                            }
+                            return response.setHeader("Content-Type", "text/html").setHeader("Set-Cookie", "probe=yes; Path=/")
+                                .setBody("<body id='fixture'><script>window.marker = Math.random();window.__GARCON_NATIVE__.appearance.setBackgroundColor('#141719')</script></body>")
                         }
+                        return response.setResponseCode(404)
                     }
-                    view.loadUrl(url(origin, "/allowed/start"))
                 }
-                try {
-                    eventually("Synthetic POST form did not load") { evaluate(view, "!!document.querySelector('form')") == "true" }
-                    assertEquals("GET", takeRequest(origin, "/allowed/start")?.method)
-                    evaluate(view, "document.querySelector('form').submit()")
-                    if (status != null) {
-                        val redirect = takeRequest(origin, "/allowed/redirect")
-                        assertEquals("/allowed/redirect", redirect?.path)
-                        assertEquals("POST", redirect?.method)
+                fun noEscape() {
+                    assertEquals(0, forbiddenPosts.get())
+                    assertEquals(0, escapeCount.get())
+                    assertEquals(0, outside.requestCount)
+                }
+                fun probePost(target: String) {
+                    val marker = js("window.marker")
+                    val count = redirectCount.get()
+                    js("""
+                        (() => {
+                          const form = document.createElement('form');
+                          form.method = 'POST';
+                          form.action = ${JSONObject.quote(target)};
+                          document.body.append(form);
+                          form.submit()
+                        })()
+                    """)
+                    instrumentation.waitForIdleSync()
+                    assertNull(origin.takeRequest(500, TimeUnit.MILLISECONDS)?.takeIf { it.method == "POST" })
+                    assertEquals(count, redirectCount.get())
+                    assertEquals(marker, js("window.marker"))
+                    noEscape()
+                }
+                val unreachable = server().use { url(it, "/allowed/") }
+                connect(unreachable)
+                failed()
+                redirect.set(502 to sibling)
+                connect(base)
+                await("document.querySelector('#connection-status')?.textContent.includes('HTTP 502') && !document.querySelector('#retry-connection').disabled")
+                val failedRequests = redirectCount.get()
+                js("document.querySelector('#retry-connection').click()")
+                eventually("Retry did not issue another request") { redirectCount.get() == failedRequests + 1 }
+                failed()
+                for (target in listOf(sibling, external)) {
+                    for (status in listOf(302, 307, 308)) {
+                        redirect.set(status to target)
+                        val before = redirectCount.get()
+                        connect(base)
+                        failed()
+                        assertEquals(before + 1, redirectCount.get())
+                        noEscape()
                     }
-                    val escaped = takeRequest(destination, "/sibling/escape")
-                    assertNotNull("Expected the documented callback gap; if fixed, re-audit before enabling Android", escaped)
-                    assertEquals("/sibling/escape", escaped?.path)
-                    assertEquals("POST", escaped?.method)
-                    assertEquals("synthetic=payload", escaped?.body?.readUtf8())
-                } finally {
-                    instrumentation.runOnMainSync { view.stopLoading(); view.destroy() }
                 }
+                redirect.set(null)
+                connect(base)
+                remote()
+                fun color(): Int {
+                    var result = 0
+                    scenario.onActivity {
+                        result = ((view.parent as View).background as? android.graphics.drawable.ColorDrawable)?.color ?: 0
+                    }
+                    return result
+                }
+                eventually("Bootstrap appearance missing") { color() == android.graphics.Color.parseColor("#141719") }
+                js("""
+                    window.onmessage = e => window.frameIpc = e.data;
+                    const child = document.createElement('iframe');
+                    child.src = '/allowed/frame';
+                    document.body.append(child);
+                """)
+                await("window.frameIpc === 'undefined'")
+                assertEquals(android.graphics.Color.parseColor("#141719"), color())
+                val denied = java.util.concurrent.atomic.AtomicInteger()
+                scenario.onActivity {
+                    val client = view.webViewClient
+                    val request = object : WebResourceRequest {
+                        override fun getUrl() = android.net.Uri.parse("http://tauri.localhost/")
+                        override fun isForMainFrame() = false
+                        override fun isRedirect() = false
+                        override fun hasGesture() = false
+                        override fun getMethod() = "GET"
+                        override fun getRequestHeaders() = mutableMapOf<String, String>()
+                    }
+                    denied.set(client.shouldInterceptRequest(view, request)?.statusCode ?: 0)
+                }
+                assertEquals(403, denied.get())
+                js("""
+                    const local = document.createElement('iframe');
+                    local.onload = () => window.localFinished = true;
+                    local.src = 'http://tauri.localhost/';
+                    document.body.append(local);
+                """)
+                await("window.localFinished === true && typeof window.ipc === 'undefined'")
+                js("fetch('/allowed/api',{method:'POST', body:'synthetic=payload'}).then(r=>r.text()).then(t=>window.reply=t)")
+                await("window.reply === 'ok'")
+                val post = requireNotNull(takeRequest(origin, "/allowed/api"))
+                assertEquals("POST", post.method)
+                assertEquals("synthetic=payload", post.body.readUtf8())
+                assertTrue(post.getHeader("Cookie")?.contains("probe=yes") == true)
+                for (target in listOf(sibling, external)) {
+                    probePost(target)
+                    for (status in listOf(302, 307, 308)) {
+                        redirect.set(status to target)
+                        if (status != 302) probePost(base + "redirect")
+                        val marker = js("window.marker")
+                        val before = redirectCount.get()
+                        js("(() => { const a=document.createElement('a');a.href='/allowed/redirect';document.body.append(a);a.click() })()")
+                        eventually("Expected redirect") { redirectCount.get() == before + 1 }
+                        assertNotNull(takeRequest(origin, "/allowed/redirect"))
+                        assertNull(origin.takeRequest(500, TimeUnit.MILLISECONDS)?.takeIf { it.path == "/sibling/escape" })
+                        assertEquals(marker, js("window.marker"))
+                        noEscape()
+                    }
+                }
+                redirect.set(null)
+                val old = js("window.marker")
+                js("window.__GARCON_NATIVE__.lifecycle.requestReload()")
+                eventually("Reload missing") { js("window.marker").let { it != old && it != "null" } }
+                remote()
+                scenario.recreate()
+                view = webView()
+                remote()
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                remote()
+                probePost(sibling)
+                js("window.__GARCON_NATIVE__.requestServerChooser()")
+                launcher()
+                noEscape()
             }
-        }
-    }
-
-    @Test
-    fun navigationCallbackMissesDocumentPost() {
-        for (external in listOf(false, true)) probe(false, null, external)
-    }
-
-    @Test
-    fun partialRequestInterceptionMissesMethodPreservingRedirects() {
-        for (status in listOf(307, 308)) {
-            for (external in listOf(false, true)) probe(true, status, external)
         }
     }
 }

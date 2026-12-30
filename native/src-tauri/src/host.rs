@@ -11,9 +11,12 @@ use std::sync::{Mutex, MutexGuard};
 use tauri::{Manager, WebviewWindow};
 
 pub(crate) type Host = Mutex<Switcher>;
-#[cfg(any(desktop, target_os = "ios"))]
-pub(crate) fn emit_chooser_update(window: &WebviewWindow) {
-    let _ = window.eval(format!(
+#[cfg(any(desktop, target_os = "ios", target_os = "android"))]
+pub(crate) fn emit_chooser_update(_window: &WebviewWindow) {
+    #[cfg(target_os = "android")]
+    crate::android_webview::notify();
+    #[cfg(not(target_os = "android"))]
+    let _ = _window.eval(format!(
         "window.dispatchEvent(new Event('{}'));",
         crate::switcher::CHOOSER_UPDATE_EVENT
     ));
@@ -147,9 +150,16 @@ pub(crate) async fn connect_server(
     launcher(&window)?;
     let mode = connection_mode(std::env::consts::OS);
     if mode == ConnectionMode::Disabled {
-        return Err("Server connections are unavailable in the Android build-only preview.".into());
+        return Err("Server connections are unavailable in this unsupported build.".into());
     }
     let deployment = Deployment::parse(&url)?;
+    #[cfg(desktop)]
+    if crate::platform::is_reserved_launcher_origin(
+        deployment.url(),
+        app.config().build.dev_url.as_ref(),
+    ) {
+        return Err("The selected URL is reserved for the Garcon launcher.".into());
+    }
     #[cfg(target_os = "ios")]
     {
         let (id, attempt_generation) = locked(app.state::<Host>().inner())?.begin_ios(
@@ -186,8 +196,15 @@ pub(crate) async fn connect_server(
     }
     #[cfg(target_os = "android")]
     {
-        let _ = (generation, name, app, deployment);
-        Err("The desktop server chooser is unavailable on this platform.".into())
+        let id = locked(app.state::<Host>().inner())?.begin_android(
+            generation,
+            deployment,
+            name,
+            app.config().build.dev_url.as_ref(),
+        )?;
+        crate::android_webview::connect(id, false);
+        emit_chooser_update(&window);
+        Ok(())
     }
 }
 #[tauri::command]
@@ -223,8 +240,10 @@ pub(crate) fn retry_connection(
     return crate::loading::retry(&app, id);
     #[cfg(target_os = "android")]
     {
-        let _ = (id, app);
-        Err("Desktop connections are unavailable.".into())
+        let id = locked(app.state::<Host>().inner())?.retry_attempt(id)?;
+        crate::android_webview::connect(id, true);
+        emit_chooser_update(&window);
+        Ok(())
     }
 }
 
@@ -250,8 +269,9 @@ pub(crate) fn cancel_connection(
     return crate::loading::cancel(&app, id);
     #[cfg(target_os = "android")]
     {
-        let _ = (id, app);
-        Err("Desktop connections are unavailable.".into())
+        locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
+        crate::android_webview::cancel();
+        Ok(())
     }
 }
 

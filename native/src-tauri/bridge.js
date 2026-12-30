@@ -1,4 +1,4 @@
-((titlebarHidden, singleWebview = false, devOrigin = null, canCloseWindow = false, hardwareKeyboardConnected = false) => {
+((titlebarHidden, singleWebview = false, devOrigin = null, canCloseWindow = false, hardwareKeyboardConnected = false, nativeKeyboard = singleWebview) => {
   if (window.top !== window) return;
   const localLauncher = window.location.protocol === 'tauri:'
     ? window.location.hostname === 'localhost' && window.location.port === ''
@@ -37,11 +37,23 @@
     };
   }
   if (singleWebview) {
+    const androidAppearance = window.garconAppearance;
+    let lastColor;
+    host.appearance = Object.freeze({
+      setBackgroundColor(hex) {
+        if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+        const normalized = hex.toLowerCase();
+        if (lastColor === normalized) return;
+        lastColor = normalized;
+        (window.webkit?.messageHandlers?.garconAppearance ?? androidAppearance)?.postMessage(normalized);
+      },
+    });
+  }
+  if (nativeKeyboard) {
     let steerShortcutActive = false;
     let keyboardEnvSnapshot = Object.freeze({ hardwareConnected: Boolean(hardwareKeyboardConnected), softwareHeight: 0 });
     const keyboardEnvListeners = new Set();
     let lastRects;
-    let lastColor;
     window.addEventListener('garcon-native-keyboard-env', ({ detail }) => {
       if (typeof detail?.hardwareConnected !== 'boolean' || !Number.isFinite(detail.softwareHeight) || detail.softwareHeight < 0) return;
       keyboardEnvSnapshot = Object.freeze({
@@ -61,15 +73,6 @@
       }));
     });
     window.webkit?.messageHandlers?.garconKeyboard?.postMessage('environment');
-    host.appearance = Object.freeze({
-      setBackgroundColor(hex) {
-        if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
-        const normalized = hex.toLowerCase();
-        if (lastColor === normalized) return;
-        lastColor = normalized;
-        window.webkit?.messageHandlers?.garconAppearance?.postMessage(normalized);
-      },
-    });
     host.keyboard = Object.freeze({
       environment() { return keyboardEnvSnapshot; },
       subscribeEnvironment(listener) {

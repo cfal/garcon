@@ -1,11 +1,11 @@
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
 use crate::deployment::Deployment;
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
 use std::time::{Duration, Instant};
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
 use url::Url;
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
 pub(crate) fn destination(deployment: &Deployment, source: &str, target: &str) -> Option<Url> {
     let source = Url::parse(source).ok()?;
     if !deployment.allows(&source)
@@ -42,7 +42,7 @@ fn page_destination(
     destination(&window.deployment, source, target)
 }
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
 fn is_auth_url(url: &Url) -> bool {
     let auth_segment = |part: &str| {
         matches!(
@@ -89,11 +89,11 @@ fn is_auth_url(url: &Url) -> bool {
             .is_some_and(|fragment| fragment.contains('='))
 }
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
 #[derive(Default)]
 pub(crate) struct LaunchGate(Option<Instant>);
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
 impl LaunchGate {
     pub(crate) fn admit(&mut self, now: Instant) -> bool {
         if self

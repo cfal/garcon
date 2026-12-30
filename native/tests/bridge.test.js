@@ -22,6 +22,10 @@ function fixture(hidden = false, childFrame = false, options = {}) {
     garconPointerPolicy: { postMessage: value => policies.push(JSON.parse(value)) },
     garconAppearance: { postMessage: value => colors.push(value) },
   } };
+  if (options.nativeKeyboard === false) {
+    window.garconAppearance = window.webkit.messageHandlers.garconAppearance;
+    delete window.webkit;
+  }
   window.location = {
     assign: url => destinations.push(url),
     origin: location.origin,
@@ -29,7 +33,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
     hostname: location.hostname,
     port: location.port,
   };
-  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview}, ${JSON.stringify(options.hardwareKeyboardConnected)});`, { window });
+  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview}, ${JSON.stringify(options.hardwareKeyboardConnected)}, ${JSON.stringify(options.nativeKeyboard)});`, { window });
   return {
     window, destinations, windowMessages, messages, policies, colors,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
@@ -306,4 +310,19 @@ test('an unavailable iPad close handler can be retried', () => {
   handlers.garconWindow = handler;
   window.__GARCON_NATIVE__.closeWindow();
   expect(windowMessages).toEqual(['close']);
+});
+
+test('Android exposes only mobile navigation and captured appearance', () => {
+  const { window, colors, destinations } = fixture(false, false, { singleWebview: true, nativeKeyboard: false });
+  const host = window.__GARCON_NATIVE__;
+  expect(Object.keys(host).sort()).toEqual(['appearance', 'lifecycle', 'requestServerChooser', 'version']);
+  expect(host.version).toBe(1);
+  delete window.garconAppearance;
+  host.appearance.setBackgroundColor('#ABC123');
+  host.appearance.setBackgroundColor('#abc123');
+  host.appearance.setBackgroundColor('invalid');
+  expect(colors).toEqual(['#abc123']);
+  host.lifecycle.requestReload();
+  host.requestServerChooser();
+  expect(destinations).toEqual(['garcon-host://reload-server/', 'garcon-host://switch-server/']);
 });

@@ -1,4 +1,4 @@
-#[cfg(any(desktop, target_os = "ios", test))]
+#[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
 use crate::deployment::Deployment;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -107,7 +107,7 @@ impl ServerSelection {
         self.persist(candidate)
     }
 
-    #[cfg(any(desktop, target_os = "ios", test))]
+    #[cfg(any(desktop, target_os = "ios", target_os = "android", test))]
     pub(crate) fn select_named(
         &mut self,
         deployment: &Deployment,

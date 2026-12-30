@@ -197,7 +197,11 @@ test('mobile safety and artifact gates precede uploads without signing secrets',
     expect(validate).toBeLessThan(upload);
   }
   const android = workflow.jobs.android.steps;
-  expect(android.find(step => step.name === 'Android fail-closed and callback-gap regressions').with.script).toContain('connectedUniversalDebugAndroidTest');
+  const smoke = android.find(step => step.name === 'Android navigation guard and lifecycle regressions').with.script;
+  for (const gate of ['connectedUniversalDebugAndroidTest', 'zipalign -P 16', 'apksigner sign', 'adb shell pidof', 'UnsatisfiedLinkError']) {
+    expect(smoke).toContain(gate);
+  }
+  expect(android.find(step => step.name === 'Upload debug APK').with.name).toBe('native-android-debug');
   expect(android.find(step => step.name === 'Prepare tracked Android safety tests').run).toContain('test:android:prepare');
   expect(workflow.jobs.ios.steps.find(step => step.name === 'Launch and relaunch in an isolated simulator').run).toContain('test:ios-launch');
 });

@@ -204,12 +204,14 @@
 					.querySelector('meta[name="theme-color"]')
 					?.setAttribute('content', profile.themeColor);
 				const host = typeof window !== 'undefined' && window.__GARCON_NATIVE__;
-				if (host?.version === 1 && host.keyboard) {
-					root.dataset.nativeIos = 'true';
-					const viewport = document.querySelector('meta[name="viewport"]');
-					if (typeof viewport?.getAttribute === 'function') {
-						const content = viewport.getAttribute('content');
-						if (content) viewport.setAttribute('content', content.replace('viewport-fit=auto', 'viewport-fit=cover'));
+				if (host?.version === 1) {
+					if (host.keyboard) {
+						root.dataset.nativeIos = 'true';
+						const viewport = document.querySelector('meta[name="viewport"]');
+						if (typeof viewport?.getAttribute === 'function') {
+							const content = viewport.getAttribute('content');
+							if (content) viewport.setAttribute('content', content.replace('viewport-fit=auto', 'viewport-fit=cover'));
+						}
 					}
 					host.appearance?.setBackgroundColor?.(profile.themeColor);
 				}

@@ -10,6 +10,7 @@
     "test:host": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test:smoke": "bun scripts/smoke.js",
     "test:ios-launch": "bun scripts/smoke-ios.js",
+    "android:prepare": "bun scripts/android-prepare.js",
     "test:android:prepare": "bun scripts/prepare-android-tests.js",
     "distribution": "bun scripts/distribution.js"
   },

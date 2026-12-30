@@ -10,7 +10,7 @@ export const targets = {
   'x86_64-pc-windows-msvc': { formats: ['nsis'], runtime: 'Build only; interaction unverified', blockers: ['Authenticode certificate and timestamping', 'Windows interaction qualification', 'Update policy'] },
   'aarch64-apple-darwin': { formats: ['dmg'], runtime: 'Build only; interaction unverified', blockers: ['Developer ID signing and notarization', 'macOS interaction qualification', 'Update policy'] },
   'x86_64-apple-darwin': { formats: ['dmg'], runtime: 'Build only; interaction unverified', blockers: ['Developer ID signing and notarization', 'macOS interaction qualification', 'Update policy'] },
-  android: { formats: ['apk'], runtime: 'Build-only launcher; connections disabled', blockers: ['Complete pre-load navigation guard', 'Stable keystore, alias, protected passwords, and pinned public signing-certificate SHA-256', 'Device workflow qualification and update policy', 'Store upload and mobile push are separate milestones'] },
+  android: { formats: ['apk'], runtime: 'Guarded Android single-WebView debug APK with emulator navigation regressions', blockers: ['Operator signing and device gates in native/ANDROID_RELEASE_PLAN.md', 'Stable keystore, alias, protected passwords, and pinned public signing-certificate SHA-256', 'Device workflow qualification and update policy', 'Store upload and mobile push are separate milestones'] },
   'ios-simulator': { formats: ['simulator'], runtime: 'iPhone and iPad simulator launch, relaunch and synthetic launcher interactions', blockers: ['Operator-approved device signing and TestFlight workflow in native/IOS_RELEASE_PLAN.md', 'Device workflow qualification', 'TestFlight/App Store upload and mobile push are separate milestones'] },
 };
 

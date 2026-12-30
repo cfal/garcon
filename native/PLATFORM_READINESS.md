@@ -7,61 +7,23 @@ as explicitly labeled previews with their original blocker manifests. No signing
 credentials, store upload, production distribution, or update channel is enabled
 by these gates.
 
-## Android Loading Blocker
+## Android navigation and release gates
 
-Pinned inputs: Tauri Rust 2.12.5, Tauri CLI 2.12.4, Wry 0.57.1, from the tracked
-lockfiles. The installed Wry crate's `RustWebViewClient.kt` was byte-compared with
-its recorded source revision below. The Android host continues to reject
-`connect_server` before URL parsing, persistence, or navigation. Startup also
-rejects before reading saved settings. No debug, saved-selection, or runtime
-configuration override enables Android connections.
-
-Evidence:
-
-- Wry installs its own client during WebView construction:
-  [main_pipe.rs:268](https://github.com/tauri-apps/wry/blob/2446feadae623d6f2ac8d2136e3ccef3d7197e0e/src/android/main_pipe.rs#L268).
-- Navigation calls Rust only from `shouldOverrideUrlLoading`:
-  [RustWebViewClient.kt:65](https://github.com/tauri-apps/wry/blob/2446feadae623d6f2ac8d2136e3ccef3d7197e0e/src/android/kotlin/RustWebViewClient.kt#L65).
-  Android explicitly excludes POST requests:
-  [WebViewClient.java:81](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/java/android/webkit/WebViewClient.java#L81).
-- Wry's resource callback is Android `shouldInterceptRequest`:
-  [RustWebViewClient.kt:30](https://github.com/tauri-apps/wry/blob/2446feadae623d6f2ac8d2136e3ccef3d7197e0e/src/android/kotlin/RustWebViewClient.kt#L30).
-  Android invokes it only for the initial URL, not redirect destinations:
-  [WebViewClient.java:215](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/java/android/webkit/WebViewClient.java#L215).
-  Combining these callbacks does not establish a POST 307/308 redirect boundary.
-- Tauri `on_web_resource_request` operates on responses served by its own
-  protocol, not arbitrary remote HTTP navigation:
-  [protocol/tauri.rs:188](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri/src/protocol/tauri.rs#L188).
-  `with_webview` exposes a JNI handle, not an additional request-decision API:
-  [webview/mod.rs:235](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri/src/webview/mod.rs#L235).
-
-Replacing the client over JNI with those same callbacks cannot fill their
-platform-level gaps. A broad HTTP proxy would change cookies, TLS, bodies,
-streaming, and browser networking ownership; it is not an acceptable guard.
-Injected JavaScript, `onPageStarted`, and stopping after load are not pre-load
-boundaries. No such workaround is installed.
-
-Enabling Android requires a supported pre-network decision point covering every
-document request and redirect, installed before the first possible remote load
-and re-established before activity restoration. That remains an upstream/API
-blocker, not a TODO to bypass in the chooser.
+Run `bun run android:prepare` from `native/` after every Android initialization.
+The tracked overlay installs the guarded WebView, launcher-only IPC, backup
+rules, network policy and JNI keep rules. Main-frame POST is denied before
+the initial request. GET redirects are checked against the active mount.
+Service worker network access is disabled. HTTP subframe redirect destinations
+and explicit download requests remain outside the top-level navigation guard.
+See the [Android plan](ANDROID_RELEASE_PLAN.md) for callback boundaries.
 
 ## Android Regression Harness
 
-`android-tests/NavigationBoundaryTest.kt` contains two deliberately separate gates:
-
-- Real Tauri host: disabled launcher, direct `connect_server` IPC denial, zero
-  destination requests, and the same checks after `ActivityScenario.recreate()`.
-- Isolated Android WebView probes: direct form POST escapes the navigation-only
-  callback; 307/308 retain the POST body and escape a combined navigation/partial
-  interception callback to both sibling mounts and another origin. These tests
-  expect the documented vulnerability. A future platform fix fails the probe and
-  calls for re-audit, not automatic connection enablement. JavaScript here only
-  drives adversarial forms; it is never a guard.
-
-The probes use Android's actual WebView, but do not claim to exercise a replacement
-Wry client. The host test uses the actual generated Tauri activity and Rust IPC.
-All HTTP fixtures are synthetic, bind `0.0.0.0`, and use device loopback.
+The API 35 emulator exercises launcher and server navigation, denied escapes,
+normal fetch traffic, IPC isolation and lifecycle recovery in one scenario.
+CI also verifies the unsigned optimized APK and launches a throwaway signed
+copy to detect JNI and startup failures. Only the debug APK and safety
+diagnostics are retained in CI. Neither enters GitHub Releases.
 
 The host scenario intentionally remains open until instrumentation reports its
 results: destroying the last Tauri activity exits the shared app/test process.
@@ -235,7 +197,7 @@ qualification. Public-API source usage alone is not an App Store approval claim.
 | Linux x64 | Existing real WebView transport/security smoke; host tests; package checks | Real Garcon workflows, signed delivery/update policy |
 | Windows x64 | Host tests; unsigned NSIS build/container check | All interaction; Authenticode/update policy |
 | macOS arm64/x64 | Host tests; unsigned DMG build/container check | All interaction; Developer ID/notarization/update policy |
-| Android | Debug APK signature/identity/ABI check; CI emulator host-denial and callback-gap tests | Complete loading guard; device/process-death/workflow coverage; stable signing |
+| Android | Debug identity and ABI checks, emulator navigation, R8 smoke, operator APK and AAB verification | Physical devices, process death, stable signing and upgrade QA |
 | iOS | Host navigation-policy tests; simulator metadata/binary checks; CI isolated launch/relaunch with screenshots | Public-API interaction checks, device signing, physical-iPad testing, TestFlight/App Store |
 
 Android instrumentation and iOS native gates are configured for CI but unrun on this Linux VM. Java/Android
@@ -277,12 +239,11 @@ Debian packages also pass `dpkg-deb` content/version/architecture checks, DMGs p
 replace installation or signature/notarization verification.
 
 `bun run distribution release <target>` always fails with the outstanding gates.
-It never reads signing credentials and cannot publish. Before implementing an
-actual release pipeline, the owner must provision stable inputs separately:
+It never reads signing credentials and cannot publish. Operators provision stable signing inputs separately.
 
 - Android: persist one protected keystore and alias; supply passwords only through
   protected secret inputs; pin the expected public certificate SHA-256; verify the
-  produced APK certificate matches it. Never generate a fresh release key in CI
+  APK and AAB through `native/scripts/android-release.ts`. Never generate a fresh release key in CI
   or silently substitute a debug key. Verify same-key upgrades preserve app data.
 - Windows: stable Authenticode identity and trusted timestamping; verify the
   installer signature and publisher after signing.

@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android_webview;
 mod chrome;
 mod connection;
 mod deployment;
@@ -36,10 +38,7 @@ pub fn run() {
             chrome::setup()?;
             let mode = platform::connection_mode(std::env::consts::OS);
             let selection = if mode == platform::ConnectionMode::Disabled {
-                Err(
-                    "Server connections are unavailable in the Android build-only preview."
-                        .to_string(),
-                )
+                Err("Server connections are unavailable in this unsupported build.".to_string())
             } else {
                 app.path()
                     .app_data_dir()
@@ -47,6 +46,8 @@ pub fn run() {
                     .and_then(|directory| ServerSelection::load(directory.join("servers.json")))
             };
             app.manage(Mutex::new(switcher::Switcher::new(selection)));
+            #[cfg(target_os = "android")]
+            android_webview::install(app.handle());
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             host::install_menu(app.handle())?;
             #[cfg(target_os = "ios")]
@@ -128,6 +129,7 @@ fn create_main_window(
 ) -> tauri::Result<tauri::WebviewWindow> {
     #[cfg(target_os = "ios")]
     let _ = mode;
+    #[cfg(not(target_os = "android"))]
     let dev_url = app.config().build.dev_url.clone();
     let navigation_app = app.clone();
     #[cfg(target_os = "ios")]
@@ -150,13 +152,19 @@ fn create_main_window(
         dev_url.as_ref(),
         ios_webview::supports_multiple_scenes(),
     ));
+    #[cfg(target_os = "android")]
+    let chooser = chooser.initialization_script(android_webview::bridge_script());
     let chooser = chooser
         .on_navigation(move |url| {
             #[cfg(target_os = "ios")]
             {
                 ios_webview::handle_navigation(&navigation_app, &navigation_label, url)
             }
-            #[cfg(not(target_os = "ios"))]
+            #[cfg(target_os = "android")]
+            {
+                android_webview::allowed(&navigation_app, url)
+            }
+            #[cfg(desktop)]
             {
                 let host = navigation_app.state::<host::Host>();
                 let Ok(host) = host.lock() else {

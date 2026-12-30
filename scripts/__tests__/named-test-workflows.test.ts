@@ -602,7 +602,7 @@ test.each<[string, Record<string, unknown>, string]>([
 });
 
 const LAUNCHER_TESTS = [
-  'platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching',
+  'platform::tests::enables_mobile_single_webview_without_mobile_switching',
   'platform::tests::ios_main_changes_from_local_launcher_to_the_confined_deployment',
   'platform::tests::desktop_and_disabled_main_never_admit_remote_content',
   'platform::tests::accepts_only_the_local_launcher_routes',

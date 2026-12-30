@@ -330,6 +330,13 @@ test('CI builds all five platform families without distribution secrets', () => 
   expect(androidSetup.with.packages).toBe('platform-tools');
   const androidSdk = workflow.jobs.android.steps.find(step => step.name === 'Install pinned Android SDK and NDK');
   expect(androidSdk.run).toContain("'platforms;android-37.0'");
+  const commands = workflow.jobs.android.steps.map(step => step.run);
+  const overlay = commands.indexOf('bun scripts/android-prepare.js');
+  expect(overlay).toBeGreaterThan(commands.indexOf('bun run tauri android init --ci --skip-targets-install'));
+  expect(overlay).toBeLessThan(commands.indexOf(android.run));
+  const release = commands.indexOf('bun run tauri android build --ci --apk --target aarch64 --target x86_64');
+  expect(release).toBeGreaterThan(commands.indexOf(android.run));
+  expect(commands.indexOf('bun scripts/verify-android-release.ts --unsigned')).toBeGreaterThan(release);
   expect(android.run).toContain('--debug --apk');
   expect(android.run).toContain('--target aarch64 --target x86_64');
   const ios = workflow.jobs.ios.steps.find(step => step.name === 'Build unsigned simulator app');
