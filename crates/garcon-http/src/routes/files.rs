@@ -38,7 +38,7 @@ use crate::{
     http_route_types::{Route, RouteResult},
     json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
-    route_error::{RouteError, body_read_refusal},
+    route_error::{Envelope, RouteError, body_read_refusal},
 };
 
 use super::{
@@ -347,8 +347,16 @@ async fn project_read(
                 .read(project.file_target(url)?, options)
                 .await?;
             if matches!(operation, Text) {
-                let content = String::from_utf8(result.bytes)
-                    .map_err(|_| DomainError::new_validation("File is not valid UTF-8"))?;
+                let Ok(content) = String::from_utf8(result.bytes) else {
+                    let error = Envelope::new(
+                        StatusCode::BAD_REQUEST,
+                        ErrorCode::FILE_INVALID_UTF8.as_str(),
+                        "File is not valid UTF-8",
+                        false,
+                    )
+                    .with_field("revision", Some(&result.revision))?;
+                    return RouteError::from(error).into_response();
+                };
                 return Ok(json_response(
                     StatusCode::OK,
                     &ReadTextResponse {

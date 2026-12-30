@@ -45,6 +45,7 @@ export class FileSaveCoordinator {
 				throw new Error(m.file_save_unconfirmed());
 			}
 			document.loadedRevision = result.revision;
+			document.invalidUtf8 = null;
 			if (document.editorRuntime) document.editorRuntime.acceptBaseline(content);
 			else {
 				document.baseline = content;

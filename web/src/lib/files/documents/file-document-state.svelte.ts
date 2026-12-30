@@ -43,6 +43,7 @@ export class FileDocumentState {
 	pendingRecoveryContent: string | null = null;
 
 	loadedRevision = $state<FileRevision | null>(null);
+	invalidUtf8: { revision: FileRevision; message: string } | null = null;
 	imageObjectUrl = $state<string | null>(null);
 	loadController: AbortController | null = null;
 	saveController: AbortController | null = null;

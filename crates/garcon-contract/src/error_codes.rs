@@ -135,6 +135,7 @@ impl ErrorCode {
     pub const TITLE_GENERATION_FAILED: ErrorCode = ErrorCode("TITLE_GENERATION_FAILED");
     pub const TITLE_GENERATION_UNAVAILABLE: ErrorCode = ErrorCode("TITLE_GENERATION_UNAVAILABLE");
     pub const FILE_CHANGED_DURING_READ: ErrorCode = ErrorCode("FILE_CHANGED_DURING_READ");
+    pub const FILE_INVALID_UTF8: ErrorCode = ErrorCode("FILE_INVALID_UTF8");
     pub const FILE_PATH_MUST_IDENTIFY_FILE: ErrorCode = ErrorCode("FILE_PATH_MUST_IDENTIFY_FILE");
     pub const FILE_TOO_LARGE: ErrorCode = ErrorCode("FILE_TOO_LARGE");
     pub const FILE_REVISION_CONFLICT: ErrorCode = ErrorCode("FILE_REVISION_CONFLICT");
@@ -415,6 +416,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::TITLE_GENERATION_FAILED,
     ErrorCode::TITLE_GENERATION_UNAVAILABLE,
     ErrorCode::FILE_CHANGED_DURING_READ,
+    ErrorCode::FILE_INVALID_UTF8,
     ErrorCode::FILE_PATH_MUST_IDENTIFY_FILE,
     ErrorCode::FILE_TOO_LARGE,
     ErrorCode::FILE_REVISION_CONFLICT,
