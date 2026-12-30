@@ -111,6 +111,12 @@ CI checks launch, relaunch, rotation, server switching and timeout recovery with
 synthetic servers on iPhone and iPad simulators. Artifact validation alone cannot
 attest to those runtime checks. The [iOS release plan](IOS_RELEASE_PLAN.md)
 covers operator-triggered device signing and Internal TestFlight uploads.
+The Codemagic workflow has been retired. A trusted operator runs
+`bun native/scripts/ios-nomac-release.ts` with an approved main commit,
+build number and private output directory. It uses the NoMac REST API to allocate a paid,
+disposable Mac, seal signing inputs and retrieve the signed artifacts. After
+confirmed teardown and hash verification, `--upload` delivers the IPA from
+the operator host. Use `--upload-only` for a verified existing directory. GitHub Actions remains unsigned.
 iOS supports 17.4+, matching the web app's declared WebKit floor. macOS requires 14.4+.
 
 Generated mobile projects and icons are ignored. CI generates them from a fresh

@@ -53,10 +53,10 @@ export function validatePrivacyManifest(manifest: Record<string, unknown>) {
 }
 
 export function checkCheckout() {
-  const { CM_BUILD_DIR, CM_COMMIT: sha } = process.env;
+  const { RELEASE_BUILD_DIR, RELEASE_COMMIT: sha } = process.env;
   let checkout = '';
   try {
-    if (CM_BUILD_DIR) checkout = realpathSync(CM_BUILD_DIR);
+    if (RELEASE_BUILD_DIR) checkout = realpathSync(RELEASE_BUILD_DIR);
   } catch {}
   if (!checkout || checkout !== realpathSync(root) || !sha || !/^[\da-f]{40}$/.test(sha)
     || run('git', '-C', checkout, 'rev-parse', 'HEAD') !== sha) {

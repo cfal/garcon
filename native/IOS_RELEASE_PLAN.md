@@ -2,9 +2,9 @@
 
 ## Release boundary
 
-The shared bundle identifier is `com.garconcode.garcon` in Tauri configuration, Android instrumentation, iOS simulator checks, device verification, release scripts and Codemagic. The deployment target remains iOS 17.4 with iPhone and iPad support. Android remains a build-only preview with server connections disabled.
+The shared bundle identifier is `com.garconcode.garcon` in Tauri configuration, Android instrumentation, iOS simulator checks, device verification, release scripts and the operator tool. The deployment target remains iOS 17.4 with iPhone and iPad support. Android remains a build-only preview with server connections disabled.
 
-GitHub Actions builds and checks unsigned products. A trusted operator uses the local Codemagic API or CLI on a trusted Mac to start the signed workflow on Codemagic's hosted `mac_mini_m2` runner. Apple distribution starts only after the operator approves the exact reviewed commit and build number. External testing, App Review submission and public release require separate decisions.
+GitHub Actions builds and checks unsigned products. A trusted operator runs the signed workflow from a private Linux or macOS host using a disposable NoMac guest. Apple distribution starts only after the operator approves the exact reviewed commit and build number. External testing, App Review submission and public release require separate decisions.
 
 ## Current native host
 
@@ -30,7 +30,7 @@ The generated `AppIcon.appiconset/Contents.json` uses Apple's Single Size schema
 
 Preparation copies the manifest to `native/src-tauri/gen/apple/Sources/garcon-native/PrivacyInfo.xcprivacy` and reruns XcodeGen. Device and release verification require a parseable `Garcon.app/PrivacyInfo.xcprivacy` in both the archive and exported IPA.
 
-On the first signed Codemagic TestFlight build, retrieve `undefined-symbols.txt` (captured via `nm -u` on the signed `Garcon.app/Garcon` binary), `Garcon.ipa`, `Garcon.dSYM.zip` and `receipt.json` from the Codemagic build artifacts in the Codemagic UI or via the Codemagic Builds API (`GET /builds/{id}` with the operator's token). Compare observed file timestamp symbols in `undefined-symbols.txt` with Apple's current required-reason documentation and the declared `C617.1` reason, and verify the bundled `PrivacyInfo.xcprivacy` inside the IPA (plus generate Xcode's Privacy Report whenever a local signed archive is produced). The unsigned GitHub Actions `ios-device` archive is an earlier build gate and does not satisfy this signed-artifact review. Record the exact evidence before changing the manifest, and review every linked dependency's privacy declarations. First-archive evidence remains pending.
+The first signed NoMac archive, 0.5.2 (4), showed `_fstat` and `_stat` in `undefined-symbols.txt` from `nm -u` on the signed executable. These imports are consistent with the bundled FileTimestamp declaration `C617.1`. The manifest declares no tracking. Symbol names alone cannot establish the purpose of every call. Review dependency declarations, the exported IPA manifest and Xcode’s Privacy Report when auditing changes.
 
 ## Verification gates
 
@@ -40,28 +40,52 @@ GitHub's existing preview jobs retain their packaging and artifact checks. The a
 
 Device verification requires the shared identifier, root marketing version, iOS 17.4 minimum, both device families, an `iphoneos` SDK of at least major 27, ARM64 Mach-O platform `IOS`, the encryption declaration and the bundled privacy manifest. Simulator and device metadata checks remain separate.
 
-## Local Codemagic operation
+## Operator release on NoMac
 
-Use the local Codemagic API or CLI on the operator's trusted Mac to start the root `codemagic.yaml` workflow `ios-testflight`. The workflow executes on Codemagic's hosted `mac_mini_m2` runner. Never run `native/scripts/ios-archive.sh` directly on a personal Mac because `keychain initialize` changes the user keychain search list.
+The Codemagic workflow has been retired. Use Bun 1.4.3 on a trusted private operator host. Keep credentials outside Git, GitHub Actions, shell history and logs. Use a clean reviewed checkout matching the release version and confirm Native App CI for the approved commit. The guest clones public main and requires HEAD and origin/main to equal the approved SHA. Use `--allow-ancestor` only after reviewing intervening changes. It requires ancestry and an unchanged `native/` tree, then checks out the exact SHA detached. The approved commit must already contain these release scripts.
 
-Signing secrets persist in Codemagic's app-scoped encrypted `garcon_ios_signing` group until an authorized operator deletes them. Guard the local Codemagic API token with the same care as the signing keys. The public repository has no Codemagic GitHub App, webhooks, automatic triggers, GitHub Secrets or GitHub Actions Codemagic trigger. A local manual API or CLI start is the only signed release entry point.
+Provide the following runtime environment variables through a trusted local credential manager. Protect the files with owner-only permissions. Do not use a project dotenv file or pass credential values on the command line.
 
-Before starting, confirm that Native App CI passed for the intended full commit SHA. Codemagic sets `CM_BRANCH=main`, `CM_COMMIT` and its own `PROJECT_BUILD_NUMBER` counter. The operator explicitly supplies `APPROVED_SHA` as that same 40-character commit and a positive, unused `APPROVED_BUILD_NUMBER` greater than prior App Store Connect uploads (preflight rejects runs that omit `APPROVED_BUILD_NUMBER` even when Codemagic provides `PROJECT_BUILD_NUMBER`). `APPLE_DEVELOPMENT_TEAM` and the four App Store Connect and certificate inputs come from the protected group.
+| Input | Purpose |
+| --- | --- |
+| `NOMAC_API_KEY_FILE` | Path to the NoMac token file |
+| `APP_STORE_CONNECT_PRIVATE_KEY_FILE` | Path to the App Store Connect team API private key in p8 format |
+| `APP_STORE_CONNECT_KEY_IDENTIFIER`, `APP_STORE_CONNECT_ISSUER_ID` | Team API signing metadata |
+| `APP_STORE_CONNECT_APP_ID`, `APPLE_DEVELOPMENT_TEAM` | Numeric App Store record and developer team |
+| `CERTIFICATE_PRIVATE_KEY_FILE` | Path to the matching unencrypted distribution RSA private key in PEM format |
 
-Keep `CHECK_LATEST_TESTFLIGHT=false` for the initial upload before any TestFlight build exists. For later uploads, setting it to true rejects a build number at or below Apple's latest TestFlight build and requires the numeric `APP_STORE_CONNECT_APP_ID` resource ID.
+Authorize read access to the app, builds, uploads, certificates, bundle and profiles. Upload also needs Apple build upload permission. The operator checks the app, certificate key match, profile membership, expiration and entitlements. Provisioning must already exist. No release command provisions, revokes or renews signing assets. Ensure that the NoMac account has no stored secrets or other users able to access the guest during signing.
 
-Preflight validates branch, identifier, approved SHA, current SHA, checked-out HEAD, a clean working tree, absence of a pre-existing generated Apple project, build number and required signing variables. Failures name only the invalid or missing variable. Preparation removes signing variables from its environment before installing tools, building, testing or generating the project. Existing Bun, Rust and XcodeGen installations are reused only after exact version checks. Newly installed binary directories are exported through `GITHUB_PATH` on GitHub. When preparation installs Rust, it exports the temporary Rust homes through both `CM_ENV` and `GITHUB_ENV` as applicable and prepends the concrete toolchain sysroot `bin` so `cargo-mobile2` child processes retain working Rust binaries. Tool downloads are HTTPS-only and checksum-verified for Bun 1.4.3, rustup-init 1.29.3 and XcodeGen 2.49.1. The Rust channel comes from `rust-toolchain.toml`.
+Set `APPROVED_SHA`, `APPROVED_BUILD_NUMBER` and `OUTPUT_DIR` to the reviewed full commit, positive unused decimal build number and a new private directory outside the repository. Its parent must exist. Even a build without upload incurs Mac charges.
 
-`tauri ios init --skip-targets-install` skips only Rust target installation. The pinned `cargo-mobile2` dependency still checks XcodeGen, `idevicesyslog` and `pod`, then runs `gem list`. Missing packages otherwise trigger Homebrew or gem installation. Preparation requires preinstalled `pod` and `gem` (failing closed with a named error if absent) and, when `idevicesyslog` is absent, supplies a fail-closed (`exit 1`) stub scoped strictly to `tauri ios init` without adding it to `PATH`, `CM_ENV` or `GITHUB_PATH`, because `idevicesyslog` is only checked for presence and never executed during project generation or archiving. macOS 14 and later uses the `devicectl` path, so `ios-deploy` is not requested on the Xcode 27 runners.
+```bash
+bun native/scripts/ios-nomac-release.ts --sha "$APPROVED_SHA" --build-number "$APPROVED_BUILD_NUMBER" --output "$OUTPUT_DIR"
+```
 
-Signing-file creation is disabled during steady-state runs. Keep `ALLOW_SIGNING_CREATE` unset or false so `app-store-connect fetch-signing-files` only uses existing signing files. Set `ALLOW_SIGNING_CREATE=true` only for an authorized provisioning change. Archive steps report a stable step name without printing signing inputs or captured signing output. Immediately after profile application, the workflow removes the four raw Apple and certificate secrets before options validation, archiving, device checks, export and release staging. `APPLE_DEVELOPMENT_TEAM` remains available for verification. The archive script runs the final verifier in the same scrubbed environment.
+Use `--next-build-number` in place of `--build-number` only when authorized to use one above the largest number found across both builds and uploads. This does not reserve a number. For a fresh build with upload clearance, append `--upload` to the command. Without that flag the run ends at local verification. For a previously built and approved directory, use the following command after confirming that Apple has no pending or completed delivery of that number. It verifies the receipt and all artifacts again before checking the Apple record and build numbers. This mode requires only the App Store Connect inputs, skips NoMac and signing entirely, and cannot be combined with `--upload`, `--next-build-number`, or `--allow-ancestor`. Reconcile any uncertain delivery before retrying.
 
-The archive uses Codemagic profiles, disables Xcode's automatic version and build management, sets `bundle.iOS.bundleVersion`, and exports locally with App Store options. Verification rejects debug or enterprise entitlements, device lists, internal-only exports, expired or mismatched profiles, wrong teams, ambiguous artifacts and dSYM UUID mismatches. It checks the archive and unpacked IPA independently.
+```bash
+bun native/scripts/ios-nomac-release.ts --upload-only --sha "$APPROVED_SHA" --build-number "$APPROVED_BUILD_NUMBER" --output "$OUTPUT_DIR"
+```
 
-A successful run stages one IPA, one dSYM ZIP, `undefined-symbols.txt` (`nm -u` of the signed binary) and `receipt.json` under `native/artifacts/ios-release/`. The receipt records the commit, marketing version, approved build number, optional Codemagic `CM_BUILD_ID`, tool versions and SHA-256 hashes. Both `submit_to_testflight` and `submit_to_app_store` remain false. These flags withhold external Beta App Review and App Store submission. The App Store Connect publishing step can still upload the verified IPA, so a manual start requires upload clearance.
+### Isolation and signing
+
+The operator calls the NoMac REST API directly. Each allocation uses a fresh idempotency key, no drive, a 45-minute maximum, a ten-minute idle timeout and a $1.125 spending cap. Allow time for the queue. Only the operator uses the App Store Connect API key.
+
+The guest checks Xcode and the device SDK for major version 27 or newer and requires pod and gem. Preparation uses Bun 1.4.3, the repository Rust channel, the ARM64 iOS target and XcodeGen 2.49.1. It checks tool downloads, runs frozen install, version validation, native build, native tests and host tests, then generates the project and copies the privacy manifest. Only PATH and the two Rust home paths pass through `RELEASE_ENV`. The GitHub unsigned job retains its own path and environment files.
+
+After preparation, the archive job generates a one-time RSA key pair in memory. The operator encrypts the distribution key, certificate, profile and random password with AES-256-GCM and wraps the AES key with RSA-OAEP using SHA-256. The file API carries the public key and sealed envelope. Trust in NoMac, the guest and the approved build code is essential because the service delivers the public key. The guest passes decrypted material to Python 3 over stdin. OpenSSL produces an encrypted PKCS#12 package. The helper uses `security -i`, a temporary keychain under `/var/tmp`, a headless codesign smoke test and Xcode’s UserData profile directory. It removes the profile and keychain and restores prior keychain settings on exit.
+
+An XcodeGen overlay under the generated Apple directory configures manual distribution signing only for the release application target. The script checks the resolved settings, archives using Tauri and exports locally with version management disabled. It independently verifies the archive and exported IPA including signatures, distribution entitlements, profile, symbols and device metadata. The operator retrieves the four artifacts in 61,000-character base64 segments. On completion, failure or cancellation, it deletes only the allocated session and waits for `cleanup_confirmed`. If allocation or cleanup remains uncertain, immediately reconcile the reported request key or session ID in the NoMac dashboard. An interrupted client can leave a billable session.
+
+### Delivery
+
+The NoMac allocation request key passes through `RELEASE_BUILD_ID` to the receipt’s `buildId` for reconciliation. The operator validates the commit, version, build and SHA-256 hashes of `Garcon.ipa`, `Garcon.dSYM.zip` and `undefined-symbols.txt` against `receipt.json`. Keep all four private. The receipt checks transfer integrity and depends on trust in the guest. With upload enabled, the operator rechecks build numbers, creates the build upload and file reservation, transfers Apple's requested byte ranges without the Apple bearer token, commits the checksum and prints the buildUpload ID. File delivery precedes processing. Build 4 took about 17 minutes to reach COMPLETE. The operator polls every ten seconds for about 30 minutes. If polling times out, check the reported ID before attempting another upload. Never log signed storage URLs. Reconcile failed or timed-out operations in App Store Connect before taking further action.
+
+The export is a standard App Store Connect binary eligible for later review. The verifier rejects Apple's special Internal Only flag. Restrict distribution to internal testers in App Store Connect and check group automation before upload. The operator performs no external distribution, Beta App Review or App Store submission.
 
 ## TestFlight and App Store review
 
-After upload, reconcile the Codemagic delivery, Apple build identifier and receipt before declaring success. Wait for Apple processing to reach a valid state and confirm the intended Internal Testers group. Test the exact build on physical iPhone and iPad, including fresh install, upgrade, safe areas, rotation, keyboard behavior, streaming, draft recovery, process relaunch, server switching, logout and external links. Keep transcripts and user data out of release diagnostics.
+After upload, reconcile the upload status, Apple build identifier and receipt before declaring success. Wait for Apple processing to reach a valid state and confirm the intended Internal Testers group. Test the exact build on physical iPhone and iPad, including fresh install, upgrade, safe areas, rotation, keyboard behavior, streaming, draft recovery, process relaunch, server switching, logout and external links. Keep transcripts and user data out of release diagnostics.
 
 App Review requires a separate approval and the same tested binary. Prepare accurate privacy, encryption, account, support and age-rating responses, a reviewer deployment with synthetic content, screenshots and the justification for WebView HTTP access. A changed binary or marketing version returns through the unsigned gates and TestFlight before submission.

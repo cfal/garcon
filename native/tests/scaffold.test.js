@@ -315,7 +315,7 @@ test('CI builds all five platform families without distribution secrets', () => 
   for (const trigger of [workflow.on.push, workflow.on.pull_request]) {
     expect(trigger.paths).toContain('contract/ws-auth.ts');
     expect(trigger.paths).toContain('bunfig.toml');
-    expect(trigger.paths).toContain('codemagic.yaml');
+    expect(trigger.paths).not.toContain('codemagic.yaml');
     expect(trigger.paths).toContain('docs/brand/garcon-jade.svg');
   }
   const android = workflow.jobs.android.steps.find(step => step.name === 'Build Android APK');
@@ -362,7 +362,7 @@ ${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile }
   expect(device.steps.at(-1).run).toBe('bun native/scripts/ios-device.ts');
   expect(device.steps.some(step => step.uses === 'Swatinem/rust-cache@v2')).toBe(true);
   expect(device.steps.some(step => step.run === 'bash native/scripts/ios-prepare.sh')).toBe(true);
-  expect(JSON.stringify(device)).not.toContain('CM_ENV="$GITHUB_ENV"');
+  expect(JSON.stringify(device)).not.toContain('RELEASE_ENV="$GITHUB_ENV"');
   expect(JSON.stringify(device)).not.toMatch(/upload-artifact|signing|secrets\./);
   expect(device.steps.some(step => step.run?.includes('--target aarch64 --no-sign --archive-only'))).toBe(true);
   for (const job of Object.values(workflow.jobs).filter(job => job !== device)) {

@@ -64,7 +64,7 @@ function verify(directory: string, symbols: string, team: string, build: string)
 
 function stage(team: string) {
   const checkout = checkCheckout();
-  const { APPROVED_BUILD_NUMBER: build, CM_COMMIT: sha } = process.env;
+  const { APPROVED_BUILD_NUMBER: build, RELEASE_COMMIT: sha } = process.env;
   if (!build || !/^[1-9][\d]*$/.test(build)) throw new VerificationError('Invalid build');
   const artifacts = resolve(checkout, 'native/artifacts');
   const archive = sole(resolve(apple, 'build'), '.xcarchive');
@@ -85,7 +85,7 @@ function stage(team: string) {
     const tools = { bun: Bun.version, rust: run('rustc', '--version'), xcode: run('xcodebuild', '-version'),
       sdk: run('xcrun', '--sdk', 'iphoneos', '--show-sdk-version') };
     writeFileSync(resolve(output, 'receipt.json'), JSON.stringify({
-      sha, version, build, buildId: process.env.CM_BUILD_ID ?? null, tools, hashes,
+      sha, version, build, buildId: process.env.RELEASE_BUILD_ID ?? null, tools, hashes,
     }, null, 2));
     renameSync(output, resolve(artifacts, 'ios-release'));
   } finally {

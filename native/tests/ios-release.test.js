@@ -9,9 +9,9 @@ import { checkCheckout, root, sole, validateCompiledIcons, validateDevice, valid
 import { checkIconCatalog, iconVariants, syncIconCatalog, validateIcon } from '../scripts/ios-app.js';
 
 const read = path => readFileSync(resolve(root, path), 'utf8');
-const workflow = Bun.YAML.parse(read('codemagic.yaml')).workflows['ios-testflight'];
 const bundle = 'com.garconcode.garcon';
-const secretKeys = ['APP_STORE_CONNECT_PRIVATE_KEY', 'APP_STORE_CONNECT_KEY_IDENTIFIER', 'APP_STORE_CONNECT_ISSUER_ID', 'CERTIFICATE_PRIVATE_KEY'];
+const secretKeys = ['APPLE_API_KEY', 'APPLE_API_ISSUER', 'APPLE_API_KEY_PATH', 'IOS_CERTIFICATE',
+  'IOS_CERTIFICATE_PASSWORD', 'IOS_MOBILE_PROVISION', 'APP_STORE_CONNECT_PRIVATE_KEY', 'APP_STORE_CONNECT_KEY_IDENTIFIER', 'APP_STORE_CONNECT_ISSUER_ID', 'CERTIFICATE_PRIVATE_KEY'];
 const secretCheck = `for key in ${secretKeys.join(' ')}; do
   if printenv "$key" >/dev/null; then exit 1; fi
 done`;
@@ -62,17 +62,8 @@ function makeSigning() {
   return { team, signed, profile, identity: 'TeamIdentifier=TEST\nAuthority=Apple Distribution: Synthetic' };
 }
 
-test('only manual protected uploads with explicit absolute artifacts', () => {
-  expect(workflow.triggering).toBeUndefined();
-  expect(workflow.instance_type).toBe('mac_mini_m2');
-  expect(workflow.max_build_duration).toBe(60);
-  expect(workflow.environment).toEqual({ xcode: '27.2', groups: ['garcon_ios_signing'], vars: { BUNDLE_ID: bundle } });
-  expect(workflow.artifacts).toEqual(['*.ipa', '*.dSYM.zip', 'receipt.json', 'undefined-symbols.txt'].map(name => '$CM_BUILD_DIR/native/artifacts/ios-release/' + name));
-  expect(workflow.publishing.app_store_connect.submit_to_testflight).toBe(false);
-  expect(workflow.publishing.app_store_connect.submit_to_app_store).toBe(false);
-  expect(workflow.scripts.map(step => step.script)).toEqual([
-    'bash native/scripts/ios-preflight.sh', 'bash native/scripts/ios-prepare.sh', 'bash native/scripts/ios-archive.sh',
-  ]);
+test('signing and upload are operator-only', () => {
+  expect(existsSync(resolve(root, 'codemagic.yaml'))).toBe(false);
   expect(read('native/scripts/ios-archive.sh').trim().endsWith('exec bun native/scripts/verify-ios-release.ts')).toBe(true);
 });
 
@@ -80,7 +71,7 @@ test('release tools are pinned and privacy metadata is regenerated into the app 
   const prepare = read('native/scripts/ios-prepare.sh');
   for (const token of ['xcodebuild -version', '--sdk iphoneos', 'aarch64-apple-ios', 'install --frozen-lockfile',
     'release:check', 'test:host', 'ios init --ci --skip-targets-install', 'Sources/garcon-native/PrivacyInfo.xcprivacy',
-    'xcodegen generate --spec', 'CM_ENV', 'GITHUB_PATH', 'GITHUB_ENV', 'add_path', 'rustc --print sysroot',
+    'xcodegen generate --spec', 'RELEASE_ENV', 'GITHUB_PATH', 'GITHUB_ENV', 'add_path', 'rustc --print sysroot',
     'POD_MISSING', 'GEM_MISSING', 'init-only/idevicesyslog', 'bun-v1.4.3', 'rustup/archive/1.29.3', 'XcodeGen/releases/download/2.49.1']) {
     expect(prepare).toContain(token);
   }
@@ -88,22 +79,19 @@ test('release tools are pinned and privacy metadata is regenerated into the app 
   expect(prepare.match(/download https:\S+ [a-f0-9]{64} /g)?.length).toBe(3);
   expect(prepare).not.toMatch(/brew|libimobiledevice|CARGO_BUILD_JOBS/);
   const archive = read('native/scripts/ios-archive.sh');
-  expect(archive).toContain('ALLOW_SIGNING_CREATE:-false');
-  expect(archive).toContain('CHECK_LATEST_TESTFLIGHT:-false');
-  expect(archive).toContain('get-latest-testflight-build-number');
-  expect(archive).toContain('"$APP_STORE_CONNECT_APP_ID" --platform IOS');
-  expect(archive).not.toContain('--not-expired');
+  expect(archive).toContain('ios-manual-signing.ts');
+  expect(archive).not.toMatch(/app-store-connect |xcode-project|keychain initialize/);
   expect(archive).toContain('bun native/scripts/ios-device.ts');
   for (const script of [prepare, archive]) {
     expect(script).not.toMatch(/\b(?:mapfile|readarray)\b|declare\s+-A|\$\{#\w+\[@\]\}|\w+=\(\s*\)/);
   }
-  expect(read('native/scripts/verify-ios-release.ts')).toContain('buildId: process.env.CM_BUILD_ID');
+  expect(read('native/scripts/verify-ios-release.ts')).toContain('buildId: process.env.RELEASE_BUILD_ID');
 });
 
 test.skipIf(process.platform === 'win32')('prepare installs only missing pinned tools and exports through each CI contract', () => {
   const runCase = ({
     bun = false, rust = false, xcodegen = false, idevicesyslog = false,
-    codemagic = false, github = false, githubEnv = false, checksum, xcode = '27.2',
+    operator = false, github = false, githubEnv = false, checksum, xcode = '27.2',
   }) => withTempDir(cwd => {
     const bin = resolve(cwd, 'bin');
     const fixtures = resolve(cwd, 'fixtures');
@@ -166,14 +154,14 @@ else
   cp "$FIXTURES/xcodegen" "$destination/xcodegen/bin/xcodegen"
 fi`);
     const log = resolve(cwd, 'calls.log');
-    const cmEnv = resolve(cwd, 'cm.env');
+    const releaseEnv = resolve(cwd, 'release.env');
     const githubPath = resolve(cwd, 'github.path');
     const githubEnvFile = resolve(cwd, 'github.env');
-    for (const path of [log, cmEnv, githubPath, githubEnvFile]) writeFileSync(path, '');
+    for (const path of [log, releaseEnv, githubPath, githubEnvFile]) writeFileSync(path, '');
     const env = buildEnv(cwd, { CALL_LOG: log, FIXTURES: fixtures,
       ...Object.fromEntries(secretKeys.map(key => [key, 'synthetic-secret'])) });
     if (rust) Object.assign(env, { CARGO_HOME: resolve(cwd, 'preinstalled-cargo'), RUSTUP_HOME: resolve(cwd, 'preinstalled-rustup') });
-    if (codemagic) env.CM_ENV = cmEnv;
+    if (operator) env.RELEASE_ENV = releaseEnv;
     if (github) env.GITHUB_PATH = githubPath;
     if (githubEnv) env.GITHUB_ENV = githubEnvFile;
     const result = Bun.spawnSync(['bash', 'native/scripts/ios-prepare.sh'], { cwd, env });
@@ -191,7 +179,7 @@ fi`);
     expect(result.exitCode).toBe(0);
     return {
       calls: readFileSync(log, 'utf8'),
-      cmEnv: readFileSync(cmEnv, 'utf8'),
+      releaseEnv: readFileSync(releaseEnv, 'utf8'),
       githubPath: readFileSync(githubPath, 'utf8'),
       githubEnv: readFileSync(githubEnvFile, 'utf8'),
     };
@@ -199,16 +187,16 @@ fi`);
   runCase({ checksum: 'bun.zip' });
   runCase({ checksum: 'rustup-init', bun: true });
   runCase({ checksum: 'xcodegen.zip', bun: true, rust: true });
-  const fresh = runCase({ codemagic: true, xcode: '27' });
+  const fresh = runCase({ operator: true, xcode: '27' });
   expect(fresh.calls.match(/download=/g)).toHaveLength(3);
   expect(fresh.calls).toContain('rustup-init');
-  expect(fresh.cmEnv).toContain('/bun/bun-darwin-aarch64');
-  expect(fresh.cmEnv).toContain('/xcodegen/xcodegen/bin');
-  expect(fresh.cmEnv).toContain('/cargo/bin');
-  expect(fresh.cmEnv).toContain('/sysroot/bin');
-  expect(fresh.cmEnv).toContain('RUSTUP_HOME=');
-  expect(fresh.cmEnv).toContain('CARGO_HOME=');
-  expect(fresh.cmEnv).not.toContain('init-only');
+  expect(fresh.releaseEnv).toContain('/bun/bun-darwin-aarch64');
+  expect(fresh.releaseEnv).toContain('/xcodegen/xcodegen/bin');
+  expect(fresh.releaseEnv).toContain('/cargo/bin');
+  expect(fresh.releaseEnv).toContain('/sysroot/bin');
+  expect(fresh.releaseEnv).toContain('RUSTUP_HOME=');
+  expect(fresh.releaseEnv).toContain('CARGO_HOME=');
+  expect(fresh.releaseEnv).not.toContain('init-only');
   expect(fresh.calls).toContain('/init-only/idevicesyslog');
   expect(fresh.calls).toContain('init-idevicesyslog-rc=1');
   expect(fresh.githubPath).toBe('');
@@ -218,21 +206,21 @@ fi`);
   expect(freshGithub.githubEnv).toContain('CARGO_HOME=');
   expect(freshGithub.githubPath).toContain('/sysroot/bin');
   expect(freshGithub.githubPath).not.toContain('init-only');
-  const installed = runCase({ bun: true, rust: true, xcodegen: true, idevicesyslog: true, codemagic: true });
+  const installed = runCase({ bun: true, rust: true, xcodegen: true, idevicesyslog: true, operator: true });
   expect(installed.calls).not.toContain('download=');
   expect(installed.calls).not.toContain('init-only');
   expect(installed.calls).toContain('init-idevicesyslog-rc=0');
   expect(installed.calls).toContain('CARGO_HOME=');
   expect(installed.calls).toContain('preinstalled-cargo');
   expect(installed.calls).toContain('preinstalled-rustup');
-  expect(installed.cmEnv).toContain('PATH=');
-  expect(installed.cmEnv).not.toContain('RUSTUP_HOME=');
-  expect(installed.cmEnv).not.toContain('CARGO_HOME=');
+  expect(installed.releaseEnv).toContain('PATH=');
+  expect(installed.releaseEnv).not.toContain('RUSTUP_HOME=');
+  expect(installed.releaseEnv).not.toContain('CARGO_HOME=');
   const github = runCase({ bun: true, rust: true, github: true, githubEnv: true });
   expect(github.calls.match(/download=/g)).toHaveLength(1);
   expect(github.calls).toContain('xcodegen.zip');
   expect(github.calls).toContain('preinstalled-cargo');
-  expect(github.cmEnv).toBe('');
+  expect(github.releaseEnv).toBe('');
   expect(github.githubEnv).toBe('');
   expect(github.githubPath).toMatch(/^\/.*\/xcodegen\/xcodegen\/bin\n$/);
   expect(github.githubPath).not.toContain('PATH=');
@@ -245,50 +233,29 @@ test.skipIf(process.platform === 'win32')('archive stubs cover signing modes sec
     if (!noProject) mkdirSync(resolve(cwd, 'native/src-tauri/gen/apple/Test.xcodeproj'), { recursive: true });
     const log = resolve(cwd, 'calls.log');
     writeFileSync(log, '');
-    writeStub(bin, 'app-store-connect', `printf 'asc=%s\\n' "$*" >> "$CALL_LOG"
-if [[ "$1" == get-latest-testflight-build-number ]]; then printf '%s\\n' "$LATEST_BUILD"; exit 0; fi
-if [[ "\${FAIL_PRIVATE:-false}" == true ]]; then
-  printf '%s\\n' "$APP_STORE_CONNECT_PRIVATE_KEY" "$APP_STORE_CONNECT_KEY_IDENTIFIER" "$APP_STORE_CONNECT_ISSUER_ID" "$CERTIFICATE_PRIVATE_KEY"
-  exit 1
-fi`);
-    writeStub(bin, 'keychain', "printf 'keychain=%s\\n' \"$*\" >> \"$CALL_LOG\"");
-    writeStub(bin, 'xcode-project', "printf 'profiles=%s\\n' \"$*\" >> \"$CALL_LOG\"");
     writeStub(bin, 'bun', `${secretCheck}
 printf 'bun=%s team=%s\\n' "$*" "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"
 if [[ "$*" == *"tauri ios build"* ]]; then mkdir -p native/src-tauri/gen/apple/build/Test.xcarchive; fi`);
     writeStub(bin, 'xcodebuild', `${secretCheck}
 printf 'export team=%s\\n' "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"`);
     const env = buildEnv(cwd, {
-      CALL_LOG: log, CM_BUILD_DIR: cwd, BUNDLE_ID: bundle, APPROVED_BUILD_NUMBER: '9',
-      APP_STORE_CONNECT_APP_ID: '123456789', APPLE_DEVELOPMENT_TEAM: 'TEST', LATEST_BUILD: '8',
+      CALL_LOG: log, RELEASE_BUILD_DIR: cwd, BUNDLE_ID: bundle, APPROVED_BUILD_NUMBER: '9',
+      IOS_PROVISIONING_PROFILE_UUID: 'synthetic', APPLE_DEVELOPMENT_TEAM: 'TEST',
       ...Object.fromEntries(secretKeys.map(key => [key, 'synthetic-secret-value'])), ...overrides,
     });
     const result = Bun.spawnSync(['bash', resolve(root, 'native/scripts/ios-archive.sh')], { cwd, env });
     return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString(), log: readFileSync(log, 'utf8') };
   });
-  for (const allow of [undefined, false, true]) {
-    const result = runCase({ ALLOW_SIGNING_CREATE: allow, CHECK_LATEST_TESTFLIGHT: allow === false ? 'true' : undefined });
-    expect(result.code, result.output).toBe(0);
-    const fetch = result.log.split('\n').find(line => line.startsWith('asc=fetch-signing-files'));
-    expect(fetch.includes('--create')).toBe(allow === true);
-    expect(result.log).toContain('bun=native/scripts/ios-app.js team=TEST');
-    expect(result.log).toMatch(/verify-ios-release\.ts --options.* team=TEST/);
-    expect(result.log).toMatch(/tauri ios build.* team=TEST/);
-    expect(result.log).toContain('bun=native/scripts/ios-device.ts team=TEST');
-    expect(result.log).toEndWith('export team=TEST\nbun=native/scripts/verify-ios-release.ts team=TEST\n');
-    expect(result.log.indexOf('bun=native/scripts/ios-app.js')).toBeLessThan(result.log.indexOf('bun=native/scripts/ios-device.ts'));
-    expect(result.log).not.toContain('--not-expired');
-  }
-  expect(runCase({ CHECK_LATEST_TESTFLIGHT: 'true', LATEST_BUILD: '08' }).code).toBe(0);
-  const latest = runCase({ CHECK_LATEST_TESTFLIGHT: 'true', LATEST_BUILD: '09' });
-  expect(latest.code).toBe(1);
-  expect(latest.output).toContain('TESTFLIGHT_BUILD_NUMBER');
-  expect(latest.log).toContain('get-latest-testflight-build-number');
-  expect(latest.log).not.toContain('--not-expired');
-  const failed = runCase({ FAIL_PRIVATE: 'true' });
-  expect(failed.code).toBe(1);
-  expect(failed.output).toContain('Failed: SIGNING_FILES');
-  expect(failed.output).not.toContain('synthetic-secret-value');
+  const result = runCase();
+  expect(result.code, result.output).toBe(0);
+  expect(result.log).toContain('ios-manual-signing.ts');
+  expect(result.log).toContain('verify-ios-release.ts --options');
+  expect(result.log).toContain('tauri ios build --ci --target aarch64 --archive-only');
+  expect(result.log).toContain('bun=native/scripts/ios-app.js team=TEST');
+  expect(result.log).toContain('bun=native/scripts/ios-device.ts team=TEST');
+  expect(result.log).toEndWith('export team=TEST\nbun=native/scripts/verify-ios-release.ts team=TEST\n');
+  for (const patch of [{ IOS_PROVISIONING_PROFILE_UUID: '' }, { APPLE_DEVELOPMENT_TEAM: '' },
+    { RELEASE_BUILD_DIR: '/' }, { APPROVED_BUILD_NUMBER: '0' }]) expect(runCase(patch).code).toBe(1);
   const missing = runCase({ noProject: true });
   expect(missing.code).toBe(1);
   expect(missing.output).toContain('XCODE_PROJECT');
@@ -301,9 +268,8 @@ test.skipIf(process.platform === 'win32')('release preflight names invalid input
   writeStub(bin, 'git', `if [[ "$1" == rev-parse ]]; then printf '%s\\n' "$MOCK_HEAD_SHA"; exit 0; fi
 if [[ "$1" == status ]]; then printf '%s' "\${MOCK_GIT_STATUS:-}"; exit 0; fi
 exit 1`);
-  const keys = ['APPLE_DEVELOPMENT_TEAM', ...secretKeys];
-  const env = { MOCK_HEAD_SHA: sha, CM_BRANCH: 'main', CM_COMMIT: sha, APPROVED_SHA: sha,
-    BUNDLE_ID: bundle, APPROVED_BUILD_NUMBER: '7', ...Object.fromEntries(keys.map(key => [key, 'synthetic-secret'])) };
+  const env = { MOCK_HEAD_SHA: sha, RELEASE_BRANCH: 'main', RELEASE_COMMIT: sha, APPROVED_SHA: sha,
+    BUNDLE_ID: bundle, APPROVED_BUILD_NUMBER: '7', RELEASE_BUILD_DIR: cwd };
   const run = patch => {
     const inputs = buildEnv(cwd, { ...env, ...patch });
     const result = Bun.spawnSync(['bash', resolve(root, 'native/scripts/ios-preflight.sh')], { cwd, env: inputs });
@@ -317,8 +283,8 @@ exit 1`);
     expect(run({ [key]: '' }).code).toBe(1);
   }
   for (const [patch, name] of [
-    [{ CM_BRANCH: 'topic' }, 'CM_BRANCH'], [{ APPROVED_SHA: '0'.repeat(40) }, 'CM_COMMIT'],
-    [{ MOCK_HEAD_SHA: '2'.repeat(40) }, 'HEAD'], [{ CM_COMMIT: 'bad' }, 'CM_COMMIT'], [{ BUNDLE_ID: 'other' }, 'BUNDLE_ID'],
+    [{ RELEASE_BRANCH: 'topic' }, 'RELEASE_BRANCH'], [{ APPROVED_SHA: '0'.repeat(40) }, 'RELEASE_COMMIT'],
+    [{ MOCK_HEAD_SHA: '2'.repeat(40) }, 'HEAD'], [{ RELEASE_COMMIT: 'bad' }, 'RELEASE_COMMIT'], [{ BUNDLE_ID: 'other' }, 'BUNDLE_ID'],
     ...['0', '-1', 'nan', '1.5'].map(APPROVED_BUILD_NUMBER => [{ APPROVED_BUILD_NUMBER }, 'APPROVED_BUILD_NUMBER']),
     [{ APPROVED_BUILD_NUMBER: undefined, PROJECT_BUILD_NUMBER: '37' }, 'APPROVED_BUILD_NUMBER'],
   ]) {
@@ -326,8 +292,6 @@ exit 1`);
     expect(result.code).toBe(1);
     expect(result.output).toBe(name + '\n');
   }
-  expect(run({ CHECK_LATEST_TESTFLIGHT: 'true' })).toEqual({ code: 1, output: 'APP_STORE_CONNECT_APP_ID\n' });
-  expect(run({ CHECK_LATEST_TESTFLIGHT: 'true', APP_STORE_CONNECT_APP_ID: '123456789' })).toEqual({ code: 0, output: '' });
   expect(run({ MOCK_GIT_STATUS: ' M native/scripts/build.js' })).toEqual({ code: 1, output: 'DIRTY_WORKTREE\n' });
   mkdirSync(resolve(cwd, 'native/src-tauri/gen/apple'), { recursive: true });
   expect(run({})).toEqual({ code: 1, output: 'STALE_APPLE_PROJECT\n' });
@@ -389,7 +353,7 @@ test.skipIf(process.platform === 'win32')('release staging verifies synthetic ar
     for (const [name, value] of Object.entries({ info, privacy, compiled, grants, profile })) {
       writeFileSync(resolve(fixtures, name + '.json'), JSON.stringify(value));
     }
-    writeStub(bin, 'git', "printf '%s\\n' \"$CM_COMMIT\"");
+    writeStub(bin, 'git', "printf '%s\\n' \"$RELEASE_COMMIT\"");
     writeStub(bin, 'plutil', `case "\${@: -1}" in
 *PrivacyInfo.xcprivacy) cat "$FIXTURES/privacy.json" ;;
 *) cat "$FIXTURES/info.json" ;;
@@ -429,7 +393,7 @@ printf '_stat\\n_fstat\\n'`);
     if (patch.missingArchive) rmSync(resolve(cwd, 'native/src-tauri/gen/apple/build'), { recursive: true });
     if (patch.missingIpa) rmSync(resolve(artifacts, 'ios-export/fixture.ipa'));
     const env = buildEnv(cwd, { FIXTURES: fixtures, ARCHIVE_APP: app,
-      CM_BUILD_DIR: cwd, CM_COMMIT: '1'.repeat(40), CM_BUILD_ID: 'cm-synthetic', APPROVED_BUILD_NUMBER: '9',
+      RELEASE_BUILD_DIR: cwd, RELEASE_COMMIT: '1'.repeat(40), RELEASE_BUILD_ID: 'synthetic-run', APPROVED_BUILD_NUMBER: '9',
       APPLE_DEVELOPMENT_TEAM: 'TEST', ...patch });
     for (const key of ['invalidPrivacy', 'missingArchive', 'missingIpa']) delete env[key];
     const result = Bun.spawnSync([process.execPath, 'native/scripts/verify-ios-release.ts'], { cwd, env });
@@ -446,7 +410,7 @@ printf '_stat\\n_fstat\\n'`);
   const happy = runStage();
   expect(happy.code, happy.output).toBe(0);
   expect(happy.files).toEqual(['Garcon.dSYM.zip', 'Garcon.ipa', 'receipt.json', 'undefined-symbols.txt']);
-  expect(happy.receipt.buildId).toBe('cm-synthetic');
+  expect(happy.receipt.buildId).toBe('synthetic-run');
   expect(happy.receipt.build).toBe('9');
   const digest = data => createHash('sha256').update(data).digest('hex');
   expect(happy.receipt.hashes).toEqual({
@@ -503,13 +467,13 @@ test('compiled asset catalogs require light dark and tinted AppIcon renditions',
 });
 
 test('checkout verification rejects a missing root and resolves the approved real path', () => {
-  const previous = { CM_BUILD_DIR: process.env.CM_BUILD_DIR, CM_COMMIT: process.env.CM_COMMIT };
+  const previous = { RELEASE_BUILD_DIR: process.env.RELEASE_BUILD_DIR, RELEASE_COMMIT: process.env.RELEASE_COMMIT };
   try {
-    delete process.env.CM_BUILD_DIR;
-    delete process.env.CM_COMMIT;
+    delete process.env.RELEASE_BUILD_DIR;
+    delete process.env.RELEASE_COMMIT;
     expect(() => checkCheckout()).toThrow('Invalid checkout');
-    process.env.CM_BUILD_DIR = root;
-    process.env.CM_COMMIT = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root }).stdout.toString().trim();
+    process.env.RELEASE_BUILD_DIR = root;
+    process.env.RELEASE_COMMIT = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root }).stdout.toString().trim();
     expect(checkCheckout()).toBe(root);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
@@ -574,3 +538,18 @@ test('all opaque RGB appearance assets survive icon catalog repair', () => withT
   syncIconCatalog(dir);
   checkIconCatalog(dir);
 }));
+
+test('disposable guest checks keychain access and restores release permissions before building', () => {
+  const signing = read('native/scripts/ios-signing.py');
+  for (const token of ['set-key-partition-list', '/usr/bin/codesign', 'delete-keychain', 'cleanup.callback(profile.unlink)',
+    'UserData/Provisioning Profiles', "'/usr/bin/security', '-i'", 'pass_fds=', 'finally:']) expect(signing).toContain(token);
+  expect(signing.indexOf("run('/usr/bin/codesign'")).toBeLessThan(signing.indexOf('ios-archive.sh'));
+  const guest = read('native/scripts/ios-guest.sh');
+  expect(guest).not.toMatch(/^\[\[/m);
+  expect(guest).toContain('/opt/homebrew/bin:/usr/local/bin');
+  expect(guest).toContain('RELEASE_BUILD_ID=$4');
+  expect(guest).toContain('TMPDIR=/var/tmp');
+  const archive = read('native/scripts/ios-archive.sh');
+  expect(archive.indexOf('umask 022')).toBeGreaterThan(archive.indexOf('umask 077'));
+  expect(archive.indexOf('umask 022')).toBeLessThan(archive.indexOf('tauri ios build'));
+});
