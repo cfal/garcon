@@ -389,6 +389,39 @@ async fn unstaging_a_directory_does_not_split_an_outgoing_rename() {
 }
 
 #[tokio::test]
+async fn unstaging_a_rename_over_a_directory_preserves_unselected_deletions() {
+    let repo = GitFixture::with_commit().await;
+    let target = repo.path().join("dir/new[1]");
+    fs::create_dir_all(&target).await.unwrap();
+    fs::write(target.join("first"), "first").await.unwrap();
+    fs::write(target.join("second"), "second").await.unwrap();
+    repo.run(&["add", "dir"]).await;
+    repo.run(&["commit", "-m", "directory"]).await;
+    repo.run(&["rm", "-r", "dir"]).await;
+    fs::create_dir(repo.path().join("dir")).await.unwrap();
+    repo.run(&["mv", "a.txt", "dir/new[1]"]).await;
+
+    let renamed = repo.run(&["write-tree"]).await;
+    for (paths, expected) in [
+        (
+            &["dir/new[1]"][..],
+            "D\tdir/new[1]/first\nD\tdir/new[1]/second\n",
+        ),
+        (
+            &["dir/new[1]", "dir/new[1]/first"],
+            "D\tdir/new[1]/second\n",
+        ),
+        (&["dir"], ""),
+    ] {
+        repo.run(&["read-tree", renamed.trim()]).await;
+        unstage(&repo, paths).await.unwrap();
+        let staged = repo.run(&["diff", "--cached", "--name-status"]).await;
+        assert_eq!(staged, expected, "{paths:?}");
+        assert_eq!(fs::read(&target).await.unwrap(), b"one\n");
+    }
+}
+
+#[tokio::test]
 async fn unstaging_a_rename_and_copy_preserves_other_staged_paths_and_worktree_edits() {
     let repo = staged_addition_with_unstaged_edits().await;
     let root = repo.path();

@@ -1053,25 +1053,34 @@ fn covers(paths: &IndexSet<&str>, path: &str) -> bool {
             .any(|(i, _)| paths.contains(&path[..i]) || paths.contains(&path[..=i]))
 }
 
-async fn rename_sources(project: &str, paths: &[String]) -> ExecutorResult<Vec<String>> {
+async fn unstage_pathspec_stdin(project: &str, paths: &[String]) -> ExecutorResult<String> {
+    let mut input = pathspec_stdin(paths);
     let mut options = readonly(None);
     options.strict_stdout = true;
     let read = |argv| run_git(project, argv, options.clone());
     let status = read(args(["status", "--porcelain=v1", "-z", "-uno"])).await?;
     let entries = parse_porcelain_v1_z(&status.stdout);
     if !entries.iter().any(|entry| entry.index_status == 'R') {
-        return Ok(Vec::new());
+        return Ok(input);
     }
 
     let prefix = read(args(["rev-parse", "--show-prefix"])).await?;
     let prefix = strip_git_line_ending(&prefix.stdout);
-    let selected: IndexSet<_> = paths.iter().map(String::as_str).collect();
-    let all = selected.contains(".");
+    let mut recursive: IndexSet<_> = paths.iter().map(String::as_str).collect();
+    let mut files = IndexSet::new();
+    for entry in &entries {
+        if entry.index_status == 'R'
+            && let Some(path) = entry.path.strip_prefix(prefix)
+            && recursive.swap_remove(path)
+        {
+            files.insert(path);
+        }
+    }
+    let all = recursive.contains(".");
     let is_selected = |path: &str| {
         path.strip_prefix(prefix)
-            .is_some_and(|p| all || covers(&selected, p))
+            .is_some_and(|p| all || files.contains(p) || covers(&recursive, p))
     };
-    let mut sources = Vec::new();
     let mut renames = IndexSet::new();
     let mut protected = IndexSet::new();
     for entry in &entries {
@@ -1079,13 +1088,21 @@ async fn rename_sources(project: &str, paths: &[String]) -> ExecutorResult<Vec<S
         let old = entry.original_path.as_deref();
         let source = old.filter(|_| entry.index_status == 'R');
         if !is_selected(path) {
+            if entry.index_status == 'D'
+                && let Some(child) = path.strip_prefix(prefix)
+                && covers(&files, child)
+            {
+                input.push_str(&format!(":(exclude,literal){child}\0"));
+                continue;
+            }
             protected.insert(path);
             protected.extend(source);
         } else if let Some(old) = source {
             let Some(relative) = old.strip_prefix(prefix) else {
                 return Err(invalid("Rename source is outside the project.").into());
             };
-            sources.push(relative.to_owned());
+            input.push_str(&literal_git_pathspec(relative));
+            input.push('\0');
             renames.extend([old, path]);
         }
     }
@@ -1093,7 +1110,7 @@ async fn rename_sources(project: &str, paths: &[String]) -> ExecutorResult<Vec<S
     if protected.iter().any(affected) || renames.iter().any(|p| covers(&protected, p)) {
         return Err(invalid("Cannot unstage this rename without unstaging other paths.").into());
     }
-    Ok(sources)
+    Ok(input)
 }
 
 pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutationResult> {
@@ -1123,11 +1140,10 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
             reset_paths.push(relative);
         }
     }
-    let mut paths = &request.paths;
-    if request.mode == GitStageMode::Unstage {
-        reset_paths.extend(rename_sources(project, &reset_paths).await?);
-        paths = &reset_paths;
-    }
+    let input = match request.mode {
+        GitStageMode::Stage => pathspec_stdin(&request.paths),
+        GitStageMode::Unstage => unstage_pathspec_stdin(project, &reset_paths).await?,
+    };
     let argv = match request.mode {
         GitStageMode::Stage => args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]),
         GitStageMode::Unstage => args([
@@ -1138,13 +1154,7 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
             "--pathspec-file-nul",
         ]),
     };
-    run_git_with_stdin(
-        project,
-        argv,
-        pathspec_stdin(paths),
-        GitCommandOptions::default(),
-    )
-    .await?;
+    run_git_with_stdin(project, argv, input, GitCommandOptions::default()).await?;
     Ok(success(None))
 }
 
