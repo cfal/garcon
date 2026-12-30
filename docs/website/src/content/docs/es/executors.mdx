@@ -1,0 +1,53 @@
+---
+title: "Equipos y ejecutores"
+description: "Usa un controlador de Garcon con ejecutores Local y remotos. Comprende la ubicación, el estado propiedad de cada equipo y el comportamiento cuando hay desconexiones."
+---
+
+import ExecutionDiagram from '../../../components/ExecutionDiagram.astro';
+
+Usa los ejecutores para trabajar en un equipo portátil, un servidor de desarrollo, un equipo de compilación o un host con GPU desde una sola interfaz de Garcon. El controlador sigue siendo tu punto de coordinación; cada ejecutor ejecuta el trabajo contra su propio sistema de archivos y su propia cuenta.
+
+## Elegir la frontera correcta {#choose-the-right-boundary}
+
+<ExecutionDiagram />
+
+Usa Local cuando el controlador ya tiene el checkout y las herramientas que necesitas. Añade un ejecutor remoto cuando el trabajo pertenezca a otro lugar. Los ejecutores ejecutan agentes, acceso a archivos, Git, comandos de GitHub y terminales; no son solo endpoints remotos de modelos.
+
+Para un controlador que solo coordina trabajo remoto, inicia `garcon-controller --without-local-executor`. Local sigue visible como no disponible. Elige un ejecutor remoto listo para los chats y para cualquier generación automática que de otro modo usaría Local.
+
+Un endpoint de proveedor elige adónde va una solicitud de modelo. Un ejecutor elige dónde se ejecutan el agente y sus herramientas. Un ejecutor remoto puede usar un proveedor en la nube, y Local puede usar un servidor de modelos en otro host.
+
+## Añadir un equipo {#add-a-machine}
+
+Abre **Configuración > Servidor > Ejecutores**. Asigna al equipo una etiqueta única y elige una dirección de conexión:
+
+| Dirección | Úsala cuando | Requisito de red |
+| --- | --- | --- |
+| El ejecutor se conecta al controlador | El worker puede hacer conexiones salientes, incluso detrás de NAT | Endpoint WebSocket del controlador accesible |
+| El controlador se conecta al ejecutor | El controlador puede llegar a un receptor estable del worker | Receptor TLS del worker o proxy TLS protegido accesible |
+
+Sigue la [configuración de conexión](/es/executors/connect/). Guardar la configuración no garantiza que el ejecutor esté listo. Espera a que el ejecutor esté listo antes de iniciar trabajo y luego confirma su catálogo de agentes y sus directorios de proyectos.
+
+Cada ejecutor nuevo recibe una copia de los permisos iniciales. **Valores predeterminados** en los ajustes de Ejecutores los contiene. Las reglas de Script integradas son **Privilegiado** para Local y para un ejecutor remoto nuevo. Local también tiene una CLI privada, mientras que un ejecutor remoto nuevo empieza con las reglas de CLI en **Desactivado**. Elige **Permisos** junto a cualquier equipo, incluido uno sin conexión, para cambiar sus [reglas de Script y CLI](/es/permissions/#script-rules). Cambiar los valores predeterminados más tarde deja los ejecutores existentes sin cambios.
+
+## Seleccionar un destino {#select-a-target}
+
+En Nuevo chat, elige el ejecutor junto al campo de directorio. La exploración, el autocompletado, los directorios recientes, los worktrees y los modelos están limitados a ese equipo. Cambiar de equipo conserva tu prompt y tus archivos adjuntos, pero puede requerir una selección de modelo diferente.
+
+Las rutas fijadas normalmente muestran las carpetas del ejecutor seleccionado. **Otros ejecutores…** muestra las rutas fijadas agrupadas por propietario; seleccionar una ruta fijada de un equipo listo cambia el ejecutor y el directorio a la vez. Las rutas fijadas no disponibles siguen visibles, pero no pueden iniciar trabajo.
+
+Las vistas de Archivos, Git y terminal también identifican su destino. Cadenas de ruta idénticas en equipos diferentes no son el mismo checkout. Las preferencias de generación única tienen su propia selección de ejecutor; generar un mensaje de commit en otro lugar no mueve las operaciones de Git del repositorio.
+
+## Equipos sin conexión y desconectados {#offline-and-disconnected-machines}
+
+El trabajo remoto nunca recurre a Local. Los chats y las selecciones guardados siguen visibles cuando un worker no está disponible. La conexión principal transporta el tráfico de control; una conexión masiva separada transporta el contenido de los archivos, la mayoría de las operaciones de Git y las transferencias más grandes. Una conexión principal sana con la conexión masiva desconectada aún puede tener turnos en ejecución mientras las lecturas de archivos o Git esperan y fallan.
+
+Mientras un worker muestra **Reconectando**, los turnos nativos pueden continuar durante hasta tres horas de pérdida de conexión antes de que Garcon caduque sus vinculaciones. Las aprobaciones pendientes siguen abiertas, los turnos en cola esperan a que el ejecutor esté listo y Detener surte efecto después de la reconexión. Si el worker se reinicia o vence el periodo de gracia, revisa el historial nativo y el checkout antes de reanudar. Un aviso de salida incompleta significa que se perdió parte de la salida almacenada en búfer.
+
+En un chat iniciado, `/rename`, `/move`, `/tag` y `/in` siguen funcionando a través del controlador mientras el ejecutor está sin conexión.
+
+Después de una operación incierta, inspecciona la transcripción y los archivos reales antes de reintentar. La reconexión no demuestra que un comando no llegara a ejecutarse. No repitas mutaciones automáticamente.
+
+## Quitar o cambiar un destino {#remove-or-change-a-target}
+
+Detén el trabajo correspondiente antes de cambiar una conexión activa o eliminar un ejecutor. Las protecciones de uso pueden rechazar el cambio. La eliminación conserva las referencias guardadas como no disponibles y no borra los datos del worker. Para continuar un chat en otro equipo, usa un [traspaso](/es/executors/handoffs/) explícito, no un cambio de etiqueta.

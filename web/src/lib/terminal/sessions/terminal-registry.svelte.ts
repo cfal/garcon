@@ -146,7 +146,7 @@ export class TerminalRegistry {
 	}
 	executorLabel(executorId: string): string {
 		return (
-			this.#deps.executors?.label(executorId) ?? (executorId === 'local' ? 'Local' : executorId)
+			this.#deps.executors?.label(executorId) ?? (executorId === 'local' ? m.executors_local() : executorId)
 		);
 	}
 	displayName(metadata: TerminalMetadata): string {
@@ -184,7 +184,7 @@ export class TerminalRegistry {
 		const executors: readonly TerminalHostExecutor[] = this.#deps.executors?.executors ?? [
 			{
 				id: 'local',
-				label: 'Local',
+				label: m.executors_local(),
 				enabled: true,
 				availability: 'ready' as const,
 				executorServices: { terminals: true },

@@ -12,6 +12,7 @@
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
+	import MessageSlot from '$lib/components/shared/MessageSlot.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { DeviceAuthInfo, AgentReadiness } from '$lib/api/agents.js';
 	import type { AuthStatus } from './settings-auth-state.svelte.js';
@@ -89,6 +90,7 @@
 	}
 
 	function handleAuthCodeKeydown(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
 		submitAuthCode();
@@ -98,7 +100,7 @@
 
 	let isReady = $derived(auth.authenticated || readiness?.ready === true);
 	let readyLabel = $derived(
-		auth.authenticated ? auth.label || m.settings_agents_auth_status_connected() : 'Ready',
+		auth.authenticated ? auth.label || m.settings_agents_auth_status_connected() : m.settings_agents_ready(),
 	);
 	const showAuth = $derived(
 		!offline && !auth.loading && !(auth.authenticated && !auth.canReauth && !cliOnly),
@@ -183,7 +185,7 @@
 								<Button
 									variant="ghost"
 									size="icon-sm"
-									aria-label="Open verification link"
+									aria-label={m.settings_agents_open_verification_link()}
 									onclick={() => window.open(deviceAuth.url, '_blank', 'noopener,noreferrer')}
 								>
 									<ExternalLinkIcon class="size-3.5" />
@@ -252,13 +254,13 @@
 				{:else if cliOnly}
 					<div class="text-xs text-muted-foreground">
 						{#if auth.authenticated}
-							{m.settings_agent_cli_switch_prefix()} <code
-								class="rounded bg-muted px-1 py-0.5 font-mono text-foreground">{loginCommand}</code
-							> {m.settings_agent_cli_switch_suffix()}
+							<MessageSlot message={(command) => m.settings_agent_cli_switch({ command })}>
+								<code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground">{loginCommand}</code>
+							</MessageSlot>
 						{:else}
-							{m.settings_agent_cli_login_prefix()} <code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground"
-								>{loginCommand}</code
-							> {m.settings_agent_cli_login_suffix()}
+							<MessageSlot message={(command) => m.settings_agent_cli_login({ command })}>
+								<code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground">{loginCommand}</code>
+							</MessageSlot>
 						{/if}
 					</div>
 				{:else if auth.canReauth}

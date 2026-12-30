@@ -8,6 +8,7 @@ import {
 	type CodexSubagentDetails,
 	type CodexSubagentState,
 } from '$shared/chat-types';
+import * as m from '$lib/paraglide/messages.js';
 
 export type SubagentManagementStatus =
 	| 'running'
@@ -116,7 +117,7 @@ export function buildSubagentEntries(
 		for (const entry of orderedSubagents) {
 			if (entry.status === 'running' || entry.status === 'waiting' || entry.status === 'observing') {
 				entry.status = 'closed';
-				entry.statusLabel = 'Stopped';
+				entry.statusLabel = m.workflow_status_stopped();
 			}
 		}
 	}
@@ -510,31 +511,31 @@ function statusFor(
 
 function statusLabelForAgentState(agentState: CodexSubagentState): string {
 	switch (agentState.status) {
-		case 'pendingInit': return 'Starting';
-		case 'running': return 'Running';
-		case 'interrupted': return 'Interrupted';
-		case 'completed': return 'Completed';
-		case 'errored': return 'Error';
-		case 'shutdown': return 'Stopped';
-		case 'notFound': return 'Not found';
+		case 'pendingInit': return m.subagent_status_starting();
+		case 'running': return m.workflow_status_running();
+		case 'interrupted': return m.subagent_status_interrupted();
+		case 'completed': return m.workflow_status_completed();
+		case 'errored': return m.chat_message_error();
+		case 'shutdown': return m.workflow_status_stopped();
+		case 'notFound': return m.subagent_status_not_found();
 	}
 }
 
 function statusLabelFor(status: SubagentManagementStatus): string {
 	switch (status) {
 		case 'running':
-			return 'Running';
+			return m.workflow_status_running();
 		case 'waiting':
-			return 'Waiting';
+			return m.subagent_status_waiting();
 		case 'interrupted':
-			return 'Interrupted';
+			return m.subagent_status_interrupted();
 		case 'completed':
-			return 'Completed';
+			return m.workflow_status_completed();
 		case 'closed':
-			return 'Closed';
+			return m.subagent_status_closed();
 		case 'error':
-			return 'Error';
+			return m.chat_message_error();
 		case 'observing':
-			return 'Observed';
+			return m.subagent_status_observed();
 	}
 }

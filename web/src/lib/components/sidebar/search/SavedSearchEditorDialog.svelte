@@ -47,7 +47,7 @@
 	function validate(): string | null {
 		if (!queryValue.trim()) return m.sidebar_saved_searches_query_required();
 		if (!showAsSidebarPillValue && !showInSidebarMenuValue && !showInSearchDialogValue) {
-			return 'At least one visibility option is required';
+			return m.sidebar_saved_searches_visibility_required();
 		}
 		return null;
 	}
@@ -84,6 +84,7 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
+		if (e.isComposing || e.keyCode === 229) return;
 		if (e.key === 'Enter' && !e.shiftKey) {
 			e.preventDefault();
 			handleSave();

@@ -26,7 +26,7 @@
 	const executors = untrack(() => preview) ? null : getExecutors();
 	const executor = $derived(executors?.get(row.executorId));
 	const executorLabel = $derived.by(() => {
-		if (preview) return row.executorId === 'local' ? 'Local' : 'Remote';
+		if (preview) return row.executorId === 'local' ? m.executors_local() : m.executors_remote_label();
 		return (
 			executor?.label ?? `${m.workspace_executor_unavailable()} (${row.executorId.slice(0, 8)})`
 		);

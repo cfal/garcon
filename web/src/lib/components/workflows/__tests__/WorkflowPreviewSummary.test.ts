@@ -196,8 +196,8 @@ describe('WorkflowPreviewSummary', () => {
 		render(WorkflowPreviewSummary, { preview: response });
 		expect(screen.getByText('Native checkpoint forks unavailable')).toBeTruthy();
 		expect(screen.getByText(warning)).toBeTruthy();
-		expect(screen.getByText('Child script permissions: Off')).toBeTruthy();
-		expect(screen.getByText('Child script permissions: Custom')).toBeTruthy();
+		expect(screen.getByText('Script permissions for child chats: Off')).toBeTruthy();
+		expect(screen.getByText('Script permissions for child chats: Custom')).toBeTruthy();
 		expect(screen.getByText('Read and search chats: Allow')).toBeTruthy();
 		expect(screen.getByText('Start, resume and stop child chats: Ask')).toBeTruthy();
 		const denied = screen
@@ -209,7 +209,7 @@ describe('WorkflowPreviewSummary', () => {
 
 	it('names preset limits and executor defaults in resolved settings summaries', () => {
 		const first = render(WorkflowResolvedSettings, { settings: { scriptPermissions: 'standard' } });
-		expect(screen.getByText('Child script permissions: Standard')).toBeTruthy();
+		expect(screen.getByText('Script permissions for child chats: Standard')).toBeTruthy();
 		first.unmount();
 		render(WorkflowResolvedSettings, { settings: {} });
 		expect(screen.getByText('Use executor rules')).toBeTruthy();

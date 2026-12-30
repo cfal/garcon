@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
+	import { GIT_FILE_CATEGORY_LABELS, gitFileStatusLabel } from './git-file-labels';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import type { GitVirtualFileHeaderRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
 
@@ -12,22 +13,9 @@
 
 	let statusLabel = $derived.by(() => {
 		const status = row.file.indexStatus.trim() || 'M';
-		switch (status) {
-			case '?':
-				return 'Unknown';
-			case 'A':
-				return 'Added';
-			case 'D':
-				return 'Deleted';
-			case 'R':
-				return 'Renamed';
-			case 'C':
-				return 'Copied';
-			case 'T':
-				return 'Type changed';
-			default:
-				return 'Modified';
-		}
+		if (status === '?') return m.git_diff_document_status_unknown();
+		if (status === 'T') return m.git_diff_document_status_type_changed();
+		return gitFileStatusLabel(status);
 	});
 </script>
 
@@ -55,7 +43,7 @@
 	</span>
 	{#if row.file.category !== 'normal'}
 		<span class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-			{row.file.category}
+			{GIT_FILE_CATEGORY_LABELS[row.file.category]()}
 		</span>
 	{/if}
 	<span class="hidden rounded bg-muted px-1.5 py-0.5 text-[10px] text-git-added sm:inline">

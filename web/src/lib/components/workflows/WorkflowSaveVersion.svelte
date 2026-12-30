@@ -3,6 +3,7 @@
 	import { getMinuteClock } from '$lib/context';
 	import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp.js';
 	import WorkflowSavingChat from './WorkflowSavingChat.svelte';
+	import * as m from '$lib/paraglide/messages.js';
 
 	let { version }: { version: NonNullable<WorkflowApproval['version']> } = $props();
 	const clock = getMinuteClock();
@@ -10,10 +11,10 @@
 </script>
 
 <p class="mt-1 text-sm">
-	Version {version.revision}, saved <time datetime={version.savedAt} title={time?.tooltip}>{time?.label}</time>
+	{m.workflow_version({ revision: version.revision })} · <time datetime={version.savedAt} title={time?.tooltip}>{time?.label}</time> ·
 	{#if version.savedByChatId}
-		by <WorkflowSavingChat id={version.savedByChatId} />
+		<WorkflowSavingChat id={version.savedByChatId} />
 	{:else}
-		in the browser
+		{m.workflow_saved_in_browser()}
 	{/if}
 </p>

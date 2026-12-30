@@ -37,6 +37,7 @@
 		restorePendingComposerFocusOnClick,
 	} from '$lib/components/layout/preserve-composer-focus.js';
 	import { chatActivityTimeMs } from '$shared/chat-order-sort';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	interface SidebarChatItemProps {
 		delegationDepth?: number;
@@ -127,7 +128,7 @@
 	const branchDescriptionId = $props.id();
 	const branchActivity = $derived(
 		branch && branch.activity > chatActivityTimeMs(session)
-			? m.sidebar_branch_activity({ time: new Date(branch.activity).toLocaleString() })
+			? m.sidebar_branch_activity({ time: new Date(branch.activity).toLocaleString(formatLocale()) })
 			: undefined,
 	);
 	let isSelected = $derived(selectedChatId === session.id);

@@ -23,6 +23,7 @@ import type { ChatBoardController } from '$lib/chat-board/catalog/chat-board-con
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import { UsageController } from '$lib/usage/usage-controller.svelte.js';
 import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
+import { attachExitGuard } from '$lib/utils/exit-guard';
 
 export interface SingletonSurfaceRegistryDeps extends GitSurfaceControllerDeps {
 	createCommit(): CommitController;
@@ -78,6 +79,9 @@ export class SingletonSurfaceRegistry {
 	readonly #canvasExitGuard = new CanvasExitGuard(
 		browserCanvasRecovery,
 		() => this.chatCanvasIfPresent()?.session ?? null,
+	);
+	readonly #releaseCommitExitGuard = attachExitGuard(
+		() => Boolean(this.commitIfPresent()?.retainedDraftCount),
 	);
 
 	constructor(private readonly deps: SingletonSurfaceRegistryDeps) {
@@ -217,6 +221,7 @@ export class SingletonSurfaceRegistry {
 	destroy(): void {
 		for (const kind of [...this.#controllers.keys()]) this.#destroySurface(kind);
 		this.#canvasExitGuard.dispose();
+		this.#releaseCommitExitGuard();
 	}
 
 	#controller<K extends keyof SingletonControllerByKind>(kind: K): SingletonControllerByKind[K] {

@@ -760,7 +760,7 @@
 	terminal={terminalToRename}
 	hostLabel={terminalToRename
 		? terminals.executorLabel(terminals.executorIdFor(terminalToRename.terminalId))
-		: 'Local'}
+		: m.executors_local()}
 	onClose={() => (renamingTerminalId = null)}
 	onRename={(terminalId, title) => terminals.rename(terminalId, title)}
 />

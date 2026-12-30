@@ -106,7 +106,7 @@ export class ComposerSnippetPaletteState {
 	}
 
 	handleSearchKeyDown(event: KeyboardEvent): void {
-		if (event.isComposing) return;
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'ArrowDown') {
 			event.preventDefault();
 			this.#moveHighlight(this.#highlightedIndex + 1);

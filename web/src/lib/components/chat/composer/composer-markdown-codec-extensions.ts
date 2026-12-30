@@ -37,6 +37,7 @@ import {
 	type MarkdownRendererHelpers,
 	type MarkdownToken,
 } from '@tiptap/core';
+import * as m from '$lib/paraglide/messages.js';
 
 export const composerLinkMarkdown = {
 	parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) =>
@@ -129,7 +130,7 @@ const DraftHardBreak = HardBreak.extend({
 
 const DraftImage = Image.extend({
 	renderHTML({ node }) {
-		return ['span', { class: 'draft-image' }, node.attrs.alt || 'Image'];
+		return ['span', { class: 'draft-image' }, node.attrs.alt || m.chat_composer_draft_image()];
 	},
 });
 

@@ -1,3 +1,22 @@
 {
-  "search.label": "Search the manual"
+  "search.label": "Search the manual",
+  "diagram.browser": "Your browser",
+  "diagram.browserLink": "HTTPS and WebSocket",
+  "diagram.controller": "Garcon controller",
+  "diagram.localExecutor": "Local executor on the controller host",
+  "diagram.executorLink": "Encrypted executor connections",
+  "diagram.developmentMachine": "Development machine",
+  "diagram.buildMachine": "Build machine",
+  "diagram.remoteExecutor": "Remote executor",
+  "diagram.caption": "Each executor uses its own files, credentials and tools.",
+  "sidebar.start": "Start",
+  "sidebar.workspace": "Workspace",
+  "sidebar.context": "Context",
+  "sidebar.development": "Development",
+  "sidebar.agents": "Agents & providers",
+  "sidebar.machines": "Machines",
+  "sidebar.automation": "Automation",
+  "sidebar.operations": "Operations",
+  "sidebar.reference": "Reference",
+  "sidebar.website": "Garcon website"
 }

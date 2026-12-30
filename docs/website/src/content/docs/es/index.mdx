@@ -1,0 +1,39 @@
+---
+title: Manual de Garcon
+description: Instala Garcon, ejecuta agentes de programación en tus proyectos y gestiona el trabajo entre varios equipos.
+sidebar:
+  label: Visión general
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+[Garcon](https://garconcode.com/) es un espacio de trabajo autohospedado para agentes de programación.
+Ejecuta un controlador en un equipo, ábrelo en tu navegador y trabaja con agentes,
+archivos, Git y terminales en el mismo proyecto.
+
+<CardGrid>
+  <LinkCard title="Iniciar tu primer chat" href="/es/getting-started/" description="Instala Garcon, crea una cuenta y asígnale una tarea a un agente." />
+  <LinkCard title="Configurar tu espacio de trabajo" href="/es/workspace/" description="Mantén un chat, un diff y un terminal lado a lado." />
+  <LinkCard title="Conectar otro equipo" href="/es/executors/connect/" description="Ejecuta agentes donde están tus repositorios y herramientas." />
+  <LinkCard title="Automatizar un flujo de trabajo" href="/es/workflows/" description="Simula un flujo de trabajo y luego inicia una ejecución en vivo." />
+</CardGrid>
+
+## Primera configuración {#first-setup}
+
+- <span id="requirements">**Requisitos.**</span> Prepara Git, un navegador moderno y una sesión iniciada de agente o un proveedor de API.
+- <span id="install">**Instalación.**</span> Elige el [instalador para Linux x86-64 o macOS en Apple Silicon](/es/installation/), la [compilación desde el código fuente](/es/installation/#source-installation) o [Docker](/es/installation/#docker).
+- <span id="account">**Cuenta.**</span> [Crea una cuenta](/es/security/#account-and-sessions) en el primer inicio.
+- <span id="connect">**Conexión.**</span> Configura los [proveedores](/es/providers/) en el equipo que ejecutará el agente.
+- <span id="first-chat">**Primer chat.**</span> [Selecciona un equipo, un proyecto y un modelo](/es/getting-started/#start-your-first-chat) o [inicia un chat desde la CLI](/es/cli/#discover-and-start).
+
+## Más allá del primer chat {#beyond-the-first-chat}
+
+- Pide a un agente que diagnostique un error y luego [cambia de agente en el mismo chat](/es/switching-agents/) para corregirlo.
+- Usa [Garcon Script](/es/garcon-script/) para reunir dos revisiones independientes.
+- <span id="skills">[Garcon Skills](/es/skills/)</span> permite a los agentes coordinar el trabajo en tu espacio de trabajo.
+- <span id="configuration">[Las opciones del servidor](/es/configuration/)</span> y [Configuración](/es/settings/) cubren las preferencias del controlador y del navegador.
+- <span id="security">[Autenticación y confianza en los ejecutores](/es/security/)</span> explica qué revisar antes de exponer una instalación.
+
+Este manual sigue las compilaciones de desarrollo. Las funciones pueden diferir de la última
+[versión estable](https://github.com/cfal/garcon/releases/latest). Mantén el
+controlador, la CLI y los ejecutores en la misma compilación.

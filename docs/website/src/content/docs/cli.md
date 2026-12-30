@@ -41,11 +41,11 @@ Use the exact returned turn handle with `wait` when a later turn must not satisf
 
 ### Resuming through an executor gateway
 
-Both resume commands need an in-scope chat, **Chat metadata** and **Transcripts, search and exports** for the snapshot, then **Start and resume chats** for Run.
+Both resume commands need an in-scope chat, **Chat metadata** and **Read transcripts** for the snapshot, then **Start and resume chats** for Run.
 
-- `resume-async` inherits saved permissions, including `manualBypass` and `bypassPermissions`. With `--allow-steer`, only a busy Run (409 `SESSION_BUSY`) leads to Steer. That also requires **Stop and control chats**. A denied action ends the attempt.
+- `resume-async` inherits saved permissions, including `manualBypass` and `bypassPermissions`. With `--allow-steer`, only a busy Run (409 `SESSION_BUSY`) leads to Steer. That also requires **Control running chats**. A denied action ends the attempt.
 - Same-agent `resume` never steers. To start a turn on a chat saved with either bypass mode, choose a supported mode with `--permissions`.
-- **Stop and control chats** is also required to read receipts. If polling fails on the same controller after `start`, `resume` or a prompted `fork`, execution may continue. Check the chat and turn IDs printed on stderr before resubmitting. JSON stdout stays empty.
+- **Control running chats** is also required to read receipts. If polling fails on the same controller after `start`, `resume` or a prompted `fork`, execution may continue. Check the chat and turn IDs printed on stderr before resubmitting. JSON stdout stays empty.
 
 ## Reference families
 

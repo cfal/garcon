@@ -1,0 +1,22 @@
+{
+  "search.label": "搜尋手冊",
+  "diagram.browser": "你的瀏覽器",
+  "diagram.browserLink": "HTTPS 與 WebSocket",
+  "diagram.controller": "Garcon 控制器",
+  "diagram.localExecutor": "控制器主機上的本機執行器",
+  "diagram.executorLink": "加密的執行器連線",
+  "diagram.developmentMachine": "開發機器",
+  "diagram.buildMachine": "建置機器",
+  "diagram.remoteExecutor": "遠端執行器",
+  "diagram.caption": "每個執行器都使用自己的檔案、認證資訊和工具。",
+  "sidebar.start": "入門",
+  "sidebar.workspace": "工作區",
+  "sidebar.context": "上下文",
+  "sidebar.development": "開發",
+  "sidebar.agents": "代理程式與供應商",
+  "sidebar.machines": "機器",
+  "sidebar.automation": "自動化",
+  "sidebar.operations": "維運",
+  "sidebar.reference": "參考資料",
+  "sidebar.website": "Garcon 網站"
+}

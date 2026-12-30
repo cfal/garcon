@@ -120,6 +120,7 @@
 	}
 
 	function handlePanelKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		const key = event.key.toLowerCase();
 		if ((event.ctrlKey || event.metaKey) && key === 's') {
 			event.preventDefault();

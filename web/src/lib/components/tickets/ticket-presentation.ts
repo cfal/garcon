@@ -1,4 +1,5 @@
-import type { TicketActivity, TicketPriority, TicketStatus } from '$shared/tickets';
+import type { TicketActivity, TicketField, TicketPriority, TicketStatus } from '$shared/tickets';
+import type { TicketDraftKind } from '$lib/tickets/drafts/ticket-draft-recovery.js';
 import * as m from '$lib/paraglide/messages.js';
 import { ticketHref } from '$lib/tickets/catalog/ticket-deep-link.js';
 import { appPath } from '$lib/deployment/paths';
@@ -13,6 +14,29 @@ export function ticketStatusLabel(status: TicketStatus): string {
 }
 export function ticketPriorityLabel(priority: TicketPriority): string {
 	return [m.tickets_urgent, m.tickets_high, m.tickets_normal, m.tickets_low][priority]!();
+}
+export function ticketFieldLabel(field: TicketField): string {
+	return {
+		title: m.tickets_title_field,
+		description: m.tickets_description,
+		project: m.tickets_project,
+		status: m.tickets_status,
+		resolution: m.tickets_resolution,
+		priority: m.tickets_priority,
+		labels: m.tickets_labels,
+		assignee: m.tickets_assignee,
+		parentId: m.tickets_parent,
+	}[field]();
+}
+export function ticketDraftKindLabel(kind: TicketDraftKind): string {
+	return {
+		create: m.tickets_new,
+		fields: m.tickets_draft_kind_fields,
+		comment: m.tickets_draft_kind_comment,
+		'comment-edit': m.tickets_draft_kind_comment_edit,
+		close: m.tickets_close,
+		mutation: m.tickets_draft_kind_mutation,
+	}[kind]();
 }
 export function ticketActivityLabel(action: TicketActivity['action']): string {
 	return {

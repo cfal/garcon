@@ -7,6 +7,7 @@
 	import TicketCommentComposer from './TicketCommentComposer.svelte';
 	import TicketMarkdown from './TicketMarkdown.svelte';
 	import * as m from '$lib/paraglide/messages.js';
+	import { formatLocale } from '$lib/utils/format-locale';
 	let {
 		controller,
 		detail,
@@ -63,7 +64,7 @@
 				<header>
 					<TicketActor actor={comment.author} {chats} {username} {onOpenChat} /><time
 						datetime={comment.createdAt}
-						title={comment.createdAt}>{new Date(comment.createdAt).toLocaleString()}</time
+						title={comment.createdAt}>{new Date(comment.createdAt).toLocaleString(formatLocale())}</time
 					>{#if comment.revision > 1 && !comment.deletedAt}<span>{m.tickets_edited()}</span>{/if}
 				</header>
 				{#if editing?.current.commentId === comment.id}<TicketCommentComposer

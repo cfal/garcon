@@ -10,7 +10,7 @@ import {
 import { ticketEditorFields, ticketFormPayload } from '../../commands/ticket-form';
 import { TicketDraftState, type TicketDraftDeps } from '../ticket-draft-state.svelte';
 import { TicketDraftStore } from '../ticket-draft-store.svelte';
-import { attachTicketDraftExitGuard } from '../ticket-draft-exit-guard';
+import { attachExitGuard } from '$lib/utils/exit-guard';
 
 const STORE = '11111111-1111-4111-8111-111111111111';
 const OTHER_STORE = '22222222-2222-4222-8222-222222222222';
@@ -422,7 +422,7 @@ describe('ticket recovery partitions', () => {
 			onConfirmed: () => {},
 		});
 		store.setPartition(initial);
-		const detach = attachTicketDraftExitGuard(store);
+		const detach = attachExitGuard(() => store.needsExitGuard, () => store.flush());
 		try {
 			store.active[0]!.discard();
 			expect(recovery.list(initial)).toEqual([]);
@@ -494,7 +494,7 @@ describe('ticket recovery partitions', () => {
 		expect(store.oldEntries).toHaveLength(1);
 		expect(store.oldEntries[0]?.entry.raw).toContain('Old store text');
 		expect(store.needsExitGuard).toBe(true);
-		const detach = attachTicketDraftExitGuard(store);
+		const detach = attachExitGuard(() => store.needsExitGuard, () => store.flush());
 		const beforeUnload = new Event('beforeunload', { cancelable: true });
 		window.dispatchEvent(beforeUnload);
 		expect(beforeUnload.defaultPrevented).toBe(true);

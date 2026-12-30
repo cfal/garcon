@@ -815,7 +815,7 @@ describe('Settings', () => {
 			expect(allowDirectChats.getAttribute('aria-checked')).toBe('false');
 			expect(
 				screen.getByText(
-					'Enables chat sessions directly against configured LLM APIs. These sessions are not connected to a project and cannot read or modify your filesystem.',
+					'Enables chat sessions directly against configured LLM APIs. These sessions cannot read or modify your filesystem.',
 				),
 			).toBeTruthy();
 			await fireEvent.click(allowDirectChats);

@@ -31,6 +31,7 @@
 		type DisplayDensityPreference,
 	} from '$lib/theme/display-scale.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import LanguageSelect from './LanguageSelect.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
 	import TypographySettings from './TypographySettings.svelte';
@@ -109,7 +110,18 @@
 
 	<div>
 		<div class="border-t border-border">
-			<div class="flex flex-wrap items-center justify-between gap-2 py-3">
+			<div
+				class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
+				<div class="min-w-0">
+					<label class="text-sm font-medium text-foreground" for="local-language">
+						{m.settings_language()}
+					</label>
+					<p class="mt-0.5 text-xs text-muted-foreground">{m.settings_language_description()}</p>
+				</div>
+				<LanguageSelect id="local-language" class="w-full sm:w-52 sm:shrink-0" />
+			</div>
+			<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3">
 				<label class="text-sm font-medium" for="local-appearance">{m.settings_ui_style()}</label>
 				<select
 					id="local-appearance"

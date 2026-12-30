@@ -9,7 +9,7 @@
 	let props: GitVirtualDiffViewportProps = $props();
 	const {
 		source,
-		emptyMessage = 'No files match the current filters.',
+		emptyMessage = m.git_review_no_filter_matches(),
 		rowSnippet,
 	} = $derived(props);
 

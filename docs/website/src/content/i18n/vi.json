@@ -1,0 +1,22 @@
+{
+  "search.label": "Tìm trong hướng dẫn",
+  "diagram.browser": "Trình duyệt của bạn",
+  "diagram.browserLink": "HTTPS và WebSocket",
+  "diagram.controller": "Bộ điều khiển Garcon",
+  "diagram.localExecutor": "Trình thực thi Local trên máy chạy bộ điều khiển",
+  "diagram.executorLink": "Kết nối trình thực thi được mã hóa",
+  "diagram.developmentMachine": "Máy phát triển",
+  "diagram.buildMachine": "Máy build",
+  "diagram.remoteExecutor": "Trình thực thi từ xa",
+  "diagram.caption": "Mỗi trình thực thi dùng tệp, thông tin xác thực và công cụ riêng của nó.",
+  "sidebar.start": "Bắt đầu",
+  "sidebar.workspace": "Không gian làm việc",
+  "sidebar.context": "Ngữ cảnh",
+  "sidebar.development": "Phát triển",
+  "sidebar.agents": "Tác nhân và nhà cung cấp",
+  "sidebar.machines": "Máy",
+  "sidebar.automation": "Tự động hóa",
+  "sidebar.operations": "Vận hành",
+  "sidebar.reference": "Tham khảo",
+  "sidebar.website": "Trang web Garcon"
+}

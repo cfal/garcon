@@ -2,6 +2,7 @@ import type { Ticket } from '$shared/tickets';
 import type { TicketsApi } from '$lib/api/tickets.js';
 import type { TicketDraftState } from '../drafts/ticket-draft-state.svelte.js';
 import { canSubmitTicketForm, submitTicketForm } from './ticket-form.js';
+import * as m from '$lib/paraglide/messages.js';
 
 type OpenChat = (ticket: Ticket) => void;
 
@@ -27,7 +28,7 @@ export class TicketCreateState {
 			if (current()) draft.applyDefaultProject(resolved.project, version);
 		} catch (error) {
 			if (current())
-				this.projectDefaultError = error instanceof Error ? error.message : 'Enter a project to continue';
+				this.projectDefaultError = error instanceof Error ? error.message : m.tickets_project_required();
 		} finally {
 			if (this.#projectRequest === request) this.#projectRequest = null;
 		}

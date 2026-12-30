@@ -9,9 +9,11 @@ App preferences apply to the current browser. Most Server settings are shared ac
 
 | Section | Controls |
 | --- | --- |
-| Appearance | Theme, typography and workspace presentation |
+| Appearance | Language, theme, typography and workspace presentation |
 | Behavior | Allow direct chats (off by default), task completion sound and file recovery |
 | Shortcuts | Keyboard bindings, composer send/steer preferences and command reference |
+
+Garcon follows your browser's language and uses English when it has no translation for it. To choose a language yourself, use **Appearance > Language** or the menu on the sign-in page. The page reloads and unsent attachments are lost. Agent replies, tool names and error details stay in their original language.
 
 Changing an App preference on your laptop does not configure a phone or another browser profile. Clearing site data can remove these preferences and local recovery drafts.
 

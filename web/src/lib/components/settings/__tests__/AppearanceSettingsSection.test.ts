@@ -16,3 +16,10 @@ it('links to sidebar configuration and keeps chat list typography in Appearance'
 	expect(onConfigureSidebar).toHaveBeenCalledOnce();
 	localSettings.destroy();
 });
+
+it('shows the language picker in Appearance settings', () => {
+	const localSettings = createLocalSettingsStore();
+	render(AppearanceSettingsSectionTestHost, { localSettings, onConfigureSidebar: vi.fn() });
+	expect(screen.getByRole('combobox', { name: 'Language' })).toBeTruthy();
+	localSettings.destroy();
+});

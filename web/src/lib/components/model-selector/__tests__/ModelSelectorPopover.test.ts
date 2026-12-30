@@ -1943,6 +1943,12 @@ describe('ModelSelectorPopover', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
 		const input = await screen.findByPlaceholderText('Filter models...');
 
+		await fireEvent.keyDown(input, { key: 'ArrowDown', isComposing: true });
+		await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+		await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+		expect(onChange).not.toHaveBeenCalled();
+		expect(screen.queryByRole('listbox', { name: 'Model' })).not.toBeNull();
+
 		await fireEvent.keyDown(input, { key: 'End' });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 

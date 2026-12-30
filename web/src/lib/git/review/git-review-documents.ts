@@ -16,6 +16,7 @@ import {
 	markGitReviewBodyReady,
 	startGitReviewPerformanceSpan,
 } from './git-review-performance.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface GitReviewDocumentIndexedFileBodiesReady extends GitReviewDocumentFileBodiesReady {
 	files: Record<string, GitReviewFileBody>;
@@ -80,7 +81,7 @@ export async function getGitReviewDocumentFileBodies(
 				patch: null,
 				patchIndex: null,
 				bodyState: 'error',
-				error: error instanceof Error ? error.message : 'Diff indexing failed.',
+				error: error instanceof Error ? error.message : m.git_review_index_failed(),
 			};
 		}
 		options?.signal?.throwIfAborted();

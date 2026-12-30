@@ -15,6 +15,7 @@ it('uses the selected remote and applies the same busy guard to keyboard and but
 	};
 	const view = render(GitPushModal, props);
 	const dialog = await screen.findByRole('dialog', { name: 'Push to remote' });
+	expect(dialog.textContent?.replace(/\s+/g, ' ')).toContain('Push main');
 	const push = within(dialog).getByRole('button', { name: 'Push' });
 	await fireEvent.click(push);
 	expect(props.onPush).toHaveBeenCalledOnce();

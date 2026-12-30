@@ -175,7 +175,7 @@ describe('sidebar search interactions', () => {
 		}
 	});
 
-	it('opens the first mixed result with Enter and follows arrow selection without an Apply row', async () => {
+	it('opens the first mixed result with Enter and follows arrow selection, but not while composing', async () => {
 		const onSelectChat = vi.fn();
 		const onSelectRun = vi.fn();
 		render(SidebarSearchDialogHost, {
@@ -189,6 +189,12 @@ describe('sidebar search interactions', () => {
 		const input = await screen.findByRole('textbox');
 		input.focus();
 		expect(document.querySelector('[data-sidebar-apply-filter]')).toBeNull();
+		await fireEvent.keyDown(input, { key: 'ArrowDown', isComposing: true });
+		await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+		await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+		expect(onSelectRun).not.toHaveBeenCalled();
+		expect(onSelectChat).not.toHaveBeenCalled();
+
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onSelectRun).toHaveBeenCalledExactlyOnceWith('run-1');
 		expect(onSelectChat).not.toHaveBeenCalled();

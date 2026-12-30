@@ -6,13 +6,33 @@ import {
 	parseExecutors,
 	type ExecutorSnapshot,
 } from '$shared/executors';
+import * as m from '$lib/paraglide/messages.js';
 
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
+
+export function localizeExecutorLabels(
+	executors: readonly ExecutorSnapshot[],
+	localLabel: string,
+): readonly ExecutorSnapshot[] {
+	const normalizedLocalLabel = localLabel.trim().toLowerCase();
+	const labelTaken = executors.some(
+		(executor) =>
+			executor.kind !== 'local' &&
+			executor.label.trim().toLowerCase() === normalizedLocalLabel,
+	);
+	return executors.map((executor) =>
+		executor.kind === 'local' && executor.label !== localLabel && !labelTaken
+			? { ...executor, label: localLabel }
+			: executor,
+	);
+}
 
 const localFallback: readonly ExecutorSnapshot[] = [
 	{
 		id: 'local',
-		label: 'Local',
+		get label() {
+			return m.executors_local();
+		},
 		kind: 'local',
 		enabled: true,
 		allowControllerCli: true, allowExecutorManagement: true,
@@ -65,7 +85,7 @@ export class ExecutorsStore {
 	}
 
 	label(id?: string | null): string {
-		return this.get(id)?.label ?? (effectiveExecutorId(id) === 'local' ? 'Local' : this.hasSnapshot ? 'Unavailable executor' : effectiveExecutorId(id));
+		return this.get(id)?.label ?? (effectiveExecutorId(id) === 'local' ? m.executors_local() : this.hasSnapshot ? m.chat_new_chat_pinned_paths_unavailable_executor() : effectiveExecutorId(id));
 	}
 
 	isReady(id?: string | null): boolean {
@@ -119,7 +139,7 @@ export class ExecutorsStore {
 		if (!executors) throw new Error('Invalid executors snapshot');
 		clearTimeout(this.#retryTimer);
 		this.#retryAttempt = 0;
-		this.#snapshot = executors;
+		this.#snapshot = localizeExecutorLabels(executors, m.executors_local());
 		this.error = null;
 		this.#version += 1;
 		for (const listener of this.#listeners) listener();
@@ -162,7 +182,7 @@ export class ExecutorsStore {
 			})
 			.catch((error: unknown) => {
 				if (signal.aborted || version !== this.#version) return;
-				this.error = formatRequestErrorMessage(error, 'Unable to load executors');
+				this.error = formatRequestErrorMessage(error, m.executors_load_failed());
 				const delay = RETRY_DELAYS_MS[this.#retryAttempt];
 				if (delay !== undefined && isTransientRequestFailure(error)) {
 					this.#retryAttempt++;
@@ -189,8 +209,8 @@ export class ExecutorsStore {
 }
 
 export function executorStatus(executor: ExecutorSnapshot): string {
-	if (!executor.enabled) return 'Disabled';
-	if (executor.availability === 'ready') return 'Ready';
-	if (executor.availability === 'reconnecting') return 'Reconnecting';
-	return executor.direction === 'executor-connects' ? 'Waiting for connection' : 'Offline';
+	if (!executor.enabled) return m.executors_status_disabled();
+	if (executor.availability === 'ready') return m.executors_status_ready();
+	if (executor.availability === 'reconnecting') return m.executors_status_reconnecting();
+	return executor.direction === 'executor-connects' ? m.executors_status_waiting() : m.executors_status_offline();
 }

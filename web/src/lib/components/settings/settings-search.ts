@@ -82,6 +82,7 @@ export function settingsSearchEntries({
 		...[
 			m.settings_tab_appearance(),
 			m.settings_theme_title(),
+			m.settings_language(),
 			m.settings_ui_style(),
 			m.settings_ui_zoom(),
 			m.settings_display_density(),

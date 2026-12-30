@@ -1,44 +1,43 @@
+import { perFormatLocale } from '$lib/utils/format-locale';
 import type { UsageChartAxis } from './usage-chart-geometry';
 
-const CURRENCY = new Intl.NumberFormat('en-US', {
-	style: 'currency',
-	currency: 'USD',
-	minimumFractionDigits: 2,
-	maximumFractionDigits: 2,
-});
-const COMPACT_CURRENCY = new Intl.NumberFormat('en-US', {
-	style: 'currency',
-	currency: 'USD',
-	notation: 'compact',
-	maximumFractionDigits: 1,
-});
-const INTEGER = new Intl.NumberFormat('en-US');
-const DAY_SHORT = new Intl.DateTimeFormat('en-US', {
-	month: 'short',
-	day: 'numeric',
-	timeZone: 'UTC',
-});
-const DAY_LONG = new Intl.DateTimeFormat('en-US', {
-	weekday: 'short',
-	month: 'short',
-	day: 'numeric',
-	timeZone: 'UTC',
-});
-const DAY_WITH_YEAR = new Intl.DateTimeFormat('en-US', {
-	month: 'short',
-	day: 'numeric',
-	year: 'numeric',
-	timeZone: 'UTC',
-});
+const USD: Intl.NumberFormatOptions = { style: 'currency', currency: 'USD' };
+const DAY: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', timeZone: 'UTC' };
+
+const formatters = perFormatLocale((locale = 'en-US') => ({
+	currency: new Intl.NumberFormat(locale, USD),
+	currencyWhole: new Intl.NumberFormat(locale, { ...USD, maximumFractionDigits: 0 }),
+	compactCurrency: new Intl.NumberFormat(locale, {
+		...USD,
+		notation: 'compact',
+		maximumFractionDigits: 1,
+	}),
+	integer: new Intl.NumberFormat(locale),
+	percent: new Intl.NumberFormat(locale, {
+		style: 'percent',
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1,
+	}),
+	abbreviated: new Intl.NumberFormat(locale, {
+		useGrouping: false,
+		maximumFractionDigits: 0,
+		maximumSignificantDigits: 3,
+		roundingPriority: 'morePrecision',
+	}),
+	dayShort: new Intl.DateTimeFormat(locale, DAY),
+	dayLong: new Intl.DateTimeFormat(locale, { ...DAY, weekday: 'short' }),
+	dayWithYear: new Intl.DateTimeFormat(locale, { ...DAY, year: 'numeric' }),
+}));
 
 export function formatUsd(value: number): string {
-	if (value > 0 && value < 0.005) return '<$0.01';
-	return CURRENCY.format(value);
+	const { currency } = formatters();
+	return value > 0 && value < 0.005 ? `<${currency.format(0.01)}` : currency.format(value);
 }
 
 export function formatUsdAxis(value: number): string {
-	if (value >= 1000) return COMPACT_CURRENCY.format(value);
-	return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+	const { compactCurrency, currency, currencyWhole } = formatters();
+	if (value >= 1000) return compactCurrency.format(value);
+	return (Number.isInteger(value) ? currencyWhole : currency).format(value);
 }
 
 export const USD_AXIS: UsageChartAxis = { format: formatUsdAxis, minStep: 0.01 };
@@ -46,44 +45,36 @@ export const TOKEN_AXIS: UsageChartAxis = { format: formatTokens, minStep: 1 };
 
 export function formatTokens(value: number): string {
 	const abs = Math.abs(value);
-	if (abs >= 1e12) return `${trimFraction(value / 1e12)}T`;
-	if (abs >= 1e9) return `${trimFraction(value / 1e9)}B`;
-	if (abs >= 1e6) return `${trimFraction(value / 1e6)}M`;
-	if (abs >= 1e3) return `${trimFraction(value / 1e3)}K`;
-	return INTEGER.format(Math.round(value));
+	const { abbreviated, integer } = formatters();
+	if (abs >= 1e12) return `${abbreviated.format(value / 1e12)}T`;
+	if (abs >= 1e9) return `${abbreviated.format(value / 1e9)}B`;
+	if (abs >= 1e6) return `${abbreviated.format(value / 1e6)}M`;
+	if (abs >= 1e3) return `${abbreviated.format(value / 1e3)}K`;
+	return integer.format(Math.round(value));
 }
 
 export function formatCount(value: number): string {
-	return INTEGER.format(Math.round(value));
+	return formatters().integer.format(Math.round(value));
 }
 
-export function formatPercent(share: number, digits = 1): string {
-	const percent = share * 100;
-	const smallest = 10 ** -digits;
-	if (percent > 0 && percent < smallest) return `<${smallest.toFixed(digits)}%`;
-	return `${percent.toFixed(digits)}%`;
+export function formatPercent(share: number): string {
+	const { percent } = formatters();
+	return share > 0 && share < 0.001 ? `<${percent.format(0.001)}` : percent.format(share);
+}
+
+function formatDay(day: string, formatter: Intl.DateTimeFormat): string {
+	const time = Date.parse(`${day}T00:00:00Z`);
+	return Number.isNaN(time) ? day : formatter.format(time);
 }
 
 export function formatDayShort(day: string): string {
-	const time = Date.parse(`${day}T00:00:00Z`);
-	return Number.isNaN(time) ? day : DAY_SHORT.format(time);
+	return formatDay(day, formatters().dayShort);
 }
 
 export function formatDayLong(day: string): string {
-	const time = Date.parse(`${day}T00:00:00Z`);
-	return Number.isNaN(time) ? day : DAY_LONG.format(time);
+	return formatDay(day, formatters().dayLong);
 }
 
 export function formatDayWithYear(day: string): string {
-	const time = Date.parse(`${day}T00:00:00Z`);
-	return Number.isNaN(time) ? day : DAY_WITH_YEAR.format(time);
-}
-
-function trimFraction(value: number): string {
-	const abs = Math.abs(value);
-	const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
-	return value
-		.toFixed(digits)
-		.replace(/\.0+$/u, '')
-		.replace(/(\.\d*?)0+$/u, '$1');
+	return formatDay(day, formatters().dayWithYear);
 }

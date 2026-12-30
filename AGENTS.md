@@ -335,6 +335,7 @@ Rules:
 
 - `web/src/lib/app/` owns application wiring.
 - `web/src/lib/files/` owns File sessions, editor controllers, and tree state.
+- `web/src/lib/i18n/` owns language selection and styled values inside messages. `hooks.client.ts` applies the language before any page loads.
 - `web/src/lib/project-paths/` owns shared executor-qualified path selection, completion, validation, project resolution, and pinned-path preferences. Its renderers live in `components/project-paths`; chat mutation dialogs remain under Chat.
 - `web/src/lib/components/rich-text/` owns shared Markdown, code, math, and diagram presentation. Chat-reference policy and file-navigation callbacks remain explicit caller contracts.
 - `web/src/lib/terminal/` owns Terminal runtimes, input controls, theme, and sessions.
@@ -620,14 +621,31 @@ If any of these are missing, the task is not done.
 - Keep examples aligned with current codebase reality.
 - Treat this as an engineering contract, not optional guidance.
 
+## Translations
+
+The app and manual ship in English, Simplified Chinese, Traditional Chinese, Japanese, Vietnamese and Spanish. English is the source.
+
+- When changing UI text or the manual, update every translation in the same PR:
+  - App text: `web/messages/<locale>.json` for each locale in `web/project.inlang/settings.json`.
+  - Manual: `docs/website/src/content/docs/<prefix>/` for the same path, and `docs/website/src/content/i18n/<locale>.json` for shared labels.
+  - CLI reference: `docs/cli.<prefix>.md` for `docs/cli.md`.
+- Preserve message inputs, commands, code samples, heading IDs, link targets and provider tool vocabulary. Use the established terms already in that language's catalog. The manual quotes UI labels exactly as the app shows them.
+- If an English edit does not change the meaning, add a `Translations-Unchanged: <reason>` trailer to the commit that makes the edit. It excuses only the messages and pages changed in that commit. `bun scripts/translation-review-gate.ts <base>` checks this in CI.
+- Put visible text in messages, including accessibility labels. Keep text sent to agents, raw error details and tool display labels in English.
+- Write whole sentences. For a styled value inside a sentence, use `MessageSlot` or `messageParts` instead of splitting the message.
+- Call messages and create `Intl` formatters when rendering, never at module scope: shared chunks load before the language is known. Pass `formatLocale()` to `Intl` and `toLocale*` calls.
+- Spanish plural messages need `one`, `many` and `other` forms. Chinese, Japanese and Vietnamese use a single form.
+- Run `cd web && bun run check:translations`, and `bun run check` in `docs/website/` for the manual.
+
 ## Regenerating Paraglide
 
 - Regenerate Paraglide message modules whenever translation keys are renamed, added, or removed.
 - Run this command from the repository root:
   - `cd web && bun run i18n:compile`
 - Use the script rather than calling the compiler directly. It carries the `locale-modules`
-  output structure that `vite.config.ts` regenerates with, and a bare `paraglide-js compile`
-  emits a different layout.
+  output structure that the development server also uses, and a bare `paraglide-js compile`
+  emits a different layout. Production builds use `message-modules` so each page loads only
+  the messages it needs.
 - After regenerating, run validation:
   - `bun run check`
   - `bun run test`

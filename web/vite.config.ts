@@ -7,7 +7,7 @@ import path from 'node:path';
 import { CODEMIRROR_PACKAGES } from './codemirror-packages.ts';
 import { codeMirrorLanguageChunk } from './codemirror-chunks.ts';
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
 	worker: { format: 'es' },
 	plugins: [
 		tailwindcss(),
@@ -20,7 +20,7 @@ export default defineConfig({
 		paraglideVitePlugin({
 			project: './project.inlang',
 			outdir: './src/lib/paraglide',
-			outputStructure: 'locale-modules',
+			outputStructure: command === 'build' ? 'message-modules' : 'locale-modules',
 		}),
 	],
 	resolve: {
@@ -121,4 +121,4 @@ export default defineConfig({
 			},
 		},
 	},
-});
+}));

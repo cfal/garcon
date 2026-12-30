@@ -9,6 +9,7 @@
     "check": "bun run build && bun scripts/check-site.ts"
   },
   "dependencies": {
+    "@astrojs/markdown-satteri": "0.5.0",
     "@astrojs/starlight": "0.43.2",
     "astro": "7.5.2"
   }

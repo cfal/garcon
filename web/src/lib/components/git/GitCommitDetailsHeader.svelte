@@ -9,6 +9,7 @@
 	import type { DiffMode } from '$lib/git/workbench/git-workbench-types.js';
 	import GitDiffSettingsMenu from './GitDiffSettingsMenu.svelte';
 	import GitFileTreeToggleButton from './GitFileTreeToggleButton.svelte';
+	import { formatLocale } from '$lib/utils/format-locale';
 
 	interface GitCommitDetailsHeaderProps {
 		snapshot: GitCommitSnapshotReady;
@@ -60,7 +61,7 @@
 	function formatDate(value: string): string {
 		const date = new Date(value);
 		if (Number.isNaN(date.getTime())) return value;
-		return new Intl.DateTimeFormat(undefined, {
+		return new Intl.DateTimeFormat(formatLocale(), {
 			dateStyle: 'medium',
 			timeStyle: 'short',
 		}).format(date);

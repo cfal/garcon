@@ -4,6 +4,7 @@
 	import TicketChatReference from './TicketChatReference.svelte';
 	import TicketExecutorReference from './TicketExecutorReference.svelte';
 	import * as m from '$lib/paraglide/messages.js';
+	import MessageSlot from '$lib/components/shared/MessageSlot.svelte';
 	let {
 		actor,
 		chats,
@@ -24,7 +25,8 @@
 		{#if actor.kind === 'executor'}<TicketExecutorReference executorId={actor.executorId} />
 		{:else}{actor.username === username ? m.tickets_you() : actor.username}{/if}
 		{#if actor.declaredChatId}
-			· {m.tickets_declared()}
-			<TicketChatReference chatId={actor.declaredChatId} {chats} {onOpenChat} />{/if}
+			· <MessageSlot message={(chat) => m.tickets_declared({ chat })}>
+				<TicketChatReference chatId={actor.declaredChatId} {chats} {onOpenChat} />
+			</MessageSlot>{/if}
 	{/if}
 </span>
