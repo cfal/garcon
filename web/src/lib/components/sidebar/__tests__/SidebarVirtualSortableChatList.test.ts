@@ -526,9 +526,9 @@ describe('SidebarVirtualSortableChatList', () => {
 			const { drag } = await startNativeDrag(source);
 			expect(viewport.querySelector('[data-sidebar-drop-slot="origin"]')).not.toBeNull();
 			await drag('dragover', viewport, 60);
-			expect(
-				viewport.querySelector('[data-sidebar-drop-offscreen-cue="bottom"]')?.textContent?.trim(),
-			).toBe(title ? 'Drop after peer' : 'Drop after Untitled chat');
+			const cue = viewport.querySelector<HTMLElement>('[data-sidebar-drop-offscreen-cue="bottom"]');
+			expect(cue?.style.top).toBe('calc(120px - env(safe-area-inset-bottom, 0px))');
+			expect(cue?.textContent?.trim()).toBe(title ? 'Drop after peer' : 'Drop after Untitled chat');
 			viewport.scrollTop = 160;
 			await fireEvent.scroll(viewport);
 			expect(viewport.querySelector('[data-sidebar-drop-offscreen-cue]')).toBeNull();

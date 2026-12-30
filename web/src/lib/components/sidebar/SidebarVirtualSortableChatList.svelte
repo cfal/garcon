@@ -81,7 +81,9 @@
 			<div
 				data-sidebar-drop-offscreen-cue={list.cue.edge}
 				class="pointer-events-none absolute inset-x-2 z-30 truncate rounded-full bg-primary px-3 py-1 text-sm text-primary-foreground"
-				style:top={`${list.cue.edge === 'top' ? list.sample.viewportTop : list.sample.viewportBottom}px`}
+				style:top={list.cue.edge === 'top'
+					? `${list.sample.viewportTop}px`
+					: `calc(${list.sample.viewportBottom}px - env(safe-area-inset-bottom, 0px))`}
 				class:-translate-y-full={list.cue.edge === 'bottom'}
 			>
 				{list.cue.position === 'before'
