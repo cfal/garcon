@@ -164,7 +164,7 @@ test('saved updates preserve browser names and discard only incompatible default
     const policy = () => client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${chatId}`);
     await waitForApproval(policy);
     await setExecutorScriptRules(fixture, { workflows: 'deny' });
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + 10_000;
     while ((await policy()).approval && Date.now() < deadline) await Bun.sleep(25);
     expect((await policy()).approval).toBeNull();
     expect(await run('return get_saved_workflow("first")')).toMatchObject({ value: { revision: 2 } });

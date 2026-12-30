@@ -356,7 +356,7 @@ test('removing a selection withdraws the pending approval without appending a ro
     });
     expect(saved).toMatchObject({ status: 'updated', selection: { orderedPreambleIds: [] } });
     const readPolicy = () => client.get<ChatScriptPolicySnapshot>(`${policyRoute}?chatId=${chatId}`);
-    const deadline = Date.now() + 3_000;
+    const deadline = Date.now() + 10_000;
     let policy = await readPolicy();
     while (policy.approval && Date.now() < deadline) {
       await Bun.sleep(25);

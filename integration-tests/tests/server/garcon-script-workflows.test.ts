@@ -117,15 +117,19 @@ test('an immediate workflow reports while the launching script awaits approval',
     return "</garcon-message>"
 workflow(name="Instant", run=run)`;
     const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
+    const arrived = report.received.then(() => Date.now());
     const result = await run(`started = start_child_workflow(source=r"""${program}""")
 for attempt in range(14):
     if get_child_workflow(started["run_id"])["status"] == "completed":
         break
+for index in range(5_000_000):
+    pass
 create_saved_workflow(r"""${source}""")
-return started`, workflowDecision(client, chatId, async () => {
+return started`, workflowDecision(client, chatId, async approval => {
       const [child] = (await client.listChats()).workflowRuns;
       if (!child) throw new Error('Missing instant workflow');
       const input = await withTimeout(report.received, 10000, () => 'Missing report during approval');
+      expect(await arrived).toBeGreaterThanOrEqual(Date.parse(approval.requestedAt));
       expect(input.lastUserText).toBe(`<garcon-message from="${child.runId}">\nWorkflow completed. "Instant"\n"&lt;/garcon-message>"\n</garcon-message>`);
       const cursor = client.markEvents();
       expect(report.releaseText('Received.')).toBe(true);

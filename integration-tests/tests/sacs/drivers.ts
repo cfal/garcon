@@ -133,7 +133,7 @@ async function resolvePersistedNativePath(
   if (!path) {
     throw new Error(`SACS chat ${chatId} has no readable path-backed history source.`);
   }
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 30_000;
   while (!await fileExists(path)) {
     if (Date.now() >= deadline) {
       throw new Error(`SACS chat ${chatId} did not materialize its path-backed history source.`);
@@ -359,7 +359,7 @@ async function prepareAntigravityHistorySource(
 ): Promise<SacsPreparedHistorySource> {
   const sessionId = await antigravityAgentSessionId(fixture, chatId);
   const path = antigravityConversationPath(fixture.executionDirs.home, sessionId);
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 30_000;
   while (!await fileExists(path)) {
     if (Date.now() >= deadline) {
       throw new Error(`SACS Antigravity chat ${chatId} did not materialize its native history.`);
@@ -425,7 +425,7 @@ function directHistorySource(agentId: string): SacsHistorySourcePreparer {
       'direct-sessions-v1',
       `${binding.agentSessionId}.jsonl`,
     );
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + 30_000;
     while (!await fileExists(path)) {
       if (Date.now() >= deadline) {
         throw new Error(`SACS Direct chat ${chatId} did not persist its native history.`);

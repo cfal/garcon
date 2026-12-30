@@ -1,7 +1,5 @@
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 test('archive Undo restores the captured chat without changing selection', async () => {
@@ -16,8 +14,6 @@ test('archive Undo restores the captured chat without changing selection', async
     }
     await page.goto(`${integration.garcon.baseUrl}/chat/${ids[0]}`);
     await page.getByPlaceholder('Reply...', { exact: true }).waitFor();
-    const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
-    await mkdir(artifacts, { recursive: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       if (width < 640) await page.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -27,7 +23,6 @@ test('archive Undo restores the captured chat without changing selection', async
       await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
       await expect(page.getByText('Chat archived.', { exact: true })).toBeVisible();
       const selectedUrl = page.url();
-      await page.screenshot({ path: join(artifacts, `archive-undo-${width}.png`) });
       await page.getByRole('button', { name: 'Undo', exact: true }).click();
       await expect.poll(async () => {
         const data = await page.evaluate(async id => {

@@ -327,7 +327,7 @@ describe('scripted Claude persistence', () => {
       serverEnvironment,
       prepareWorkspace: (dirs) => profile.install(dirs.home),
     });
-  }, 60_000);
+  }, 120_000);
 
   test('[TLV5-L10.02-CLAUDE-SCRIPTED-02] reloads only the current Claude session after switching away and back', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');

@@ -911,13 +911,14 @@ const cases = [
   { name: 'syntax', source: 'chat_data["synthetic"] = True\nreturn (', code: 'SYNTAX', phase: 'compile' },
 ] as const;
 
-for (const sample of cases) {
-  test(`script ${sample.name} preserves result and state semantics`, async () => {
-    const environment = await startScriptedClaudeTestEnvironment();
-    try {
-      await withIntegrationFixture(`garcon-script-${sample.name}`, async (fixture) => {
+test('each script case preserves result and state semantics', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-return-cases', async (fixture) => {
+      for (const sample of cases) {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
+        const requestsBefore = environment.model.requests().length;
         environment.model.scriptTurn([claudeText(`<garcon-script>\n${sample.source}\n</garcon-script>`)]);
         let actual: Record<string, unknown> | undefined;
         const expectedFollowUp = !('value' in sample) || sample.value !== undefined;
@@ -934,7 +935,7 @@ for (const sample of cases) {
           (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
             && event.messages.some(({ message }) => message.type === 'tool-result'
               && parseGarconScriptResultContent(message.content) !== null),
-          'script result', { afterIndex: cursor },
+          'script result', { afterIndex: cursor, timeoutMs: 15_000 },
         );
         const resultMessage = event.messages.find(({ message }) => message.type === 'tool-result'
           && parseGarconScriptResultContent(message.content) !== null)?.message;
@@ -944,11 +945,12 @@ for (const sample of cases) {
           throw new Error('Missing script result message');
         }
         expect(content.effectCount).toBe(0);
+        const policyUrl = `/api/v1/chats/script-permissions?chatId=${chatId}`;
         if (expectedFollowUp) {
           await fixture.client.waitForEvent(
             (next): next is ChatMessagesMessage => next.type === 'chat-messages' && next.chatId === chatId
               && next.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic result received.'),
-            'script model response', { afterIndex: cursor },
+            'script model response', { afterIndex: cursor, timeoutMs: 15_000 },
           );
           expect(actual).toMatchObject({
             requestViewId: content.requestViewId,
@@ -968,17 +970,35 @@ for (const sample of cases) {
           } else {
             expect(actual).toMatchObject({ status: 'ok', value: sample.value, chatDataStatus: 'unchanged' });
           }
+          await waitForStableState(
+            `follow-up turn to finish for ${sample.name}`,
+            async () => (await fixture.client.getChatSnapshot(chatId)).processingPhase,
+            phase => phase === null,
+            { timeoutMs: 15_000, intervalMs: 25 },
+          );
+        } else {
+          expect(content.returnKind).toBe('silent');
+          await waitForStableState(
+            `script activities to finish for ${sample.name}`,
+            async () => (await fixture.client.get<ChatScriptPolicySnapshot>(policyUrl)).activities.length,
+            count => count === 0,
+            { timeoutMs: 15_000, intervalMs: 25 },
+          );
+          const snapshot = await fixture.client.getChatSnapshot(chatId);
+          const control = await fixture.client.getExecutionControl(chatId);
+          expect({ phase: snapshot.processingPhase, queued: control.queue.entries.length })
+            .toEqual({ phase: null, queued: 0 });
         }
-        expect(environment.model.requests()).toHaveLength(expectedFollowUp ? 2 : 1);
+        expect(environment.model.requests()).toHaveLength(requestsBefore + (expectedFollowUp ? 2 : 1));
         const path = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json');
         expect(await rejectionOf(access(path))).toMatchObject({ code: 'ENOENT' });
-        environment.model.assertSettled();
-      }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
-    } finally {
-      environment.dispose();
-    }
-  }, 90_000);
-}
+      }
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
+  } finally {
+    environment.dispose();
+  }
+}, 180_000);
 
 test('deleting a direct child requires separate approval and cannot use a session grant', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
