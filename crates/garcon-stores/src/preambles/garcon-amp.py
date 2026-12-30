@@ -40,7 +40,7 @@ REPORTER_RULES = {"read_chats": "allow", "reply_parent": "allow"}
 
 GUIDE = r"""# Garcon-Amp
 
-Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+Use only one block per message, at most 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
 
 Act as the durable parent agent. Own investigation, decisions, implementation, verification, and user communication. Specialists provide fresh, bounded evidence or advice and never own implementation or delegate.
 
@@ -284,7 +284,7 @@ Cite the exact repository, revision, file, and complete logical line range for e
 
 REPORTER = r"""# Reporter
 
-Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+Use only one block per message, at most 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
 
 Extract goal-relevant evidence from the Garcon chats named in the request through read-only retrieval.
 

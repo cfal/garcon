@@ -192,13 +192,19 @@ async fn shutdown_drains_an_admitted_delivery_and_rejects_new_deliveries() {
                     delivered: delivered.clone(),
                 }),
             );
-            tracker.notify("chat", Some("Test prompt"), Some("Test answer"), None);
+            tracker.notify(
+                "chat",
+                Some("Test prompt"),
+                Some("Test answer"),
+                None,
+                || true,
+            );
             tokio::time::timeout(Duration::from_secs(5), entered)
                 .await
                 .unwrap()
                 .unwrap();
             tracker.stop();
-            tracker.notify("chat", Some("Too late"), None, None);
+            tracker.notify("chat", Some("Too late"), None, None, || true);
             assert!(
                 tokio::time::timeout(Duration::ZERO, tracker.drain())
                     .await
@@ -485,4 +491,23 @@ async fn progress_updates_stay_out_of_notification_excerpts() {
 #[test]
 fn replaces_half_surrogates_at_the_boundary() {
     assert_eq!(truncate("a\u{1f600}bc", 3), "a\u{fffd}\u{2026}");
+}
+
+pub(crate) fn script_probe() -> (
+    Rc<AttentionTracker>,
+    tokio::sync::mpsc::UnboundedReceiver<String>,
+) {
+    struct Probe(tokio::sync::mpsc::UnboundedSender<String>);
+    impl AttentionTelegram for Probe {
+        fn is_configured(&self) -> bool {
+            true
+        }
+
+        fn send_html(&self, _: &str, html: &str) -> Pin<Box<dyn Future<Output = bool>>> {
+            Box::pin(std::future::ready(self.0.send(html.to_owned()).is_ok()))
+        }
+    }
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let tracker = AttentionTracker::new(Rc::new(Settings::default()), Rc::new(Probe(tx)));
+    (Rc::new(tracker), rx)
 }

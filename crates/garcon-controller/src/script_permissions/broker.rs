@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
+use garcon_base::listener_set::ListenerSet;
 use garcon_contract::{
     chat_id::ChatId,
     script_permissions::{
@@ -16,8 +17,6 @@ use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 mod tests;
 
-const APPROVAL_WAIT: Duration = Duration::from_secs(300);
-const MAX_PENDING: usize = 128;
 const MAX_GRANTS: usize = 512;
 const MAX_GRANTS_PER_CHAT: usize = 16;
 const MAX_DETAIL_BYTES: usize = 72 * 1024;
@@ -130,8 +129,6 @@ pub(crate) enum ScriptPolicyError {
     PermissionDenied(Option<DenialCause>),
     #[error("The user denied the script operation")]
     UserDenied,
-    #[error("The script approval expired")]
-    ApprovalExpired,
     #[error("The script or its approval is no longer current")]
     Stale,
     #[error("The approval capacity is full")]
@@ -176,14 +173,13 @@ pub(crate) struct ScriptDisclosure {
 struct Pending {
     policy: ScriptPolicySnapshot,
     view: PendingScriptApproval,
-    deadline: Instant,
     cancellation: CancellationToken,
     reply: oneshot::Sender<Result<ScriptApprovalDecision, ScriptPolicyError>>,
 }
 
 impl Pending {
     fn actionable(&self) -> bool {
-        self.deadline > Instant::now() && !self.cancellation.is_cancelled()
+        !self.cancellation.is_cancelled()
     }
 }
 
@@ -203,6 +199,7 @@ struct State {
 }
 
 type ReadPolicy = dyn Fn(&ScriptOrigin) -> Option<CurrentScriptPolicy>;
+type ApprovalListener = dyn Fn(&ChatId, &str, &str);
 type Invalidate = dyn Fn(&ChatId);
 
 pub(crate) struct ScriptApprovalBroker {
@@ -211,6 +208,7 @@ pub(crate) struct ScriptApprovalBroker {
     clock: Rc<dyn Clock>,
     activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
     state: RefCell<State>,
+    pub(crate) opened: ListenerSet<ApprovalListener>,
 }
 
 impl ScriptApprovalBroker {
@@ -226,6 +224,7 @@ impl ScriptApprovalBroker {
             clock,
             activities,
             state: RefCell::default(),
+            opened: ListenerSet::default(),
         }
     }
 
@@ -265,7 +264,6 @@ impl ScriptApprovalBroker {
         policy: &ScriptPolicySnapshot,
         operation: ScriptOperation,
         mode: ScriptApprovalMode,
-        deadline: Instant,
         cancellation: &CancellationToken,
     ) -> Result<ScriptAuthorization, ScriptPolicyError> {
         self.check(policy, cancellation)?;
@@ -311,9 +309,7 @@ impl ScriptApprovalBroker {
                     (Some(grant), false)
                 } else {
                     let started = Instant::now();
-                    let grant = self
-                        .ask(policy, &operation, mode, deadline, cancellation)
-                        .await?;
+                    let grant = self.ask(policy, &operation, mode, cancellation).await?;
                     approval_wait = started.elapsed();
                     (None, grant)
                 }
@@ -375,24 +371,16 @@ impl ScriptApprovalBroker {
         policy: &ScriptPolicySnapshot,
         operation: &ScriptOperation,
         mode: ScriptApprovalMode,
-        deadline: Instant,
         cancellation: &CancellationToken,
     ) -> Result<bool, ScriptPolicyError> {
-        let now = Instant::now();
-        let deadline = deadline.min(now + APPROVAL_WAIT);
-        if deadline <= now {
-            return Err(ScriptPolicyError::ApprovalExpired);
-        }
-        let remaining_ms =
-            i64::try_from((deadline - now).as_millis()).map_err(|_| ScriptPolicyError::Busy)?;
-        let expires_at = to_iso_string(self.clock.now_ms().saturating_add(remaining_ms))
-            .map_err(|_| ScriptPolicyError::Busy)?;
+        let requested_at =
+            to_iso_string(self.clock.now_ms()).map_err(|_| ScriptPolicyError::Busy)?;
         let chat_id = &policy.origin.chat_id;
         let id = uuid::Uuid::new_v4().to_string();
         let (reply, received) = oneshot::channel();
         {
             let mut state = self.state.borrow_mut();
-            if state.pending.len() >= MAX_PENDING || state.pending.contains_key(chat_id) {
+            if state.pending.contains_key(chat_id) {
                 return Err(ScriptPolicyError::Busy);
             }
             let allows_session = !matches!(mode, ScriptApprovalMode::ExactTarget)
@@ -402,11 +390,10 @@ impl ScriptApprovalBroker {
                 chat_id.clone(),
                 Pending {
                     policy: policy.clone(),
-                    deadline,
                     cancellation: cancellation.clone(),
                     view: PendingScriptApproval {
                         approval_id: id.clone(),
-                        expires_at,
+                        requested_at,
                         allows_session,
                         operation: operation.presentation.clone(),
                         tool_id: policy.tool_id.clone(),
@@ -425,10 +412,12 @@ impl ScriptApprovalBroker {
                 .set_phase(chat_id.as_str(), tool_id, ScriptActivityPhase::Waiting);
         }
         (self.invalidate)(chat_id);
+        for listener in self.opened.iter_live() {
+            listener(chat_id, &id, &operation.presentation.summary);
+        }
         let decision = tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(ScriptPolicyError::Stale),
-            _ = tokio::time::sleep_until(deadline) => Err(ScriptPolicyError::ApprovalExpired),
             result = received => result.unwrap_or(Err(ScriptPolicyError::Stale)),
         }?;
         self.check(policy, cancellation)?;
@@ -493,12 +482,23 @@ impl ScriptApprovalBroker {
             .map(|grant| grant.view.grant_id.clone())
     }
 
-    pub(crate) fn has_pending_approval(&self, chat_id: &ChatId) -> bool {
+    pub(crate) fn has_pending_approval(&self, chat_id: &str, id: Option<&str>) -> bool {
         self.state
             .borrow()
             .pending
             .get(chat_id)
-            .is_some_and(Pending::actionable)
+            .is_some_and(|pending| {
+                pending.actionable() && id.is_none_or(|id| pending.view.approval_id == id)
+            })
+    }
+
+    pub(crate) fn pending_summary(&self, chat_id: &str) -> Option<String> {
+        self.state
+            .borrow()
+            .pending
+            .get(chat_id)
+            .filter(|pending| pending.actionable())
+            .map(|pending| pending.view.operation.summary.clone())
     }
 
     pub(crate) fn views(
@@ -537,12 +537,9 @@ impl ScriptApprovalBroker {
                     || pending.view.allows_session
             })
             .ok_or(ScriptPolicyError::Stale)?;
-        let result = if Instant::now() >= pending.deadline {
-            Err(ScriptPolicyError::ApprovalExpired)
-        } else {
-            self.check(&pending.policy, &pending.cancellation)
-                .map(|()| request.decision)
-        };
+        let result = self
+            .check(&pending.policy, &pending.cancellation)
+            .map(|()| request.decision);
         let _ = pending.reply.send(result);
         (self.invalidate)(&request.chat_id);
         result.map(|_| ())
@@ -590,6 +587,20 @@ impl ScriptApprovalBroker {
             self.activities.resolve_waiting(chat_id.as_str(), tool_id);
         }
         pending
+    }
+
+    pub(super) fn withdraw_pending(&self, chat_id: &ChatId, id: &str) {
+        if self.take_pending(chat_id, id, |_| true).is_some() {
+            (self.invalidate)(chat_id);
+        }
+    }
+
+    pub(crate) fn cancel_pending(&self, chat_id: &ChatId) {
+        let pending = self.state.borrow_mut().pending.remove(chat_id);
+        if let Some(pending) = pending {
+            pending.cancellation.cancel();
+            (self.invalidate)(chat_id);
+        }
     }
 
     pub(crate) fn invalidate_chat(&self, chat_id: &ChatId) {
@@ -690,12 +701,6 @@ struct PendingGuard<'a> {
 
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
-        if self
-            .broker
-            .take_pending(self.chat_id, self.id, |_| true)
-            .is_some()
-        {
-            (self.broker.invalidate)(self.chat_id);
-        }
+        self.broker.withdraw_pending(self.chat_id, self.id);
     }
 }

@@ -250,19 +250,19 @@ function isScriptToolId(value: unknown): value is string {
 }
 
 function parseApproval(value: unknown): PendingScriptApproval | null {
-	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'expiresAt', 'operation', 'toolId'])) return null;
-	const { approvalId, allowsSession, expiresAt } = value;
+	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'requestedAt', 'operation', 'toolId'])) return null;
+	const { approvalId, allowsSession, requestedAt } = value;
 	if (!nonemptyString(approvalId) || typeof allowsSession !== 'boolean' ||
-		typeof expiresAt !== 'string') return null;
-	const expiry = Date.parse(expiresAt);
-	if (!Number.isFinite(expiry) || new Date(expiry).toISOString() !== expiresAt) return null;
+		typeof requestedAt !== 'string') return null;
+	const time = Date.parse(requestedAt);
+	if (!Number.isFinite(time) || new Date(time).toISOString() !== requestedAt) return null;
 	const operation = parseOperation(value.operation, !allowsSession);
 	if (!operation || (operation.workflow && allowsSession)) return null;
 	if (Object.hasOwn(value, 'toolId')) {
 		if (!isScriptToolId(value.toolId)) return null;
-		return { approvalId, allowsSession, expiresAt, operation, toolId: value.toolId };
+		return { approvalId, allowsSession, requestedAt, operation, toolId: value.toolId };
 	}
-	return { approvalId, allowsSession, expiresAt, operation };
+	return { approvalId, allowsSession, requestedAt, operation };
 }
 
 function parseActivities(value: unknown): ScriptActivity[] | null {

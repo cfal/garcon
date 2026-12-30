@@ -336,10 +336,7 @@ impl ScriptUsage {
     }
 
     pub fn is_denial(error: &ScriptResultError) -> bool {
-        matches!(
-            error.code.as_str(),
-            "PERMISSION_DENIED" | "USER_DENIED" | "APPROVAL_EXPIRED"
-        )
+        matches!(error.code.as_str(), "PERMISSION_DENIED" | "USER_DENIED")
     }
 
     pub(crate) fn chat_data_failure(&self, failure: ScriptChatDataFailure) {

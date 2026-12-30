@@ -14,11 +14,11 @@ const target = {
 	agentOwnershipEpoch: 'synthetic-epoch',
 };
 
-async function showApproval(allowsSession: boolean, durationMs = 60_000) {
+async function showApproval(allowsSession: boolean) {
 	const approval: PendingScriptApproval = {
 		approvalId: 'synthetic-approval',
 		allowsSession,
-		expiresAt: new Date(Date.now() + durationMs).toISOString(),
+		requestedAt: new Date().toISOString(),
 		operation: { summary: 'Read a synthetic transcript', details: ['Synthetic target chat'] },
 	};
 	const snapshot: ChatScriptPolicySnapshot = {
@@ -67,27 +67,21 @@ it('sends the exact allow-once decision without exposing a session grant when fo
 	expect(once).toHaveProperty('disabled', true);
 });
 
-it('disables all decisions when the approval timer expires', async () => {
+it('shows the request time and keeps the decisions available hours later', async () => {
 	vi.useFakeTimers();
-	await showApproval(true, 1_000);
-	const once = screen.getByRole('button', { name: 'Allow once' });
-	const session = screen.getByRole('button', { name: 'Allow for this session' });
-	const deny = screen.getByRole('button', { name: 'Deny' });
-	await act(() => vi.advanceTimersByTimeAsync(999));
-	for (const button of [once, session, deny]) expect(button).toHaveProperty('disabled', false);
-	await act(() => vi.advanceTimersByTimeAsync(1));
-	expect(screen.getByRole('alert').textContent).toBe('This approval has expired.');
-	for (const button of [once, session, deny]) expect(button).toHaveProperty('disabled', true);
-	expect(decideScriptApproval).not.toHaveBeenCalled();
+	const { approval } = await showApproval(true);
+	await act(() => vi.advanceTimersByTimeAsync(12 * 3600_000));
+	expect(document.querySelector('time')?.dateTime).toBe(approval.requestedAt);
+	for (const button of screen.getAllByRole('button')) expect(button).toHaveProperty('disabled', false);
 });
 
-it('reports a failed decision and does not resend the same approval', async () => {
+it('allows a new click after a failed decision and a fresh read', async () => {
 	await showApproval(true);
 	vi.mocked(decideScriptApproval).mockRejectedValue(new Error('Synthetic decision failure'));
 	const once = screen.getByRole('button', { name: 'Allow once' });
 	await fireEvent.click(once);
 	expect((await screen.findByRole('alert')).textContent).toBe('Synthetic decision failure');
-	expect(once).toHaveProperty('disabled', true);
+	expect(once).toHaveProperty('disabled', false);
 	await fireEvent.click(once);
-	expect(decideScriptApproval).toHaveBeenCalledOnce();
+	expect(decideScriptApproval).toHaveBeenCalledTimes(2);
 });

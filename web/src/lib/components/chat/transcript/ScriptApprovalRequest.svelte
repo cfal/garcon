@@ -6,7 +6,6 @@
 	import ScriptApprovalCard from './ScriptApprovalCard.svelte';
 
 	let { session, approval }: { session: ScriptPolicySession; approval: PendingScriptApproval } = $props();
-	let expired = $state(false);
 	let error = $state<string>();
 
 	const decisions = $derived([
@@ -16,14 +15,6 @@
 			: []),
 		{ value: 'deny' as const, label: m.chat_permission_deny(), deny: true },
 	]);
-
-	$effect(() => {
-		const remaining = Date.parse(approval.expiresAt) - Date.now();
-		expired = remaining <= 0;
-		if (expired) return;
-		const timer = setTimeout(() => { expired = true; }, remaining);
-		return () => clearTimeout(timer);
-	});
 
 	async function decide(decision: ScriptApprovalDecision): Promise<void> {
 		error = undefined;
@@ -38,11 +29,12 @@
 <div class="pt-2">
 	<ScriptApprovalCard
 		operation={approval.operation.summary}
+		requestedAt={approval.requestedAt}
 		details={approval.operation.details}
 		workflow={approval.operation.workflow}
 		{decisions}
-		disabled={expired || !session.canDecide(approval.approvalId)}
-		error={error ?? (expired ? m.script_approval_expired() : undefined)}
+		disabled={!session.canDecide(approval.approvalId)}
+		{error}
 		onDecision={(decision) => void decide(decision)}
 	/>
 </div>

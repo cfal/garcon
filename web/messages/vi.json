@@ -458,7 +458,6 @@
 	"script_approval_title": "Cần phê duyệt Script",
 	"script_approval_allow_session": "Cho phép trong phiên này",
 	"script_approval_changed": "Không thể xác nhận phê duyệt Script này.",
-	"script_approval_expired": "Phê duyệt này đã hết hạn.",
 	"chat_permission_accept_plan": "Chấp nhận kế hoạch",
 	"chat_permission_cursor_plan_approved": "Đã chấp nhận kế hoạch",
 	"chat_permission_cursor_plan_ready": "Đã yêu cầu phê duyệt kế hoạch",

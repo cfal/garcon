@@ -30,7 +30,6 @@ export class ScriptPolicySession {
 	#refreshPending = $state(false);
 	#disposed = false;
 	#connected = $state(false);
-	#decidedApproval = $state<string>();
 
 	constructor(
 		readonly target: ScriptPolicyTarget,
@@ -48,7 +47,7 @@ export class ScriptPolicySession {
 
 	canDecide(approvalId: string): boolean {
 		return this.target.transcriptViewId !== null &&
-			this.#isActive() && this.fresh && !this.writing && this.#decidedApproval !== approvalId &&
+			this.#isActive() && this.fresh && !this.writing &&
 			this.snapshot?.approval?.approvalId === approvalId;
 	}
 
@@ -58,9 +57,8 @@ export class ScriptPolicySession {
 		send: (request: DecideScriptApprovalRequest, signal: AbortSignal) => Promise<ChatScriptPolicySnapshot>,
 	): Promise<void> {
 		const approval = this.snapshot?.approval;
-		if (!approval || !this.canDecide(approvalId) || Date.parse(approval.expiresAt) <= Date.now() ||
+		if (!approval || !this.canDecide(approvalId) ||
 			(decision === 'allow-session' && !approval.allowsSession)) return;
-		this.#decidedApproval = approvalId;
 		await this.mutate((snapshot, signal) =>
 			send({ chatId: snapshot.chatId, approvalId, decision }, signal),
 		);

@@ -6,11 +6,13 @@
 	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 	import GarconMark from '$lib/components/shared/GarconMark.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { formatLocale } from '$lib/utils/format-locale';
 	import * as m from '$lib/paraglide/messages.js';
 	import ChatEventCard from './rows/ChatEventCard.svelte';
 
 	let {
 		operation,
+		requestedAt,
 		details,
 		workflow,
 		decisions,
@@ -19,6 +21,7 @@
 		onDecision,
 	}: {
 		operation: string;
+		requestedAt?: string;
 		details: readonly string[];
 		workflow?: WorkflowApproval;
 		decisions: readonly { value: Decision; label: string; deny?: boolean }[];
@@ -53,6 +56,9 @@
 		<div class="flex min-w-0 items-center gap-2">
 			<GarconMark class="size-5 shrink-0" />
 			<span class="text-sm font-medium">{m.script_approval_title()}</span>
+			{#if requestedAt}
+				<time class="text-xs text-muted-foreground" datetime={requestedAt}>{new Date(requestedAt).toLocaleString(formatLocale())}</time>
+			{/if}
 		</div>
 	{/snippet}
 	{#snippet body()}

@@ -23,7 +23,7 @@ use garcon_js::{OptionalNullable, clock::ManualClock};
 use garcon_ledger::{contracts::transcript_view_id, store::InitializeViewInput};
 use garcon_remote_client::executor_manager_fixture::{ID as OFFLINE_EXECUTOR, Runtime, fixture};
 use garcon_stores::executors::config_store::ExecutorConfigStore;
-use tokio::{task::LocalSet, time::Instant};
+use tokio::task::LocalSet;
 
 use super::*;
 use crate::script_permissions::broker::{ScriptDisclosure, ScriptOperation, ScriptPolicySnapshot};
@@ -213,11 +213,7 @@ impl Fixture {
             .snapshot(&origin(&current, executor))
             .unwrap();
         let op = operation(1);
-        let mut wait = Box::pin(
-            service
-                .broker
-                .authorize(&policy, op.clone(), deadline(), signal),
-        );
+        let mut wait = Box::pin(service.broker.authorize(&policy, op.clone(), signal));
         assert!(futures::poll!(&mut wait).is_pending());
         let card = self.snapshot(service).await.approval.unwrap();
         assert!(card.allows_session);
@@ -324,8 +320,43 @@ fn operation(scope: u8) -> ScriptOperation {
     }
 }
 
-fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(30)
+#[tokio::test]
+async fn archive_before_or_during_planning_cancels_approval_without_telegram() {
+    LocalSet::new()
+        .run_until(async {
+            for already_archived in [true, false] {
+                let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
+                let service = f.service();
+                let (tracker, sent) = crate::attention_tracker::tests::script_probe();
+                tracker.watch_script_approvals(&service.broker);
+                let archive = || f.settings.set_archived(CHAT.into(), true, |_| true);
+                if already_archived {
+                    archive().await.unwrap();
+                }
+                let current = f.snapshot(&service).await;
+                let policy = service
+                    .broker
+                    .snapshot(&origin(&current, LOCAL_EXECUTOR_ID))
+                    .unwrap();
+                if !already_archived {
+                    archive().await.unwrap();
+                }
+                let signal = CancellationToken::new();
+                let mut answer = Box::pin(service.broker.authorize(&policy, operation(1), &signal));
+                assert!(matches!(
+                    futures::poll!(&mut answer),
+                    Poll::Ready(Err(ScriptPolicyError::Stale))
+                ));
+                assert!(!signal.is_cancelled());
+                assert!(f.snapshot(&service).await.approval.is_none());
+                tracker.stop();
+                tracker.drain().await;
+                assert!(sent.is_empty());
+                drop(answer);
+                f.close().await;
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -337,12 +368,7 @@ async fn chat_choice_save_checks_fences_and_invalidates_stale_approvals() {
             let signal = CancellationToken::new();
             let (policy, disclosure, revoke) =
                 f.grant_session(&service, &signal, LOCAL_EXECUTOR_ID).await;
-            let mut held = Box::pin(service.broker.authorize(
-                &policy,
-                operation(2),
-                deadline(),
-                &signal,
-            ));
+            let mut held = Box::pin(service.broker.authorize(&policy, operation(2), &signal));
             assert!(futures::poll!(&mut held).is_pending());
             let current = f.snapshot(&service).await;
             assert_eq!(
@@ -438,7 +464,6 @@ async fn chat_choice_save_checks_fences_and_invalidates_stale_approvals() {
             let mut fresh_approval = Box::pin(service.broker.authorize(
                 &fresh_policy,
                 operation(3),
-                deadline(),
                 &signal,
             ));
             assert!(futures::poll!(&mut fresh_approval).is_pending());
@@ -711,12 +736,7 @@ async fn pin_preserves_approvals_but_changing_the_executor_rule_retires_them() {
             let signal = CancellationToken::new();
             let (policy, disclosure, revoke) =
                 f.grant_session(&service, &signal, LOCAL_EXECUTOR_ID).await;
-            let mut held = Box::pin(service.broker.authorize(
-                &policy,
-                operation(2),
-                deadline(),
-                &signal,
-            ));
+            let mut held = Box::pin(service.broker.authorize(&policy, operation(2), &signal));
             assert!(futures::poll!(&mut held).is_pending());
             let current = f.snapshot(&service).await;
             assert!(current.approval.is_some());
@@ -794,7 +814,7 @@ async fn interactive_grants_never_authorize_unattended_or_stale_origins() {
                 assert!(matches!(
                     service
                         .broker
-                        .authorize(&snapshot, operation(1), deadline(), &signal)
+                        .authorize(&snapshot, operation(1), &signal)
                         .await,
                     Err(ScriptPolicyError::PermissionDenied(_))
                 ));
@@ -971,12 +991,7 @@ async fn offline_rule_edits_are_live_and_reconnection_retires_approvals() {
             let signal = CancellationToken::new();
             let (policy, disclosure, revoke) =
                 f.grant_session(&service, &signal, OFFLINE_EXECUTOR).await;
-            let mut held = Box::pin(service.broker.authorize(
-                &policy,
-                operation(2),
-                deadline(),
-                &signal,
-            ));
+            let mut held = Box::pin(service.broker.authorize(&policy, operation(2), &signal));
             assert!(futures::poll!(&mut held).is_pending());
             let before = f.snapshot(&service).await;
             assert!(before.approval.is_some());

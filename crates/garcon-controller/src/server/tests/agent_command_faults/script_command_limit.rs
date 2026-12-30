@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use garcon_chats::script_invocations::{MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptReplyChain};
 use garcon_contract::{
@@ -53,11 +53,8 @@ async fn wait_until(mut condition: impl FnMut() -> bool) {
 }
 
 async fn publish_blocks(f: &Fixture, range: std::ops::RangeInclusive<usize>) {
-    let contents = range
-        .map(|index| script_request(&format!("return {index}")))
-        .collect::<Vec<_>>();
-    for chunk in contents.chunks(5) {
-        publish_active_batch(f, chunk);
+    for index in range {
+        publish_active_batch(f, &[script_request(&format!("return {index}"))]);
         let activities = activity_store(f);
         wait_until(|| activities.is_empty()).await;
         f.ledger.drain_commit_notifications().await;
@@ -116,13 +113,6 @@ fn limit_outcome_rows(f: &Fixture) -> Vec<LedgerRow> {
         .into_iter()
         .filter(|row| notice_value(row).unwrap()["code"] == json!(LIMIT_CODE))
         .collect()
-}
-
-fn invocation_id(row: &LedgerRow) -> String {
-    notice_value(row).unwrap()["invocationId"]
-        .as_str()
-        .unwrap()
-        .to_owned()
 }
 
 fn agent_inputs_with(provider: &Provider, needle: &str) -> Vec<String> {
@@ -205,16 +195,6 @@ async fn hold_chat_mutation_lock(
     });
     timeout(WAIT, locked_rx).await.unwrap().unwrap();
     (task, release_tx)
-}
-
-async fn release_lock(
-    f: &Fixture,
-    task: tokio::task::JoinHandle<()>,
-    release: oneshot::Sender<()>,
-) {
-    release.send(()).unwrap();
-    task.await.unwrap();
-    settle(f).await;
 }
 
 async fn settle(f: &Fixture) {
@@ -422,110 +402,7 @@ async fn limit_refusal_answers_agent_once_and_stays_silent_until_new_input() {
 }
 
 #[tokio::test]
-async fn limit_answer_waits_behind_full_queue_without_overtaking_accepted_blocks() {
-    LocalSet::new()
-        .run_until(async {
-            let (f, provider, _held, _run) = open_limit_fixture().await;
-            publish_blocks(&f, 1..=(LIMIT - 8)).await;
-            assert_eq!(outcome_rows(&f).len(), LIMIT - 8);
-
-            let (holder, release) = hold_chat_mutation_lock(&f, CHAT).await;
-            let waiting: Vec<String> = ((LIMIT - 7)..=LIMIT)
-                .map(|index| script_request(&format!("return {index}")))
-                .collect();
-            assert_eq!(waiting.len(), 8);
-            publish_active_batch(&f, &waiting);
-            wait_until(|| activity_store(&f).len() == 8).await;
-
-            publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
-            wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
-            wait_until(|| activity_store(&f).len() == 9).await;
-
-            release_lock(&f, holder, release).await;
-            wait_until(|| {
-                activity_store(&f).is_empty()
-                    && outcome_rows(&f).len() == LIMIT + 1
-                    && agent_inputs_with(&provider, LIMIT_CODE).len() == 1
-            })
-            .await;
-            settle(&f).await;
-
-            let rows = f.rows(CHAT).unwrap();
-            let requests = script_notices(&rows, "script-request");
-            assert_eq!(requests.len(), LIMIT + 1);
-            let outcomes = outcome_rows(&f);
-            let by_invocation: HashMap<String, u64> = outcomes
-                .iter()
-                .map(|row| (invocation_id(row), row.ordinal))
-                .collect();
-            let limit_ordinal = limit_outcome_rows(&f)[0].ordinal;
-            for request in &requests[(LIMIT - 8)..LIMIT] {
-                let outcome_ordinal = by_invocation[&invocation_id(request)];
-                assert!(
-                    outcome_ordinal < limit_ordinal,
-                    "an accepted block outcome must commit before the limit answer"
-                );
-            }
-            let limits = limit_outcome_rows(&f);
-            assert_limit_outcome(&limits[0], requests[LIMIT]);
-            assert_eq!(
-                assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]),
-                requests[LIMIT].ordinal
-            );
-            assert_eq!(command_limit_notices(&rows).len(), 1);
-            f.close().await;
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn limit_answer_follows_five_accepted_blocks_from_one_message() {
-    LocalSet::new()
-        .run_until(async {
-            let (f, provider, _held, _run) = open_limit_fixture().await;
-            publish_blocks(&f, 1..=(LIMIT - 5)).await;
-
-            let (holder, release) = hold_chat_mutation_lock(&f, CHAT).await;
-            let batch: Vec<String> = ((LIMIT - 4)..=(LIMIT + 1))
-                .map(|index| script_request(&format!("return {index}")))
-                .collect();
-            assert_eq!(batch.len(), 6);
-            publish_active_batch(&f, &batch);
-            wait_until(|| {
-                command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1
-                    && activity_store(&f).len() == 6
-            })
-            .await;
-            release_lock(&f, holder, release).await;
-            wait_until(|| {
-                activity_store(&f).is_empty()
-                    && outcome_rows(&f).len() == LIMIT + 1
-                    && agent_inputs_with(&provider, LIMIT_CODE).len() == 1
-            })
-            .await;
-            settle(&f).await;
-
-            let rows = f.rows(CHAT).unwrap();
-            let requests = script_notices(&rows, "script-request");
-            let outcomes = outcome_rows(&f);
-            let by_invocation: HashMap<String, u64> = outcomes
-                .iter()
-                .map(|row| (invocation_id(row), row.ordinal))
-                .collect();
-            let limits = limit_outcome_rows(&f);
-            assert_eq!(limits.len(), 1);
-            assert_limit_outcome(&limits[0], requests[LIMIT]);
-            for request in &requests[(LIMIT - 5)..LIMIT] {
-                assert!(by_invocation[&invocation_id(request)] < limits[0].ordinal);
-            }
-            assert_eq!(command_limit_notices(&rows).len(), 1);
-            f.close().await;
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn committed_blocks_count_through_first_refusal_when_queue_is_full() {
+async fn committed_blocks_count_through_first_refusal_while_a_script_is_open() {
     LocalSet::new()
         .run_until(async {
             let (f, provider, _held, _run) = open_limit_fixture().await;
@@ -537,20 +414,33 @@ async fn committed_blocks_count_through_first_refusal_when_queue_is_full() {
                 .map(|index| script_request(&format!("return {index}")))
                 .collect();
             assert_eq!(waiting.len(), 8);
-            publish_active_batch(&f, &waiting);
-            wait_until(|| activity_store(&f).len() == 8).await;
+            let mut scripts = LocalSet::new();
+            {
+                let _entered = scripts.enter();
+                publish_active_batch(&f, &waiting);
+                assert_eq!(activity_store(&f).len(), 1);
 
-            publish_active_batch(
-                &f,
-                &[
-                    script_request(&format!("return {LIMIT}")),
-                    script_request(&format!("return {}", LIMIT + 1)),
-                ],
-            );
+                publish_active_batch(
+                    &f,
+                    &[
+                        script_request(&format!("return {LIMIT}")),
+                        script_request(&format!("return {}", LIMIT + 1)),
+                    ],
+                );
+            }
+            assert!(futures::poll!(&mut scripts).is_pending());
             wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
-            wait_until(|| activity_store(&f).len() == 9).await;
-            release_lock(&f, holder, release).await;
-            wait_until(|| activity_store(&f).is_empty()).await;
+            assert_eq!(activity_store(&f).len(), 1);
+            release.send(()).unwrap();
+            holder.await.unwrap();
+            timeout(WAIT, scripts).await.unwrap();
+            wait_until(|| {
+                activity_store(&f).is_empty()
+                    && agent_inputs_with(&provider, "BUSY").len() == 8
+                    && outcome_rows(&f).len() == LIMIT + 1
+                    && agent_inputs_with(&provider, LIMIT_CODE).len() == 1
+            })
+            .await;
             settle(&f).await;
 
             publish_blocks(&f, LIMIT + 2..=(LIMIT + 2)).await;
@@ -560,7 +450,7 @@ async fn committed_blocks_count_through_first_refusal_when_queue_is_full() {
             let requests = script_notices(&rows, "script-request");
             assert_eq!(requests.len(), LIMIT + 2);
             let outcomes = outcome_rows(&f);
-            assert_eq!(outcomes.len(), LIMIT);
+            assert_eq!(outcomes.len(), LIMIT + 1);
             let answered: BTreeSet<u64> = outcomes
                 .iter()
                 .map(|row| {
@@ -569,14 +459,12 @@ async fn committed_blocks_count_through_first_refusal_when_queue_is_full() {
                         .unwrap()
                 })
                 .collect();
-            let mut expected: BTreeSet<u64> = requests[..(LIMIT - 1)]
-                .iter()
-                .map(|row| row.ordinal)
-                .collect();
+            let mut expected: BTreeSet<u64> =
+                requests[..LIMIT].iter().map(|row| row.ordinal).collect();
             expected.insert(requests[LIMIT].ordinal);
             assert_eq!(
                 answered, expected,
-                "25 failed to enqueue, 26 hit the limit, 27 was refused"
+                "25 ran or got BUSY, 26 hit the limit, 27 was refused"
             );
             assert_eq!(command_limit_notices(&rows).len(), 1);
             let limits = limit_outcome_rows(&f);
@@ -598,18 +486,21 @@ async fn limit_answer_drops_before_publish_when_state_revokes_while_it_waits() {
                 let (f, provider, _held, run) = open_limit_fixture().await;
                 publish_blocks(&f, 1..=LIMIT).await;
                 let (holder, release) = hold_chat_mutation_lock(&f, CHAT).await;
-                publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
-                wait_until(|| {
-                    command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1
-                        && activity_store(&f).len() == 1
-                })
-                .await;
+                let mut scripts = LocalSet::new();
+                {
+                    let _entered = scripts.enter();
+                    publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
+                }
+                assert!(futures::poll!(&mut scripts).is_pending());
+                wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
+                assert!(activity_store(&f).is_empty());
                 timeout(WAIT, apply_revocation(&f, &run, revocation))
                     .await
                     .expect("revocation applies while limit answer waits on publish lock");
 
-                release_lock(&f, holder, release).await;
-                wait_until(|| activity_store(&f).is_empty()).await;
+                release.send(()).unwrap();
+                holder.await.unwrap();
+                timeout(WAIT, scripts).await.unwrap();
                 settle(&f).await;
                 assert_eq!(
                     limit_outcome_rows(&f).len(),

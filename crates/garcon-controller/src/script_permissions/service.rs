@@ -53,7 +53,7 @@ pub(crate) struct ScriptPermissionService {
     activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
     chat_lock: Rc<KeyedLock>,
     editor_epoch: String,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 pub(crate) struct ScriptPermissionServiceDeps<'a> {
@@ -108,7 +108,7 @@ impl ScriptPermissionService {
             move |chat| {
                 broker
                     .upgrade()
-                    .is_some_and(|broker| broker.has_pending_approval(chat))
+                    .is_some_and(|broker| broker.has_pending_approval(chat, None))
             }
         });
         let registry_changes = authority.chats.subscribe(Rc::new({
@@ -136,13 +136,33 @@ impl ScriptPermissionService {
                 TranscriptCommitWork::Complete(Ok(()))
             }
         }));
-        let settings_changes = authority.settings.on_change(Rc::new({
+        let approval_opened = broker.opened.subscribe(Rc::new({
+            let settings = authority.settings.clone();
             let broker = Rc::downgrade(&broker);
-            move |change| {
-                if matches!(change, SettingsChange::RemoteSettings)
+            move |chat, id, _| {
+                if settings.is_archived(chat)
                     && let Some(broker) = broker.upgrade()
                 {
-                    broker.invalidate_stale();
+                    broker.withdraw_pending(chat, id);
+                }
+            }
+        }));
+        let settings_changes = authority.settings.on_change(Rc::new({
+            let settings = Rc::downgrade(&authority.settings);
+            let broker = Rc::downgrade(&broker);
+            move |change| {
+                let Some(broker) = broker.upgrade() else {
+                    return Ok(());
+                };
+                match change {
+                    SettingsChange::RemoteSettings => broker.invalidate_stale(),
+                    SettingsChange::List { chat_id, .. }
+                        if settings.upgrade().is_some_and(|s| s.is_archived(chat_id))
+                            && let Ok(id) = ChatId::parse_str(chat_id) =>
+                    {
+                        broker.cancel_pending(&id)
+                    }
+                    _ => {}
                 }
                 Ok(())
             }
@@ -172,6 +192,7 @@ impl ScriptPermissionService {
             _subscriptions: [
                 registry_changes,
                 ledger_changes,
+                approval_opened,
                 settings_changes,
                 executor_changes,
                 dial_changes,

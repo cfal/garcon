@@ -109,7 +109,7 @@ export interface ScriptActivity {
 export interface PendingScriptApproval {
 	approvalId: string;
 	allowsSession: boolean;
-	expiresAt: string;
+	requestedAt: string;
 	operation: ScriptApprovalPresentation;
 	toolId?: string;
 }

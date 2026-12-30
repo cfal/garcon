@@ -473,7 +473,6 @@
 	"script_approval_title": "Se requiere aprobación para el script",
 	"script_approval_allow_session": "Permitir durante esta sesión",
 	"script_approval_changed": "No se pudo confirmar esta aprobación de Script.",
-	"script_approval_expired": "Esta aprobación ha caducado.",
 	"chat_permission_accept_plan": "Aceptar plan",
 	"chat_permission_cursor_plan_approved": "Plan aceptado",
 	"chat_permission_cursor_plan_ready": "Se solicitó la aprobación del plan",

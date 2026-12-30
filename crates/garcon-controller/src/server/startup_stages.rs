@@ -350,6 +350,7 @@ pub(super) fn compose_features<'r>(
     let features = slots
         .features
         .insert(compose_workspace_features(WorkspaceFeaturesOptions {
+            approvals: &chats.script_permissions.broker,
             execution: &chats.execution,
             registry: chats.registry(),
             settings: chats.settings.clone(),
