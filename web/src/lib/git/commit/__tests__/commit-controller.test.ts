@@ -416,6 +416,64 @@ describe('CommitController', () => {
 		expect(controller.isPresentationVisible).toBe(true);
 	});
 
+	it.each(['commit', 'generate'])(
+		'fences %s if a queued rename requires revalidation',
+		async (action) => {
+			const { getGitWorkbenchSnapshot: read, gitStagePaths: stage } = mockedApi;
+			const tree = snapshot([
+				fileNode('move', { staged: true, indexStatus: 'R' }),
+				fileNode('other'),
+			]);
+			const refresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
+			const first = Promise.withResolvers<{ success: boolean }>();
+			stage.mockReturnValueOnce(first.promise);
+			read.mockResolvedValueOnce(tree).mockReturnValueOnce(refresh.promise);
+			const controller = makeController();
+			await setProject(controller, '/project', '/project');
+			await controller.setPresentationVisible(true);
+			controller.message = 'keep';
+			controller.togglePath('other', true);
+			controller.togglePath('move', false);
+			const pending = action === 'commit' ? controller.commit() : controller.generateMessage();
+			expect(controller.preparingAction).toBe(action);
+			first.resolve({ success: true });
+			await pending;
+			expect(stage).toHaveBeenCalledTimes(2);
+			expect(controller.preparingAction).toBeNull();
+			expect(controller.isRepositoryReady).toBe(false);
+			expect(mockedApi.gitCommitIndex).not.toHaveBeenCalled();
+			expect(mockedApi.generateCommitMessage).not.toHaveBeenCalled();
+			refresh.resolve(tree);
+			await vi.waitFor(() => expect(controller.isRepositoryReady).toBe(true));
+		},
+	);
+
+	it('recovers after rejected unstage of an overlapping rename', async () => {
+		const { getGitWorkbenchSnapshot: read, gitStagePaths: stage } = mockedApi;
+		const tree = snapshot([
+			fileNode('move', { staged: true, indexStatus: 'R' }),
+			fileNode('other', { staged: true }),
+		]);
+		read.mockResolvedValue(tree);
+		const controller = makeController();
+		await setProject(controller, '/project', '/project');
+		await controller.setPresentationVisible(true);
+		stage.mockRejectedValueOnce(new Error('overlap'));
+		controller.message = 'keep';
+		controller.togglePath('move', false);
+		await expect(controller.waitForQueue()).resolves.toBe(false);
+		await vi.waitFor(() => expect(controller.isRepositoryReady).toBe(true));
+		expect(controller.canCommit).toBe(false);
+		expect(controller.intentFor('move')?.error).toBe('overlap');
+		read.mockResolvedValue(
+			snapshot([fileNode('move'), fileNode('old'), fileNode('other', { staged: true })]),
+		);
+		controller.togglePath('move', false);
+		await expect(controller.waitForQueue()).resolves.toBe(true);
+		await vi.waitFor(() => expect(controller.canCommit).toBe(true));
+		expect(controller.actualSelectedFiles).toEqual(['other']);
+	});
+
 	it('keeps the latest refresh active when an older snapshot settles first', async () => {
 		const { getGitWorkbenchSnapshot: read, gitStagePaths: stage } = mockedApi;
 		const tree = snapshot([fileNode('new', { staged: true }), fileNode('other', { staged: true })]);

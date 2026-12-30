@@ -323,8 +323,12 @@ async fn stages_and_unstages_multiple_pathspecs_in_one_service_call() {
 }
 
 async fn unstage(repo: &GitFixture, paths: &[&str]) -> ExecutorResult<()> {
+    unstage_in(repo.path(), paths).await
+}
+
+async fn unstage_in(project: &std::path::Path, paths: &[&str]) -> ExecutorResult<()> {
     let request = StagePathsOptions {
-        project_path: repo.path().to_str().unwrap().into(),
+        project_path: project.to_str().unwrap().into(),
         paths: paths.iter().map(|p| (*p).into()).collect(),
         mode: GitStageMode::Unstage,
     };
@@ -408,6 +412,33 @@ async fn unstaging_a_directory_does_not_split_an_outgoing_rename() {
         assert!(unstage(&repo, &["d"]).await.is_err(), "{from} -> {to}");
         assert_eq!(repo.run(&["write-tree"]).await, before);
     }
+}
+
+#[tokio::test]
+async fn unstaging_from_a_subdirectory_keeps_both_rename_paths_inside_the_project() {
+    let repo = GitFixture::with_commit().await;
+    let project = repo.path().join("sub");
+    fs::create_dir_all(project.join("new")).await.unwrap();
+    fs::write(project.join("new/child"), "child").await.unwrap();
+    fs::write(project.join("old"), "moved").await.unwrap();
+    repo.run(&["add", "sub"]).await;
+    repo.run(&["commit", "-m", "subproject"]).await;
+
+    for (from, to, selection) in [("a.txt", "sub/in", "in"), ("sub/old", "out", ".")] {
+        repo.run(&["mv", from, to]).await;
+        let before = repo.run(&["write-tree"]).await;
+        assert!(unstage_in(&project, &[selection]).await.is_err());
+        assert_eq!(repo.run(&["write-tree"]).await, before);
+        repo.run(&["mv", to, from]).await;
+    }
+
+    repo.run(&["rm", "-r", "sub/new"]).await;
+    repo.run(&["mv", "sub/old", "sub/new"]).await;
+    unstage_in(&project, &["new"]).await.unwrap();
+    assert_eq!(
+        repo.run(&["diff", "--cached", "--name-status"]).await,
+        "D\tsub/new/child\n"
+    );
 }
 
 #[tokio::test]
