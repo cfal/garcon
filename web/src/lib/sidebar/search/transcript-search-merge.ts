@@ -26,15 +26,9 @@ export function mergeTranscriptMatches(
 		return metadataMatches;
 	}
 	const chatsById = new Map(chats.map((chat) => [chat.id, chat]));
-	const candidateIds = new Set(
-		facetFilteredChats(parseChatSearch(query), chats).map((chat) => chat.id),
-	);
 	const seen = new Set(metadataMatches.map((chat) => chat.id));
 	const transcriptOnly = transcriptMatches.results
 		.map((result) => chatsById.get(result.chatId))
-		.filter((chat): chat is ChatSessionRecord => {
-			if (!chat) return false;
-			return candidateIds.has(chat.id) && !seen.has(chat.id);
-		});
-	return [...metadataMatches, ...transcriptOnly];
+		.filter((chat): chat is ChatSessionRecord => !!chat && !seen.has(chat.id));
+	return [...metadataMatches, ...facetFilteredChats(parseChatSearch(query), transcriptOnly)];
 }
