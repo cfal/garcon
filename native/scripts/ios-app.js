@@ -30,17 +30,19 @@ export const iconVariants = [
 ];
 
 export function chooseSimulator(catalog, family = 'iPhone') {
-  const runtime = catalog.runtimes.filter(item => {
+  const runtimes = catalog.runtimes.filter(item => {
     const [major, minor = 0] = item.version.split('.').map(Number);
     return item.isAvailable && item.identifier.includes('.iOS-') && (major > 17 || (major === 17 && minor >= 4));
-  }).sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
-  if (!runtime) throw new Error('No supported iOS simulator runtime installed');
-  const deviceType = catalog.devicetypes.find(item => item.name.startsWith(family)
-    && runtime.supportedDeviceTypes?.some(supported => supported.identifier === item.identifier));
-  if (!deviceType) {
-    throw new Error(`No compatible ${family} simulator device type (runtime ${runtime.identifier}, ${runtime.supportedDeviceTypes?.length ?? 0} supported device types)`);
+  }).sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true })
+    || (b.supportedDeviceTypes?.length ?? 0) - (a.supportedDeviceTypes?.length ?? 0));
+  if (runtimes.length === 0) throw new Error('No supported iOS simulator runtime installed');
+  for (const runtime of runtimes) {
+    const deviceType = catalog.devicetypes.find(item => item.name.startsWith(family)
+      && runtime.supportedDeviceTypes?.some(supported => supported.identifier === item.identifier));
+    if (deviceType) return { runtime: runtime.identifier, deviceType: deviceType.identifier };
   }
-  return { runtime: runtime.identifier, deviceType: deviceType.identifier };
+  const details = runtimes.map(runtime => `${runtime.identifier}, ${runtime.supportedDeviceTypes?.length ?? 0} supported device types`).join('; ');
+  throw new Error(`No compatible ${family} simulator device type (${details})`);
 }
 
 export function findSimulatorApp(root) {

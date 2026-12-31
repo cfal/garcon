@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { version } from '../../package.json';
 import { bundle, checkCheckout, checkSymbols, deviceApp, deviceArchive, plist, run, sole, VerificationError } from './ios-device';
@@ -47,7 +47,6 @@ print(json.dumps(p))
 
 function verify(directory: string, symbols: string, team: string, build: string) {
   const { app, executable, info } = deviceApp(directory);
-  if (!lstatSync(resolve(app, 'bridge.js'), { throwIfNoEntry: false })?.isFile()) throw new VerificationError('Missing native bridge');
   if (!build || info.CFBundleVersion !== build || info.TestFlightInternalTestingOnly) throw new VerificationError('Invalid build');
   run('codesign', '--verify', '--deep', '--strict', app);
   const identity = Bun.spawnSync(['codesign', '-dv', '--verbose=4', app], { stderr: 'pipe' });

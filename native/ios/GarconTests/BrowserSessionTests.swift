@@ -458,6 +458,7 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertFalse(session.webView.isUserInteractionEnabled)
         XCTAssertTrue(session.webView.accessibilityElementsHidden)
         try await session.runScript("""
+        if (document.title !== 'keys steer-or-submit') throw new Error('Unexpected steering events');
         window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(false)
         window.__GARCON_NATIVE__.keyboard.setPointerPolicy([{x:0,y:0,width:20,height:20}])
         window.__GARCON_NATIVE__.appearance.setBackgroundColor('#00ff00')

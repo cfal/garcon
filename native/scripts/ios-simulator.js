@@ -73,19 +73,6 @@ async function warmUpWebKit(device) {
   }
 }
 
-async function chooseDevice(family) {
-  const deadline = Date.now() + 60_000;
-  while (true) {
-    const catalog = JSON.parse(await simctl('list', '--json'));
-    try {
-      return chooseSimulator(catalog, family);
-    } catch (error) {
-      if (Date.now() >= deadline) throw error;
-    }
-    await Bun.sleep(5000);
-  }
-}
-
 async function retire(device) {
   await simctlWithTimeout(cleanupTimeout, 'shutdown', device).catch(() => {});
   await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
@@ -93,7 +80,8 @@ async function retire(device) {
 
 export async function withSimulator(family, label, exercise) {
   await mkdir(artifacts, { recursive: true });
-  const { runtime, deviceType } = await chooseDevice(family);
+  const catalog = JSON.parse(await simctl('list', '--json'));
+  const { runtime, deviceType } = chooseSimulator(catalog, family);
   let device = await simctl('create', label, deviceType, runtime);
   try {
     try {

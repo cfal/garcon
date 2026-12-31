@@ -362,6 +362,7 @@ if [[ "$input" == profile ]]; then cat "$FIXTURES/profile.json"; else cat "$FIXT
     writeStub(bin, 'ditto', `if [[ "$1" == -x ]]; then
   mkdir -p "$4/Payload"
   cp -R "$ARCHIVE_APP" "$4/Payload/Garcon.app"
+  if [[ -f missing-archive-bridge ]]; then printf 'synthetic' > "$4/Payload/Garcon.app/bridge.js"; fi
   if [[ -f missing-ipa-bridge ]]; then rm -f "$4/Payload/Garcon.app/bridge.js"; fi
 else
   printf 'symbols' > "$5"
@@ -374,7 +375,10 @@ if [[ "\${FAIL_NM:-false}" == true ]]; then exit 1; fi
 printf '_stat\\n_fstat\\n'`);
     if (patch.missingArchive) rmSync(resolve(cwd, 'native/ios/build'), { recursive: true });
     if (patch.missingIpa) rmSync(resolve(artifacts, 'ios-export/fixture.ipa'));
-    if (patch.missingArchiveBridge) rmSync(resolve(app, 'bridge.js'));
+    if (patch.missingArchiveBridge) {
+      rmSync(resolve(app, 'bridge.js'));
+      writeFileSync(resolve(cwd, 'missing-archive-bridge'), 'true');
+    }
     if (patch.missingIpaBridge) writeFileSync(resolve(cwd, 'missing-ipa-bridge'), 'true');
     const env = buildEnv(cwd, { FIXTURES: fixtures, ARCHIVE_APP: app, DWARF_BINARY: resolve(dwarf, 'Garcon'),
       RELEASE_BUILD_DIR: cwd, RELEASE_COMMIT: '1'.repeat(40), RELEASE_BUILD_ID: 'synthetic-run', APPROVED_BUILD_NUMBER: '9',
