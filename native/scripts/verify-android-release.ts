@@ -5,7 +5,7 @@ import { version } from '../../package.json';
 
 const bundle = 'com.garconcode.garcon';
 const outputs = resolve(import.meta.dir, '../android/app/build/outputs');
-type Metadata = { package: string; versionName: string; versionCode: string; targetSdkVersion: string; debuggable: boolean };
+type Metadata = { package: string; versionName: string; versionCode: string; minSdkVersion: string; targetSdkVersion: string; debuggable: boolean };
 type Options = { expectedVersion: string; expectedVersionCode: number };
 type Run = (args: string[]) => Buffer;
 
@@ -58,19 +58,20 @@ export function parseAapt2Badging(output: string): Metadata {
   const line = output.match(/^package: .*$/m)?.[0] ?? '';
   return {
     package: line.match(/\bname='([^']+)'/)?.[1] ?? '', versionName: line.match(/\bversionName='([^']+)'/)?.[1] ?? '',
-    versionCode: line.match(/\bversionCode='(\d+)'/)?.[1] ?? '', targetSdkVersion: output.match(/^targetSdkVersion:'(\d+)'/m)?.[1] ?? '',
+    versionCode: line.match(/\bversionCode='(\d+)'/)?.[1] ?? '', minSdkVersion: output.match(/^minSdkVersion:'(\d+)'/m)?.[1] ?? '',
+    targetSdkVersion: output.match(/^targetSdkVersion:'(\d+)'/m)?.[1] ?? '',
     debuggable: /^application-debuggable\b/m.test(output),
   };
 }
 
 function validate(meta: Metadata, options: Options) {
-  check(meta.package === bundle && meta.versionName === options.expectedVersion && meta.targetSdkVersion === '37'
-    && !meta.debuggable && /^\d+$/.test(meta.versionCode), 'Unexpected Android release metadata');
+  check(meta.package === bundle && meta.versionName === options.expectedVersion && meta.minSdkVersion === '24'
+    && meta.targetSdkVersion === '37' && !meta.debuggable && /^\d+$/.test(meta.versionCode), 'Unexpected Android release metadata');
   check(meta.versionCode === String(options.expectedVersionCode), 'Wrong versionCode');
 }
 
 export function resolveXmlResourcePath(xml: string, resources: string, attribute: string) {
-  const reference = xml.match(new RegExp('\\b' + attribute + '(?:\\([^)]*\\))?=@(0x[\\da-f]+|xml/[\\w-]+)', 'i'))?.[1];
+  const reference = applicationAttributes(xml).get(attribute)?.match(/^@(0x[\da-f]+|xml\/[\w-]+)$/i)?.[1];
   check(reference, 'Missing ' + attribute);
   const block = resources.split(/(?=^[ \t]*resource 0x)/m).find(part => {
     const header = part.trimStart().match(/^resource (0x[\da-f]+) ([\w/-]+)/i);
@@ -85,36 +86,63 @@ const extractionDomains = ['root', 'file', 'database', 'sharedpref', 'external',
   'device_root', 'device_file', 'device_database', 'device_sharedpref'];
 const expectedNetworkPolicy = [
   'E: network-security-config',
-  'E: base-config', 'A: cleartextTrafficPermitted=true',
-  'E: trust-anchors',
-  'E: certificates', 'A: src="system"',
+  'E: network-security-config/base-config', 'A: network-security-config/base-config cleartextTrafficPermitted=true',
+  'E: network-security-config/base-config/trust-anchors',
+  'E: network-security-config/base-config/trust-anchors/certificates',
+  'A: network-security-config/base-config/trust-anchors/certificates src="system"',
 ];
 const expectedExtractionRules = [
   'E: data-extraction-rules',
   ...['cloud-backup', 'device-transfer'].flatMap(section => [
-    'E: ' + section,
-    ...extractionDomains.flatMap(domain => ['E: exclude', `A: domain="${domain}"`, 'A: path="."']),
+    'E: data-extraction-rules/' + section,
+    ...extractionDomains.flatMap(domain => [
+      `E: data-extraction-rules/${section}/exclude`,
+      `A: data-extraction-rules/${section}/exclude domain="${domain}"`,
+      `A: data-extraction-rules/${section}/exclude path="."`,
+    ]),
   ]),
 ];
 
 function normalizedElements(xml: string) {
   const normalized = [];
   const attributes = [];
+  const parents: { indent: number; path: string }[] = [];
   const flushAttributes = () => {
     normalized.push(...attributes.sort());
     attributes.length = 0;
   };
   for (const line of xml.split(/\r?\n/)) {
-    const element = line.match(/^\s*E: ([\w:-]+)\b/)?.[1];
+    const element = line.match(/^(\s*)E: ([\w:-]+)\b/);
     if (element) {
       flushAttributes();
-      normalized.push('E: ' + element);
+      const indent = element[1]!.length;
+      while (parents.length && indent <= parents.at(-1)!.indent) parents.pop();
+      const path = (parents.at(-1)?.path ? parents.at(-1)!.path + '/' : '') + element[2];
+      parents.push({ indent, path });
+      normalized.push('E: ' + path);
     }
-    const attribute = line.match(/^\s*A: ([\w:-]+?)(?:\([^)]*\))?=(.*)$/);
-    if (attribute) attributes.push('A: ' + attribute[1] + '=' + attribute[2]!.replace(/ \(Raw: .*\)$/, ''));
+    const attribute = line.match(/^\s*A: (.+?)(?:\([^)]*\))?=(.*)$/);
+    if (attribute) {
+      const value = attribute[2]!.replace(/ \(Raw: .*\)$/, '');
+      attributes.push(`A: ${parents.at(-1)?.path ?? ''} ${attribute[1]}=${value}`);
+    }
   }
   flushAttributes();
   return normalized;
+}
+
+function applicationAttributes(xml: string) {
+  const attributes = new Map<string, string>();
+  const androidNamespace = 'http://schemas.android.com/apk/res/android:';
+  for (const line of normalizedElements(xml)) {
+    const attribute = line.match(/^A: manifest\/application (\S+)=(.*)$/);
+    if (!attribute) continue;
+    const raw = attribute[1]!;
+    const name = raw.startsWith(androidNamespace) ? raw.slice(androidNamespace.length)
+      : raw.startsWith('android:') ? raw.slice('android:'.length) : raw;
+    attributes.set(name, attribute[2]!);
+  }
+  return attributes;
 }
 
 function verifyPolicy(xml: string, expected: string[], name: string) {
@@ -138,6 +166,12 @@ export function verifyNoNativeCode(names: string[], format: 'apk' | 'aab' = 'apk
     'Unexpected native code or empty archive');
 }
 
+export function verifySingleManifest(names: string[], format: 'apk' | 'aab' = 'apk') {
+  const expected = format === 'aab' ? 'base/manifest/AndroidManifest.xml' : 'AndroidManifest.xml';
+  const manifests = names.filter(name => name === 'AndroidManifest.xml' || name.endsWith('/AndroidManifest.xml'));
+  check(manifests.length === 1 && manifests[0] === expected, 'Expected exactly one AndroidManifest.xml');
+}
+
 function verifyPackage(apk: string, options: Options, exec: Run) {
   const dump = (type: string, ...args: string[]) => exec([buildTool('aapt2'), 'dump', type, apk, ...args]).toString();
   const badging = dump('badging');
@@ -145,7 +179,8 @@ function verifyPackage(apk: string, options: Options, exec: Run) {
   verifyPermissions(badging.split(/\r?\n/).filter(line => /^uses-permission\b/.test(line))
     .map(line => line.match(/\bname='([^']+)'/)?.[1] ?? ''));
   const manifest = dump('xmltree', '--file', 'AndroidManifest.xml');
-  check(/\ballowBackup(?:\([^)]*\))?=false\b/.test(manifest), 'Missing backup protection');
+  const application = applicationAttributes(manifest);
+  check(application.get('allowBackup') === 'false' && application.get('fullBackupContent') === 'false', 'Missing backup protection');
   const resources = dump('resources');
   const network = resolveXmlResourcePath(manifest, resources, 'networkSecurityConfig');
   const extraction = resolveXmlResourcePath(manifest, resources, 'dataExtractionRules');
@@ -164,13 +199,17 @@ function verifyAab(aab: string, options: Options, exec: Run) {
       '-C', join(unpacked, 'base'), 'res']);
     verifyPackage(repacked, options, exec);
   });
-  verifyNoNativeCode(exec(['unzip', '-Z1', aab]).toString().split(/\r?\n/), 'aab');
+  const entries = exec(['unzip', '-Z1', aab]).toString().split(/\r?\n/);
+  verifyNoNativeCode(entries, 'aab');
+  verifySingleManifest(entries, 'aab');
 }
 
 export function verifyAndroidRelease(options: Options & { apk: string; aab: string }, exec: Run = run) {
   check(options.apk && options.aab && Number.isInteger(options.expectedVersionCode), 'Invalid verification mode');
   verifyPackage(options.apk, options, exec);
-  verifyNoNativeCode(exec(['unzip', '-Z1', options.apk]).toString().split(/\r?\n/));
+  const entries = exec(['unzip', '-Z1', options.apk]).toString().split(/\r?\n/);
+  verifyNoNativeCode(entries);
+  verifySingleManifest(entries);
   verifyAab(options.aab, options, exec);
 }
 

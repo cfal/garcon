@@ -99,7 +99,8 @@ bun scripts/verify-android-release.ts
 
 The Kotlin app uses Android System WebView, a native form and the shared
 document-start bridge. It loads the selected server in a fresh session.
-Reopening the same server reloads in place. Back dismisses the chooser,
+Tapping the current server's row returns to its page without a reload. Entering
+the same address in **Add server** reloads it. Back dismisses the chooser,
 navigates within the mount or backgrounds the task. File inputs use the system
 picker. Update Android System WebView if the required capabilities are missing.
 
@@ -135,11 +136,8 @@ iOS supports 17.4+, matching the web app's declared WebKit floor. macOS requires
 
 The Swift project spec (`ios/project.yml`) and icons are tracked. Running
 `bun run ios:generate` writes the version config and regenerates
-`ios/Garcon.xcodeproj` with XcodeGen. Generated Tauri projects under
-`src-tauri/gen/` are for Android: they are ignored and generated from a fresh
-checkout using pinned CLI 2.12.4. Do not hand-edit `src-tauri/gen/`: changes will
-not survive a fresh build. Re-running `init` is not a full refresh of existing
-files.
+`ios/Garcon.xcodeproj` with XcodeGen. The standalone Android Gradle project and
+its icons are also tracked under `android/`.
 
 ### Mobile icon regeneration
 

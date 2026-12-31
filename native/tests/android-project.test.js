@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { resolve } from 'node:path';
-import { smokeUiNodes } from '../scripts/android-r8-smoke';
+import { adb, checkSmokeLog, smokeUiNodes } from '../scripts/android-r8-smoke';
 import { androidAdaptiveIcon } from '../scripts/mobile-icons';
 
 const root = resolve(import.meta.dir, '..');
@@ -30,6 +31,8 @@ test('R8 UI parsing uses bare Compose tags and visible saved-server state', () =
   expect(initial.map(node => node.id)).toEqual(['address', 'connect']);
   expect(initial.some(node => node.id.startsWith('row:'))).toBe(false);
   expect(initial[0]).toMatchObject({ x: 60, y: 40, enabled: true });
+  const rounded = smokeUiNodes('<node resource-id="address" enabled="true" bounds="[0,0][5,5]" />');
+  expect(rounded[0]).toMatchObject({ x: 3, y: 3 });
   const url = 'http://10.0.2.2:32123/mount/';
   const returned = smokeUiNodes(`<hierarchy rotation="0">
     <node resource-id="back" enabled="true" content-desc="Close" bounds="[0,0][48,48]" />
@@ -42,6 +45,49 @@ test('R8 UI parsing uses bare Compose tags and visible saved-server state', () =
   expect(returned.some(node => node.description === 'Current server')).toBe(true);
 });
 
+test('async adb leaves the Bun fixture responsive until the process exits', async () => {
+  let finish;
+  const child = {
+    stdout: new ReadableStream({ start(controller) { controller.enqueue('dump'); controller.close(); } }),
+    stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+    exited: new Promise(resolve => { finish = resolve; }),
+  };
+  const pending = adb(['shell', 'uiautomator', 'dump'], args => {
+    expect(args).toEqual(['adb', 'shell', 'uiautomator', 'dump']);
+    return child;
+  });
+  const fixture = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('served') });
+  const socket = createConnection({ host: '127.0.0.1', port: fixture.port });
+  try {
+    socket.end('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+    let response = '';
+    for await (const chunk of socket) response += chunk;
+    expect(response).toContain('served');
+    finish(0);
+    expect((await pending).toString()).toBe('dump');
+  } finally {
+    finish(0);
+    socket.destroy();
+    await fixture.stop(true);
+  }
+});
+
+test('async adb rejects a failed process', async () => {
+  const child = {
+    stdout: new ReadableStream({ start(controller) { controller.close(); } }),
+    stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+    exited: Promise.resolve(1),
+  };
+  await expect(adb(['logcat', '-d'], () => child)).rejects.toThrow('Failed running adb');
+});
+
+test('R8 log gate rejects crashes and linkage failures', () => {
+  checkSmokeLog('I/Garcon: page loaded\nD/WebView: request finished');
+  for (const marker of ['FATAL EXCEPTION', 'NoClassDefFoundError', 'NoSuchMethodError',
+    'ClassNotFoundException', 'UnsatisfiedLinkError', 'Fatal signal']) {
+    expect(() => checkSmokeLog(`E/AndroidRuntime: ${marker}: synthetic`)).toThrow(marker);
+  }
+});
 test('Android adaptive icons keep one v26 resource with a monochrome layer', () => {
   expect(androidAdaptiveIcon.path).toBe('mipmap-anydpi-v26/ic_launcher.xml');
   expect([...androidAdaptiveIcon.xml.matchAll(/<(background|foreground|monochrome)\b/g)].map(match => match[1]))

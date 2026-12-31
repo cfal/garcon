@@ -5,6 +5,22 @@ import { AndroidReleaseError, artifact, buildTool, run, scratch } from './verify
 
 const app = 'com.garconcode.garcon';
 
+export async function adb(args: string[], spawn: typeof Bun.spawn = Bun.spawn) {
+  try {
+    const child = spawn(['adb', ...args], { stdout: 'pipe', stderr: 'pipe' });
+    const [output, exitCode] = await Promise.all([
+      new Response(child.stdout).text(), child.exited, new Response(child.stderr).text(),
+    ]);
+    if (exitCode === 0) return Buffer.from(output);
+  } catch {}
+  throw new AndroidReleaseError('Failed running adb');
+}
+
+export function checkSmokeLog(log: string) {
+  const failure = log.match(/FATAL EXCEPTION|NoClassDefFoundError|NoSuchMethodError|ClassNotFoundException|UnsatisfiedLinkError|Fatal signal/);
+  if (failure) throw new AndroidReleaseError('Android crash or linkage failure in logcat: ' + failure[0]);
+}
+
 export type SmokeUiNode = { id: string; enabled: boolean; description: string; x: number; y: number };
 
 export function smokeUiNodes(xml: string): SmokeUiNode[] {
@@ -16,7 +32,7 @@ export function smokeUiNodes(xml: string): SmokeUiNode[] {
     if (!bounds) continue;
     const [left, top, right, bottom] = bounds.slice(1).map(Number);
     nodes.push({ id, enabled: attribute('enabled') === 'true', description: attribute('content-desc'),
-      x: (left + right) / 2, y: (top + bottom) / 2 });
+      x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) });
   }
   return nodes;
 }
@@ -57,12 +73,13 @@ async function smoke() {
       });
       const url = `http://10.0.2.2:${fixture.port}/mount/`;
       const dump = async () => {
-        run(['adb', 'shell', 'uiautomator', 'dump', '/sdcard/r8-ui.xml']);
-        const xml = run(['adb', 'shell', 'cat', '/sdcard/r8-ui.xml']).toString();
+        await adb(['shell', 'uiautomator', 'dump', '/sdcard/r8-ui.xml']);
+        const xml = (await adb(['shell', 'cat', '/sdcard/r8-ui.xml'])).toString();
         if (xml.includes('<hierarchy')) lastUi = xml;
         return smokeUiNodes(lastUi);
       };
       const ready = async (stage: string, predicate: (nodes: SmokeUiNode[]) => boolean) => {
+        lastUi = '';
         for (let attempt = 0; attempt < 15; attempt++) {
           try {
             if (/Update Android System WebView|WebView stopped unexpectedly/.test(lastUi)) break;
@@ -74,8 +91,8 @@ async function smoke() {
         throw new AndroidReleaseError('R8 smoke readiness failed during ' + stage);
       };
       console.log('R8 smoke: launch');
-      run(['adb', 'logcat', '-c']);
-      run(['adb', 'shell', 'am', 'start', '-W', '-n', app + '/.MainActivity']);
+      await adb(['logcat', '-c']);
+      await adb(['shell', 'am', 'start', '-W', '-n', app + '/.MainActivity']);
       const nodes = await ready('initial', current => {
         const address = current.find(node => node.id === 'address');
         const connect = current.find(node => node.id === 'connect');
@@ -83,17 +100,18 @@ async function smoke() {
       });
       console.log('R8 smoke: connect and return');
       const address = nodes.find(node => node.id === 'address')!;
-      run(['adb', 'shell', 'input', 'tap', String(address.x), String(address.y)]);
-      run(['adb', 'shell', 'input', 'text', url]);
-      run(['adb', 'shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
+      await adb(['shell', 'input', 'tap', String(address.x), String(address.y)]);
+      await adb(['shell', 'input', 'text', url]);
+      await adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
       await ready('returned', current => current.some(node => node.id === 'back')
         && current.some(node => node.id === 'row:' + url)
         && current.some(node => node.description === 'Current server'));
+      checkSmokeLog((await adb(['logcat', '-d'])).toString());
       console.log('R8 smoke: passed');
     } catch (error) {
       const reports = 'android/app/build/reports';
       mkdirSync(reports, { recursive: true });
-      try { writeFileSync(join(reports, 'r8-logcat.txt'), run(['adb', 'logcat', '-d'])); } catch {}
+      try { writeFileSync(join(reports, 'r8-logcat.txt'), await adb(['logcat', '-d'])); } catch {}
       if (lastUi) writeFileSync(join(reports, 'r8-ui.xml'), lastUi);
       throw error;
     } finally {

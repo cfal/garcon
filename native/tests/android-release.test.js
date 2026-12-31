@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { apkSignerFingerprint, apksignerArgs, buildArguments, options, signingInputs, verifySignatures } from '../scripts/android-release';
-import { parseAapt2Badging, resolveXmlResourcePath, scratch, verifyAndroidRelease, verifyNoNativeCode } from '../scripts/verify-android-release';
+import { parseAapt2Badging, resolveXmlResourcePath, scratch, verifyAndroidRelease, verifyNoNativeCode, verifySingleManifest } from '../scripts/verify-android-release';
 
 const bundle = 'com.garconcode.garcon';
 const permissions = ['android.permission.INTERNET', 'android.permission.ACCESS_LOCAL_NETWORK',
@@ -43,12 +43,13 @@ test('apksigner uses one shared store password file', () => {
   expect(args.slice(-3)).toEqual(['--out', 'signed', 'unsigned']);
 });
 
-const badging = "package: name='" + bundle + "' versionCode='501' versionName='1.2.3'\ntargetSdkVersion:'37'" +
+const badging = "package: name='" + bundle + "' versionCode='501' versionName='1.2.3'\nminSdkVersion:'24'\ntargetSdkVersion:'37'" +
   permissions.map(name => "\nuses-permission: name='" + name + "'").join('');
 const manifest = `N: android=http://schemas.android.com/apk/res/android
   E: manifest (line=1)
     E: application (line=8)
       A: android:allowBackup(0x01010280)=false
+      A: android:fullBackupContent(0x010104eb)=false
       A: android:dataExtractionRules(0x0101060c)=@0x7f120002
       A: android:networkSecurityConfig(0x01010527)=@0x7f120003`;
 const bundleManifest = manifest.replace('@0x7f120002', '@xml/extraction').replace('@0x7f120003', '@xml/config');
@@ -77,7 +78,7 @@ const extractionDump = (pathFirst = false) => '  E: data-extraction-rules (line=
 ]).join('\n');
 const extraction = extractionDump();
 const bundleExtraction = extractionDump(true);
-const expectedMetadata = { package: bundle, versionName: '1.2.3', versionCode: '501', targetSdkVersion: '37', debuggable: false };
+const expectedMetadata = { package: bundle, versionName: '1.2.3', versionCode: '501', minSdkVersion: '24', targetSdkVersion: '37', debuggable: false };
 
 test('real aapt2 dumps resolve R8 resource paths and release metadata', () => {
   expect(parseAapt2Badging(badging)).toEqual(expectedMetadata);
@@ -105,6 +106,17 @@ test('only the AndroidX graphics path library is allowed for each supported ABI 
   expect(() => verifyNoNativeCode([''])).toThrow('empty archive');
 });
 
+test('archives allow exactly one manifest at the format-specific path', () => {
+  verifySingleManifest(['AndroidManifest.xml', 'classes.dex']);
+  verifySingleManifest(['base/manifest/AndroidManifest.xml', 'base/classes.dex'], 'aab');
+  for (const format of ['apk', 'aab']) {
+    const expected = format === 'apk' ? 'AndroidManifest.xml' : 'base/manifest/AndroidManifest.xml';
+    expect(() => verifySingleManifest(['classes.dex'], format)).toThrow('AndroidManifest.xml');
+    expect(() => verifySingleManifest([expected, 'feature/manifest/AndroidManifest.xml'], format)).toThrow('AndroidManifest.xml');
+    expect(() => verifySingleManifest(['other/AndroidManifest.xml'], format)).toThrow('AndroidManifest.xml');
+  }
+});
+
 const optionsBase = { apk: 'test.apk', aab: 'test.aab', expectedVersion: '1.2.3', expectedVersionCode: 501 };
 
 function commands(overrides = {}, calls = []) {
@@ -112,18 +124,22 @@ function commands(overrides = {}, calls = []) {
     calls.push(args);
     const tool = basename(args[0]);
     if (tool === 'aapt2') {
-      if (args[2] === 'badging') return Buffer.from(overrides.badging ?? badging);
-      if (args[2] === 'resources') return Buffer.from(overrides.resources ?? resources);
+      const format = args[3] === 'test.apk' ? 'apk' : 'aab';
+      const patch = overrides[format] ?? {};
+      if (args[2] === 'badging') return Buffer.from(patch.badging ?? badging);
+      if (args[2] === 'resources') return Buffer.from(patch.resources ?? resources);
       const file = args.at(-1);
-      if (file === 'AndroidManifest.xml') return Buffer.from(overrides.manifest ?? (args[3] === 'test.apk' ? manifest : bundleManifest));
-      if (file === 'res/q.xml') return Buffer.from(overrides.network ?? network);
-      if (file === 'res/e.xml') return Buffer.from(overrides.extraction ?? (args[3] === 'test.apk' ? extraction : bundleExtraction));
+      if (file === 'AndroidManifest.xml') return Buffer.from(patch.manifest ?? (format === 'apk' ? manifest : bundleManifest));
+      if (file === 'res/q.xml') return Buffer.from(patch.network ?? network);
+      if (file === 'res/e.xml') return Buffer.from(patch.extraction ?? (format === 'apk' ? extraction : bundleExtraction));
       return Buffer.alloc(0);
     }
     if (tool === 'unzip' && args[1] === '-Z1') {
-      return Buffer.from(args[2].endsWith('.aab')
-        ? overrides.bundleEntries ?? 'base/classes.dex\nbase/lib/x86_64/libandroidx.graphics.path.so'
-        : overrides.entries ?? 'classes.dex\nlib/arm64-v8a/libandroidx.graphics.path.so');
+      const format = args[2].endsWith('.aab') ? 'aab' : 'apk';
+      const patch = overrides[format] ?? {};
+      return Buffer.from(patch.entries ?? (format === 'aab'
+        ? 'base/manifest/AndroidManifest.xml\nbase/classes.dex\nbase/lib/x86_64/libandroidx.graphics.path.so'
+        : 'AndroidManifest.xml\nclasses.dex\nlib/arm64-v8a/libandroidx.graphics.path.so'));
     }
     return Buffer.alloc(0);
   };
@@ -143,33 +159,53 @@ test('unsigned gate checks both formats with one reader and no signing tools', (
   expect(calls.some(call => ['keytool', 'jarsigner', 'apksigner'].includes(basename(call[0])))).toBe(false);
 });
 
-test('unsigned gate rejects wrong metadata, permissions, backup and native code', () => {
-  const verify = data => verifyAndroidRelease(optionsBase, commands(data));
-  for (const extra of ["\nuses-permission: name='android.permission.CAMERA'", "\nuses-permission-sdk-23: name='unknown'"]) {
-    expect(() => verify({ badging: badging + extra })).toThrow('permissions');
+function expectFormatRejection(patch, reason) {
+  for (const format of ['apk', 'aab']) {
+    expect(() => verifyAndroidRelease(optionsBase, commands({ [format]: typeof patch === 'function' ? patch(format) : patch })), format).toThrow(reason);
   }
-  expect(() => verify({ badging: badging.replace(permissions[1], permissions[0]) })).toThrow('permissions');
-  for (const value of [badging + '\napplication-debuggable', badging.replace(bundle, 'other'), badging.replace('37', '36'),
-    badging.replace('501', '502'), badging.replace('1.2.3', '1.2.4')]) expect(() => verify({ badging: value })).toThrow();
-  expect(() => verify({ entries: '' })).toThrow();
-  expect(() => verify({ bundleEntries: 'base/lib/arm64-v8a/other.so' })).toThrow('native code');
-  expect(() => verify({ manifest: manifest.replace('allowBackup(0x01010280)=false', 'allowBackup(0x01010280)=true') })).toThrow('backup');
+}
+
+test('unsigned gate rejects wrong metadata, permissions, backup and native code independently in both formats', () => {
+  for (const extra of ["\nuses-permission: name='android.permission.CAMERA'", "\nuses-permission-sdk-23: name='unknown'"]) {
+    expectFormatRejection({ badging: badging + extra }, 'permissions');
+  }
+  expectFormatRejection({ badging: badging.replace(permissions[1], permissions[0]) }, 'permissions');
+  for (const [value, reason] of [
+    [badging + '\napplication-debuggable', 'metadata'],
+    [badging.replace(bundle, 'other'), 'metadata'],
+    [badging.replace("minSdkVersion:'24'", "minSdkVersion:'29'"), 'metadata'],
+    [badging.replace('37', '36'), 'metadata'],
+    [badging.replace('501', '502'), 'versionCode'],
+    [badging.replace('1.2.3', '1.2.4'), 'metadata'],
+  ]) expectFormatRejection({ badging: value }, reason);
+  expectFormatRejection({ entries: '' }, 'empty archive');
+  expectFormatRejection({ entries: 'lib/arm64-v8a/other.so' }, 'native code');
+  expectFormatRejection(format => ({ entries: (format === 'aab'
+    ? 'base/manifest/AndroidManifest.xml\nbase/classes.dex'
+    : 'AndroidManifest.xml\nclasses.dex') + '\nfeature/manifest/AndroidManifest.xml' }), 'AndroidManifest.xml');
+  expectFormatRejection({ manifest: manifest.replace('allowBackup(0x01010280)=false', 'allowBackup(0x01010280)=true') }, 'backup');
+  expectFormatRejection({ manifest: manifest.replace('fullBackupContent(0x010104eb)=false', 'fullBackupContent(0x010104eb)=true') }, 'backup');
+  expectFormatRejection({ manifest: manifest.replace('E: application', 'E: activity') }, 'backup');
 });
 
-test('network and extraction policies require every attribute on its expected element in both formats', () => {
-  const verify = data => verifyAndroidRelease(optionsBase, commands(data));
+test('network and extraction policies require exact element paths and attributes independently in both formats', () => {
   const misplaced = network.replace('      A: cleartextTrafficPermitted=true\n', '')
     + '\n    E: domain-config (line=6)\n      A: cleartextTrafficPermitted=true';
-  for (const patch of [
-    { network: misplaced },
-    { network: network.replace('system', 'user') },
-    { network: network + '\n      A: debugOverridden=true' },
-    { manifest: manifest.replace('A: android:dataExtractionRules(0x0101060c)=@0x7f120002', '') },
-    { manifest: manifest.replace('0x7f120003', '0x7f120004') },
-    { extraction: '' },
-    { extraction: extraction.slice(0, extraction.indexOf('    E: device-transfer')) },
-    { extraction: extraction.replace('        A: path="." (Raw: ".")', '') },
-  ]) expect(() => verify(patch)).toThrow();
+  const siblingAnchors = network.replace('      E: trust-anchors', '    E: trust-anchors')
+    .replace('        E: certificates', '      E: certificates');
+  const rootExclusion = extraction.replace('      E: exclude', '  E: exclude');
+  for (const [patch, reason] of [
+    [{ network: misplaced }, 'network security policy'],
+    [{ network: siblingAnchors }, 'network security policy'],
+    [{ network: network.replace('system', 'user') }, 'network security policy'],
+    [{ network: network + '\n      A: debugOverridden=true' }, 'network security policy'],
+    [{ manifest: manifest.replace('A: android:dataExtractionRules(0x0101060c)=@0x7f120002', '') }, 'dataExtractionRules'],
+    [{ manifest: manifest.replace('0x7f120003', '0x7f120004') }, 'networkSecurityConfig'],
+    [{ extraction: '' }, 'data extraction rules'],
+    [{ extraction: rootExclusion }, 'data extraction rules'],
+    [{ extraction: extraction.slice(0, extraction.indexOf('    E: device-transfer')) }, 'data extraction rules'],
+    [{ extraction: extraction.replace('        A: path="." (Raw: ".")', '') }, 'data extraction rules'],
+  ]) expectFormatRejection(patch, reason);
 });
 
 test('release verification requires both formats and a version code before tool execution', () => {
