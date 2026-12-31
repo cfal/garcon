@@ -1,10 +1,9 @@
 import Darwin
 import Foundation
 
-struct RestoredScene: Sendable {
+struct RestoredScene: Equatable, Sendable {
     let deployment: Deployment
     let url: CanonicalURL
-    let name: String?
 }
 
 @MainActor
@@ -14,7 +13,6 @@ final class SelectionStore {
     static let nameLimit = 120
     private let file: URL
     private var saved: SavedSelection
-    private var pendingSceneRemovals: Set<String> = []
 
     var lastURL: String? { saved.lastURL }
     var recents: [String] { saved.recents ?? lastURL.map { [$0] } ?? [] }
@@ -49,8 +47,7 @@ final class SelectionStore {
         return name
     }
 
-    @discardableResult
-    func select(_ deployment: Deployment, name input: String? = nil) throws -> String? {
+    func select(_ deployment: Deployment, name input: String? = nil) throws {
         let name = try Self.serverName(input)
         try validateMount(for: deployment)
         let url = deployment.url.text
@@ -61,11 +58,9 @@ final class SelectionStore {
         next.lastURL = url
         next.names[url] = savedName
         try persist(next)
-        return savedName
     }
 
-    @discardableResult
-    func editRecent(_ original: String, deployment: Deployment, name input: String?) throws -> String? {
+    func editRecent(_ original: String, deployment: Deployment, name input: String?) throws {
         let name = try Self.serverName(input)
         let url = deployment.url.text
         let existing = recents
@@ -79,7 +74,6 @@ final class SelectionStore {
         next.names[original] = nil
         next.names[url] = name
         try persist(next)
-        return name
     }
 
     func removeRecent(_ url: String) throws {
@@ -90,35 +84,31 @@ final class SelectionStore {
     }
 
     func scene(_ id: String) -> SavedScene? {
-        guard !pendingSceneRemovals.contains(id) else { return nil }
-        return saved.scenes.first { $0.id == id }
+        saved.scenes.first { $0.id == id }
     }
 
     func restoreScene(_ id: String) -> RestoredScene? {
         guard let scene = scene(id), let deployment = try? Deployment.parse(scene.deploymentURL) else { return nil }
         let url = CanonicalURL.parse(scene.lastURL).flatMap { deployment.allows($0) ? $0 : nil }
-        return RestoredScene(deployment: deployment, url: url ?? deployment.url, name: scene.name)
+        return RestoredScene(deployment: deployment, url: url ?? deployment.url)
     }
 
-    func restoreURL(_ id: String) -> CanonicalURL? {
-        restoreScene(id)?.url
-    }
-
-    func saveScene(_ id: String, deployment: Deployment, url: CanonicalURL, name: String?) throws {
-        guard !id.isEmpty, deployment.allows(url) else { throw PolicyError("Invalid scene destination.") }
-        if let old = scene(id), old.deploymentURL == deployment.url.text, old.lastURL == url.text, old.name == name {
+    func saveScene(_ id: String, deployment: Deployment, url: CanonicalURL) throws {
+        if let old = scene(id), old.deploymentURL == deployment.url.text, old.lastURL == url.text,
+           old.name == names[deployment.url.text] {
             return
         }
         var next = saved
-        next.scenes.removeAll { $0.id == id || pendingSceneRemovals.contains($0.id) }
-        next.scenes.append(SavedScene(id: id, deploymentURL: deployment.url.text, lastURL: url.text, name: name))
+        next.scenes.removeAll { $0.id == id }
+        next.scenes.append(SavedScene(id: id, deploymentURL: deployment.url.text, lastURL: url.text,
+                                      name: names[deployment.url.text]))
         next.scenes = Array(next.scenes.suffix(Self.sceneLimit))
-        try persist(next, replacing: id)
+        try persist(next)
     }
 
     func removeScene(_ id: String) throws {
         guard saved.scenes.contains(where: { $0.id == id }) else { return }
-        pendingSceneRemovals.insert(id)
+        saved.scenes.removeAll { $0.id == id }
         try persist(saved)
     }
 
@@ -131,15 +121,13 @@ final class SelectionStore {
         }
     }
 
-    private func persist(_ candidate: SavedSelection, replacing id: String? = nil) throws {
-        var next = candidate
-        next.scenes.removeAll { $0.id != id && pendingSceneRemovals.contains($0.id) }
+    private func persist(_ candidate: SavedSelection) throws {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         } catch {
             throw PolicyError("Unable to create the app settings directory.")
         }
-        guard let data = try? JSONEncoder().encode(next) else { throw PolicyError("Unable to encode server settings.") }
+        guard let data = try? JSONEncoder().encode(candidate) else { throw PolicyError("Unable to encode server settings.") }
         let temporary = file.appendingPathExtension("new")
         do {
             try data.write(to: temporary)
@@ -147,7 +135,6 @@ final class SelectionStore {
             throw PolicyError("Unable to save server settings.")
         }
         guard rename(temporary.path, file.path) == 0 else { throw PolicyError("Unable to publish server settings.") }
-        saved = next
-        pendingSceneRemovals.removeAll()
+        saved = candidate
     }
 }

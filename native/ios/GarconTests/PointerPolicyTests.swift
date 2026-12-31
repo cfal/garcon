@@ -33,7 +33,7 @@ final class PointerPolicyTests: XCTestCase {
         let long = try decode(#"{"type":"suppressMenu","durationMs":4000}"#)
         let short = try decode(#"{"type":"suppressMenu","durationMs":0}"#)
         guard case .suppress(1000) = long, case .suppress(1) = short else { return XCTFail() }
-        var policy = PointerPolicy(clock: { 1 })
+        var policy = PointerPolicy()
         policy.apply(long)
         XCTAssertTrue(policy.consumeSuppression())
         XCTAssertFalse(policy.consumeSuppression())

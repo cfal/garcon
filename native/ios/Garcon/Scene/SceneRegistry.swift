@@ -2,20 +2,16 @@ import UIKit
 
 @MainActor
 final class SceneRegistry {
-    private let entries = NSMapTable<NSString, SceneController>.strongToWeakObjects()
-    private var controllers: [SceneController] {
-        entries.objectEnumerator()?.allObjects.compactMap { $0 as? SceneController } ?? []
-    }
+    private var controllers: [SceneController] = []
 
     func register(_ controller: SceneController) {
-        entries.setObject(controller, forKey: controller.id as NSString)
+        controllers.removeAll { $0.id == controller.id }
+        controllers.append(controller)
         refreshChoosers()
     }
 
     func unregister(_ controller: SceneController) {
-        if entries.object(forKey: controller.id as NSString) === controller {
-            entries.removeObject(forKey: controller.id as NSString)
-        }
+        controllers.removeAll { $0 === controller }
         refreshChoosers()
     }
 
@@ -31,16 +27,8 @@ final class SceneRegistry {
         !others(id).isEmpty
     }
 
-    func hasEmptyNonApplicationWindowScene() -> Bool {
-        UIApplication.shared.connectedScenes.contains { scene in
-            guard let window = scene as? UIWindowScene else { return false }
-            return window.session.role != .windowApplication && window.windows.isEmpty
-        }
-    }
-
     func openChooser(from controller: SceneController) {
-        guard UIApplication.shared.supportsMultipleScenes, !hasEmptyNonApplicationWindowScene(),
-              let scene = controller.scene else {
+        guard UIApplication.shared.supportsMultipleScenes, let scene = controller.scene else {
             controller.chooseInPlace()
             return
         }
@@ -59,8 +47,7 @@ final class SceneRegistry {
     }
 
     static func focusID(preferred: String?, available: [String]) -> String? {
-        if let preferred, available.contains(preferred) { return preferred }
-        return available.first
+        available.first { $0 == preferred } ?? available.first
     }
 
     func focusScene(preferredId: String?, excluding id: String) {

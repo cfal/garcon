@@ -2,12 +2,20 @@ import Observation
 import SwiftUI
 import UIKit
 
-typealias ChooserPerform = @MainActor (ChooserViewController.Action) -> String?
+typealias ChooserPerform = @MainActor (ChooserState.Action) -> String?
 
 @MainActor @Observable
 final class ChooserState {
+    enum Action {
+        case connect(url: String, name: String)
+        case edit(original: String, url: String, name: String)
+        case retry, cancel, remove(String)
+    }
+
     var model = ChooserModel()
     var performAction: ChooserPerform?
+    var firstLaunchHasDraft = false
+    var firstLaunchDismissal = 0
 }
 
 @MainActor
@@ -30,9 +38,8 @@ struct ChooserLogo: View {
 
 struct ChooserView: View {
     let state: ChooserState
-    @State private var sheet: ChooserSheet.Mode?
+    @State private var sheet: ChooserServer?
     @State private var actionError: String?
-    @State private var firstLaunchAddress = ""
 
     var body: some View {
         NavigationStack {
@@ -43,15 +50,12 @@ struct ChooserView: View {
             .toolbar {
                 if state.model.canCancel {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") {
-                            firstLaunchAddress = ""
-                            _ = perform(.cancel)
-                        }
+                        Button("Cancel") { _ = perform(.cancel) }
                     }
                 }
             }
-            .sheet(item: $sheet, onDismiss: { actionError = nil }) { mode in
-                ChooserSheet(mode: mode, perform: handler)
+            .sheet(item: $sheet, onDismiss: { actionError = nil }) { server in
+                ChooserSheet(server: server, perform: handler)
             }
         }
         .tint(Color(uiColor: ChooserTheme.accent))
@@ -59,10 +63,10 @@ struct ChooserView: View {
             switch status {
             case .selection:
                 break
-            case .connecting(let server):
-                announce("Connecting to \(server.displayName)")
-            case .failed(let server, let reason):
-                announce("Connection to \(server.displayName) failed. \(reason)")
+            case .connecting(let target):
+                announce("Connecting to \(displayName(for: target))")
+            case .failed(let target, let reason):
+                announce("Connection to \(displayName(for: target)) failed. \(reason)")
             }
         }
     }
@@ -76,8 +80,11 @@ struct ChooserView: View {
                     Button("Retry") { _ = perform(.retry) }
                 }
             }
-        } else if state.model.servers.isEmpty || (state.model.status == .selection && !firstLaunchAddress.isEmpty) {
-            FirstLaunchView(address: $firstLaunchAddress, perform: handler)
+        } else if state.model.servers.isEmpty || (state.model.status == .selection && state.firstLaunchHasDraft) {
+            FirstLaunchView(perform: handler) {
+                state.firstLaunchHasDraft = $0
+            }
+            .id(state.firstLaunchDismissal)
         } else {
             List {
                 Section {
@@ -88,7 +95,7 @@ struct ChooserView: View {
                     ForEach(state.model.servers) { server in
                         row(server)
                     }
-                    Button("Add Server") { sheet = .add }
+                    Button("Add Server") { sheet = ChooserServer(url: "", name: "") }
                         .disabled(state.model.status.isConnecting)
                     if let actionError {
                         Text(actionError).foregroundStyle(.red)
@@ -100,22 +107,23 @@ struct ChooserView: View {
     }
 
     private func row(_ server: ChooserServer) -> some View {
-        Button {
+        let status = state.model.status(for: server)
+        return Button {
             choose(server)
         } label: {
             HStack {
                 VStack(alignment: .leading) {
                     Text(server.displayName).foregroundStyle(Color.primary)
-                    if connecting(server) {
+                    if case .connecting = status {
                         Text("Connecting").font(.subheadline).foregroundStyle(Color.secondary)
-                    } else if let reason = failure(server) {
+                    } else if case .failed(_, let reason) = status {
                         Text(reason).font(.subheadline).foregroundStyle(.red)
                     } else {
                         Text(server.url).font(.subheadline).foregroundStyle(Color.secondary)
                     }
                 }
                 Spacer()
-                if connecting(server) {
+                if status.isConnecting {
                     ProgressView()
                         .controlSize(.small)
                         .accessibilityHidden(true)
@@ -141,61 +149,32 @@ struct ChooserView: View {
         Button("Remove", role: .destructive) { _ = perform(.remove(server.url)) }
             .tint(.red)
             .disabled(state.model.status.isConnecting)
-        Button("Edit") { sheet = .edit(server) }
+        Button("Edit") { sheet = server }
             .tint(.gray)
             .disabled(state.model.status.isConnecting)
     }
 
     private func choose(_ server: ChooserServer) {
-        if failure(server) != nil {
+        if case .failed = state.model.status(for: server) {
             _ = perform(.retry)
         } else {
             _ = perform(.connect(url: server.url, name: server.name))
         }
     }
 
-    private func connecting(_ server: ChooserServer) -> Bool {
-        state.model.status.server?.url == server.url && state.model.status.isConnecting
-    }
-
-    private func failure(_ server: ChooserServer) -> String? {
-        guard case .failed(let active, let reason) = state.model.status, active.url == server.url else { return nil }
-        return reason
-    }
-
     private var handler: ChooserPerform {
         state.performAction ?? { _ in nil }
     }
 
-    private func perform(_ action: ChooserViewController.Action) -> String? {
+    private func displayName(for target: RestoredScene) -> String {
+        let url = target.deployment.url.text
+        return state.model.servers.first { $0.url == url }?.displayName ?? target.deployment.url.hostText
+    }
+
+    private func perform(_ action: ChooserState.Action) -> String? {
         let message = handler(action)
         actionError = message
         if let message { announce(message) }
         return message
     }
-}
-
-@MainActor
-final class ChooserViewController: UIHostingController<ChooserView> {
-    enum Action {
-        case connect(url: String, name: String)
-        case edit(original: String, url: String, name: String)
-        case retry, cancel, remove(String)
-    }
-
-    var model: ChooserModel {
-        get { rootView.state.model }
-        set { rootView.state.model = newValue }
-    }
-
-    var performAction: ChooserPerform? {
-        get { rootView.state.performAction }
-        set { rootView.state.performAction = newValue }
-    }
-
-    init() {
-        super.init(rootView: ChooserView(state: ChooserState()))
-    }
-
-    required init?(coder: NSCoder) { return nil }
 }

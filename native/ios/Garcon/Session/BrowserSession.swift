@@ -26,7 +26,6 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var load: Load?
     private var generation = 0
     private var denial: String?
-    private var queuedColor: [UInt8]?
     private var desiredSteer = false
     private var lastTermination: TimeInterval?
     private var deadline: Task<Void, Never>?
@@ -70,23 +69,20 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         installedHardware = hardware
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
-        configuration.allowsInlineMediaPlayback = true
         configuration.allowsPictureInPictureMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.preferences.isElementFullscreenEnabled = true
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let proxy = BridgeProxy()
         let controller = configuration.userContentController
         for name in BridgeMessage.handlers { controller.add(proxy, name: name) }
-        try script.install(in: controller, hardware: hardware)
+        script.install(in: controller, hardware: hardware)
         webView = GarconWebView(frame: .zero, configuration: configuration)
         super.init()
         proxy.session = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = false
         webView.isOpaque = false
-        webView.scrollView.bounces = true
+        webView.isUserInteractionEnabled = false
+        webView.accessibilityElementsHidden = true
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -107,7 +103,14 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func setLive(_ active: Bool) {
         guard !isRetired else { return }
         isLive = active
-        if active { publishEnvironment() } else { resetInput() }
+        webView.isUserInteractionEnabled = active
+        webView.accessibilityElementsHidden = !active
+        if active {
+            publishEnvironment()
+        } else {
+            webView.endEditing(true)
+            resetInput()
+        }
         onEvent?(self, .inputChanged)
     }
 
@@ -157,19 +160,12 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         load = kind
         resetInput()
         onEvent?(self, .inputChanged)
-        guard deployment.allows(target), let url = URL(string: target.text), url.absoluteString == target.text else {
+        guard deployment.allows(target), let url = URL(string: target.text), url.absoluteString == target.text,
+              let navigation = kind == .reload && webView.url == url ? webView.reload() : webView.load(URLRequest(url: url)) else {
             fail("Unable to load the server.")
             return
         }
-        if kind == .reload, webView.url == url {
-            pendingNavigation = webView.reload()
-        } else {
-            pendingNavigation = webView.load(URLRequest(url: url))
-        }
-        guard pendingNavigation != nil else {
-            fail("Unable to load the server.")
-            return
-        }
+        pendingNavigation = navigation
         armDeadline()
     }
 
@@ -190,7 +186,6 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         pendingNavigation = nil
         load = nil
         requestedURL = nil
-        queuedColor = nil
         denial = nil
     }
 
@@ -214,12 +209,6 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    private func reject(_ message: String) {
-        guard isLoading else { return }
-        denial = message
-        deferred { $0.fail(message) }
-    }
-
     private func applyBackground(_ rgb: [UInt8]?) {
         if let rgb {
             background = UIColor(red: CGFloat(rgb[0]) / 255, green: CGFloat(rgb[1]) / 255,
@@ -233,25 +222,27 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func receive(_ message: WKScriptMessage) {
-        guard !isRetired, message.webView === webView,
-              let event = BridgeMessage.parse(message, deployment: deployment) else { return }
-        guard lastCommitted != nil else {
-            if case .background(let color) = event, load == .connect { queuedColor = color }
-            return
-        }
-        switch event {
-        case .background(let color): applyBackground(color)
-        case .close:
+        guard !isRetired, message.webView === webView, lastCommitted != nil,
+              trustedSource(mainFrame: message.frameInfo.isMainFrame, request: message.frameInfo.request),
+              let payload = message.body as? String else { return }
+        switch (message.name, payload) {
+        case ("garconWindow", "close"):
             if canInteract && UIApplication.shared.supportsMultipleScenes {
                 deferred { if $0.canInteract { $0.onEvent?($0, .close) } }
             }
-        case .environment: publishEnvironment(force: true)
-        case .steer(let active):
-            desiredSteer = active
+        case ("garconKeyboard", "environment"):
+            publishEnvironment(force: true)
+        case ("garconKeyboard", "on"), ("garconKeyboard", "off"):
+            desiredSteer = payload == "on"
             onEvent?(self, .inputChanged)
-        case .pointer(let update):
+        case ("garconAppearance", _):
+            if let color = NavigationPolicy.parseBackgroundColor(payload) { applyBackground(color) }
+        case ("garconPointerPolicy", _):
+            guard let update = try? JSONDecoder().decode(PointerPolicy.Update.self, from: Data(payload.utf8)) else { return }
             if case .suppress = update, !canInteract { return }
             webView.pointer.apply(update)
+        default:
+            return
         }
     }
 
@@ -259,10 +250,8 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !isRetired else { return }
         let hardware = KeyboardMonitor.hardware
         if hardware != installedHardware {
-            do {
-                try bridge.install(in: webView.configuration.userContentController, hardware: hardware)
-                installedHardware = hardware
-            } catch { return }
+            bridge.install(in: webView.configuration.userContentController, hardware: hardware)
+            installedHardware = hardware
         }
         let next = KeyboardMonitor.Environment(hardware: hardware, height: keyboard.height)
         guard canInteract, force || environment != next else { return }
@@ -293,27 +282,23 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         return true
     }
 
-    private func trustedSource(_ action: WKNavigationAction) -> Bool {
-        guard action.sourceFrame.isMainFrame, let text = action.sourceFrame.request.url?.absoluteString,
+    private func trustedSource(mainFrame: Bool, request: URLRequest?) -> Bool {
+        guard mainFrame, let text = request?.url?.absoluteString,
               let url = CanonicalURL.parse(text) else { return false }
         return deployment.allows(url)
     }
 
     private func openNewWindow(_ action: WKNavigationAction) {
-        guard canInteract, trustedSource(action), action.request.httpMethod == "GET",
-              !action.shouldPerformDownload, let url = action.request.url,
+        guard canInteract, trustedSource(mainFrame: action.sourceFrame.isMainFrame, request: action.sourceFrame.request),
+              action.request.httpMethod == "GET", !action.shouldPerformDownload, let url = action.request.url,
               let target = CanonicalURL.parse(url.absoluteString), popup != target.text else { return }
         popup = target.text
         DispatchQueue.main.async { [weak self] in self?.popup = nil }
         deferred { session in
             guard session.canInteract, let source = session.currentURL else { return }
             if session.deployment.allows(target) {
-                if target != source, target.text.prefix(while: { $0 != "#" }) == source.text.prefix(while: { $0 != "#" }) {
-                    session.webView.callAsyncJavaScript("location.assign(target)", arguments: ["target": target.text],
-                                                        in: nil, in: .page, completionHandler: nil)
-                } else {
-                    session.start(target, as: .page)
-                }
+                session.webView.callAsyncJavaScript("location.assign(target)", arguments: ["target": target.text],
+                                                    in: nil, in: .page, completionHandler: nil)
             } else if ExternalLinkPolicy.allows(target, from: source, deployment: session.deployment) {
                 session.onEvent?(session, .external(url))
             }
@@ -322,7 +307,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-        guard webView === self.webView, !isRetired, let url = action.request.url else {
+        guard !isRetired, let url = action.request.url else {
             return decisionHandler(.cancel)
         }
         if isLoading && url.scheme == "garcon-host" { return decisionHandler(.cancel) }
@@ -339,17 +324,16 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             openNewWindow(action)
             return
         }
-        let destination = NavigationPolicy.Destination(text)
         let redirect = frame.isMainFrame && isLoading
             && (action.navigationType == .other || action.navigationType == .reload)
             && requestedURL.map { $0.text != text } == true
-        let decision = NavigationPolicy.decide(destination, deployment: deployment, mainFrame: frame.isMainFrame,
+        let decision = NavigationPolicy.decide(text, deployment: deployment, mainFrame: frame.isMainFrame,
             method: action.request.httpMethod ?? "", redirect: redirect, gesture: action.navigationType == .linkActivated)
         decisionHandler(decision == .allow ? .allow : .cancel)
+        if decision == .allow, frame.isMainFrame, let target = CanonicalURL.parse(text) { requestedURL = target }
         let event: Event
         switch decision {
         case .allow:
-            if frame.isMainFrame, case .page(let target) = destination { requestedURL = target }
             return
         case .deny:
             if redirect { denial = "Server redirected outside its mount." }
@@ -359,7 +343,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .reload: event = .reload
         case .prompt: event = .external(url)
         }
-        guard trustedSource(action), canInteract else { return }
+        guard trustedSource(mainFrame: action.sourceFrame.isMainFrame, request: action.sourceFrame.request), canInteract else { return }
         deferred { session in
             if session.canInteract { session.onEvent?(session, event) }
         }
@@ -367,7 +351,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
-        guard webView === self.webView, !isRetired else { return decisionHandler(.cancel) }
+        guard !isRetired else { return decisionHandler(.cancel) }
         let status = (response.response as? HTTPURLResponse)?.statusCode ?? 0
         let allowed = response.response.url.flatMap { CanonicalURL.parse($0.absoluteString) }.map(deployment.allows) == true
         let reason: String?
@@ -376,11 +360,11 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         else if !response.canShowMIMEType { reason = "Unable to load the server." }
         else { reason = nil }
         decisionHandler(reason == nil ? .allow : .cancel)
-        if response.isForMainFrame, let reason { reject(reason) }
+        if response.isForMainFrame, let reason, isLoading { denial = reason }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        guard webView === self.webView, !isRetired, let navigation else { return }
+        guard !isRetired, let navigation else { return }
         guard navigation !== pendingNavigation, !finishedNavigations.contains(navigation) else { return }
         let target = requestedURL ?? currentURL
         let replacement: Load = load == .reload && !isLive ? .reload : .page
@@ -393,40 +377,31 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         onEvent?(self, .inputChanged)
     }
 
-    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
-        guard webView === self.webView, !isRetired, let navigation, pendingNavigation === navigation else { return }
-        if let raw = webView.url?.absoluteString,
-           CanonicalURL.parse(raw).map(deployment.allows) != true {
-            denial = "Server redirected outside its mount."
-        }
-    }
-
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        guard webView === self.webView, !isRetired, let navigation, pendingNavigation === navigation else { return }
+        guard !isRetired, let navigation, pendingNavigation === navigation else { return }
         guard let url = currentURL else {
             fail(denial ?? "Server redirected outside its mount.")
             return
         }
-        let color = queuedColor
         clearLoad()
         committedNavigation = navigation
         document += 1
         lastCommitted = url
         resetDocument()
         environment = nil
-        applyBackground(color)
+        applyBackground(nil)
         onEvent?(self, .committed)
         publishEnvironment()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === self.webView, !isRetired, let navigation, navigation === committedNavigation else { return }
+        guard !isRetired, let navigation, navigation === committedNavigation else { return }
         snapshot()
         publishEnvironment(force: true)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        guard webView === self.webView, !isRetired, let navigation, navigation === pendingNavigation else { return }
+        guard !isRetired, let navigation, navigation === pendingNavigation else { return }
         let failure = error as NSError
         let interrupted = failure.domain == "WebKitErrorDomain" && failure.code == 102
         let cancelled = failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
@@ -451,7 +426,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard webView === self.webView, !isRetired else { return }
+        guard !isRetired else { return }
         resetDocument()
         let now = clock()
         guard let route = lastCommitted, lastTermination.map({ now - $0 > 15 }) ?? true else {
@@ -465,7 +440,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard webView === self.webView, !isRetired else { return nil }
+        guard !isRetired else { return nil }
         openNewWindow(navigationAction)
         return nil
     }
@@ -473,7 +448,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
-        guard webView === self.webView, !isRetired, canInteract else { return decisionHandler(.deny) }
+        guard !isRetired, canInteract else { return decisionHandler(.deny) }
         decisionHandler(.prompt)
     }
 }

@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 struct FirstLaunchView: View {
-    @Binding var address: String
     let perform: ChooserPerform
+    let onDraftChange: @MainActor (Bool) -> Void
+    @State private var address = ""
     @State private var error: String?
 
     var body: some View {
@@ -46,7 +47,10 @@ struct FirstLaunchView: View {
         .scrollBounceBehavior(.basedOnSize)
         .submitLabel(.go)
         .onSubmit { submit() }
-        .onChange(of: address) { _, _ in error = nil }
+        .onChange(of: address) { _, value in
+            error = nil
+            onDraftChange(!value.isEmpty)
+        }
     }
 
     private func submit() {
@@ -61,39 +65,18 @@ struct FirstLaunchView: View {
 }
 
 struct ChooserSheet: View {
-    enum Mode: Identifiable {
-        case add
-        case edit(ChooserServer)
-
-        var id: String {
-            switch self {
-            case .add:
-                return "add"
-            case .edit(let server):
-                return server.url
-            }
-        }
-
-        var server: ChooserServer? {
-            if case .edit(let server) = self { return server }
-            return nil
-        }
-
-        var title: String { server == nil ? "Add Server" : "Edit Server" }
-    }
-
-    let mode: Mode
+    let server: ChooserServer
     let perform: ChooserPerform
     @Environment(\.dismiss) private var dismiss
     @State private var address: String
     @State private var name: String
     @State private var error: String?
 
-    init(mode: Mode, perform: @escaping ChooserPerform) {
-        self.mode = mode
+    init(server: ChooserServer, perform: @escaping ChooserPerform) {
+        self.server = server
         self.perform = perform
-        _address = State(initialValue: mode.server?.url ?? "")
-        _name = State(initialValue: mode.server?.name ?? "")
+        _address = State(initialValue: server.url)
+        _name = State(initialValue: server.name)
     }
 
     var body: some View {
@@ -126,7 +109,7 @@ struct ChooserSheet: View {
                     }
                 }
             }
-            .navigationTitle(mode.title)
+            .navigationTitle(server.url.isEmpty ? "Add Server" : "Edit Server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -134,7 +117,7 @@ struct ChooserSheet: View {
                         .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(mode.server == nil ? "Connect" : "Save") { submit() }
+                    Button(server.url.isEmpty ? "Connect" : "Save") { submit() }
                         .fontWeight(.semibold)
                         .disabled(address.isEmpty)
                 }
@@ -148,11 +131,11 @@ struct ChooserSheet: View {
 
     private func submit() {
         guard !address.isEmpty else { return }
-        let action: ChooserViewController.Action
-        if let server = mode.server {
-            action = .edit(original: server.url, url: address, name: name)
-        } else {
+        let action: ChooserState.Action
+        if server.url.isEmpty {
             action = .connect(url: address, name: name)
+        } else {
+            action = .edit(original: server.url, url: address, name: name)
         }
         if let message = perform(action) {
             error = message

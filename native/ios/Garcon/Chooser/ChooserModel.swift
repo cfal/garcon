@@ -16,15 +16,15 @@ struct ChooserServer: Identifiable, Equatable, Sendable {
 struct ChooserModel: Sendable {
     enum Status: Equatable, Sendable {
         case selection
-        case connecting(ChooserServer)
-        case failed(ChooserServer, String)
+        case connecting(RestoredScene)
+        case failed(RestoredScene, String)
 
-        var server: ChooserServer? {
+        var target: RestoredScene? {
             switch self {
             case .selection:
                 return nil
-            case .connecting(let server), .failed(let server, _):
-                return server
+            case .connecting(let target), .failed(let target, _):
+                return target
             }
         }
 
@@ -41,10 +41,16 @@ struct ChooserModel: Sendable {
     private(set) var servers: [ChooserServer] = []
     var canCancel: Bool { canDismiss || status.isConnecting }
 
+    func status(for server: ChooserServer) -> Status {
+        guard status.target?.deployment.url.text == server.url else { return .selection }
+        return status
+    }
+
     mutating func update(recents: [String], names: [String: String]) {
         var rows = recents.map { ChooserServer(url: $0, name: names[$0] ?? "") }
-        if let active = status.server, !rows.contains(where: { $0.url == active.url }) {
-            rows.insert(active, at: 0)
+        if let target = status.target, !rows.contains(where: { $0.url == target.deployment.url.text }) {
+            let url = target.deployment.url.text
+            rows.insert(ChooserServer(url: url, name: names[url] ?? ""), at: 0)
         }
         servers = rows
     }

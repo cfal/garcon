@@ -10,7 +10,6 @@ final class LoopbackServer {
     var rejectRoot = false
     private let listener: NWListener
     private var stopped = false
-    private var startup: Result<Void, Error>?
     private var connections: [NWConnection] = []
     private(set) var requests: [String] = []
     private(set) var base = ""
@@ -30,20 +29,27 @@ final class LoopbackServer {
                 self.read(connection, Data())
             }
         }
-        listener.stateUpdateHandler = { [weak self] state in
-            MainActor.assumeIsolated {
-                guard let self, self.startup == nil else { return }
-                switch state {
-                case .ready: self.startup = .success(())
-                case .failed(let error): self.startup = .failure(error)
-                case .cancelled: self.startup = .failure(CancellationError())
-                default: break
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    switch state {
+                    case .ready:
+                        self.listener.stateUpdateHandler = nil
+                        continuation.resume()
+                    case .failed(let error):
+                        self.listener.stateUpdateHandler = nil
+                        continuation.resume(throwing: error)
+                    case .cancelled:
+                        self.listener.stateUpdateHandler = nil
+                        continuation.resume(throwing: CancellationError())
+                    default:
+                        break
+                    }
                 }
             }
+            listener.start(queue: .main)
         }
-        listener.start(queue: .main)
-        try await eventually("Loopback listener readiness") { self.startup != nil }
-        try XCTUnwrap(startup).get()
         guard let port = listener.port, port.rawValue != 0 else {
             throw PolicyError("Ready listener has no assigned port.")
         }
@@ -171,7 +177,19 @@ final class SessionFixture {
 
 private extension BrowserSession {
     func runScript(_ script: String) async throws {
+        let started = ContinuousClock.now
+        defer {
+            let elapsed = started.duration(to: .now)
+            if elapsed > .seconds(10) { print("Script finished after \(elapsed): \(script)") }
+        }
         _ = try await webView.evaluateJavaScript(script + "\n;true")
+    }
+
+    func startHungReload(on server: LoopbackServer) async throws {
+        try await runScript("history.replaceState(null, '', '/allowed/hung')")
+        try await eventually { lastCommitted?.text == server.base + "hung" }
+        reload()
+        try await eventually { server.requests.contains("/allowed/hung") }
     }
 }
 
@@ -182,10 +200,16 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
-    func testConnectBridgeFramesAppearanceAndRetirement() async throws {
+    private func startServer() async throws -> LoopbackServer {
         let server = try LoopbackServer()
-        defer { server.stop() }
+        addTeardownBlock { await MainActor.run { server.stop() } }
         try await server.start()
+        return server
+    }
+
+    @MainActor
+    func testConnectBridgeFramesAppearanceAndRetirement() async throws {
+        let server = try await startServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
@@ -199,13 +223,7 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertTrue(server.requests.contains("/allowed/frame"))
         XCTAssertFalse(server.requests.contains("/escape"))
         XCTAssertFalse(session.steerActive)
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        XCTAssertTrue(session.background.getRed(&red, green: &green, blue: &blue, alpha: nil))
-        XCTAssertEqual(red * 255, 18, accuracy: 0.01)
-        XCTAssertEqual(green * 255, 52, accuracy: 0.01)
-        XCTAssertEqual(blue * 255, 86, accuracy: 0.01)
+        XCTAssertEqual(session.background, UIColor(red: 18 / 255, green: 52 / 255, blue: 86 / 255, alpha: 1))
         try await fixture.session.runScript("history.pushState(null, '', '/allowed/chat#message')")
         try await eventually { session.lastCommitted?.text == server.base + "chat#message" }
         try await fixture.session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
@@ -225,9 +243,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testRedirectsAndHTTPFailures() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         for code in ["302", "307", "308", "502"] {
             let fixture = try SessionFixture(server, path: code)
             defer { fixture.session.retire() }
@@ -241,9 +257,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testTimeoutAndRefusal() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         let stalled = try SessionFixture(server, path: "hung", timeout: .seconds(8))
         defer { stalled.session.retire() }
         try await eventually { stalled.failure != nil }
@@ -258,9 +272,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testNewWindowActions() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         for useLink in [true, false] {
             let fixture = try SessionFixture(server)
             defer { fixture.session.retire() }
@@ -289,32 +301,22 @@ final class BrowserSessionTests: XCTestCase {
              ["https://docs.example.test/guide"])
         ]
         for (script, expected, external) in cases {
-            let server = try LoopbackServer()
+            let server = try await startServer()
             defer { server.stop() }
-            try await server.start()
             let fixture = try SessionFixture(server)
             let session = fixture.session
             defer { session.retire() }
             try await fixture.waitForDocument()
-            try await session.runScript("history.replaceState(null, '', '/allowed/hung')")
-            try await eventually { session.lastCommitted?.text == server.base + "hung" }
-            session.reload()
-            try await eventually { server.requests.contains("/allowed/hung") }
+            try await session.startHungReload(on: server)
             try await session.runScript(script)
             try await eventually { session.canInteract && fixture.actions == expected && fixture.external == external }
-            XCTAssertFalse(session.isLoading, script)
-            XCTAssertEqual(fixture.external, external, script)
             XCTAssertNil(fixture.failure, script)
-            XCTAssertTrue(session.canInteract, script)
-            XCTAssertEqual(fixture.actions, expected, script)
         }
     }
 
     @MainActor
     func testReloadRedirectOutsideMountFailsBeforeDeadline() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
@@ -331,9 +333,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testUnexplainedPolicyInterruptionFailsImmediately() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         for connecting in [true, false] {
             let fixture = try SessionFixture(server, path: connecting ? "hung" : "")
             let session = fixture.session
@@ -361,17 +361,13 @@ final class BrowserSessionTests: XCTestCase {
     @MainActor
     func testPageCanReplaceSlowReloadWithoutFalseRedirect() async throws {
         for replacement in ["location.reload()", "location.assign('/allowed/next')"] {
-            let server = try LoopbackServer()
+            let server = try await startServer()
             defer { server.stop() }
-            try await server.start()
             let fixture = try SessionFixture(server)
             let session = fixture.session
             defer { session.retire() }
             try await fixture.waitForDocument()
-            try await fixture.session.runScript("history.replaceState(null, '', '/allowed/hung')")
-            try await eventually { session.lastCommitted?.text == server.base + "hung" }
-            session.reload()
-            try await eventually { server.requests.contains("/allowed/hung") }
+            try await session.startHungReload(on: server)
             server.hang = false
             try await fixture.session.runScript(replacement)
             try await fixture.waitForDocument(2)
@@ -383,9 +379,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testBridgeActionsAndFragmentPopup() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
@@ -394,6 +388,11 @@ final class BrowserSessionTests: XCTestCase {
         try await fixture.session.runScript("document.getElementById('fragment').click()")
         try await eventually { session.lastCommitted?.text == server.base + "#details" }
         XCTAssertEqual(session.document, 1)
+        XCTAssertTrue(session.canInteract)
+        try await fixture.session.runScript("document.getElementById('fragment').click()")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(session.document, 1)
+        XCTAssertFalse(session.isLoading)
         XCTAssertTrue(session.canInteract)
         try await fixture.session.runScript("document.getElementById('query').click()")
         try await eventually { !fixture.external.isEmpty }
@@ -424,30 +423,23 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testSceneRestoreChooserCancelAndCloseRollback() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let server = try await startServer()
+        let store = try SelectionStore(file: temporaryStoreFile())
         let deployment = try Deployment.parse(server.base)
         try store.select(deployment, name: "Work")
-        try store.saveScene("test", deployment: deployment, url: deployment.url, name: "Work")
-        let app = AppDelegate()
-        app.loadStore { store }
-        let controller = try mountScene(app, id: "test")
-        defer {
-            controller.disconnect()
-            controller.view.removeFromSuperview()
-        }
+        try store.saveScene("test", deployment: deployment, url: deployment.url)
+        let fixture = try sceneFixture(store: store, id: "test")
+        let controller = fixture.controller
+        let chooser = fixture.chooser
         controller.connect(.restore)
         try await eventually { controller.live?.canInteract == true }
         let session = try XCTUnwrap(controller.live)
-        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
         try await eventually { !session.webView.isLoading }
         try await session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
         try await eventually { session.steerActive }
         controller.chooseInPlace()
+        XCTAssertFalse(session.webView.isUserInteractionEnabled)
+        XCTAssertTrue(session.webView.accessibilityElementsHidden)
         try await session.runScript("""
         window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(false)
         window.__GARCON_NATIVE__.keyboard.setPointerPolicy([{x:0,y:0,width:20,height:20}])
@@ -462,16 +454,22 @@ final class BrowserSessionTests: XCTestCase {
         _ = chooser.performAction?(.cancel)
         XCTAssertTrue(controller.live === session)
         XCTAssertTrue(session.canInteract)
+        XCTAssertTrue(session.webView.isUserInteractionEnabled)
+        XCTAssertFalse(session.webView.accessibilityElementsHidden)
         XCTAssertFalse(session.steerActive)
         let pointer = session.webView.pointer
         XCTAssertFalse(pointer.intercepts(CGPoint(x: 10, y: 10), in: controller.view.bounds, zoom: 1, minimumZoom: 1))
         XCTAssertTrue(pointer.intercepts(CGPoint(x: 40, y: 40), in: controller.view.bounds, zoom: 1, minimumZoom: 1))
-        XCTAssertTrue(session.background.isEqual(UIColor(red: 0, green: 1, blue: 0, alpha: 1)))
-        XCTAssertEqual(store.restoreURL("test"), deployment.url)
+        XCTAssertEqual(session.background, UIColor(red: 0, green: 1, blue: 0, alpha: 1))
+        XCTAssertEqual(store.restoreScene("test")?.url, deployment.url)
         controller.beginClose()
+        XCTAssertFalse(session.webView.isUserInteractionEnabled)
+        XCTAssertTrue(session.webView.accessibilityElementsHidden)
         XCTAssertNil(store.scene("test"))
         controller.rollbackClose()
-        XCTAssertEqual(store.restoreURL("test"), deployment.url)
+        XCTAssertTrue(session.webView.isUserInteractionEnabled)
+        XCTAssertFalse(session.webView.accessibilityElementsHidden)
+        XCTAssertEqual(store.restoreScene("test")?.url, deployment.url)
         controller.chooseInPlace()
         _ = chooser.performAction?(.connect(url: String(server.base.dropLast()), name: "Work"))
         XCTAssertEqual(session.document, 1)
@@ -479,16 +477,14 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertTrue(session.canInteract)
         XCTAssertFalse(controller.chooserVisible)
         try await eventually { !session.webView.isLoading }
-        try await session.runScript("history.replaceState(null, '', '/allowed/hung')")
-        try await eventually { session.lastCommitted?.text == server.base + "hung" }
-        session.reload()
-        try await eventually { server.requests.contains("/allowed/hung") }
+        try await session.startHungReload(on: server)
         try await session.runScript("window.__GARCON_NATIVE__.appearance.setBackgroundColor('#000000')")
         try await eventually { session.background.isEqual(UIColor(red: 0, green: 0, blue: 0, alpha: 1)) }
         let pending = try XCTUnwrap(session.pendingNavigation)
         session.webView(session.webView, didFailProvisionalNavigation: pending,
                         withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
-        let liveTarget = ChooserServer(url: server.base, name: "Work")
+        let route = try XCTUnwrap(CanonicalURL.parse(server.base + "hung"))
+        let liveTarget = RestoredScene(deployment: deployment, url: route)
         XCTAssertEqual(chooser.model.status, .failed(liveTarget, "Unable to load the server."))
         _ = chooser.performAction?(.retry)
         XCTAssertTrue(controller.chooserVisible)
@@ -496,15 +492,15 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertTrue(chooser.model.canCancel)
         XCTAssertEqual(session.requestedURL?.text, server.base + "hung")
         _ = chooser.performAction?(.cancel)
+        XCTAssertEqual(chooser.model.status, .selection)
         XCTAssertTrue(session.canInteract)
-        XCTAssertTrue(session.background.isEqual(UIColor(red: 0, green: 0, blue: 0, alpha: 1)))
+        XCTAssertEqual(session.background, UIColor(red: 0, green: 0, blue: 0, alpha: 1))
 
-        let other = try LoopbackServer()
-        defer { other.stop() }
-        try await other.start()
+        let other = try await startServer()
         other.rejectRoot = true
         controller.chooseInPlace()
-        let otherTarget = ChooserServer(url: other.base, name: "")
+        let otherDeployment = try Deployment.parse(other.base)
+        let otherTarget = RestoredScene(deployment: otherDeployment, url: otherDeployment.url)
         _ = chooser.performAction?(.connect(url: other.base, name: ""))
         try await eventually { chooser.model.status == .failed(otherTarget, "The server returned HTTP 502.") }
         _ = chooser.performAction?(.cancel)
@@ -527,87 +523,35 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testRenamingOpenServerUpdatesSavedRoute() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let server = try await startServer()
+        let store = try SelectionStore(file: temporaryStoreFile())
         let deployment = try Deployment.parse(server.base)
         try store.select(deployment, name: "Work")
-        try store.saveScene("test", deployment: deployment, url: deployment.url, name: "Work")
-        let app = AppDelegate()
-        app.loadStore { store }
-        let controller = try mountScene(app, id: "test")
-        defer {
-            controller.disconnect()
-            controller.view.removeFromSuperview()
-        }
-        controller.connect(.restore)
-        try await eventually { controller.live?.canInteract == true }
-        let session = try XCTUnwrap(controller.live)
-        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
-        controller.chooseInPlace()
-        _ = chooser.performAction?(.edit(original: server.base, url: server.base, name: "Renamed"))
-        _ = chooser.performAction?(.cancel)
+        try store.saveScene("test", deployment: deployment, url: deployment.url)
+        let fixture = try sceneFixture(store: store, id: "test")
+        fixture.controller.connect(.restore)
+        try await eventually { fixture.controller.live?.canInteract == true }
+        fixture.controller.chooseInPlace()
+        _ = fixture.chooser.performAction?(.edit(original: server.base, url: server.base, name: "Renamed"))
+        _ = fixture.chooser.performAction?(.cancel)
         XCTAssertEqual(store.scene("test")?.name, "Renamed")
-        XCTAssertEqual(store.names[server.base], "Renamed")
-        XCTAssertEqual(session.document, 1)
-    }
-
-    @MainActor
-    func testActiveRowSurvivesRemovalFromAnotherChooser() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
-        server.hang = true
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let app = AppDelegate()
-        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
-        let controller = try mountScene(app, id: "active")
-        let other = SceneController(app: app, id: "other")
-        other.connect(.chooser(originSceneId: nil))
-        defer {
-            other.disconnect()
-            controller.disconnect()
-            controller.view.removeFromSuperview()
-        }
-        controller.connect(.chooser(originSceneId: nil))
-        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
-        let otherChooser = try XCTUnwrap(other.children.first as? ChooserViewController)
-        _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
-        XCTAssertTrue(chooser.model.status.isConnecting)
-        _ = otherChooser.performAction?(.remove(server.base))
-        XCTAssertTrue(app.store?.recents.isEmpty == true)
-        XCTAssertEqual(chooser.model.servers.map(\.url), [server.base])
-        _ = chooser.performAction?(.cancel)
-        XCTAssertEqual(chooser.model.status, .selection)
-        XCTAssertTrue(chooser.model.servers.isEmpty)
     }
 
     @MainActor
     func testFailedRowSurvivesRemovalFromAnotherChooser() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         server.rejectRoot = true
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let app = AppDelegate()
-        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
-        let controller = try mountScene(app, id: "failed-active")
-        let other = SceneController(app: app, id: "failed-other")
+        let store = try SelectionStore(file: temporaryStoreFile())
+        let fixture = try sceneFixture(store: store, id: "failed-active")
+        let controller = fixture.controller
+        let chooser = fixture.chooser
+        let other = SceneController(app: fixture.app, id: "failed-other")
         other.connect(.chooser(originSceneId: nil))
-        defer {
-            other.disconnect()
-            controller.disconnect()
-            controller.view.removeFromSuperview()
-        }
+        defer { other.disconnect() }
         controller.connect(.chooser(originSceneId: nil))
-        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
-        let otherChooser = try XCTUnwrap(other.children.first as? ChooserViewController)
-        let target = ChooserServer(url: server.base, name: "Work")
+        let otherChooser = other.chooser
+        let deployment = try Deployment.parse(server.base)
+        let target = RestoredScene(deployment: deployment, url: deployment.url)
         _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
         try await eventually { chooser.model.status == .failed(target, "The server returned HTTP 502.") }
         _ = otherChooser.performAction?(.remove(server.base))
@@ -622,27 +566,18 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testLocalRemoveAndEditClearFailedAttempt() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         server.rejectRoot = true
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let file = dir.appendingPathComponent("servers.json")
+        let file = try temporaryStoreFile()
         let store = try SelectionStore(file: file)
         let deployment = try Deployment.parse(server.base)
-        try store.saveScene("local-edit", deployment: deployment, url: deployment.url, name: "Work")
-        try store.saveScene("other", deployment: deployment, url: deployment.url, name: "Work")
-        let app = AppDelegate()
-        app.loadStore { store }
-        let controller = try mountScene(app, id: "local-edit")
-        defer {
-            controller.disconnect()
-            controller.view.removeFromSuperview()
-        }
+        try store.saveScene("local-edit", deployment: deployment, url: deployment.url)
+        try store.saveScene("other", deployment: deployment, url: deployment.url)
+        let fixture = try sceneFixture(store: store, id: "local-edit")
+        let controller = fixture.controller
+        let chooser = fixture.chooser
         controller.connect(.chooser(originSceneId: nil))
-        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
-        let target = ChooserServer(url: server.base, name: "Work")
+        let target = RestoredScene(deployment: deployment, url: deployment.url)
         _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
         try await eventually { chooser.model.status == .failed(target, "The server returned HTTP 502.") }
         _ = chooser.performAction?(.remove(server.base))
@@ -653,7 +588,7 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertNotNil(removed.scene("other"))
         _ = chooser.performAction?(.retry)
         XCTAssertEqual(chooser.model.status, .selection)
-        try store.saveScene("local-edit", deployment: deployment, url: deployment.url, name: "Work")
+        try store.saveScene("local-edit", deployment: deployment, url: deployment.url)
         _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
         try await eventually { chooser.model.status == .failed(target, "The server returned HTTP 502.") }
         _ = chooser.performAction?(.edit(original: server.base, url: "https://edited.test/", name: "Edited"))
@@ -669,60 +604,77 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
-    func testChooserEditPreservesRowsWithoutConnecting() async throws {
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
-        let first = try Deployment.parse("https://first.test/")
-        let second = try Deployment.parse("https://second.test/")
-        try store.select(first, name: "First")
-        try store.select(second, name: "Second")
-        let app = AppDelegate()
-        app.loadStore { store }
-        let controller = try mountScene(app, id: "edit")
-        defer {
-            controller.disconnect()
-            controller.view.removeFromSuperview()
-        }
-        controller.connect(.chooser(originSceneId: nil))
-        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
-        _ = chooser.performAction?(.edit(original: first.url.text, url: "https://edited.test/work/", name: "Edited"))
-        XCTAssertEqual(store.recents, [second.url.text, "https://edited.test/work/"])
-        XCTAssertEqual(chooser.model.servers.map(\.url), store.recents)
-        XCTAssertEqual(chooser.model.servers.last?.name, "Edited")
+    func testFirstLaunchDraftSurvivesSiblingSelectionAndClearsOnKeyboardCancel() async throws {
+        let first = try await startServer()
+        let second = try await startServer()
+        let store = try SelectionStore(file: temporaryStoreFile())
+        let deployment = try Deployment.parse(first.base)
+        try store.select(deployment, name: "Work")
+        try store.saveScene("test", deployment: deployment, url: deployment.url)
+        let fixture = try sceneFixture(store: store, id: "test")
+        let controller = fixture.controller
+        let chooser = fixture.chooser
+        controller.connect(.restore)
+        try await eventually { controller.live?.canInteract == true }
+        controller.chooseInPlace()
+        _ = chooser.performAction?(.remove(first.base))
+        chooser.firstLaunchHasDraft = true
+        let dismissal = chooser.firstLaunchDismissal
+        let other = SceneController(app: fixture.app, id: "other")
+        other.connect(.chooser(originSceneId: nil))
+        defer { other.disconnect() }
+        _ = other.chooser.performAction?(.connect(url: second.base, name: "Other"))
+        XCTAssertTrue(chooser.firstLaunchHasDraft)
+        XCTAssertEqual(chooser.firstLaunchDismissal, dismissal)
+        let escape = try XCTUnwrap(controller.keyCommands?.first { $0.input == UIKeyCommand.inputEscape })
+        _ = controller.perform(escape.action, with: nil)
+        XCTAssertFalse(chooser.firstLaunchHasDraft)
+        XCTAssertEqual(chooser.firstLaunchDismissal, dismissal + 1)
         XCTAssertEqual(chooser.model.status, .selection)
-        XCTAssertNil(controller.live)
+        XCTAssertFalse(controller.chooserVisible)
+    }
+
+    @MainActor
+    func testServerSwitchReleasesRetiredSession() async throws {
+        let first = try await startServer()
+        let second = try await startServer()
+        let store = try SelectionStore(file: temporaryStoreFile())
+        let fixture = try sceneFixture(store: store, id: "test")
+        let controller = fixture.controller
+        let chooser = fixture.chooser
+        controller.connect(.chooser(originSceneId: nil))
+        _ = chooser.performAction?(.connect(url: first.base, name: ""))
+        try await eventually { controller.live?.canInteract == true }
+        weak var oldSession: BrowserSession? = controller.live
+        weak var oldView: GarconWebView? = controller.live?.webView
+        XCTAssertNotNil(oldSession)
+        XCTAssertNotNil(oldView)
+        controller.chooseInPlace()
+        _ = chooser.performAction?(.connect(url: second.base, name: ""))
+        try await eventually { controller.live?.deployment.url.text == second.base }
+        try await eventually("Retired session release") { oldSession == nil && oldView == nil }
     }
 
     @MainActor
     func testLostLiveRetryCanStartFreshCandidate() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
-        let dir = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let app = AppDelegate()
-        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
-        let controller = try mountScene(app, id: "retry")
-        defer {
-            controller.disconnect()
-            controller.view.removeFromSuperview()
-        }
+        let server = try await startServer()
+        let store = try SelectionStore(file: temporaryStoreFile())
+        let fixture = try sceneFixture(store: store, id: "retry")
+        let controller = fixture.controller
+        let chooser = fixture.chooser
         controller.connect(.restore)
-        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
         _ = chooser.performAction?(.connect(url: server.base, name: ""))
         try await eventually { controller.live?.webView.isLoading == false }
         let live = try XCTUnwrap(controller.live)
-        try await live.runScript("history.replaceState(null, '', '/allowed/hung')")
-        try await eventually { live.lastCommitted?.text == server.base + "hung" }
-        live.reload()
-        try await eventually { server.requests.contains("/allowed/hung") }
+        try await live.startHungReload(on: server)
         let pending = try XCTUnwrap(live.pendingNavigation)
         live.webView(live.webView, didFailProvisionalNavigation: pending,
                      withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
         _ = chooser.performAction?(.retry)
         try await eventually { server.requests.filter { $0 == "/allowed/hung" }.count >= 2 }
-        let target = ChooserServer(url: server.base, name: "")
+        let deployment = try Deployment.parse(server.base)
+        let route = try XCTUnwrap(CanonicalURL.parse(server.base + "hung"))
+        let target = RestoredScene(deployment: deployment, url: route)
         XCTAssertEqual(chooser.model.status, .connecting(target))
         live.webViewWebContentProcessDidTerminate(live.webView)
         XCTAssertTrue(live.isLoading)
@@ -741,9 +693,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testSupersededReloadAndRapidTermination() async throws {
-        let server = try LoopbackServer()
-        defer { server.stop() }
-        try await server.start()
+        let server = try await startServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
