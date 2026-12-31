@@ -442,6 +442,55 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testLostLiveRetryCanStartFreshCandidate() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AppDelegate()
+        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
+        let controller = SceneController(app: app, id: "retry")
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
+        controller.view.frame = window.bounds
+        window.addSubview(controller.view)
+        defer {
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
+        controller.connect(.restore)
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        chooser.model.enterURL(server.base)
+        chooser.performAction?(.submit)
+        try await eventually { controller.live?.webView.isLoading == false }
+        let live = try XCTUnwrap(controller.live)
+        live.webView.evaluateJavaScript("history.replaceState(null, '', '/allowed/hung')", completionHandler: nil)
+        try await eventually { live.lastCommitted?.text == server.base + "hung" }
+        live.reload()
+        try await eventually { server.requests.contains("/allowed/hung") }
+        let pending = try XCTUnwrap(live.pendingNavigation)
+        live.webView(live.webView, didFailProvisionalNavigation: pending,
+                     withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+        chooser.performAction?(.retry)
+        try await eventually { server.requests.filter { $0 == "/allowed/hung" }.count >= 2 }
+        XCTAssertEqual(chooser.model.status, .connecting)
+        live.webViewWebContentProcessDidTerminate(live.webView)
+        XCTAssertTrue(live.isLoading)
+        live.webViewWebContentProcessDidTerminate(live.webView)
+        XCTAssertTrue(live.isRetired)
+        XCTAssertNil(controller.live)
+        XCTAssertEqual(chooser.model.status, .failed("Unable to load the server."))
+        server.hang = false
+        chooser.performAction?(.retry)
+        XCTAssertEqual(chooser.model.status, .connecting)
+        try await eventually { controller.live?.canInteract == true }
+        XCTAssertFalse(controller.live === live)
+        XCTAssertEqual(controller.live?.lastCommitted?.text, server.base + "hung")
+        XCTAssertFalse(controller.chooserVisible)
+    }
+
+    @MainActor
     func testSupersededReloadAndRapidTermination() async throws {
         let server = try LoopbackServer()
         defer { server.stop() }

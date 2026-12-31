@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Garcon
 
@@ -37,5 +38,40 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertFalse(model.canSubmit)
         model.canDismiss = true
         XCTAssertTrue(model.canCancel)
+    }
+
+    @MainActor
+    func testLongRecentsKeepValidationAndEditingInView() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AppDelegate()
+        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
+        let controller = SceneController(app: app, id: "small")
+        controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
+        controller.connect(.restore)
+        defer { controller.disconnect() }
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        let recents = (0..<15).map { "https://server\($0).test/" }
+        chooser.model.update(lastURL: nil, recents: recents, names: [:])
+        chooser.model.enterURL("invalid")
+        controller.view.layoutIfNeeded()
+        let scroll = try XCTUnwrap(chooser.view.subviews.compactMap { $0 as? UIScrollView }.first)
+        let stack = try XCTUnwrap(scroll.subviews.compactMap { $0 as? UIStackView }.first)
+        let bottom = scroll.contentSize.height - scroll.bounds.height
+        XCTAssertGreaterThan(bottom, 0)
+        scroll.contentOffset.y = bottom
+        chooser.performAction?(.submit)
+        XCTAssertEqual(chooser.model.error, PolicyError.incomplete.message)
+        let error = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? UILabel }
+            .first { $0.text == chooser.model.error })
+        XCTAssertFalse(error.isHidden)
+        XCTAssertTrue(scroll.bounds.contains(error.convert(error.bounds, to: scroll)))
+        scroll.contentOffset.y = bottom - 30
+        let beforeEdit = scroll.contentOffset
+        chooser.model.enterURL("https://corrected.test/")
+        controller.view.layoutIfNeeded()
+        XCTAssertNil(chooser.model.error)
+        XCTAssertEqual(scroll.contentOffset, beforeEdit)
+        XCTAssertGreaterThan(scroll.contentOffset.y, 0)
     }
 }
