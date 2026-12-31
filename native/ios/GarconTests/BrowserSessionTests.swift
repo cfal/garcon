@@ -575,6 +575,9 @@ final class BrowserSessionTests: XCTestCase {
         _ = fixture.chooser.performAction?(.cancel)
         XCTAssertEqual(store.scene("test")?.name, "Renamed")
         XCTAssertEqual(session.document, 1)
+        XCTAssertTrue(fixture.controller.live === session)
+        XCTAssertNil(session.pendingNavigation)
+        XCTAssertTrue(session.canInteract)
     }
 
     @MainActor
