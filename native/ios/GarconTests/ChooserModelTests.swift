@@ -106,7 +106,7 @@ final class ChooserModelTests: XCTestCase {
         chooser.overrideUserInterfaceStyle = style
         host.addChild(chooser)
         if let contentSizeCategory {
-            host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: contentSizeCategory), forChild: chooser)
+            chooser.traitOverrides.preferredContentSizeCategory = contentSizeCategory
         }
         host.view.addSubview(chooser.view)
         chooser.view.frame = host.view.bounds
@@ -694,6 +694,21 @@ final class ChooserModelTests: XCTestCase {
             XCTAssertGreaterThan(actual, 80)
             XCTAssertEqual(actual, natural, accuracy: 2)
         }
+        for select in selects {
+            let titleLabel = try XCTUnwrap(select.titleLabel)
+            let subtitleLabel = try XCTUnwrap(select.subtitleLabel)
+            for label in [titleLabel, subtitleLabel] {
+                let rect = label.convert(label.bounds, to: select)
+                XCTAssertGreaterThan(rect.width, 0)
+                XCTAssertGreaterThan(rect.height, 0)
+                XCTAssertTrue(select.bounds.insetBy(dx: -0.5, dy: -0.5).contains(rect),
+                              "label outside button: \(rect) vs \(select.bounds)")
+                let needed = label.sizeThatFits(CGSize(width: label.frame.width,
+                                                       height: CGFloat.greatestFiniteMagnitude)).height
+                XCTAssertGreaterThanOrEqual(label.frame.height + 1, needed,
+                                            "label height \(label.frame.height) below needed \(needed)")
+            }
+        }
     }
 
     @MainActor
@@ -703,15 +718,35 @@ final class ChooserModelTests: XCTestCase {
         let chooser = mounted.1
         let view = chooser.view!
         let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
+        let nameField = try XCTUnwrap(viewByID(UITextField.self, "server.name", in: view))
         let ring = try XCTUnwrap(viewByID(UIView.self, "chooser.focusRing", in: view))
+        let warning = try XCTUnwrap(viewByID(UILabel.self, "chooser.warning", in: view))
 
         urlField.becomeFirstResponder()
         view.layoutIfNeeded()
         assertRingAround(ring, urlField, in: view)
 
+        nameField.becomeFirstResponder()
+        view.layoutIfNeeded()
+        XCTAssertTrue(nameField.isFirstResponder)
+        assertRingAround(ring, nameField, in: view)
+
         var model = chooser.model
         model.enterURL("http://example.test/a-long-path-segment-for-width")
         chooser.model = model
+        view.layoutIfNeeded()
+        XCTAssertTrue(nameField.isFirstResponder)
+        XCTAssertTrue(isShown(warning, under: view))
+        assertRingAround(ring, nameField, in: view)
+
+        model.enterURL("https://example.test/a-secure-path")
+        chooser.model = model
+        view.layoutIfNeeded()
+        XCTAssertTrue(nameField.isFirstResponder)
+        XCTAssertFalse(isShown(warning, under: view))
+        assertRingAround(ring, nameField, in: view)
+
+        urlField.becomeFirstResponder()
         view.layoutIfNeeded()
         XCTAssertTrue(urlField.isFirstResponder)
         assertRingAround(ring, urlField, in: view)
@@ -725,6 +760,128 @@ final class ChooserModelTests: XCTestCase {
         mounted.0.view.layoutIfNeeded()
         view.layoutIfNeeded()
         assertRingAround(ring, urlField, in: view)
+    }
+
+    @MainActor
+    func testRecentTapEndsEditingAndHidesRing() throws {
+        let mounted = try mountChooser(width: 402, height: 900)
+        defer { cleanup(mounted) }
+        let chooser = mounted.1
+        let view = chooser.view!
+        let recents = ["https://office.example.test/", "https://lab.example.test/"]
+        var model = ChooserModel()
+        model.update(lastURL: nil, recents: recents, names: [recents[0]: "Office"])
+        chooser.model = model
+        view.layoutIfNeeded()
+
+        let add = try XCTUnwrap(viewByID(UIButton.self, "server.add", in: view))
+        let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
+        let nameField = try XCTUnwrap(viewByID(UITextField.self, "server.name", in: view))
+        let ring = try XCTUnwrap(viewByID(UIView.self, "chooser.focusRing", in: view))
+        let stack = try XCTUnwrap(viewByID(UIStackView.self, "chooser.stack", in: view))
+        let scroll = try XCTUnwrap(stack.superview as? UIScrollView)
+
+        add.sendActions(for: .touchUpInside)
+        view.layoutIfNeeded()
+        XCTAssertTrue(urlField.isFirstResponder)
+        XCTAssertFalse(ring.isHidden)
+
+        let select = try XCTUnwrap(viewsByID(UIButton.self, "server.recent", in: view).first)
+        select.sendActions(for: .touchUpInside)
+        view.layoutIfNeeded()
+
+        XCTAssertFalse(urlField.isFirstResponder)
+        XCTAssertFalse(nameField.isFirstResponder)
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertEqual(urlField.text, recents[0])
+        XCTAssertEqual(nameField.text, "Office")
+        let target = urlField.convert(urlField.bounds, to: scroll)
+        XCTAssertTrue(scroll.bounds.contains(target), "url \(target) not in visible \(scroll.bounds)")
+    }
+
+    @MainActor
+    func testRecentTapInShortLandscapeRevealsURLField() throws {
+        let mounted = try mountChooser(width: 740, height: 360)
+        defer { cleanup(mounted) }
+        let chooser = mounted.1
+        let view = chooser.view!
+        let recents = (0..<4).map { "https://saved\($0).example.test/" }
+        var model = ChooserModel()
+        model.update(lastURL: nil, recents: recents, names: [recents[0]: "Work"])
+        chooser.model = model
+        mounted.0.view.layoutIfNeeded()
+        view.layoutIfNeeded()
+
+        let nameField = try XCTUnwrap(viewByID(UITextField.self, "server.name", in: view))
+        let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
+        let ring = try XCTUnwrap(viewByID(UIView.self, "chooser.focusRing", in: view))
+        let stack = try XCTUnwrap(viewByID(UIStackView.self, "chooser.stack", in: view))
+        let scroll = try XCTUnwrap(stack.superview as? UIScrollView)
+
+        nameField.becomeFirstResponder()
+        view.layoutIfNeeded()
+        XCTAssertTrue(nameField.isFirstResponder)
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertFalse(scroll.bounds.contains(urlField.convert(urlField.bounds, to: scroll)),
+                       "expected URL initially out of view in short landscape")
+
+        let selects = viewsByID(UIButton.self, "server.recent", in: view)
+        XCTAssertEqual(selects.count, 4)
+        let select = try XCTUnwrap(selects.first)
+        select.sendActions(for: .touchUpInside)
+        view.layoutIfNeeded()
+
+        XCTAssertFalse(urlField.isFirstResponder)
+        XCTAssertFalse(nameField.isFirstResponder)
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertEqual(urlField.text, recents[0])
+        XCTAssertEqual(nameField.text, "Work")
+        let target = urlField.convert(urlField.bounds, to: scroll)
+        XCTAssertTrue(scroll.bounds.contains(target), "url \(target) not in visible \(scroll.bounds)")
+    }
+
+    @MainActor
+    func testStatusTextTopAlignmentAndContainerGrowth() throws {
+        for width in [CGFloat(402), CGFloat(756)] {
+            try assertStatusGeometry(width: width)
+        }
+    }
+
+    @MainActor
+    private func assertStatusGeometry(width: CGFloat) throws {
+        let mounted = try mountChooser(width: width, height: 900)
+        defer { cleanup(mounted) }
+        var model = ChooserModel()
+        model.enterURL("http://127.0.0.1:19322")
+        model.status = .connecting
+        mounted.1.model = model
+        mounted.1.view.layoutIfNeeded()
+
+        let view = mounted.1.view!
+        let label = try XCTUnwrap(viewByID(UILabel.self, "chooser.status", in: view))
+        let box = try XCTUnwrap(viewByID(UIView.self, "chooser.statusBox", in: view))
+        let retry = try XCTUnwrap(viewByID(UIButton.self, "server.retry", in: view))
+        XCTAssertEqual(label.accessibilityIdentifier, "chooser.status")
+        XCTAssertTrue(isShown(label, under: view))
+        XCTAssertEqual(box.frame.height, 48, accuracy: 1)
+        let labelInBox = label.convert(label.bounds, to: box)
+        XCTAssertEqual(labelInBox.minY, 0, accuracy: 0.5)
+        XCTAssertLessThan(label.frame.height, box.frame.height)
+        let labelCenterY = label.convert(label.bounds, to: view).midY
+        let retryTopY = retry.convert(retry.bounds, to: view).minY
+        XCTAssertEqual(retryTopY - labelCenterY, 64, accuracy: 2,
+                       "width \(width): waiting text center to Retry distance")
+
+        let oneLineHeight = box.frame.height
+        var failed = model
+        failed.status = .failed(String(repeating: "The server connection could not be established while waiting for a response. ", count: 8))
+        mounted.1.model = failed
+        view.layoutIfNeeded()
+        XCTAssertTrue(isShown(label, under: view))
+        XCTAssertGreaterThan(box.frame.height, oneLineHeight + 10)
+        XCTAssertGreaterThan(label.frame.height, 48)
+        XCTAssertEqual(label.frame.height, box.frame.height, accuracy: 1)
+        XCTAssertEqual(label.convert(label.bounds, to: box).minY, 0, accuracy: 0.5)
     }
 
     @MainActor
