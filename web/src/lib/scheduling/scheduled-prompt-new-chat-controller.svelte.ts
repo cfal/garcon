@@ -5,7 +5,6 @@ import type { ScheduledPrompt } from '$shared/scheduled-prompts';
 import * as m from '$lib/paraglide/messages.js';
 
 export interface ScheduledPromptNewChatControllerDeps {
-	readonly active: boolean;
 	readonly newChatRequestId: number;
 	startupFor(prompt: ScheduledPrompt): NewChatStartupSeed | null;
 	open(seed: NewChatDialogSeed): void;
@@ -28,7 +27,7 @@ export class ScheduledPromptNewChatController {
 	}
 
 	async open(prompt: ScheduledPrompt): Promise<void> {
-		if (this.isOpening || !this.deps.active) return;
+		if (this.isOpening) return;
 		const startup = this.deps.startupFor(prompt);
 		if (!startup) return;
 		const requestId = this.deps.newChatRequestId;
@@ -36,7 +35,7 @@ export class ScheduledPromptNewChatController {
 		this.#abort = abort;
 		this.error = null;
 		const isCurrentRequest = () =>
-			!abort.signal.aborted && this.deps.active && requestId === this.deps.newChatRequestId;
+			!abort.signal.aborted && requestId === this.deps.newChatRequestId;
 		try {
 			const chatId = createClientChatId();
 			const result = await (this.deps.render ?? renderScheduledPrompt)(

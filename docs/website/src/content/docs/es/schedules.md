@@ -7,7 +7,7 @@ Los prompts programados conservan la configuración de ejecución futura en el c
 
 ## Crear una programación {#create-a-schedule}
 
-Abre **Más acciones > Prompts programados**. Elige el destino, el prompt, la temporización única o recurrente y qué hacer si un chat existente está ocupado. Verifica el ejecutor mostrado en el formulario y en la lista antes de guardar.
+Abre **Más acciones > Prompts programados**. Elige el destino, el prompt, la temporización única o recurrente y qué hacer si un chat existente está ocupado. Verifica el ejecutor mostrado en el formulario y en la lista antes de guardar. Al guardar, el editor sigue abierto. Usa la flecha para volver a la lista o abre **Ejecuciones** para consultar el historial del prompt.
 
 Para un prompt diferido en un chat establecido, usa:
 
@@ -17,9 +17,9 @@ Para un prompt diferido en un chat establecido, usa:
 
 Las duraciones usan días, horas y minutos ordenados, como `1d2h30m`, sin espacios. Los retrasos únicos van desde un minuto hasta 365 días. La recurrencia creada por un agente admite desde un minuto hasta 3650 días. Las horas explícitas requieren valores con zona horaria; las horas de finalización de las recurrencias son inclusivas.
 
-Si el chat está ocupado, tiene entrada pendiente o tiene la cola en pausa, **Añadir mensaje a la cola** guarda la entrada para más tarde y **Omitir envío** descarta esa ocurrencia. El editor usa **Añadir mensaje a la cola** de forma predeterminada para programaciones nuevas dirigidas a un chat existente. Pausar una programación deja en su sitio la entrada ya encolada.
+Si el chat está ocupado, tiene entrada pendiente o tiene la cola en pausa, **Esperar** guarda la entrada para más tarde y **Omitir** descarta esa ocurrencia. El editor usa **Esperar** de forma predeterminada para programaciones nuevas dirigidas a un chat existente. Pausar una programación deja en su sitio la entrada ya encolada.
 
-**`/in` siempre omite el envío** en todos los modos de chat cuando el chat está ocupado, tiene entrada pendiente o la cola está en pausa. Usa el editor y elige **Añadir mensaje a la cola** si quieres que el prompt espere.
+**`/in` siempre omite el envío** en todos los modos de chat cuando el chat está ocupado, tiene entrada pendiente o la cola está en pausa. Usa el editor y elige **Esperar** si quieres que el prompt espere.
 
 ## Comandos de Shell y notas diferidos {#delayed-shell-commands-and-notes}
 

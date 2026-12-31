@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorktreePickerSession } from '$lib/git/targets/worktree-picker-session.svelte.js';
 import type { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte.js';
 import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
-import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
 import type { SessionAgentId } from '$lib/chat/sessions/chat-session-types';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte';
 
@@ -18,7 +17,10 @@ vi.mock(
 const ScheduledNewChatComposerTestHost = (await import('./ScheduledNewChatComposerTestHost.svelte'))
 	.default;
 
-function makeStartup(modelSelectionError: string | null = null, executorId = 'local'): NewChatFormState {
+function makeStartup(
+	modelSelectionError: string | null = null,
+	executorId = 'local',
+): NewChatFormState {
 	return {
 		executorId,
 		isLocalExecutor: executorId === 'local',
@@ -35,6 +37,7 @@ function makeStartup(modelSelectionError: string | null = null, executorId = 'lo
 		validationStatus: 'valid',
 		validationError: null,
 		gitRepoStatus: 'git',
+		settingsLoaded: true,
 		isUpdatingPinnedPath: false,
 		isPinnedPath: false,
 		nonblankPath: '/workspace/project',
@@ -55,12 +58,18 @@ function makeStartup(modelSelectionError: string | null = null, executorId = 'lo
 		toggleTagInput: vi.fn(),
 		addTag: vi.fn(() => true),
 		removeTag: vi.fn(),
-		worktreePicker: { isOpen: false, open: vi.fn() } satisfies Pick<WorktreePickerSession, 'isOpen' | 'open'>,
+		worktreePicker: { isOpen: false, open: vi.fn() } satisfies Pick<
+			WorktreePickerSession,
+			'isOpen' | 'open'
+		>,
 		setPermissionMode: vi.fn(),
 		setThinkingMode: vi.fn(),
 		setAgentSetting: vi.fn(),
 		selectAgent: vi.fn(),
 		selectModel: vi.fn(),
+		validateChangedPath: vi.fn(),
+		validateAllModelsAgainstLive: vi.fn(),
+		reconcileAgentSelection: vi.fn(),
 		preambles: {
 			choice: { mode: 'defaults' },
 			preview: { catalogRevision: 0, eligiblePreambles: [], unavailable: [] },
@@ -81,46 +90,42 @@ function renderComposer(
 	overrides: {
 		modelCatalog?: ModelCatalogStore;
 		startup?: NewChatFormState;
-		conversationInput?: boolean;
+		executionPolicy?: 'literal' | 'conversation';
 		executorId?: string;
-		prompt?: string;
-		promptError?: string | null;
 		modelSelectionError?: string | null;
 		selectableAgentIds?: readonly SessionAgentId[];
 		isMobile?: boolean;
 		onAppShell?: (appShell: AppShellStore) => void;
 	} = {},
 ) {
-	const onPromptChange = vi.fn();
-	const onPromptKeydown = vi.fn();
-	const startup = overrides.startup ?? makeStartup(overrides.modelSelectionError, overrides.executorId);
+	const startup =
+		overrides.startup ?? makeStartup(overrides.modelSelectionError, overrides.executorId);
 	const modelCatalog = overrides.modelCatalog ?? new ModelCatalogStore();
-	const remoteSettings = {
-		snapshot: { recentAgentSettings: [] },
-	} as unknown as RemoteSettingsStore;
 
 	const result = render(ScheduledNewChatComposerTestHost, {
-		conversationInput: overrides.conversationInput,
+		executionPolicy: overrides.executionPolicy,
 		startup,
 		modelCatalog,
-		remoteSettings,
 		selectableAgentIds: overrides.selectableAgentIds ?? ['claude', 'codex'],
-		prompt: overrides.prompt ?? '',
-		promptError: overrides.promptError ?? null,
-		knownTags: ['qa', 'review-needed'],
 		isMobile: overrides.isMobile ?? false,
-		onPromptChange,
-		onPromptKeydown,
 		onAppShell: overrides.onAppShell,
 	});
 
-	return { ...result, startup, onPromptChange, onPromptKeydown };
+	return { ...result, startup };
 }
 
 describe('ScheduledNewChatComposer', () => {
-	it.each([true, false])('gates scheduled catalog retries with validated=%s', async validated => {
+	it('prevents edits until the initial settings have loaded', () => {
+		const startup = Object.assign(makeStartup(), { settingsLoaded: false });
+		const { container } = renderComposer({ startup });
+		const config = container.querySelector('[data-slot="scheduled-new-chat-configuration"]');
+		expect(config?.hasAttribute('inert')).toBe(true);
+	});
+
+	it.each([true, false])('gates scheduled catalog retries with validated=%s', async (validated) => {
 		const startup = Object.assign(makeStartup('Model unavailable'), {
-			executorReady: true, modelCatalogValidated: validated,
+			executorReady: true,
+			modelCatalogValidated: validated,
 		});
 		const modelCatalog = new ModelCatalogStore();
 		modelCatalog.error = 'Interrupted';
@@ -146,71 +151,84 @@ describe('ScheduledNewChatComposer', () => {
 		}
 	});
 
-	it.each(['click', 'online', 'visibilitychange', 'socket'])('recovers failed project validation via %s', async trigger => {
-		const times = new SvelteMap([['ws', 1]]);
-		const ws = vi.spyOn(context, 'getWs').mockReturnValue({
-			get connectionStatus() { return { lastConnectedAt: times.get('ws') ?? null }; },
-		} as ReturnType<typeof context.getWs>);
-		const retry = vi.fn();
-		const startup = Object.assign(makeStartup(), {
-			executorReady: true, validationStatus: 'error' as const,
-			validationError: 'Scheduled check interrupted', retryPathValidation: retry,
-		});
-		try {
-			const view = renderComposer({ startup });
-			expect(screen.getByText('Scheduled check interrupted')).toBeTruthy();
-			expect(retry).not.toHaveBeenCalled();
-			if (trigger === 'click') await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-			else if (trigger === 'online') window.dispatchEvent(new Event('online'));
-			else if (trigger === 'visibilitychange') document.dispatchEvent(new Event('visibilitychange'));
-			else times.set('ws', 2);
-			await tick();
-			expect(retry).toHaveBeenCalledOnce();
-			view.unmount();
-			times.set('ws', 3);
-			window.dispatchEvent(new Event('online'));
-			document.dispatchEvent(new Event('visibilitychange'));
-			await tick();
-			expect(retry).toHaveBeenCalledOnce();
-		} finally {
-			ws.mockRestore();
-		}
-	});
+	it.each(['click', 'online', 'visibilitychange', 'socket'])(
+		'recovers failed project validation via %s',
+		async (trigger) => {
+			const times = new SvelteMap([['ws', 1]]);
+			const ws = vi.spyOn(context, 'getWs').mockReturnValue({
+				get connectionStatus() {
+					return { lastConnectedAt: times.get('ws') ?? null };
+				},
+			} as ReturnType<typeof context.getWs>);
+			const retry = vi.fn();
+			const startup = Object.assign(makeStartup(), {
+				executorReady: true,
+				validationStatus: 'error' as const,
+				validationError: 'Scheduled check interrupted',
+				retryPathValidation: retry,
+			});
+			try {
+				const view = renderComposer({ startup });
+				expect(screen.getByText('Scheduled check interrupted')).toBeTruthy();
+				expect(retry).not.toHaveBeenCalled();
+				if (trigger === 'click')
+					await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+				else if (trigger === 'online') window.dispatchEvent(new Event('online'));
+				else if (trigger === 'visibilitychange')
+					document.dispatchEvent(new Event('visibilitychange'));
+				else times.set('ws', 2);
+				await tick();
+				expect(retry).toHaveBeenCalledOnce();
+				view.unmount();
+				times.set('ws', 3);
+				window.dispatchEvent(new Event('online'));
+				document.dispatchEvent(new Event('visibilitychange'));
+				await tick();
+				expect(retry).toHaveBeenCalledOnce();
+			} finally {
+				ws.mockRestore();
+			}
+		},
+	);
 
-	it('omits preambles but retains template variables for literal input', () => {
-		const { container } = renderComposer({ conversationInput: false });
+	it('omits preambles for literal input', () => {
+		const { container } = renderComposer({ executionPolicy: 'literal' });
 		expect(container.querySelector('[data-slot="scheduled-new-chat-preambles"]')).toBeNull();
-		expect(screen.getByRole('button', { name: 'Insert variable' })).toBeTruthy();
 	});
 	it('uses Files capability for remote Tab completion instead of a Local-only guard', async () => {
 		const { startup } = renderComposer({ executorId: '22222222-2222-4222-8222-222222222222' });
-		await fireEvent.keyDown(screen.getByLabelText('Project Path'), { key: 'Tab' });
+		await fireEvent.keyDown(screen.getByLabelText('Project'), { key: 'Tab' });
 		expect(startup.handleTabCompletion).toHaveBeenCalledOnce();
 	});
-	it('keeps the prompt and new-chat controls in one composer surface', async () => {
+	it('allows pinned paths and Git worktrees without file browsing', () => {
+		const startup = Object.assign(makeStartup(), {
+			filesAvailable: false,
+			pinnedProjectPaths: ['/projects/pinned'],
+		});
+		renderComposer({ startup });
+		expect(screen.getByText('pinned')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Select a different worktree' })).toBeTruthy();
+	});
+
+	it('keeps new-chat controls together in Destination', async () => {
 		const { container, startup } = renderComposer();
 		const configuration = container.querySelector('[data-slot="scheduled-new-chat-configuration"]');
-		const composer = container.querySelector('[data-slot="scheduled-new-chat-composer"]');
-		const controls = composer?.querySelector('[data-slot="composer-bottom-bar"]');
-		const prompt = screen.getByRole('textbox', { name: 'Prompt' });
-		const projectPath = screen.getByRole('textbox', { name: 'Project Path' });
+		const controls = configuration?.querySelector('[data-slot="composer-bottom-bar"]');
+		const projectPath = screen.getByRole('textbox', { name: 'Project' });
 		const selectWorktree = screen.getByRole('button', { name: 'Select a different worktree' });
 		const addTags = screen.getByRole('button', { name: 'Add tags' });
 		const preambles = container.querySelector('[data-slot="scheduled-new-chat-preambles"]');
 
 		expect(configuration).toBeTruthy();
 		expect(container.querySelector('[data-composer-control="script-permission"]')).toBeNull();
-		expect(composer).toBeTruthy();
-		expect(composer?.className).not.toContain('pb-1.5');
-		expect(composer?.contains(prompt)).toBe(true);
 		expect(controls).toBeTruthy();
 		const modelSelector = screen.getByRole('button', { name: 'Model selector' });
 		expect(controls?.contains(modelSelector)).toBe(true);
 		expect(modelSelector.dataset.selectableAgentIds).toBe('claude,codex');
-		expect(composer?.contains(projectPath)).toBe(false);
+		expect(configuration?.contains(projectPath)).toBe(true);
 		expect(preambles).toBeTruthy();
 		expect(
-			screen.getByText('Defaults are evaluated when each scheduled chat is created.'),
+			screen.getByTitle('Defaults are evaluated when each scheduled chat is created.'),
 		).toBeTruthy();
 		expect(screen.getByText('No preambles currently apply')).toBeTruthy();
 
@@ -238,25 +256,9 @@ describe('ScheduledNewChatComposer', () => {
 		expect(appShell.showPreambles).toBe(true);
 	});
 
-	it('forwards prompt input and keyboard events and renders validation feedback', async () => {
-		const { onPromptChange, onPromptKeydown } = renderComposer({
-			prompt: '/',
-			promptError: 'Slash commands are not supported.',
-		});
-		const prompt = screen.getByRole('textbox', { name: 'Prompt' });
-
-		expect(screen.getByText('Slash commands are not supported.')).toBeTruthy();
-
-		await fireEvent.input(prompt, { target: { value: 'Review the build' } });
-		await fireEvent.keyDown(prompt, { key: 'Enter', ctrlKey: true });
-
-		expect(onPromptChange).toHaveBeenCalledWith('Review the build');
-		expect(onPromptKeydown).toHaveBeenCalledOnce();
-	});
-
 	it('releases input focus before opening the directory browser on mobile', async () => {
 		const { startup } = renderComposer({ isMobile: true });
-		const projectPath = screen.getByRole('textbox', { name: 'Project Path' });
+		const projectPath = screen.getByRole('textbox', { name: 'Project' });
 
 		projectPath.focus();
 

@@ -18,8 +18,10 @@ test('scheduled chat and preamble directory pickers browse the selected worker',
     await fixture.waitForSpaWebSocket();
     await app.clickButton('More actions');
     await app.clickMenuItem('Scheduled prompts');
-    await app.waitForButtonEnabled('Add Prompt');
-    await app.clickButton('Add Prompt');
+    await app.waitForButtonEnabled('New');
+    await app.clickButton('New');
+    await app.waitForButtonEnabled('Destination');
+    await app.clickButton('Destination');
     await selectExecutor(fixture.page, '[role="dialog"] [data-executor-picker]', 'Integration worker');
     await app.fill('#scheduled-project-path', executionDirs.project);
     const browsed = fixture.page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/files/browse'
@@ -28,9 +30,10 @@ test('scheduled chat and preamble directory pickers browse the selected worker',
     expect((await browsed).status()).toBe(200);
     await app.waitForText('worker-only');
     await fixture.page.$eval('[data-slot="directory-browser-dismiss"]', element => (element as HTMLElement).click());
-    await app.clickButton('Cancel');
-    await fixture.page.waitForFunction(() => document.querySelector('#scheduled-project-path') === null);
     await app.clickButton('Close');
+    await app.waitForButtonEnabled('Discard');
+    await app.clickButton('Discard');
+    await fixture.page.waitForFunction(() => document.querySelector('#scheduled-project-path') === null);
 
     await app.clickButton('More actions');
     await app.clickMenuItem('Preambles');

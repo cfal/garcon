@@ -198,7 +198,7 @@ describe('PreamblesSection', () => {
 		});
 		expect(document.querySelectorAll('[data-slot="preamble-built-in"]')).toHaveLength(1);
 		expect(within(edit).getByText('Built in')).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Built in' })).toBeTruthy();
+		expect(screen.getByRole('radio', { name: 'Built in' })).toBeTruthy();
 		await fireEvent.click(edit);
 		await waitFor(
 			() => {
@@ -337,7 +337,7 @@ describe('PreamblesSection', () => {
 		await fireEvent.input(filter, { target: { value: 'missing' } });
 		expect(screen.getByText('No matching preambles')).toBeTruthy();
 		await fireEvent.input(filter, { target: { value: '' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Project' }));
 		await fireEvent.keyDown(
 			screen.getByRole('button', { name: 'More actions for Project conventions' }),
 			{ key: 'Enter' },

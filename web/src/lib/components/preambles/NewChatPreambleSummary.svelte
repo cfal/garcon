@@ -82,6 +82,7 @@
 					{emptyLabel ?? m.preamble_selection_none_will_apply()}
 				</span>
 			{:else}
+				{#if readyLabel !== ''}
 				<span
 					class="hidden shrink-0 text-xs font-medium text-muted-foreground sm:inline"
 					data-slot="new-chat-preambles-label"
@@ -91,6 +92,7 @@
 				<span class="hidden shrink-0 text-xs text-muted-foreground sm:inline" aria-hidden="true"
 					>·</span
 				>
+				{/if}
 				<span class="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
 					{#each visiblePreambles as preamble, index (preamble.id)}
 						<svelte:boundary>

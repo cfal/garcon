@@ -203,39 +203,40 @@ test('expands eligible snippets/preambles locally, skips project preflight on fa
     await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
     const scheduledList = page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true });
     await scheduledList.waitFor();
-    await scheduledList.getByRole('button', { name: 'Add Prompt', exact: true }).click();
+    await scheduledList.getByRole('button', { name: 'New', exact: true }).click();
     const scheduledEditor = page.getByRole('dialog', { name: 'Add Scheduled Prompt', exact: true });
     await scheduledEditor.waitFor();
-    await scheduledEditor.getByLabel('Project Path', { exact: true }).fill('.');
+    await scheduledEditor.getByRole('tab', { name: 'Destination' }).click();
+    await scheduledEditor.locator('#scheduled-project-path').fill('.');
     const browserDismiss = page.locator('[data-slot="directory-browser-dismiss"]');
     if (await browserDismiss.isVisible()) await browserDismiss.click({ position: { x: 4, y: 4 } });
     await browserExpect(
       scheduledEditor.locator('[data-slot="project-path-field"] .text-status-success-foreground'),
     ).toBeVisible();
 
+    await scheduledEditor.getByRole('tab', { name: 'Prompt' }).click();
     const scheduledPrompt = scheduledEditor.getByRole('textbox', { name: 'Prompt', exact: true });
     expandCalls = 0;
-    await scheduledEditor.getByRole('button', { name: 'Insert Snippet', exact: true }).click();
+    await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^date_review\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveValue('Summary on {{current_date}}');
     expect(expandCalls).toBe(0);
 
     await scheduledPrompt.fill('');
-    await scheduledEditor.getByRole('button', { name: 'Insert Snippet', exact: true }).click();
+    await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^manual_ctx\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveValue('Context for {{chat_id}} on {{current_date}}');
     expect(expandCalls).toBe(0);
 
     await scheduledPrompt.fill('');
-    await scheduledEditor.getByRole('button', { name: 'Insert Snippet', exact: true }).click();
+    await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^path_review\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveValue(`Review in ${integration.executionDirs.project}`);
     expect(expandCalls).toBe(1);
 
     await scheduledEditor.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await scheduledEditor.waitFor({ state: 'detached' });
-    await scheduledList.getByRole('button', { name: 'Close', exact: true }).click();
-    await scheduledList.waitFor({ state: 'detached' });
 
     phase('Phase 3: checking HTTP 409 edit retry in Snippets manager');
     await page.getByRole('button', { name: 'More actions', exact: true }).click();

@@ -47,6 +47,7 @@ export interface PermissionSettingsTarget {
 }
 
 export interface PendingSettingsDiscard {
+	readonly cancel?: () => void;
 	readonly id: number;
 	readonly returnFocus: HTMLElement | null;
 }
@@ -133,6 +134,7 @@ export class AppShellStore {
 		if (!pending || pending.id !== id) return;
 		this.pendingSettingsDiscard = null;
 		this.#pendingSettingsDiscardAction = null;
+		pending.cancel?.();
 		const target = pending.returnFocus;
 		if (!target?.isConnected) return;
 		queueMicrotask(() => {
@@ -144,22 +146,23 @@ export class AppShellStore {
 		return this.showSettings && this.settingsTab === 'executors' && this.permissionsDraftDirty;
 	}
 
-	#guardSettingsExit(action: () => void): void {
+	#guardSettingsExit(action: () => void, cancel?: () => void): void {
 		if (this.#executingSettingsExit || !this.#settingsExitNeedsConfirmation()) {
 			action();
 			return;
 		}
-		if (this.pendingSettingsDiscard) return;
+		if (this.pendingSettingsDiscard) return cancel?.();
 		this.#pendingSettingsDiscardAction = action;
 		this.pendingSettingsDiscard = {
 			id: ++this.#settingsDiscardToken,
+			cancel,
 			returnFocus: activeFocusTarget(),
 		};
 	}
 
 	openSettings(section: string = 'appearance', target?: PermissionSettingsTarget): void {
 		const nextTab = normalizeSettingsTab(section);
-		this.#guardSettingsExit(() => this.#openSettings(nextTab, target));
+		this.#leaveScheduledPrompts(() => this.#openSettings(nextTab, target));
 	}
 
 	#openSettings(nextTab: SettingsTab, target?: PermissionSettingsTarget): void {
@@ -187,7 +190,7 @@ export class AppShellStore {
 	}
 
 	openOnboardingWizard(): void {
-		this.#guardSettingsExit(() => {
+		this.#leaveScheduledPrompts(() => {
 			this.dismissSnippets();
 			this.showSettings = false;
 			this.permissionTarget = null;
@@ -201,6 +204,13 @@ export class AppShellStore {
 		this.showOnboardingWizard = false;
 	}
 
+	scheduledPromptExit: ((action: () => void, cancel?: () => void) => void) | null = null;
+
+	#leaveScheduledPrompts(action: () => void, cancel?: () => void) {
+		if (this.scheduledPromptExit) this.scheduledPromptExit(action, cancel);
+		else this.#guardSettingsExit(action, cancel);
+	}
+
 	#prepareScheduledPrompts(): void {
 		this.dismissSnippets();
 		this.dismissPreambles();
@@ -210,16 +220,16 @@ export class AppShellStore {
 		this.closeScheduledPrompts();
 	}
 
-	openScheduledPrompts(focusId: string | null = null): void {
-		this.#guardSettingsExit(() => {
+	openScheduledPrompts(focusId: string | null = null, cancel?: () => void): void {
+		this.#leaveScheduledPrompts(() => {
 			this.#prepareScheduledPrompts();
 			this.showScheduledPrompts = true;
 			this.scheduledPromptFocusId = focusId;
-		});
+		}, cancel);
 	}
 
 	openScheduledPromptEditor(request: ScheduledPromptEditorRequest, returnFocus: () => void): void {
-		this.#guardSettingsExit(() => {
+		this.#leaveScheduledPrompts(() => {
 			this.#prepareScheduledPrompts();
 			this.scheduledPromptEditor = request;
 			this.#scheduledPromptReturnFocus = returnFocus;
@@ -241,7 +251,7 @@ export class AppShellStore {
 	}
 
 	openPreambles(returnFocus?: () => void): void {
-		this.#guardSettingsExit(() => {
+		this.#leaveScheduledPrompts(() => {
 			this.dismissSnippets();
 			this.showSettings = false;
 			this.permissionTarget = null;
@@ -284,7 +294,7 @@ export class AppShellStore {
 	}
 
 	openSnippets(returnFocus?: () => void): void {
-		this.#guardSettingsExit(() => {
+		this.#leaveScheduledPrompts(() => {
 			this.showSettings = false;
 			this.permissionTarget = null;
 			this.closeScheduledPrompts();

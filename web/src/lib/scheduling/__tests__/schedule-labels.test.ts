@@ -23,7 +23,9 @@ describe('schedule labels', () => {
 			/^Tomorrow at /,
 		);
 		const later = new Date(2030, 0, 9, 9, 0).toISOString();
-		expect(scheduledInstantLabel(later, now)).toBe(formatScheduledInstant(later));
+		expect(scheduledInstantLabel(later, now)).toMatch(/^Wed, Jan 9, 9:00/);
+		const nextYear = new Date(2031, 0, 9, 9, 0).toISOString();
+		expect(scheduledInstantLabel(nextYear, now)).toBe(formatScheduledInstant(nextYear));
 	});
 
 	it('titles a prompt by its first line', () => {

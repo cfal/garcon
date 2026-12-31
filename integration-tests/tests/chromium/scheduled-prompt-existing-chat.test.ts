@@ -42,7 +42,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
       const list = page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true });
-      await list.getByRole('button', { name: 'Prompt actions' }).click();
+      await list.getByRole('button', { name: /More actions for/ }).click();
       const rendering = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/scheduled-prompts/render');
       await page.getByRole('menuitem', { name: 'Open in new chat', exact: true }).click();
       const rendered = await (await rendering).json();

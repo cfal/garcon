@@ -48,7 +48,7 @@ test('pauses and resumes saved scheduled prompts with keyboard and touch layouts
     await page.goto(integration.garcon.baseUrl);
     await open();
     const dialog = page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true });
-    const row = dialog.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Daily project review', exact: true }) });
+    const row = dialog.getByRole('article').filter({ has: page.getByText('Daily project review', { exact: true }) });
     const toggle = row.getByRole('switch');
     for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
       phase('toggle at ' + viewport.width + 'px');

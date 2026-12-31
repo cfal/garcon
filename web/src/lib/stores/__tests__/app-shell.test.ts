@@ -2,6 +2,21 @@ import { describe, it, expect, vi } from 'vitest';
 import { AppShellStore } from '../app-shell.svelte';
 
 describe('AppShellStore', () => {
+	it('cancels a schedule link when keeping executor edits and allows the same link again', () => {
+		const store = new AppShellStore();
+		store.openSettings('executors');
+		store.setPermissionsDraftDirty(true);
+		const cancel = vi.fn();
+		store.openScheduledPrompts('daily', cancel);
+		store.cancelSettingsDiscard(store.pendingSettingsDiscard!.id);
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(store.showSettings).toBe(true);
+		store.openScheduledPrompts('daily', cancel);
+		store.confirmSettingsDiscard(store.pendingSettingsDiscard!.id);
+		expect(store.scheduledPromptFocusId).toBe('daily');
+		expect(cancel).toHaveBeenCalledOnce();
+	});
+
 	it('keeps scheduled prompt drafts mounted while editing snippets and restores focus on return', async () => {
 		const store = new AppShellStore();
 		store.openScheduledPrompts();
