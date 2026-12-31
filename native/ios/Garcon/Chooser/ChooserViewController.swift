@@ -304,6 +304,13 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         return background
     }
 
+    private func showPresses(_ button: UIButton, background: UIColor, foreground: UIColor) {
+        let pressed = ChooserTheme.pressed(background, foreground: foreground)
+        button.configurationUpdateHandler = { button in
+            button.configuration?.background.backgroundColor = button.isHighlighted ? pressed : background
+        }
+    }
+
     private func styleButton(_ button: UIButton, title: String, font: UIFont, foreground: UIColor,
                             background: UIColor, bordered: Bool,
                             insets: NSDirectionalEdgeInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)) {
@@ -322,6 +329,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             return outgoing
         }
         button.configuration = configuration
+        showPresses(button, background: background, foreground: foreground)
         button.titleLabel?.numberOfLines = 0
         button.tintColor = foreground
     }
@@ -522,6 +530,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
                 return outgoing
             }
             select.configuration = configuration
+            showPresses(select, background: ChooserTheme.field, foreground: textColor)
             select.contentHorizontalAlignment = .leading
             select.titleLabel?.numberOfLines = 0
             select.subtitleLabel?.numberOfLines = 0
