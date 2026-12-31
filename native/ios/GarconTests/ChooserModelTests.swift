@@ -54,15 +54,19 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertTrue(model.canCancel)
     }
 
-    func testUnchangedInputIsIgnored() {
+    func testPickingThePrefilledServerKeepsItAndRestoresItsName() {
         var model = ChooserModel()
-        let url = "https://example.test/"
-        model.update(lastURL: url, recents: [url], names: [url: "Work"])
+        let first = "https://first.test/"
+        let second = "https://second.test/"
+        model.update(lastURL: first, recents: [first], names: [first: "First"])
         model.enterName("Draft")
-        model.error = "Error"
-        model.enterURL(url)
-        model.enterName("Draft")
-        XCTAssertEqual(model.name, "Draft")
-        XCTAssertEqual(model.error, "Error")
+        model.enterURL(first)
+        XCTAssertEqual(model.name, "First")
+        model = ChooserModel()
+        model.update(lastURL: first, recents: [first], names: [first: "First"])
+        model.enterURL(first)
+        model.update(lastURL: second, recents: [second, first], names: [first: "First", second: "Second"])
+        XCTAssertEqual(model.url, first)
+        XCTAssertEqual(model.name, "First")
     }
 }

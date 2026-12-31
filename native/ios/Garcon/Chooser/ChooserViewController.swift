@@ -17,12 +17,13 @@ struct ChooserView: View {
             content
                 .navigationTitle("Garcon")
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        if state.model.canCancel { Button("Cancel") { perform(.cancel) } }
+                    if state.model.canCancel {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { perform(.cancel) } }
                     }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if state.model.status == .selection {
+                    if state.model.status == .selection {
+                        ToolbarItem(placement: .topBarTrailing) {
                             Button("Open") { submit() }
+                                .fontWeight(.semibold)
                                 .disabled(!state.model.canSubmit)
                                 .accessibilityLabel("Open server")
                         }
@@ -34,7 +35,9 @@ struct ChooserView: View {
                 )) { }
         }
         .tint(Color(uiColor: ChooserTheme.accent))
-        .onChange(of: state.model.status) { _, _ in UIAccessibility.post(notification: .screenChanged, argument: nil) }
+        .onChange(of: state.model.status) { _, status in
+            UIAccessibility.post(notification: .screenChanged, argument: announcement(status))
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -62,17 +65,12 @@ struct ChooserView: View {
                                         }
                                     }
                                     Spacer()
-                                    if server == state.model.url { Image(systemName: "checkmark").accessibilityHidden(true) }
+                                    if server == serverURL { Image(systemName: "checkmark").accessibilityHidden(true) }
                                 }
                             }
-                            .accessibilityAddTraits(server == state.model.url ? .isSelected : [])
-                            .contextMenu {
-                                Button("Remove", role: .destructive) { perform(.remove(server)) }
-                            }
-                        }
-                        .onDelete { indexes in
-                            let removed = indexes.map { state.model.recents[$0] }
-                            for url in removed { perform(.remove(url)) }
+                            .accessibilityAddTraits(server == serverURL ? .isSelected : [])
+                            .swipeActions { removeButton(server) }
+                            .contextMenu { removeButton(server) }
                         }
                         Button("Add Server") {
                             state.model.enterURL("")
@@ -106,30 +104,53 @@ struct ChooserView: View {
             .submitLabel(.go)
             .onSubmit { submit() }
         case .connecting:
-            ContentUnavailableView {
+            statusView {
                 VStack {
-                    ProgressView()
+                    ProgressView().accessibilityHidden(true)
                     Text("Connecting")
                 }
-            } description: {
-                Text(serverName)
-                Text(serverURL)
             }
         case .failed(let reason):
-            ContentUnavailableView {
-                Text("Connection not ready")
-            } description: {
-                Text(reason)
-                Text(serverName)
-                Text(serverURL)
-            } actions: {
-                Button("Retry") { perform(.retry) }.buttonStyle(.borderedProminent)
-            }
+            statusView(reason: reason) { Text("Connection not ready") }
         }
     }
 
-    private var url: Binding<String> { Binding(get: { state.model.url }, set: { state.model.enterURL($0) }) }
-    private var name: Binding<String> { Binding(get: { state.model.name }, set: { state.model.enterName($0) }) }
+    private func statusView(reason: String? = nil, @ViewBuilder title: () -> some View) -> some View {
+        ScrollView {
+            ContentUnavailableView {
+                title()
+            } description: {
+                VStack {
+                    if let reason { Text(reason) }
+                    Text(serverName)
+                    Text(serverURL)
+                }
+            } actions: {
+                if reason != nil { Button("Retry") { perform(.retry) }.buttonStyle(.bordered) }
+            }
+        }
+        .defaultScrollAnchor(.center)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func removeButton(_ server: String) -> some View {
+        Button("Remove", role: .destructive) { perform(.remove(server)) }
+    }
+
+    private func announcement(_ status: ChooserModel.Status) -> String? {
+        switch status {
+        case .selection: nil
+        case .connecting: "Connecting"
+        case .failed(let reason): "Connection not ready. \(reason)"
+        }
+    }
+
+    private var url: Binding<String> {
+        Binding(get: { state.model.url }, set: { if $0 != state.model.url { state.model.enterURL($0) } })
+    }
+    private var name: Binding<String> {
+        Binding(get: { state.model.name }, set: { if $0 != state.model.name { state.model.enterName($0) } })
+    }
     private var deployment: Deployment? { try? Deployment.parse(state.model.url) }
     private var serverName: String { state.model.name.isEmpty ? (deployment?.url.hostText ?? state.model.url) : state.model.name }
     private var serverURL: String { deployment?.url.text ?? state.model.url }
@@ -154,7 +175,7 @@ struct ChooserView: View {
     }
 
     init() { super.init(rootView: ChooserView(state: ChooserState())) }
-    required init?(coder: NSCoder) { nil }
+    required init?(coder: NSCoder) { return nil }
 
     override func viewDidLoad() {
         super.viewDidLoad()

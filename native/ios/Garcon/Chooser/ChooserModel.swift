@@ -36,7 +36,6 @@ struct ChooserModel: Sendable {
     }
 
     mutating func enterURL(_ text: String) {
-        guard text != url else { return }
         edited = true
         url = text
         name = names[(try? Deployment.parse(text))?.url.text ?? text] ?? ""
@@ -44,7 +43,6 @@ struct ChooserModel: Sendable {
     }
 
     mutating func enterName(_ text: String) {
-        guard text != name else { return }
         edited = true
         name = text
         error = nil

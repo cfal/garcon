@@ -459,7 +459,9 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertNil(store.scene("test"))
         controller.saveRoute()
         XCTAssertNil(store.scene("test"))
+        chooser.model.error = "Unavailable"
         chooser.performAction?(.cancel)
+        XCTAssertNil(chooser.model.error)
         XCTAssertTrue(controller.live === session)
         XCTAssertTrue(session.canInteract)
         XCTAssertFalse(session.steerActive)
