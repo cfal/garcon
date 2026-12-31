@@ -100,18 +100,22 @@ struct ChooserSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Server URL") {
+                    LabeledContent {
                         TextField("Server URL", text: $address, prompt: Text("https://garcon.example.com/"))
                             .accessibilityLabel("Server URL")
                             .foregroundStyle(Color.primary)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                    } label: {
+                        Text("Server URL").accessibilityHidden(true)
                     }
-                    LabeledContent("Name") {
+                    LabeledContent {
                         TextField("Name", text: $name, prompt: Text("Optional"))
                             .accessibilityLabel("Name")
                             .foregroundStyle(Color.primary)
+                    } label: {
+                        Text("Name").accessibilityHidden(true)
                     }
                 } footer: {
                     if chooserHTTP(address) {
