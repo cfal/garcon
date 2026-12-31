@@ -74,7 +74,7 @@ final class SelectionStoreTests: XCTestCase {
         let reloaded = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
         XCTAssertEqual(reloaded.recents, store.recents)
         XCTAssertEqual(reloaded.names, store.names)
-        let moved = try Deployment.parse("https://third.test/moved/")
+        let moved = try Deployment.parse("https://moved.test/")
         try store.editRecent(third.url.text, deployment: moved, name: "Third")
         XCTAssertEqual(store.lastURL, moved.url.text)
     }
