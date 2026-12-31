@@ -113,9 +113,12 @@ test('iOS keyboard bridge deduplicates activation transitions and validates inpu
   expect(() => keyboard.setSteerShortcutActive('yes')).toThrow('Expected keyboard shortcut state');
 });
 
-test('bridge handler name and navigation sentinels match the Rust host constants', () => {
+test('bridge handler name and navigation sentinels match the Rust and Swift host constants', async () => {
+  const swiftMessages = await Bun.file(new URL('../ios/Garcon/Session/BridgeMessage.swift', import.meta.url)).text();
+  const swiftNavigation = await Bun.file(new URL('../ios/Garcon/Policy/NavigationPolicy.swift', import.meta.url)).text();
   for (const [key, name] of Object.entries({ KEYBOARD: 'garconKeyboard', APPEARANCE: 'garconAppearance', POINTER_POLICY: 'garconPointerPolicy', WINDOW: 'garconWindow' })) {
     expect(iosHost).toContain('const ' + key + '_MESSAGE_HANDLER: &str = "' + name + '";');
+    expect(swiftMessages).toContain('"' + name + '"');
     expect(bridge).toContain(name);
   }
   expect(bridge).toContain('messageHandlers?.garconKeyboard?.postMessage');
@@ -125,6 +128,7 @@ test('bridge handler name and navigation sentinels match the Rust host constants
     ['RELOAD_REQUEST', 'garcon-host://reload-server/'],
     ['READY_REQUEST', 'garcon-host://page-ready/'],
   ]) {
+    expect(swiftNavigation).toContain('"' + url + '"');
     expect(platform).toContain(`pub(crate) const ${name}: &str = "${url}";`);
     expect(bridge).toContain(`window.location.assign('${url}')`);
   }
@@ -143,6 +147,21 @@ test('Rust steering event matches the live web receiver and unsubscribe behavior
   expect(deliveries).toBe(1);
   unsubscribe();
   runInNewContext(eventSource, { window, CustomEvent });
+  expect(deliveries).toBe(1);
+});
+
+test('Swift steering event matches the live web receiver and unsubscribe behavior', async () => {
+  const { subscribeNativeKeyboard } = await import('../../web/src/lib/native/native-keyboard.ts');
+  const source = await Bun.file(new URL('../ios/Garcon/Session/BrowserSession.swift', import.meta.url)).text();
+  const event = source.match(/dispatch\("([^"]+)", \["action": "([^"]+)"\]\)/);
+  expect(event).toHaveLength(3);
+  const { window } = fixture({ platform: 'ios' });
+  let deliveries = 0;
+  const unsubscribe = subscribeNativeKeyboard(window, () => { deliveries++; });
+  runInNewContext(`window.dispatchEvent(new CustomEvent('${event[1]}', {detail: {action: '${event[2]}'}}))`, { window, CustomEvent });
+  expect(deliveries).toBe(1);
+  unsubscribe();
+  runInNewContext(`window.dispatchEvent(new CustomEvent('${event[1]}', {detail: {action: '${event[2]}'}}))`, { window, CustomEvent });
   expect(deliveries).toBe(1);
 });
 

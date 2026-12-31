@@ -99,7 +99,7 @@ may still need matching shared libraries for hostname and account lookups.
 - Windows server downloads return with the native Windows build.
 - Five `garcon-native-preview-v<version>-<platform>.zip` files: Linux x64
   (`.deb` and AppImage), Windows x64 (NSIS), macOS arm64 and x64 (DMG),
-  and iOS simulator (original `.app.zip`). Each
+  and Swift iOS simulator (original `.app.zip`). Each
   retains its original distribution manifest and LICENSE. iOS is not universal
   or device-installable. There is no AAB, device IPA, or Windows standalone CLI.
 - `garcon-v<version>-source.tar.gz`, archived from the captured commit including
@@ -123,8 +123,9 @@ Native status remains [preview-only](../native/PLATFORM_READINESS.md).
 `distribution release` still refuses every target. Extraction is required before
 installation; restore AppImage executable permission with `chmod +x`. Unsigned
 desktop packages can be blocked by OS security policy. Android debug
-APKs stay in CI. iOS is simulator
-launch/relaunch evidence only. Checksums and provenance do not confer signing,
+APKs stay in CI. iOS includes Swift unit tests and launcher interactions on
+iPhone and iPad, unsigned device archive verification, and upgrade/rollback
+coverage. Checksums and provenance do not confer signing,
 notarization, reproducibility, or real-device/workflow qualification.
 
 ## Publish And Recover

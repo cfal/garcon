@@ -11,6 +11,12 @@ final class CanonicalURLTests: XCTestCase {
         XCTAssertEqual(url.origin, "https://example.test:8080")
         XCTAssertEqual(url.query, "b=c")
         XCTAssertEqual(url.fragment, "d")
+        for input in ["https://example.test:080/", "https://example.test:0/"] {
+            XCTAssertThrowsError(try Deployment.parse(input), input) { error in
+                XCTAssertEqual(error as? PolicyError, .incomplete, input)
+            }
+        }
+        XCTAssertEqual(try Deployment.parse("http://example.test:80").url.text, "http://example.test/")
     }
 
     func testIPv6CompressionAndEmbeddedIPv4() throws {
@@ -30,14 +36,8 @@ final class CanonicalURLTests: XCTestCase {
 
     func testAmbiguousEngineURLs() {
         for raw in ["127.1/", "127.0.00.1/", "0x7f000001/", "a:080/", "bücher.example/", "a/%2e./",
-                    "a/.%2E/", "a/../", "a/?q='", "a\\@evil.test/", "a?x=/"] {
+                    "a/.%2E/", "a/../", "a/?q='", "a\\@evil.test/", "a?x=/", "a/#bad`fragment"] {
             XCTAssertNil(CanonicalURL.parse("https://" + raw), raw)
         }
-    }
-
-    func testLaunchClock() {
-        var gate = LaunchGate(clock: { 1234 })
-        XCTAssertTrue(gate.admit())
-        XCTAssertFalse(gate.admit())
     }
 }

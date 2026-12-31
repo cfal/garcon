@@ -16,6 +16,7 @@ async function temporary(run) {
 
 test('every preview target remains explicitly blocked for end-user distribution', () => {
   for (const target of Object.keys(targets)) expect(releaseBlockers(target).length).toBeGreaterThan(1);
+  expect(targets['ios-simulator'].runtime).toContain('Swift XCTest');
   expect(releaseBlockers('android').join(' ')).toContain('Stable keystore');
   expect(() => releaseBlockers('__proto__')).toThrow('Unknown distribution target');
   const result = Bun.spawnSync(['bun', 'scripts/distribution.js', 'release', 'android'], { cwd: root });

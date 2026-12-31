@@ -3,7 +3,7 @@ name: Native App
 on:
   push:
     branches: [main]
-    paths:
+    paths: &native-paths
       - 'native/**'
       - 'rust-toolchain.toml'
       - 'web/src/app.html'
@@ -19,21 +19,7 @@ on:
       - 'scripts/check-cargo-test-names.ts'
       - 'docs/brand/garcon-jade.svg'
   pull_request:
-    paths:
-      - 'native/**'
-      - 'rust-toolchain.toml'
-      - 'web/src/app.html'
-      - 'web/src/lib/native/**'
-      - 'web/static/icons/**'
-      - 'web/static/site.webmanifest'
-      - 'web/src/lib/utils/clipboard.ts'
-      - 'contract/ws-auth.ts'
-      - 'bunfig.toml'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/native-app.yml'
-      - 'scripts/check-cargo-test-names.ts'
-      - 'docs/brand/garcon-jade.svg'
+    paths: *native-paths
   workflow_dispatch:
   workflow_call:
 
@@ -264,7 +250,7 @@ jobs:
   ios:
     name: iOS unsigned simulator app
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: native
@@ -273,32 +259,15 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          targets: aarch64-apple-ios-sim,x86_64-apple-ios
-      - name: Install Xcode project generator
-        run: brew install xcodegen libimobiledevice
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/src-tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Build launcher and icons
-        run: bun run build
-      - name: Generate iOS project
-        run: bun run tauri ios init --ci --skip-targets-install
+      - run: brew install xcodegen
+      - run: bun install --frozen-lockfile
+      - run: bun run ios:generate
       - name: Build unsigned simulator app
-        run: |
-          case "$(uname -m)" in
-            arm64) target=aarch64-sim ;;
-            x86_64) target=x86_64 ;;
-            *) exit 1 ;;
-          esac
-          bun run tauri ios build --ci --debug --target "$target" --no-sign
+        run: xcodebuild build -project ios/Garcon.xcodeproj -scheme Garcon -configuration debug -sdk iphonesimulator -derivedDataPath ios/build/App CODE_SIGNING_ALLOWED=NO
       - name: Archive simulator app
         run: bun scripts/archive-ios.js
-      - name: Launch and relaunch in an isolated simulator
+      - name: Run Swift and launcher tests in isolated simulators
+        timeout-minutes: 45
         run: bun run test:ios-launch
       - name: Validate simulator archive
         run: bun run distribution preview ios-simulator
@@ -317,7 +286,6 @@ jobs:
           name: native-ios-launch
           path: |
             native/artifacts/ios-*.png
-            native/artifacts/ios-launch.log
             native/artifacts/*.xcresult
           if-no-files-found: ignore
 
@@ -330,64 +298,100 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/src-tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Select newest installed Xcode 27
         run: |
           set -euo pipefail
           xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
           if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
           xcode_dev="$xcode_app.app/Contents/Developer"
-          sudo xcode-select -s "$xcode_dev"
           printf 'DEVELOPER_DIR=%s\n' "$xcode_dev" >> "$GITHUB_ENV"
       - name: Install pinned tools and generate the device project
         run: bash native/scripts/ios-prepare.sh
       - name: Build unsigned device archive
-        run: bun run --cwd native tauri ios build --ci --target aarch64 --no-sign --archive-only
+        run: xcodebuild archive -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration release -destination 'generic/platform=iOS' -archivePath native/ios/build/Garcon.xcarchive CODE_SIGNING_ALLOWED=NO
       - name: Verify icon catalog
         run: bun native/scripts/ios-app.js
       - name: Verify unsigned device archive
         run: bun native/scripts/ios-device.ts
+      - name: Run Swift tests on iPhone and iPad
+        run: bun native/scripts/ios-simulator.js
 
-  ios-swift:
+  ios-upgrade:
+    name: iOS upgrade and rollback
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: native
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - run: xcodebuild -version
       - run: brew install xcodegen
-      - run: bun run --cwd native ios:generate
-      - name: Run Swift policy and store tests
-        run: |
-          device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
-          xcodebuild test -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration debug -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
-
-  ios-swift-xcode27:
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run ios:generate
+      - name: Build unsigned simulator app
+        run: xcodebuild build -project ios/Garcon.xcodeproj -scheme Garcon -configuration debug -sdk iphonesimulator -derivedDataPath ios/build/App CODE_SIGNING_ALLOWED=NO
+      - uses: actions/cache/restore@v4
+        id: baseline
         with:
-          bun-version: 1.4.3
-      - name: Select newest installed Xcode 27
+          path: native/artifacts/tauri-baseline.zip
+          key: ios-tauri-baseline-159aefc988
+      - uses: actions/checkout@v4
+        if: steps.baseline.outputs.cache-hit != 'true'
+        with:
+          ref: 159aefc9885abdf3aba77b3ffbd16801b15dc426
+          path: baseline
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: legacy
+        with:
+          path: native/artifacts/tauri-legacy.zip
+          key: ios-tauri-baseline-2f7c8628e1
+      - uses: actions/checkout@v4
+        if: steps.legacy.outputs.cache-hit != 'true'
+        with:
+          ref: 2f7c8628e10aa9388c38440db234a6381e0b21d1
+          path: legacy
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.1
+        if: steps.baseline.outputs.cache-hit != 'true' || steps.legacy.outputs.cache-hit != 'true'
+        with:
+          targets: aarch64-apple-ios-sim
+      - name: Build missing pinned Tauri baselines
+        if: steps.baseline.outputs.cache-hit != 'true' || steps.legacy.outputs.cache-hit != 'true'
+        working-directory: .
         run: |
-          set -euo pipefail
-          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
-          if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
-          xcode_dev="$xcode_app.app/Contents/Developer"
-          sudo xcode-select -s "$xcode_dev"
-          printf 'DEVELOPER_DIR=%s\n' "$xcode_dev" >> "$GITHUB_ENV"
-      - run: |
-          xcodebuild -version
-          xcrun simctl list runtimes
-          xcrun simctl list devicetypes
-      - run: brew install xcodegen
-      - run: bun run --cwd native ios:generate
-      - run: xcodebuild build -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+          brew install libimobiledevice
+          mkdir -p "$GITHUB_WORKSPACE/native/artifacts"
+          for source in baseline legacy; do
+            if [[ ! -d "$source/native" ]]; then continue; fi
+            (
+              mv "$GITHUB_WORKSPACE/$source" "$RUNNER_TEMP/$source"
+              cd "$RUNNER_TEMP/$source/native"
+              bun install --frozen-lockfile
+              bun run build
+              bun run tauri ios init --ci --skip-targets-install
+              bun run tauri ios build --ci --debug --target aarch64-sim --no-sign
+              bun scripts/archive-ios.js
+              cp "$RUNNER_TEMP/$source/native/artifacts/Garcon-simulator.app.zip" "$GITHUB_WORKSPACE/native/artifacts/tauri-$source.zip"
+            )
+          done
+      - uses: actions/cache/save@v4
+        if: steps.baseline.outputs.cache-hit != 'true'
+        with:
+          path: native/artifacts/tauri-baseline.zip
+          key: ${{ steps.baseline.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: steps.legacy.outputs.cache-hit != 'true'
+        with:
+          path: native/artifacts/tauri-legacy.zip
+          key: ${{ steps.legacy.outputs.cache-primary-key }}
+      - run: bun scripts/smoke-ios-upgrade.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ios-upgrade
+          path: native/artifacts/upgrade-*
+          if-no-files-found: ignore

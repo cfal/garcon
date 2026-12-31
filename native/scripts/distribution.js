@@ -11,7 +11,7 @@ export const targets = {
   'aarch64-apple-darwin': { formats: ['dmg'], runtime: 'Build only; interaction unverified', blockers: ['Developer ID signing and notarization', 'macOS interaction qualification', 'Update policy'] },
   'x86_64-apple-darwin': { formats: ['dmg'], runtime: 'Build only; interaction unverified', blockers: ['Developer ID signing and notarization', 'macOS interaction qualification', 'Update policy'] },
   android: { formats: ['apk'], runtime: 'Build-only launcher; connections disabled', blockers: ['Complete pre-load navigation guard', 'Stable keystore, alias, protected passwords, and pinned public signing-certificate SHA-256', 'Device workflow qualification and update policy', 'Store upload and mobile push are separate milestones'] },
-  'ios-simulator': { formats: ['simulator'], runtime: 'iPhone and iPad simulator launch, relaunch and synthetic launcher interactions', blockers: ['Operator-approved device signing and TestFlight workflow in native/IOS_RELEASE_PLAN.md', 'Device workflow qualification', 'TestFlight/App Store upload and mobile push are separate milestones'] },
+  'ios-simulator': { formats: ['simulator'], runtime: 'Swift XCTest and launcher interactions on iPhone and iPad simulators', blockers: ['Operator-approved device signing and TestFlight workflow in native/IOS_RELEASE_PLAN.md', 'Physical device and TestFlight upgrade qualification', 'TestFlight/App Store upload and mobile push are separate milestones'] },
 };
 
 const extensions = { deb: 'deb', appimage: 'AppImage', nsis: 'exe', dmg: 'dmg' };
@@ -115,8 +115,9 @@ export async function validateArtifacts(target) {
     if (format === 'apk') artifact.signerCertificateSha256 = validateApk(files[0], version);
     if (format === 'simulator') {
       command(['unzip', '-t', files[0]]);
-      if (!command(['unzip', '-Z1', files[0]]).split('\n').includes('Garcon.app/Info.plist')) {
-        throw new Error('Simulator archive is missing Garcon.app/Info.plist');
+      const entries = command(['unzip', '-Z1', files[0]]).split('\n');
+      for (const name of ['Info.plist', 'Garcon', 'bridge.js', 'PrivacyInfo.xcprivacy']) {
+        if (!entries.includes('Garcon.app/' + name)) throw new Error('Simulator archive is missing ' + name);
       }
     }
     artifacts.push(artifact);

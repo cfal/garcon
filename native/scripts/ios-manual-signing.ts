@@ -1,15 +1,10 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { apple, bundle, checkCheckout, run, sole } from './ios-device';
 
-type Spec = { targets: Record<string, { type: string; platform: string }> };
-
-export function manualSigning(spec: Spec, team: string, uuid: string) {
+export function manualSigning(team: string, uuid: string) {
   if (!/^[A-Z0-9]{10}$/.test(team) || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(uuid)) throw new Error('Signing inputs');
-  const names = Object.keys(spec.targets).filter(name =>
-    spec.targets[name].platform === 'iOS' && spec.targets[name].type === 'application');
-  if (names.length !== 1 || !/^[\w-]+_iOS$/.test(names[0])) throw new Error('Ambiguous target');
-  const target = names[0];
+  const target = 'Garcon';
   const release = {
     CODE_SIGN_STYLE: 'Manual', DEVELOPMENT_TEAM: team, CODE_SIGN_IDENTITY: 'Apple Distribution',
     PROVISIONING_PROFILE_SPECIFIER: uuid,
@@ -26,8 +21,7 @@ export function manualSigning(spec: Spec, team: string, uuid: string) {
 if (import.meta.main) {
   try {
     checkCheckout();
-    const spec = Bun.YAML.parse(readFileSync(resolve(apple, 'project.yml'), 'utf8')) as Spec;
-    const { target, release, overlay, options } = manualSigning(spec,
+    const { target, release, overlay, options } = manualSigning(
       process.env.APPLE_DEVELOPMENT_TEAM ?? '', process.env.IOS_PROVISIONING_PROFILE_UUID ?? '');
     const file = resolve(apple, 'release.yml');
     writeFileSync(file, JSON.stringify(overlay), { flag: 'wx' });

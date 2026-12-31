@@ -1,5 +1,10 @@
-import Foundation
 import Darwin
+import Foundation
+
+struct RestoredScene: Equatable, Sendable {
+    let deployment: Deployment
+    let url: CanonicalURL
+}
 
 @MainActor
 final class SelectionStore {
@@ -8,7 +13,6 @@ final class SelectionStore {
     static let nameLimit = 120
     private let file: URL
     private var saved: SavedSelection
-    private var pendingSceneRemovals: Set<String> = []
 
     var lastURL: String? { saved.lastURL }
     var recents: [String] { saved.recents ?? lastURL.map { [$0] } ?? [] }
@@ -43,25 +47,33 @@ final class SelectionStore {
         return name
     }
 
-    @discardableResult
-    func select(_ deployment: Deployment, name input: String? = nil) throws -> String? {
+    func select(_ deployment: Deployment, name input: String? = nil) throws {
         let name = try Self.serverName(input)
-        let origin = deployment.origin
-        if let mount = saved.mounts[origin] {
-            if mount != deployment.mount {
-                throw PolicyError("This origin was used with another mount: \(origin)\(mount). Use that base URL or a different hostname to keep credentials and drafts separate.")
-            }
-        } else if saved.mounts.count >= Self.originLimit {
-            throw PolicyError("The server-origin limit has been reached. Clear the app's data before adding another origin.")
-        }
+        try validateMount(for: deployment)
         let url = deployment.url.text
+        let savedName = name ?? (recents.contains(url) ? saved.names[url] : nil)
         var next = saved
-        next.mounts[origin] = deployment.mount
+        next.mounts[deployment.origin] = deployment.mount
         next.recents = [url] + recents.filter { $0 != url }
         next.lastURL = url
+        next.names[url] = savedName
+        try persist(next)
+    }
+
+    func editRecent(_ original: String, deployment: Deployment, name input: String?) throws {
+        let name = try Self.serverName(input)
+        let url = deployment.url.text
+        let existing = recents
+        guard existing.contains(original) else { throw PolicyError("This server is no longer saved.") }
+        guard original == url || !existing.contains(url) else { throw PolicyError("This server is already saved.") }
+        try validateMount(for: deployment)
+        var next = saved
+        next.mounts[deployment.origin] = deployment.mount
+        next.recents = existing.map { $0 == original ? url : $0 }
+        if next.lastURL == original { next.lastURL = url }
+        next.names[original] = nil
         next.names[url] = name
         try persist(next)
-        return name
     }
 
     func removeRecent(_ url: String) throws {
@@ -72,43 +84,51 @@ final class SelectionStore {
     }
 
     func scene(_ id: String) -> SavedScene? {
-        guard !pendingSceneRemovals.contains(id) else { return nil }
-        return saved.scenes.first { $0.id == id }
+        saved.scenes.first { $0.id == id }
     }
 
-    func restoreURL(_ id: String) -> CanonicalURL? {
+    func restoreScene(_ id: String) -> RestoredScene? {
         guard let scene = scene(id), let deployment = try? Deployment.parse(scene.deploymentURL) else { return nil }
-        guard let url = CanonicalURL.parse(scene.lastURL), deployment.allows(url) else { return deployment.url }
-        return url
+        let url = CanonicalURL.parse(scene.lastURL).flatMap { deployment.allows($0) ? $0 : nil }
+        return RestoredScene(deployment: deployment, url: url ?? deployment.url)
     }
 
-    func saveScene(_ id: String, deployment: Deployment, url: CanonicalURL, name: String?) throws {
-        guard !id.isEmpty, deployment.allows(url) else { throw PolicyError("Invalid scene destination.") }
-        if let old = scene(id), old.deploymentURL == deployment.url.text, old.lastURL == url.text, old.name == name {
+    func saveScene(_ id: String, deployment: Deployment, url: CanonicalURL) throws {
+        let old = scene(id)
+        let name = recents.contains(deployment.url.text) ? names[deployment.url.text] :
+            (old?.deploymentURL == deployment.url.text ? old?.name : nil)
+        if let old, old.deploymentURL == deployment.url.text, old.lastURL == url.text,
+           old.name == name {
             return
         }
         var next = saved
-        next.scenes.removeAll { $0.id == id || pendingSceneRemovals.contains($0.id) }
+        next.scenes.removeAll { $0.id == id }
         next.scenes.append(SavedScene(id: id, deploymentURL: deployment.url.text, lastURL: url.text, name: name))
         next.scenes = Array(next.scenes.suffix(Self.sceneLimit))
-        try persist(next, replacing: id)
+        try persist(next)
     }
 
     func removeScene(_ id: String) throws {
-        guard saved.scenes.contains(where: { $0.id == id }) else { return }
-        pendingSceneRemovals.insert(id)
+        saved.scenes.removeAll { $0.id == id }
         try persist(saved)
     }
 
-    private func persist(_ candidate: SavedSelection, replacing id: String? = nil) throws {
-        var next = candidate
-        next.scenes.removeAll { $0.id != id && pendingSceneRemovals.contains($0.id) }
+    private func validateMount(for deployment: Deployment) throws {
+        let origin = deployment.origin
+        if let mount = saved.mounts[origin], mount != deployment.mount {
+            throw PolicyError("This origin was used with another mount: \(origin)\(mount). Use that base URL or a different hostname to keep credentials and drafts separate.")
+        } else if saved.mounts[origin] == nil && saved.mounts.count >= Self.originLimit {
+            throw PolicyError("The server-origin limit has been reached. Clear the app's data before adding another origin.")
+        }
+    }
+
+    private func persist(_ candidate: SavedSelection) throws {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         } catch {
             throw PolicyError("Unable to create the app settings directory.")
         }
-        guard let data = try? JSONEncoder().encode(next) else { throw PolicyError("Unable to encode server settings.") }
+        guard let data = try? JSONEncoder().encode(candidate) else { throw PolicyError("Unable to encode server settings.") }
         let temporary = file.appendingPathExtension("new")
         do {
             try data.write(to: temporary)
@@ -116,7 +136,6 @@ final class SelectionStore {
             throw PolicyError("Unable to save server settings.")
         }
         guard rename(temporary.path, file.path) == 0 else { throw PolicyError("Unable to publish server settings.") }
-        saved = next
-        pendingSceneRemovals.removeAll()
+        saved = candidate
     }
 }

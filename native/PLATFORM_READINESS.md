@@ -113,90 +113,20 @@ unchanged. Rerun preparation after any `android init` regeneration.
 
 ### iPadOS Public API Qualification
 
-The iOS host uses the exact dependencies in `src-tauri/Cargo.lock`: Tauri 2.12.5,
-Wry 0.57.1, `objc2` 0.6.5, `objc2-foundation` 0.3.2, `objc2-ui-kit` 0.3.2, and
-`objc2-web-kit` 0.3.2 through Wry. Tauri's
-`WebviewWindowBuilder.with_input_accessory_view_builder` returns no accessory
-view only on iPad, leaving iPhone's native **Done** accessory untouched.
-`PlatformWebview.inner()` and `view_controller()` provide the native
-handles used on the main thread. Wry owns the iOS `WKWebView` binding; the
-handle is accessed as its public UIKit `UIView`/`UIResponder` superclass because
-the pinned generated `objc2-web-kit::WKWebView` type is macOS-only.
-
-Each scene accepts indirect input and restores scroll bounce. The WebView
-follows the docked keyboard layout guide and extends to the bottom edge when
-the keyboard hides. The bridge starts with hardware keyboard availability at
-window creation and zero docked height, then requests live values on each
-page. Hardware keyboard connection changes update the document-start seed
-for subsequent reloads and navigations in that WebView. Foreground
-activation refreshes docked height from the layout guide.
-
-On iPad the public `inputAssistantItem` getter clears populated groups in
-place. The host checks again at setup, before keyboard presentation and
-frame changes, on the following main-thread turn and after frame changes.
-iPhone keeps its standard keyboard controls.
-
-The app window handles pure Control+Return while the shortcut is active and
-routes secondary pointer clicks outside registered passthrough regions to
-the committed remote page. The responder keeps its priority key command.
-Suppression applies to the next context menu within one second. Unconfigured and zoomed pages retain native pointer handling.
-The committed main frame can set the WebView and surrounding background with
-a six-digit RGB color. Returning to the launcher restores its dynamic color.
-
-A first connection remains pending after navigation dispatch. Only an
-in-deployment page-load commit completes the attempt and records the
-authoritative committed URL. A synchronous error cancels immediately; a
-ten-second no-commit timer marks a retryable failure, stops the in-flight load,
-and presents **The server did not respond in time.** with working **Retry** and
-**Cancel** controls and no **Show page** action. Cancel stops loading and clears
-the attempt, remaining idempotent across IPC fallback retries. Retry creates a
-fresh attempt and timeout for servers that need more than ten seconds for an
-initial response. The local launcher remains reloadable while an attempt is
-uncommitted or timed out, including WebContent process recovery. All connection
-refreshes use `garcon-chooser-update`, preserving edited URL/name fields. Reserved launcher
-origins are rejected before persistence, without changing recents or generations.
-
-On iPad, opening a chooser creates another scene. Cancelling it prefers the originating server scene, falls back to another live server scene and requests destruction of the chooser session. A disconnect preserves its saved route. Explicit close forgets the binding.
-
-In-place chooser return remains staged until a matching local launcher route commits.
-Staging preserves desired shortcut state without treating the request as a
-document commit. Navigation failure cancels immediately, and a five-second
-timeout fenced by both deployment and document generations cancels a missing
-commit while preserving the active deployment for retry. Rollback uses the latest
-desired shortcut state, not a dispatch snapshot. An intervening in-mount commit
-supersedes the stage. A late launcher commit still reconciles to a functional
-chooser and clears stale attempts/windows. Orphaned late remote commits return to
-the launcher rather than being accepted by a different attempt or stranding the
-user. Reload targets the committed document's validated live same-document route
-and falls back to the last validated route or committed URL during a provisional
-full navigation or when unavailable, never an uncommitted provisional target.
-Public `WKWebView.isLoading` reconciliation clears failed provisional loads after
-they settle, and timed-out native Reloads call `stopLoading` while preserving the
-validated live route across uncommitted redirects,
-with equivalent revision-fenced no-commit recovery. All
-navigation-triggered UI work is spawned onto a later main-loop turn before
-calling the main-thread runtime, avoiding synchronous WebKit policy-callback
-re-entrancy. Native shortcut activation is removed for chooser return, reload,
-and every committed document.
-
-External candidates require proof of a committed in-deployment source URL;
-provisional `WKWebView.URL` values are insufficient. Candidates pass the shared
-canonical cross-origin/auth/length/path validator. A public
-`UIAlertController` with **Cancel** and **Open** requests confirmation, and an
-existing presentation suppresses duplicates. Only **Open** revalidates identity,
-deployment and document generations, source, destination, and the one-second
-launch gate before calling `UIApplication.openURL:options:completionHandler:`.
-That API may open an associated app or the default browser rather than Safari. Reserved launcher origins,
-missing active deployments, credentials, sibling mounts, authentication URLs,
-and other schemes fail closed. Wry 0.57.1 drops `new_window_req_handler` on iOS,
-so new windows remain denied without an external-alert path.
-`UIRequiresFullScreen` is false and all four iPad orientation declarations are
-present. These source and host-policy checks do not establish App Store
-acceptance.
+The Swift app in `native/ios` uses UIKit scenes and a SwiftUI chooser, with a WKWebView in each scene. The chooser,
+loading and recovery, keyboard, multitasking, and external-link behavior are
+documented once in [README.md](README.md#ios-loading-and-recovery). The simulator
+jobs use the macOS 15 default Xcode for Swift unit tests and launcher interactions
+on iPhone and iPad, plus upgrade and rollback against Tauri baselines. The
+`ios-device` job verifies the unsigned archive and runs the same Swift unit tests
+on iPhone and iPad with Xcode 27 after the archive. Simulators are
+created and deleted by the harness and do not establish physical-device behavior.
 
 Before release, a physical iPad with a hardware keyboard must verify all of the
 following in both source and formatted composer modes:
 
+- A first server connection right after a device reboot connects and loads the
+  server UI.
 - Control+Enter follows the steering preference and existing submission gate,
   does not submit during IME composition or an open completion menu, and does
   not steal focus from another control.
@@ -211,32 +141,12 @@ following in both source and formatted composer modes:
 - External-link alerts show the target, suppress duplicates, and open an
   associated app or the default browser only after **Open** revalidates the
   request, document revision, and cooldown. **Cancel** and stale alerts never
-  leave the app. Non-web schemes and popups remain blocked, and external
+  leave the app. Non-web schemes remain blocked, and external
   authentication and return callbacks need separate verification.
 - Split View, Stage Manager, all orientations, software/hardware keyboard
   transitions, and window resizing preserve composer layout and focus.
 
-Same-document `history.pushState` and SvelteKit `goto` routing does not create a
-new document commit. The committed deployment remains authoritative while the
-live route changes. Steering accepts a current URL anywhere inside the active
-origin/mount. Reload targets the validated live same-document route and falls
-back to the last validated route or committed URL during a provisional full
-navigation or when the live URL is unavailable, never an uncommitted provisional
-target. Out-of-mount or provisional URLs remain rejected for steering, and a real
-document commit resets desired shortcut state and fences older alerts/revisions.
-
-Failed first loads remain pending attempts until commit. Navigation errors cancel;
-the ten-second no-commit timer marks a retryable failure and stops loading, while
-an in-deployment commit completes the attempt. Chooser return finalizes only on a
-matching launcher commit; navigation failure or a five-second timeout fenced by
-both deployment and document generations cancels the stage and preserves the
-active deployment for retry. Late launcher commits still reconcile to a
-functional chooser. Cancel can dismiss an extra iPad chooser. Process recovery reloads an active deployment once and returns to its chooser if dispatch fails, no commit arrives within ten seconds, or a second termination occurs within 15 seconds even after a finished load. Recovery uses the latest validated in-mount route and keeps the saved binding. Exiting and reopening
-the app remains the recovery path when the WebView itself is unusable. Physical
-failed-load, retry, and background/resume behavior remains unverified.
-
-The macOS CI simulator build and launch gate must also compile and launch these
-paths. Signing, a device archive, TestFlight, physical-device testing, App Store
+Signing, a device archive, TestFlight, physical-device testing, App Store
 metadata review, and minimum-functionality review remain mandatory release
 qualification. Public-API source usage alone is not an App Store approval claim.
 
@@ -248,13 +158,12 @@ qualification. Public-API source usage alone is not an App Store approval claim.
 | Windows x64 | Host tests; unsigned NSIS build/container check | All interaction; Authenticode/update policy |
 | macOS arm64/x64 | Host tests; unsigned DMG build/container check | All interaction; Developer ID/notarization/update policy |
 | Android | Debug APK signature/identity/ABI check; CI emulator host-denial and callback-gap tests | Complete loading guard; device/process-death/workflow coverage; stable signing |
-| iOS | Host navigation-policy tests; simulator metadata/binary checks; CI isolated launch/relaunch with screenshots | Public-API interaction checks, device signing, physical-iPad testing, TestFlight/App Store |
+| iOS | Swift unit tests on iPhone and iPad; launcher UI checks; upgrade/rollback; simulator metadata; unsigned device archive verification | Public-API interaction checks, device signing, physical-iPad testing, TestFlight/App Store |
 
 Android instrumentation and iOS native gates are configured for CI but unrun on this Linux VM. Java/Android
 SDK/emulator and Xcode/macOS are absent. Their success must not be inferred from
-Linux tests. The iOS launch gate creates and deletes only its own simulator;
-it checks early process exits and captures images, not login, navigation, visual
-correctness, or background/resume behavior. Screenshots require review.
+Linux tests. iOS simulators exercise app behavior rather than only process
+launch, but physical-device qualification remains separate.
 
 Every platform still needs real Garcon login/streaming, large-PR review,
 switch/recovery, attachments/downloads, terminal/clipboard/keyboard, TLS errors,

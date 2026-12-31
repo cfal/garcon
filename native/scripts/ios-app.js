@@ -1,14 +1,14 @@
-import { copyFileSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, resolve, sep } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { PNG } from 'pngjs';
+import { bundle, plist, run, version } from './ios-device';
 
-export const bundleId = 'com.garconcode.garcon';
-export const marketingIcon = 'AppIcon-512@2x.png';
+export const bundleId = bundle;
 
 export const iconVariants = [
   {
-    filename: marketingIcon,
+    filename: 'AppIcon-512@2x.png',
     background: [255, 255, 255],
     left: [0, 86, 77],
     right: [7, 151, 106],
@@ -42,11 +42,7 @@ export function chooseSimulator(catalog, family = 'iPhone') {
 }
 
 export function findSimulatorApp(root) {
-  const apps = [...new Bun.Glob('src-tauri/gen/apple/build/**/*.app').scanSync({
-    cwd: root, onlyFiles: false, absolute: true,
-  })].filter(path => !path.includes('.xcarchive/') && path.endsWith('/Garcon.app'));
-  if (apps.length !== 1) throw new Error(`Expected one exported simulator app, found ${apps.length}`);
-  return apps[0];
+  return resolve(root, 'ios/build/App/Build/Products/debug-iphonesimulator/Garcon.app');
 }
 
 export function validateSimulatorMetadata(info, version) {
@@ -58,52 +54,13 @@ export function validateSimulatorMetadata(info, version) {
   }
 }
 
-function iconCatalog(root) {
-  const directory = resolve(root, 'src-tauri/gen/apple');
-  if (!existsSync(directory)) return null;
-  const catalogs = [...new Bun.Glob('**/*.appiconset/Contents.json').scanSync({ cwd: directory, absolute: true })]
-    .filter(path => !path.startsWith(resolve(directory, 'build') + sep));
-  if (!catalogs.length) return null;
-  if (catalogs.length !== 1) throw new Error('Expected one Apple icon catalog');
-  const contents = JSON.parse(readFileSync(catalogs[0], 'utf8'));
-  return { directory: dirname(catalogs[0]), contents };
-}
-
-function iconEntry(variant) {
-  const entry = {
-    filename: variant.filename,
-    idiom: 'universal',
-    platform: 'ios',
-    size: '1024x1024',
-  };
-  if (variant.appearances) entry.appearances = variant.appearances;
-  return entry;
-}
-
-const iconImages = iconVariants.map(iconEntry);
-const iconFilenames = new Set(iconImages.map(image => image.filename));
-
-export function syncIconCatalog(root) {
-  const catalog = iconCatalog(root);
-  if (!catalog) return;
-  const source = resolve(root, 'src-tauri/icons/ios');
-  for (const variant of iconVariants) {
-    copyFileSync(resolve(source, variant.filename), resolve(catalog.directory, variant.filename));
-  }
-  for (const name of readdirSync(catalog.directory)) {
-    if (name.endsWith('.png') && !iconFilenames.has(name)) unlinkSync(resolve(catalog.directory, name));
-  }
-  writeFileSync(resolve(catalog.directory, 'Contents.json'), JSON.stringify({ ...catalog.contents, images: iconImages }, null, 2) + '\n');
-  checkIconCatalog(root);
-}
-
 function matchesColor(data, offset, expected) {
   return Math.abs(data[offset] - expected[0]) <= 2
     && Math.abs(data[offset + 1] - expected[1]) <= 2
     && Math.abs(data[offset + 2] - expected[2]) <= 2;
 }
 
-export function assertOpaque({ data }) {
+function assertOpaque({ data }) {
   for (let offset = 3; offset < data.length; offset += 4) {
     if (data[offset] !== 255) throw new Error('Transparent iOS icon');
   }
@@ -131,18 +88,23 @@ export function validateIcon(pixels, variant) {
 }
 
 export function checkIconCatalog(root) {
-  const catalog = iconCatalog(root);
-  if (!catalog) throw new Error('Expected one Apple icon catalog');
-  if (!isDeepStrictEqual(catalog.contents.images, iconImages)) throw new Error('Expected the Single Size iOS icon catalog');
-  const pngs = readdirSync(catalog.directory).filter(name => name.endsWith('.png'));
-  if (pngs.length !== iconFilenames.size || pngs.some(name => !iconFilenames.has(name))) {
+  const directory = resolve(root, 'ios/Garcon/Resources/Assets.xcassets/AppIcon.appiconset');
+  const contents = JSON.parse(readFileSync(resolve(directory, 'Contents.json'), 'utf8'));
+  const images = iconVariants.map(variant => {
+    const entry = { filename: variant.filename, idiom: 'universal', platform: 'ios', size: '1024x1024' };
+    if (variant.appearances) entry.appearances = variant.appearances;
+    return entry;
+  });
+  if (!isDeepStrictEqual(contents.images, images)) throw new Error('Expected the Single Size iOS icon catalog');
+  const filenames = new Set(images.map(image => image.filename));
+  const pngs = readdirSync(directory).filter(name => name.endsWith('.png'));
+  if (pngs.length !== filenames.size || pngs.some(name => !filenames.has(name))) {
     throw new Error('Unexpected legacy iOS icon PNG');
   }
   for (const variant of iconVariants) {
-    const path = resolve(catalog.directory, variant.filename);
+    const path = resolve(directory, variant.filename);
     const bytes = readFileSync(path);
-    if (bytes[25] !== 2 || bytes.readUInt32BE(16) !== 1024 || bytes.readUInt32BE(20) !== 1024
-      || !bytes.equals(readFileSync(resolve(root, 'src-tauri/icons/ios', variant.filename)))) {
+    if (bytes[25] !== 2 || bytes.readUInt32BE(16) !== 1024 || bytes.readUInt32BE(20) !== 1024) {
       throw new Error(`Unexpected iOS marketing icon: ${variant.filename}`);
     }
     validateIcon(PNG.sync.read(bytes), variant);
@@ -151,60 +113,25 @@ export function checkIconCatalog(root) {
 
 if (import.meta.main) checkIconCatalog(resolve(import.meta.dir, '..'));
 
-export async function validateSimulatorApp(app, root) {
-  checkIconCatalog(root);
-  const result = Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', resolve(app, 'Info.plist')]);
-  if (result.exitCode !== 0) throw new Error('Unable to read simulator Info.plist');
-  const version = (await Bun.file(resolve(root, '../package.json')).json()).version;
-  validateSimulatorMetadata(JSON.parse(result.stdout.toString()), version);
-  const executable = resolve(app, 'Garcon');
-  const build = Bun.spawnSync(['xcrun', 'vtool', '-show-build', executable]);
-  if (build.exitCode !== 0 || !/platform IOSSIMULATOR\b/.test(build.stdout.toString()) || /platform IOS\b/.test(build.stdout.toString())) {
+export async function validateSimulatorApp(app) {
+  validateSimulatorMetadata(plist(resolve(app, 'Info.plist')), version);
+  const build = run('xcrun', 'vtool', '-show-build', resolve(app, 'Garcon'));
+  if (!/platform IOSSIMULATOR\b/.test(build) || /platform IOS\b/.test(build)) {
     throw new Error('Garcon executable is not an iOS simulator binary');
   }
 }
 
-export function checkScreen({ width, height, data }) {
-  const runs = [];
-  let previous;
+export function checkScreen({ width, height, data }, background) {
+  let colored = 0;
   for (let y = 0; y < height; y++) {
-    let left = width;
-    let right = -1;
     let black = 0;
-    let light = 0;
-    let accent = 0;
-    let surface = 0;
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
       const r = data[i], g = data[i + 1], b = data[i + 2];
       if (Math.max(r, g, b) < 10) black++;
-      if (r > 240 && g > 240 && b > 240) light++;
-      const button = g - r > 35 && g - b > 15;
-      const field = (r > 252 && g > 252 && b > 252)
-        || (Math.abs(r - 32) < 4 && Math.abs(g - 38) < 4 && Math.abs(b - 42) < 4);
-      if (button) accent++;
-      if (field) surface++;
-      if (field || button) {
-        left = Math.min(left, x);
-        right = x;
-      }
+      if (background && matchesColor(data, i, background)) colored++;
     }
     if (y > height * .7 && black > width * .92) throw new Error('Black bottom gap');
-    if (light >= width * .98 && left === 0 && right === width - 1) {
-      throw new Error('Uncovered safe area');
-    }
-    if (right - left < width * .24 || Math.max(accent, surface) < width * .18) continue;
-    const submit = accent > surface;
-    const rightInset = width - 1 - right;
-    if (left < width * .02 || rightInset < width * .02 || Math.abs(left - rightInset) > width * .04) throw new Error('Clipped control');
-    if (!previous || previous.end + 1 !== y || previous.submit !== submit) {
-      previous = { start: y, submit };
-      runs.push(previous);
-    }
-    previous.end = y;
   }
-  const controls = runs.filter(run => run.end - run.start > width * .03 && run.end < height - 1);
-  if (controls.findIndex(run => run.submit) < 2) {
-    throw new Error('Missing launcher controls');
-  }
+  if (colored <= width * height / 3) throw new Error('Expected route background missing');
 }

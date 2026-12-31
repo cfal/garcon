@@ -83,18 +83,15 @@ test('App Store profile binds UUID, certificate, bundle and distribution entitle
 });
 
 test('manual release settings affect only the iOS application and pass the export gate', () => {
-  const app = { type: 'application', platform: 'iOS' };
-  const spec = { targets: { Test_iOS: app, Framework: { type: 'framework', platform: 'iOS' } } };
-  const result = manualSigning(spec, team, uuid);
+  const result = manualSigning(team, uuid);
   expect(result.overlay.include).toEqual(['project.yml']);
-  expect(result.overlay.targets.Test_iOS.settings.configs.release).toEqual({
+  expect(result.overlay.targets.Garcon.settings.configs.release).toEqual({
     DEVELOPMENT_TEAM: team, CODE_SIGN_STYLE: 'Manual', CODE_SIGN_IDENTITY: 'Apple Distribution',
     PROVISIONING_PROFILE_SPECIFIER: uuid,
   });
   checkOptions(result.options, team);
   expect(result.options.provisioningProfiles[bundle]).toBe(uuid);
-  expect(() => manualSigning({ targets: { A_iOS: app, B_iOS: app } }, team, uuid)).toThrow();
-  expect(() => manualSigning(spec, team, 'invalid')).toThrow();
+  expect(() => manualSigning(team, 'invalid')).toThrow();
 });
 
 test('file delivery is committed once before processing and only status reads retry', async () => {
