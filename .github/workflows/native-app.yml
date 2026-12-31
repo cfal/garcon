@@ -265,11 +265,9 @@ jobs:
       - name: Build unsigned simulator app
         run: xcodebuild build -project ios/Garcon.xcodeproj -scheme Garcon -configuration debug -sdk iphonesimulator -derivedDataPath ios/build/App CODE_SIGNING_ALLOWED=NO
       - name: Archive simulator app
-        id: archive
         run: bun scripts/archive-ios.js
       - name: Run Swift and launcher tests in isolated simulators
         timeout-minutes: 45
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         run: bun run test:ios-launch
       - name: Validate simulator archive
         run: bun run distribution preview ios-simulator
@@ -288,7 +286,6 @@ jobs:
           name: native-ios-launch
           path: |
             native/artifacts/ios-*.png
-            native/artifacts/ios-*.log
             native/artifacts/*.xcresult
           if-no-files-found: ignore
 
@@ -302,7 +299,7 @@ jobs:
         with:
           bun-version: 1.4.3
       - name: Select newest installed Xcode 27
-        run: &select-xcode |
+        run: |
           set -euo pipefail
           xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
           if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
@@ -316,6 +313,8 @@ jobs:
         run: bun native/scripts/ios-app.js
       - name: Verify unsigned device archive
         run: bun native/scripts/ios-device.ts
+      - name: Run Swift tests on iPhone and iPad
+        run: bun native/scripts/ios-simulator.js
 
   ios-upgrade:
     name: iOS upgrade and rollback

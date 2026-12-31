@@ -113,7 +113,7 @@ unchanged. Rerun preparation after any `android init` regeneration.
 
 ### iPadOS Public API Qualification
 
-The SwiftUI app in `native/ios` owns each scene and its WKWebView. The chooser,
+The Swift app in `native/ios` uses UIKit scenes and a SwiftUI chooser, with a WKWebView in each scene. The chooser,
 loading and recovery, keyboard, multitasking, and external-link behavior are
 documented once in [README.md](README.md#ios-loading-and-recovery). The simulator
 jobs use the macOS 15 default Xcode for Swift unit tests and launcher interactions
@@ -169,7 +169,7 @@ qualification. Public-API source usage alone is not an App Store approval claim.
 Android instrumentation and iOS native gates are configured for CI but unrun on this Linux VM. Java/Android
 SDK/emulator and Xcode/macOS are absent. Their success must not be inferred from
 Linux tests. iOS simulators exercise app behavior rather than only process
-launch, but screenshots require review and physical-device qualification remains separate.
+launch, but physical-device qualification remains separate.
 
 Every platform still needs real Garcon login/streaming, large-PR review,
 switch/recovery, attachments/downloads, terminal/clipboard/keyboard, TLS errors,

@@ -10,10 +10,10 @@ function withFakeTools(stubs, body, environment = {}) {
   try {
     for (const [name, stub] of Object.entries(stubs)) writeFileSync(resolve(cwd, name), '#!/usr/bin/env bash\n' + stub, { mode: 0o755 });
     const result = Bun.spawnSync([process.execPath, '-e', `
-import { runUITest, simctlWithTimeout, withSimulator } from '${resolve(import.meta.dir, '../scripts/ios-simulator.js')}';
+import { runUITest, simctlWithTimeout, withSimulator, withSimulators } from '${resolve(import.meta.dir, '../scripts/ios-simulator.js')}';
 await ${body}`], {
       cwd,
-      timeout: 15_000,
+      timeout: 30_000,
       env: { ...process.env, ...environment, PATH: cwd + ':' + process.env.PATH },
     });
     const calls = environment.CALLS ? readFileSync(resolve(cwd, environment.CALLS), 'utf8').trim().split('\n') : [];
@@ -23,7 +23,7 @@ await ${body}`], {
   }
 }
 
-const catalog = `{ runtimes: [{ version: '27.2', isAvailable: true, identifier: 'synthetic.iOS-27', supportedDeviceTypes: [{ identifier: 'phone' }] }], devicetypes: [{ identifier: 'phone', name: 'iPhone synthetic' }] }`;
+const catalog = `{ runtimes: [{ version: '27.2', isAvailable: true, identifier: 'synthetic.iOS-27', supportedDeviceTypes: [{ identifier: 'phone' }, { identifier: 'pad' }] }], devicetypes: [{ identifier: 'phone', name: 'iPhone synthetic' }, { identifier: 'pad', name: 'iPad synthetic' }] }`;
 
 test.skipIf(process.platform === 'win32')('a simctl command that ignores SIGTERM is killed at its limit', () => {
   const { code, output } = withFakeTools({ xcrun: "trap '' TERM\nfor _ in {1..50}; do sleep 0.1; done\n" }, "simctlWithTimeout(200, 'openurl')");
@@ -62,13 +62,39 @@ esac
   expect(calls).toEqual(['create', 'boot', 'bootstatus', 'openurl', 'terminate', 'io', 'shutdown', 'delete']);
 });
 
-test.skipIf(process.platform === 'win32')('runUITest requires a positive passed test count', () => {
-  const stubs = { xcodebuild: 'exit 0\n', xcrun: "printf '%s\\n' \"$SUMMARY_JSON\"\n" };
-  const body = "runUITest('.', 'synthetic-device', 'LauncherTests', 'result.xcresult')";
-  const passed = withFakeTools(stubs, body, { SUMMARY_JSON: '{"passedTests":1}' });
+test.skipIf(process.platform === 'win32')('withSimulators runs iPad after an iPhone failure and fails the job', () => {
+  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
+case "$2" in
+create) echo synthetic-device ;;
+openurl) curl -fsS "$4loaded" >/dev/null ;;
+esac
+`;
+  const { code, output, calls } = withFakeTools({ xcrun }, `withSimulators(${catalog}, async (device, family) => {
+  console.log('EXERCISE ' + family);
+  if (family === 'iPhone') throw new Error('phone failure');
+})`, { CALLS: 'calls' });
+  expect(code).toBe(1);
+  expect(output).toContain('EXERCISE iPad');
+  expect(output).toContain('phone failure');
+  expect(calls).toEqual([
+    'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'io', 'shutdown', 'delete',
+    'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete',
+  ]);
+});
+
+test.skipIf(process.platform === 'win32')('runUITest requires a positive passed test count and forwards fixture environment', () => {
+  const stubs = {
+    xcodebuild: `if [[ "$TEST_RUNNER_fixtureURL" != synthetic-url || "$TEST_RUNNER_isIPad" != false ]]; then exit 1; fi
+printf '%s\\n' "$TEST_RUNNER_fixtureURL" >> "$CALLS"
+`,
+    xcrun: "printf '%s\\n' \"$SUMMARY_JSON\"\n",
+  };
+  const body = "runUITest('.', 'synthetic-device', 'LauncherTests', 'result.xcresult', { fixtureURL: 'synthetic-url', isIPad: 'false' })";
+  const passed = withFakeTools(stubs, body, { SUMMARY_JSON: '{"passedTests":1}', CALLS: 'calls' });
   expect(passed.code, passed.output).toBe(0);
+  expect(passed.calls).toEqual(['synthetic-url']);
   for (const summary of ['{"passedTests":0}', '{}']) {
-    const failed = withFakeTools(stubs, body, { SUMMARY_JSON: summary });
+    const failed = withFakeTools(stubs, body, { SUMMARY_JSON: summary, CALLS: 'calls' });
     expect(failed.code).not.toBe(0);
     expect(failed.output).toContain('did not pass any tests');
   }

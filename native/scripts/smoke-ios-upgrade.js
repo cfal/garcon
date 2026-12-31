@@ -16,9 +16,7 @@ async function readSceneRecords(device) {
   return JSON.parse(await readFile(file, 'utf8')).scenes ?? [];
 }
 
-async function exercise(directory, family, hasScenes, label, device) {
-  const cwd = resolve(directory, label);
-  await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
+async function exercise(directory, family, hasScenes, label, device, project) {
   let phase = 'Seed';
   let visits = 0;
   let screenshots = 0;
@@ -77,7 +75,6 @@ async function exercise(directory, family, hasScenes, label, device) {
         });
       },
     });
-    await run(cwd, 'xcodegen', 'generate');
     const oneUrl = `http://127.0.0.1:${server.port}/mount/one`;
     const twoUrl = `http://127.0.0.1:${server.port}/mount/two`;
     const writtenUrl = `http://127.0.0.1:${writtenServer.port}/written/`;
@@ -87,7 +84,7 @@ async function exercise(directory, family, hasScenes, label, device) {
       const identifier = execFileSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', resolve(app, 'Info.plist')], { encoding: 'utf8' }).trim();
       assert.equal(identifier, bundleId, app);
       await simctl('install', device, app);
-      await runUITest(cwd, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'), {
+      await runUITest(project, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'), {
         fixtureURL: `http://127.0.0.1:${server.port}/mount/`,
         writtenURL: `http://127.0.0.1:${writtenServer.port}/written/`,
         stalledURL: `http://127.0.0.1:${server.port}/mount/`,
@@ -144,11 +141,14 @@ if (import.meta.main) {
   const scratch = await mkdtemp('/var/tmp/garcon-upgrade-');
   try {
     const catalog = JSON.parse(await simctl('list', '--json'));
+    const project = resolve(scratch, 'launcher');
+    await cp(resolve(root, 'tests/ios'), project, { recursive: true });
+    await run(project, 'xcodegen', 'generate');
     for (const [name, zip] of [['scenes', resolve(artifacts, 'tauri-baseline.zip')], ['legacy', resolve(artifacts, 'tauri-legacy.zip')]]) {
       await run(scratch, 'ditto', '-x', '-k', zip, name);
       for (const family of ['iPhone', 'iPad']) {
         const label = `upgrade-${family}-${name}`;
-        await withSimulator(catalog, family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device));
+        await withSimulator(catalog, family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device, project));
       }
     }
   } finally {

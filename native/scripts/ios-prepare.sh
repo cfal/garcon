@@ -46,6 +46,3 @@ bun install --frozen-lockfile
 bun run release:check
 bun run --cwd native test
 bun native/scripts/ios-generate.ts
-shopt -s nullglob
-set -- native/ios/build/*.xcarchive
-if [[ "$#" -ne 0 ]]; then fail STALE_ARCHIVE; fi

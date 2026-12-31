@@ -1,6 +1,6 @@
 # Garcon Native Preview
 
-Desktop Tauri 2 client and SwiftUI iOS client for the existing Garcon web
+Desktop Tauri 2 client and a Swift iOS client with UIKit scenes and a SwiftUI chooser for the existing Garcon web
 application. Bundle identifier: `com.garconcode.garcon`.
 
 This first milestone establishes native packaging and CI. It bundles only the
@@ -24,7 +24,7 @@ regression harness, distribution preflight, and readiness matrix.
 
 ```mermaid
 flowchart LR
-    Launcher[Bundled launcher] --> Host[Rust URL validation and navigation]
+    Launcher[Bundled launcher] --> Host[Native URL validation and navigation]
     Host --> Web[Unprivileged server-hosted web UI]
     Web <-->|HTTP/S and WS/S| Controller[Existing Garcon controller]
     Controller --> Executors[Local and remote executors]
@@ -109,7 +109,7 @@ keys; a later APK may require uninstalling the earlier one, losing app-local dat
 
 ### iOS
 
-Use an Apple Silicon Mac with Xcode 27 and XcodeGen. From `native/` run
+Use an Apple Silicon Mac with Xcode 16.4 or Xcode 27 and XcodeGen. From `native/` run
 
 ```sh
 bun install --frozen-lockfile
@@ -372,6 +372,11 @@ show their status in the server row. A ten-second timeout stops the pending load
 and shows **The server did not respond in time.** in that row. Tap the failed row
 to start a fresh attempt. Cancel stops an active attempt, or returns to a page
 or another scene when one is available.
+
+Process recovery reloads the last committed in-mount route once after a
+content-process termination. A failed recovery dispatch, ten seconds without a
+commit, or a second termination within 15 seconds returns only that scene to the
+native chooser and preserves its saved binding.
 
 On iPhone, Open server presents the chooser over the current page. Cancel
 resumes that page. On iPad, a new chooser scene can return focus to its

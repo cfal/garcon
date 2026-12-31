@@ -8,7 +8,7 @@ GitHub Actions builds and checks unsigned products. A trusted operator runs the 
 
 ## Current native host
 
-The SwiftUI application owns the chooser and a WKWebView per active server scene. Remote pages receive the version 1 bridge at document start, with no Tauri internals or general IPC. The scene delegate retains its Objective-C name `TaoSceneDelegate` so UIKit can reconnect sessions from earlier builds.
+The Swift application uses UIKit scenes and a SwiftUI chooser, with a WKWebView per active server scene. Remote pages receive the version 1 bridge at document start, with no Tauri internals or general IPC. The scene delegate retains its Objective-C name `TaoSceneDelegate` so UIKit can reconnect sessions from earlier builds.
 
 The scene, recovery, and simulator interaction contract is documented in [README.md](README.md#ios-loading-and-recovery). Physical iPad verification remains required for scene disconnect, restoration, keyboard behavior, and background/resume.
 
@@ -40,7 +40,7 @@ Device verification requires the shared identifier, root marketing version, iOS 
 
 ## Operator release on NoMac
 
-The Codemagic workflow has been retired. Use Bun 1.4.3 on a trusted private operator host. Keep credentials outside Git, GitHub Actions, shell history and logs. Use a clean reviewed checkout matching the release version and confirm Native App CI for the approved commit. The guest clones public main and requires HEAD and origin/main to equal the approved SHA. Use `--allow-ancestor` only after reviewing intervening changes. It requires ancestry and an unchanged `native/` tree, then checks out the exact SHA detached. The approved commit must already contain these release scripts.
+Use Bun 1.4.3 on a trusted private operator host. Keep credentials outside Git, GitHub Actions, shell history and logs. Use a clean reviewed checkout matching the release version and confirm Native App CI for the approved commit. The guest clones public main and requires HEAD and origin/main to equal the approved SHA. Use `--allow-ancestor` only after reviewing intervening changes. It requires ancestry and an unchanged `native/` tree, then checks out the exact SHA detached. The approved commit must already contain these release scripts.
 
 Provide the following runtime environment variables through a trusted local credential manager. Protect the files with owner-only permissions. Do not use a project dotenv file or pass credential values on the command line.
 

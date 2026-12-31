@@ -157,6 +157,32 @@ fi`);
   expect(github.githubPath).not.toContain('PATH=');
 }, 30000);
 
+test.skipIf(process.platform === 'win32')('guest rejects dirty source stale projects bad build numbers and invalid release environments', () => withTempDir(cwd => {
+  const sha = '1'.repeat(40);
+  const bin = resolve(cwd, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeStub(bin, 'git', `case "$1" in
+rev-parse) printf '%s\\n' "${sha}" ;;
+merge-base) exit 0 ;;
+status) printf '%s' "\${MOCK_STATUS:-}" ;;
+esac`);
+  const base = buildEnv(cwd, { APPROVED_SHA: sha, APPROVED_BUILD_NUMBER: '9', MOCK_STATUS: '' });
+  const run = (phase, patch = {}) => {
+    const result = Bun.spawnSync(['bash', resolve(root, 'native/scripts/ios-guest.sh'), phase, sha, '9', 'synthetic-run'],
+      { cwd, env: { ...base, ...patch } });
+    return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString() };
+  };
+  expect(run('prepare', { MOCK_STATUS: ' M native/scripts/ios-guest.sh' }).code).toBe(1);
+  expect(run('prepare', { MOCK_STATUS: '?? native/ios/Garcon/New.swift' }).code).toBe(1);
+  mkdirSync(resolve(cwd, 'native/ios/Garcon.xcodeproj'), { recursive: true });
+  expect(run('prepare').code).toBe(1);
+  expect(run('prepare', { APPROVED_BUILD_NUMBER: '0' }).code).toBe(1);
+  expect(run('archive', { MOCK_STATUS: ' M native/scripts/ios-guest.sh' }).code).toBe(1);
+  const releaseEnv = resolve(cwd, 'release.env');
+  writeFileSync(releaseEnv, 'PATH=/bin\nEXTRA=value\n');
+  expect(run('archive', { RELEASE_ENV: releaseEnv }).code).toBe(1);
+}), 30000);
+
 test.skipIf(process.platform === 'win32')('archive stubs cover signing modes secret scrubbing and post-archive checks', () => {
   const runCase = (overrides = {}) => withTempDir(cwd => {
     const bin = resolve(cwd, 'bin');
@@ -173,7 +199,7 @@ if [[ "$1" == archive ]]; then
 fi
 printf 'export team=%s\\n' "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"`);
     const env = buildEnv(cwd, {
-      CALL_LOG: log, RELEASE_BUILD_DIR: cwd, BUNDLE_ID: bundle, APPROVED_BUILD_NUMBER: '9',
+      CALL_LOG: log, RELEASE_BUILD_DIR: cwd, APPROVED_BUILD_NUMBER: '9',
       IOS_PROVISIONING_PROFILE_UUID: 'synthetic', APPLE_DEVELOPMENT_TEAM: 'TEST',
       ...Object.fromEntries(secretKeys.map(key => [key, 'synthetic-secret-value'])), ...overrides,
     });
@@ -224,6 +250,8 @@ test.skipIf(process.platform === 'win32')('release staging verifies synthetic ar
     const bin = resolve(cwd, 'bin');
     const fixtures = resolve(cwd, 'fixtures');
     const archive = resolve(cwd, 'native/ios/build/Test.xcarchive');
+    const uuidCalls = resolve(cwd, 'uuid-calls');
+    writeFileSync(uuidCalls, '');
     const app = resolve(archive, 'Products/Applications/Garcon.app');
     const artifacts = resolve(cwd, 'native/artifacts');
     mkdirSync(bin, { recursive: true });
@@ -265,7 +293,8 @@ vtool) printf 'platform IOS\\n' ;;
 assetutil) cat "$FIXTURES/compiled.json" ;;
 --sdk) printf '27.2\\n' ;;
 esac`);
-    writeStub(bin, 'dwarfdump', `if [[ -n "\${IPA_UUID:-}" && "\${2:-}" == "$ARCHIVE_APP/Garcon" ]]; then
+    writeStub(bin, 'dwarfdump', `if [[ -n "\${IPA_UUID:-}" && "\${2:-}" == */Payload/Garcon.app/Garcon ]]; then
+  printf '%s\\n' "$2" >> "$UUID_CALLS"
   printf 'UUID: %s (arm64)\\n' "$IPA_UUID"
 elif [[ "\${2:-}" == "$DWARF_BINARY" && -n "\${DWARF_UUID:-}" ]]; then
   printf 'UUID: %s (arm64)\\n' "$DWARF_UUID"
@@ -298,7 +327,7 @@ printf '_stat\\n_fstat\\n'`);
     if (patch.missingIpa) rmSync(resolve(artifacts, 'ios-export/fixture.ipa'));
     const env = buildEnv(cwd, { FIXTURES: fixtures, ARCHIVE_APP: app, DWARF_BINARY: resolve(dwarf, 'Garcon'),
       RELEASE_BUILD_DIR: cwd, RELEASE_COMMIT: '1'.repeat(40), RELEASE_BUILD_ID: 'synthetic-run', APPROVED_BUILD_NUMBER: '9',
-      APPLE_DEVELOPMENT_TEAM: 'TEST', ...patch });
+      APPLE_DEVELOPMENT_TEAM: 'TEST', UUID_CALLS: uuidCalls, ...patch });
     for (const key of ['invalidPrivacy', 'missingDwarf', 'missingArchive', 'missingIpa']) delete env[key];
     const result = Bun.spawnSync([process.execPath, 'native/scripts/verify-ios-release.ts'], { cwd, env });
     const staged = resolve(artifacts, 'ios-release');
@@ -309,6 +338,7 @@ printf '_stat\\n_fstat\\n'`);
       output: result.stdout.toString() + result.stderr.toString(),
       files: existsSync(staged) ? readdirSync(staged).sort() : [],
       receipt: existsSync(resolve(staged, 'receipt.json')) ? JSON.parse(readFileSync(resolve(staged, 'receipt.json'), 'utf8')) : null,
+      uuidCalls: readFileSync(uuidCalls, 'utf8'),
     };
   });
   const acceptedSymbols = ['__ZN3foo3barEv', '_ReadConfig', '_RegisterThing']
@@ -343,6 +373,7 @@ printf '_stat\\n_fstat\\n'`);
     expect(failed.code, failed.output).toBe(1);
     expect(failed.output).toContain(message);
     expect(failed.files).toEqual([]);
+    if (patch.IPA_UUID) expect(failed.uuidCalls).toContain('/Payload/Garcon.app/Garcon');
   }
 }, 30000);
 
