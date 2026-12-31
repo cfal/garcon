@@ -473,7 +473,7 @@ final class BrowserSessionTests: XCTestCase {
         controller.rollbackClose()
         XCTAssertEqual(store.restoreURL("test"), deployment.url)
         controller.chooseInPlace()
-        _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
+        _ = chooser.performAction?(.connect(url: String(server.base.dropLast()), name: "Work"))
         XCTAssertEqual(session.document, 1)
         XCTAssertTrue(controller.live === session)
         XCTAssertTrue(session.canInteract)
@@ -510,7 +510,7 @@ final class BrowserSessionTests: XCTestCase {
         _ = chooser.performAction?(.cancel)
         XCTAssertTrue(controller.live === session)
         XCTAssertTrue(session.canInteract)
-        XCTAssertEqual(session.document, 2)
+        XCTAssertEqual(session.document, 1)
         other.rejectRoot = false
         controller.chooseInPlace()
         _ = chooser.performAction?(.connect(url: other.base, name: ""))
@@ -523,6 +523,36 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertNil(store.scene("test"))
         XCTAssertTrue(session.isRetired)
         XCTAssertFalse(chooser.model.canCancel)
+    }
+
+    @MainActor
+    func testRenamingOpenServerUpdatesSavedRoute() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let deployment = try Deployment.parse(server.base)
+        try store.select(deployment, name: "Work")
+        try store.saveScene("test", deployment: deployment, url: deployment.url, name: "Work")
+        let app = AppDelegate()
+        app.loadStore { store }
+        let controller = try mountScene(app, id: "test")
+        defer {
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
+        controller.connect(.restore)
+        try await eventually { controller.live?.canInteract == true }
+        let session = try XCTUnwrap(controller.live)
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        controller.chooseInPlace()
+        _ = chooser.performAction?(.edit(original: server.base, url: server.base, name: "Renamed"))
+        _ = chooser.performAction?(.cancel)
+        XCTAssertEqual(store.scene("test")?.name, "Renamed")
+        XCTAssertEqual(store.names[server.base], "Renamed")
+        XCTAssertEqual(session.document, 1)
     }
 
     @MainActor
@@ -598,8 +628,13 @@ final class BrowserSessionTests: XCTestCase {
         server.rejectRoot = true
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("servers.json")
+        let store = try SelectionStore(file: file)
+        let deployment = try Deployment.parse(server.base)
+        try store.saveScene("local-edit", deployment: deployment, url: deployment.url, name: "Work")
+        try store.saveScene("other", deployment: deployment, url: deployment.url, name: "Work")
         let app = AppDelegate()
-        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
+        app.loadStore { store }
         let controller = try mountScene(app, id: "local-edit")
         defer {
             controller.disconnect()
@@ -613,14 +648,21 @@ final class BrowserSessionTests: XCTestCase {
         _ = chooser.performAction?(.remove(server.base))
         XCTAssertEqual(chooser.model.status, .selection)
         XCTAssertTrue(chooser.model.servers.isEmpty)
+        let removed = try SelectionStore(file: file)
+        XCTAssertNil(removed.scene("local-edit"))
+        XCTAssertNotNil(removed.scene("other"))
         _ = chooser.performAction?(.retry)
         XCTAssertEqual(chooser.model.status, .selection)
+        try store.saveScene("local-edit", deployment: deployment, url: deployment.url, name: "Work")
         _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
         try await eventually { chooser.model.status == .failed(target, "The server returned HTTP 502.") }
         _ = chooser.performAction?(.edit(original: server.base, url: "https://edited.test/", name: "Edited"))
         XCTAssertEqual(chooser.model.status, .selection)
         XCTAssertEqual(chooser.model.servers.map(\.url), ["https://edited.test/"])
         XCTAssertEqual(chooser.model.servers.first?.name, "Edited")
+        let edited = try SelectionStore(file: file)
+        XCTAssertNil(edited.scene("local-edit"))
+        XCTAssertNotNil(edited.scene("other"))
         _ = chooser.performAction?(.retry)
         XCTAssertEqual(chooser.model.status, .selection)
         XCTAssertNil(controller.live)

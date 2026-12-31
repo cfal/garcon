@@ -53,8 +53,8 @@ final class SelectionStoreTests: XCTestCase {
         let first = try Deployment.parse("https://first.test/")
         let second = try Deployment.parse("https://second.test/")
         let third = try Deployment.parse("https://third.test/")
-        try store.select(first, name: "First")
         try store.select(second, name: "Second")
+        try store.select(first, name: "First")
         try store.select(third, name: "Third")
         let corrected = try Deployment.parse("https://corrected.test/work/")
         try store.editRecent(first.url.text, deployment: corrected, name: "Corrected")
@@ -68,8 +68,45 @@ final class SelectionStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.editRecent(corrected.url.text, deployment: second, name: "Duplicate"))
         XCTAssertEqual(store.recents, [third.url.text, corrected.url.text, second.url.text])
         XCTAssertEqual(store.names[corrected.url.text], "Renamed")
+        XCTAssertThrowsError(try store.editRecent(corrected.url.text, deployment: Deployment.parse("https://corrected.test/other/"), name: "Other"))
+        XCTAssertEqual(store.recents, [third.url.text, corrected.url.text, second.url.text])
+        XCTAssertEqual(store.names[corrected.url.text], "Renamed")
         let reloaded = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
         XCTAssertEqual(reloaded.recents, store.recents)
         XCTAssertEqual(reloaded.names, store.names)
+        let moved = try Deployment.parse("https://third.test/moved/")
+        try store.editRecent(third.url.text, deployment: moved, name: "Third")
+        XCTAssertEqual(store.lastURL, moved.url.text)
+    }
+
+    @MainActor
+    func testSelectExistingServerKeepsSavedName() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let deployment = try Deployment.parse("https://example.test/")
+        try store.select(deployment, name: "Work")
+        let savedName = try store.select(deployment)
+        XCTAssertEqual(savedName, "Work")
+        XCTAssertEqual(store.names[deployment.url.text], "Work")
+    }
+
+    @MainActor
+    func testFailedEditSaveLeavesMemoryAndFileUnchanged() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("servers.json")
+        let store = try SelectionStore(file: file)
+        try store.select(Deployment.parse("https://example.test/"), name: "Work")
+        let before = try Data(contentsOf: file)
+        let recents = store.recents
+        let names = store.names
+        let lastURL = store.lastURL
+        try FileManager.default.createDirectory(at: file.appendingPathExtension("new"), withIntermediateDirectories: false)
+        XCTAssertThrowsError(try store.editRecent(recents[0], deployment: Deployment.parse("https://edited.test/"), name: "Edited"))
+        XCTAssertEqual(store.recents, recents)
+        XCTAssertEqual(store.names, names)
+        XCTAssertEqual(store.lastURL, lastURL)
+        XCTAssertEqual(try Data(contentsOf: file), before)
     }
 }

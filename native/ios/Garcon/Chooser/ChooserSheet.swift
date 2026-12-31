@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 struct FirstLaunchView: View {
+    @Binding var address: String
     let perform: ChooserPerform
-    @State private var address = ""
     @State private var error: String?
 
     var body: some View {
@@ -11,6 +11,7 @@ struct FirstLaunchView: View {
             VStack(spacing: 16) {
                 ChooserLogo()
                 Text("Connect to your Garcon server")
+                    .multilineTextAlignment(.center)
                 TextField("Server URL", text: $address, prompt: Text("https://garcon.example.com/"))
                     .accessibilityLabel("Server URL")
                     .keyboardType(.URL)
@@ -28,13 +29,15 @@ struct FirstLaunchView: View {
                 if let error {
                     Text(error).foregroundStyle(.red)
                 }
-                Button(action: submit) {
+                Button {
+                    submit()
+                } label: {
                     Text("Connect").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 12))
                 .controlSize(.large)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .foregroundStyle(Color(uiColor: ChooserTheme.accentText))
+                .foregroundStyle(address.isEmpty ? Color.secondary : Color(uiColor: ChooserTheme.accentText))
                 .disabled(address.isEmpty)
             }
             .padding()
@@ -42,15 +45,17 @@ struct FirstLaunchView: View {
         .defaultScrollAnchor(.center)
         .scrollBounceBehavior(.basedOnSize)
         .submitLabel(.go)
-        .onSubmit(submit)
+        .onSubmit { submit() }
         .onChange(of: address) { _, _ in error = nil }
     }
 
     private func submit() {
         guard !address.isEmpty else { return }
-        if case .failure(let message) = perform(.connect(url: address, name: "")) {
+        if let message = perform(.connect(url: address, name: "")) {
             error = message
-            announceError(message)
+            announce(message)
+        } else {
+            address = ""
         }
     }
 }
@@ -95,7 +100,7 @@ struct ChooserSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Address") {
+                    LabeledContent("Server URL") {
                         TextField("Server URL", text: $address, prompt: Text("https://garcon.example.com/"))
                             .accessibilityLabel("Server URL")
                             .foregroundStyle(Color.primary)
@@ -103,9 +108,9 @@ struct ChooserSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
-                    LabeledContent("Name (optional)") {
-                        TextField("Name (optional)", text: $name, prompt: Text("Optional"))
-                            .accessibilityLabel("Name (optional)")
+                    LabeledContent("Name") {
+                        TextField("Name", text: $name, prompt: Text("Optional"))
+                            .accessibilityLabel("Name")
                             .foregroundStyle(Color.primary)
                     }
                 } footer: {
@@ -118,18 +123,22 @@ struct ChooserSheet: View {
                 }
             }
             .navigationTitle(mode.title)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                         .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(mode.server == nil ? "Connect" : "Save", action: submit)
+                    Button(mode.server == nil ? "Connect" : "Save") { submit() }
+                        .buttonStyle(.borderedProminent)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(address.isEmpty ? Color.secondary : Color(uiColor: ChooserTheme.accentText))
                         .disabled(address.isEmpty)
                 }
             }
             .submitLabel(.go)
-            .onSubmit(submit)
+            .onSubmit { submit() }
             .onChange(of: address) { _, _ in error = nil }
             .onChange(of: name) { _, _ in error = nil }
         }
@@ -143,12 +152,11 @@ struct ChooserSheet: View {
         } else {
             action = .connect(url: address, name: name)
         }
-        switch perform(action) {
-        case .success:
-            dismiss()
-        case .failure(let message):
+        if let message = perform(action) {
             error = message
-            announceError(message)
+            announce(message)
+        } else {
+            dismiss()
         }
     }
 }
@@ -158,8 +166,4 @@ struct ChooserWarning: View {
         Text("This endpoint is unencrypted. Use HTTPS, or connect only over a trusted network or VPN.")
             .foregroundStyle(.red)
     }
-}
-
-private func announceError(_ message: String) {
-    UIAccessibility.post(notification: .announcement, argument: message)
 }
