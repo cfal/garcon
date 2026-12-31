@@ -1,6 +1,6 @@
 ---
 title: "Preambles"
-description: "Apply reusable instructions by project, executor, agent or tag, and choose Garcon's shipped Script and legacy command preambles."
+description: "Apply reusable instructions by project, executor, agent or tag, and choose Garcon's built-in Script preambles."
 ---
 
 Preambles are reusable instructions applied at conversation boundaries. Use them for project conventions, review criteria or controller command protocols rather than pasting the same setup into every task.
@@ -40,7 +40,7 @@ Garcon installs focused Python preambles with the server. They are switched off 
 
 Shipped entries have a **Built in** mark and follow the installed Garcon version. Editing the title, snippet name, text or Python source makes the entry your own copy under the same ID; saving the shipped title, snippet name and source again makes it built in again. Use **Restore built-in preambles** at the bottom of the list to restore deleted entries or replace the edited title, snippet name and source. Deleted entries return switched off with their shipped scope. Edited entries keep their other settings. Restoring never changes a chat's saved selection, so a deleted ID becomes usable again when restored.
 
-Prefer these for new assistant requests. The older `Garcon:` text preambles for identity, messages, delegated agents, schedules, tickets and Captain remain available for existing XML integrations. XML commands and Python calls use the same [Script rules](/permissions/#script-rules).
+XML commands and Python calls use the same [Script rules](/permissions/#script-rules).
 
 To share your own functions, choose **New > Import .py**. Garcon checks the script as you edit. Review the source and open **Preview groups** to see each role’s instructions and callable functions before saving. Select the intended group for each chat. A group grants no permissions. See the [Python preamble guide](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
 

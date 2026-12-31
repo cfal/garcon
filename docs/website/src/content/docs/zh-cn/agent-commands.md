@@ -3,7 +3,7 @@ title: "智能体编写的命令"
 description: "了解 Garcon 在对话流内处理的智能体请求：身份查询、消息、委派工作、定时计划和持久工单。"
 ---
 
-新的助手请求请使用 [Garcon Script](/zh-cn/garcon-script/)。通过**更多操作 > 配置前置指令**选择对应的内置 `Script:` 前置指令，或选择 `Script: all calls` 以获取针对该聊天当前规则定制的说明。现有集成仍可能使用较早的 `Garcon:` 前置指令发出旧版 XML 命令。输入框斜杠命令和外部 CLI 有各自的入口。
+新的助手请求请使用 [Garcon Script](/zh-cn/garcon-script/)。通过**更多操作 > 配置前置指令**选择对应的内置 `Script:` 前置指令，或选择 `Script: all calls` 以获取针对该聊天当前规则定制的说明。现有集成仍可能发出旧版 XML 命令。输入框斜杠命令和外部 CLI 有各自的入口。
 
 ## 放置位置与控制规则 {#placement-and-controls}
 

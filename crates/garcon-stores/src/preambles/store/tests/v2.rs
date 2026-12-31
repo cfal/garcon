@@ -83,7 +83,7 @@ fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
 async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes() {
     run_local(async {
         let catalog = Catalog::new();
-        let deleted = bundled::definitions().unwrap().remove(6);
+        let deleted = bundled::definitions()[0].clone();
         let rows: Vec<_> = (0..PREAMBLE_MAX_COUNT)
             .map(|index| preamble(&numbered_id(index)))
             .collect();
@@ -114,7 +114,7 @@ async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes(
 async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
     run_local(async {
         let catalog = Catalog::new();
-        let deleted = bundled::definitions().unwrap().remove(6);
+        let deleted = bundled::definitions()[0].clone();
         catalog
             .seed(json!({
                 "version":2,"revision":7,"preambles":[],"retiredPreambleIds":[deleted.id]
@@ -378,7 +378,7 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
     run_local(async {
         let catalog = Catalog::new();
         let active = numbered_id(0);
-        let deleted = bundled::definitions().unwrap().remove(6);
+        let deleted = bundled::definitions()[0].clone();
         let mut retired: Vec<_> = (1..PREAMBLE_ID_LIFETIME_MAX_COUNT - 1)
             .map(numbered_id)
             .collect();

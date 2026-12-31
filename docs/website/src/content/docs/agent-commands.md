@@ -3,7 +3,7 @@ title: "Agent-authored commands"
 description: "Understand Garcon's in-band agent requests for identity, messages, delegated work, schedules and durable tickets."
 ---
 
-Use [Garcon Script](/garcon-script/) for new assistant requests. Select the matching shipped `Script:` preamble through **More actions > Configure preambles**, or `Script: all calls` for guidance tailored to the chat's current rules. Existing integrations may still emit legacy XML commands using the older `Garcon:` preambles. Composer slash commands and the external CLI have separate entry points.
+Use [Garcon Script](/garcon-script/) for new assistant requests. Select the matching shipped `Script:` preamble through **More actions > Configure preambles**, or `Script: all calls` for guidance tailored to the chat's current rules. Existing integrations may still emit legacy XML commands. Composer slash commands and the external CLI have separate entry points.
 
 ## Placement and controls
 

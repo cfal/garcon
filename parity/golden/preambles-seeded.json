@@ -6,8 +6,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 144220,
-          "sha256": "0f927a413c85f68aa8a1360b23d73d8d99e7d61f4b58ba1aef9a6fb17a52b6c1"
+          "length": 122988,
+          "sha256": "ee2ab6d19c39a0c38dac0623f3136b22c1ec7628b12eb9092104bc8913cc2a7a"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -80,8 +80,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 144248,
-          "sha256": "b8ace781f6530e5c8fe253602a90fae35aacab2179a1b69baa8b1fc7ddbd1ed4"
+          "length": 123016,
+          "sha256": "0d8d3b650a58b35ae35e37feeab3bf635aa0d89320a24644ed17e0dffbcdb744"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -128,8 +128,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 144236,
-          "sha256": "3aed4f8bffe4c578980d595f86c336ccc8ade034f9c061d478b1ead0dd3280dc"
+          "length": 123004,
+          "sha256": "1a1612f4fa58c76b5c46217c12a73a58f0ccb8f8274c65e515d6de1759609a6c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -228,8 +228,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 144236,
-          "sha256": "67c4f4a14b244796148d267f5957550a4b27e4c63ea1b3633261e329d34ce584"
+          "length": 123004,
+          "sha256": "99f0649ed9459cfd34965a3c74e5c4f868d4cc660bff51bba3696714ea79f1e2"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -250,8 +250,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 144091,
-          "sha256": "07cb3ab0550924fa1102d91d1c6454f1bc52d950714e7749cabcd9eaf08d46be"
+          "length": 122859,
+          "sha256": "c8635c7c7c3896b8081bfc112f85ab31c11c77de266d34759d346250dd344d49"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -298,8 +298,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 144105,
-          "sha256": "5df1fdd12b8e07548f0c45a5f57f9a4c2b421707e7f40c6200f63a274a48cb9b"
+          "length": 122873,
+          "sha256": "11613f95557968ca8b984b722f63c0464d3398d33d2e127feffbac7765c5b480"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -320,8 +320,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 144077,
-          "sha256": "b8b329904b5c074bc28dc62f0b78f4fbfef4a603b274f2affb4a8e656bfa71d7"
+          "length": 122845,
+          "sha256": "3e660ac89fc9c4af6aae7c836cb29046b903994e57a83f08e03b109dbf88c815"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -342,8 +342,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143857,
-          "sha256": "a36aeae496a52ccf5c3633cb4f4cd9e48b9032057b55618fd18ff59748a3d3d4"
+          "length": 122625,
+          "sha256": "87f0bf7e62c684b1ce477a9a2098b8140a568724f4b5b11fb07e20009293c765"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -416,8 +416,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143829,
-          "sha256": "05ff78add8d8ec2384fc062e993d9cb8ff006b0c4e9b48fc527cc6eecba78015"
+          "length": 122597,
+          "sha256": "050e7dd292b854a6219b92d5a9a11027235c559d648c09243787a9b3e0fe9759"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -492,7 +492,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "144728",
+          "content-length": "123141",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -529,8 +529,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143829,
-          "sha256": "05ff78add8d8ec2384fc062e993d9cb8ff006b0c4e9b48fc527cc6eecba78015"
+          "length": 122597,
+          "sha256": "050e7dd292b854a6219b92d5a9a11027235c559d648c09243787a9b3e0fe9759"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -591,8 +591,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143829,
-          "sha256": "05ff78add8d8ec2384fc062e993d9cb8ff006b0c4e9b48fc527cc6eecba78015"
+          "length": 122597,
+          "sha256": "050e7dd292b854a6219b92d5a9a11027235c559d648c09243787a9b3e0fe9759"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -1915,7 +1915,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "144728",
+          "content-length": "123141",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -1952,8 +1952,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143829,
-          "sha256": "05ff78add8d8ec2384fc062e993d9cb8ff006b0c4e9b48fc527cc6eecba78015"
+          "length": 122597,
+          "sha256": "050e7dd292b854a6219b92d5a9a11027235c559d648c09243787a9b3e0fe9759"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2014,8 +2014,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143829,
-          "sha256": "05ff78add8d8ec2384fc062e993d9cb8ff006b0c4e9b48fc527cc6eecba78015"
+          "length": 122597,
+          "sha256": "050e7dd292b854a6219b92d5a9a11027235c559d648c09243787a9b3e0fe9759"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2402,7 +2402,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "144728",
+          "content-length": "123141",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2439,8 +2439,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143829,
-          "sha256": "05ff78add8d8ec2384fc062e993d9cb8ff006b0c4e9b48fc527cc6eecba78015"
+          "length": 122597,
+          "sha256": "050e7dd292b854a6219b92d5a9a11027235c559d648c09243787a9b3e0fe9759"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2501,8 +2501,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 143829,
-          "sha256": "05ff78add8d8ec2384fc062e993d9cb8ff006b0c4e9b48fc527cc6eecba78015"
+          "length": 122597,
+          "sha256": "050e7dd292b854a6219b92d5a9a11027235c559d648c09243787a9b3e0fe9759"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2622,7 +2622,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
+                  "id": "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2632,7 +2632,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Chat identity",
+                  "title": "Script: garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2650,108 +2650,6 @@
                     "tags": []
                   },
                   "title": "Second renamed again",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Inter-chat messages",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "3462ad70-c497-4009-b11a-79474dfb292a",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Delegated agents",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "d5597052-6f66-4564-b9fa-bd8660725c47",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Scheduled prompts",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Tickets",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Captain",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {

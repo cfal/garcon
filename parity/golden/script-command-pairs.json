@@ -1769,7 +1769,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Chat identity",
+                  "title": "Script: garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1786,7 +1786,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Inter-chat messages",
+                  "title": "Script: garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1803,7 +1803,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Delegated agents",
+                  "title": "Script: garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1820,7 +1820,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Scheduled prompts",
+                  "title": "Script: garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1837,7 +1837,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Tickets",
+                  "title": "Script: garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1854,7 +1854,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Captain",
+                  "title": "Script: garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1871,7 +1871,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "Script: garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1888,7 +1888,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "Script: garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1905,108 +1905,6 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid10}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-message",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid11}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-schedule",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid12}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-ticket",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid13}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-amp",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid14}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-manager",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid15}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
                   "title": "Script: garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
@@ -2014,7 +1912,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid16}}",
+                  "id": "{{uuid10}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2088,7 +1986,7 @@
           "workspace/shares/{{publish-share.body.shareToken}}.ndjson": {
             "kind": "text",
             "mode": "0600",
-            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid17}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid17}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid17}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"error\",\"count\":1,\"code\":\"WATCH_MEMBER_FAILED\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid18}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid18}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid18}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid19}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid19}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
+            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"error\",\"count\":1,\"code\":\"WATCH_MEMBER_FAILED\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid12}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid12}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid12}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid13}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid13}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
           },
           "workspace/shares/{{publish-share.body.shareToken}}.txt": {
             "kind": "text",
@@ -2229,7 +2127,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid20}}",
+                  "{{uuid14}}",
                   0
                 ]
               ],
@@ -2363,7 +2261,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"count\":3,\"invocationId\":\"{{uuid18}}\",\"kind\":\"watch\",\"requestOrdinal\":8,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"status\":\"unknown\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"count\":3,\"invocationId\":\"{{uuid12}}\",\"kind\":\"watch\",\"requestOrdinal\":8,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"status\":\"unknown\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2371,7 +2269,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid19}}\",\"kind\":\"signal\",\"source\":{\"code\":\"MIXED_SCRIPT_COMMANDS\",\"unavailable\":\"rejected\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid13}}\",\"kind\":\"signal\",\"source\":{\"code\":\"MIXED_SCRIPT_COMMANDS\",\"unavailable\":\"rejected\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2379,7 +2277,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"SIGNAL_INVALID\",\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid19}}\",\"requestOrdinal\":11,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"unknown\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"SIGNAL_INVALID\",\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid13}}\",\"requestOrdinal\":11,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"unknown\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2411,7 +2309,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid17}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return 'synthetic-source-secret'\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid11}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return 'synthetic-source-secret'\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2419,7 +2317,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid17}}\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"returnKind\":\"value\",\"status\":\"ok\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid11}}\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"returnKind\":\"value\",\"status\":\"ok\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2427,7 +2325,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_MEMBER_FAILED\",\"count\":1,\"invocationId\":\"{{uuid17}}\",\"kind\":\"watch\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_MEMBER_FAILED\",\"count\":1,\"invocationId\":\"{{uuid11}}\",\"kind\":\"watch\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2451,7 +2349,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid18}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return read_chat('synthetic-private-target')\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid12}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return read_chat('synthetic-private-target')\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2459,7 +2357,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"PERMISSION_DENIED\",\"denialCause\":\"executor-limit\",\"effectCount\":1,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid18}}\",\"line\":2,\"requestOrdinal\":8,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"error\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"PERMISSION_DENIED\",\"denialCause\":\"executor-limit\",\"effectCount\":1,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid12}}\",\"line\":2,\"requestOrdinal\":8,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"error\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
                 ]
               ],
               "transcript_sessions": [],
@@ -2655,7 +2553,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid21}}",
+                  "{{uuid15}}",
                   0,
                   0
                 ]
@@ -3617,7 +3515,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Chat identity",
+                  "title": "Script: garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3634,7 +3532,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Inter-chat messages",
+                  "title": "Script: garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3651,7 +3549,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Delegated agents",
+                  "title": "Script: garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3668,7 +3566,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Scheduled prompts",
+                  "title": "Script: garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3685,7 +3583,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Tickets",
+                  "title": "Script: garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3702,7 +3600,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Captain",
+                  "title": "Script: garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3719,7 +3617,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "Script: garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3736,7 +3634,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "Script: garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3753,108 +3651,6 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid10}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-message",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid11}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-schedule",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid12}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-ticket",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid13}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-amp",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid14}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-manager",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid15}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
                   "title": "Script: garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
@@ -3862,7 +3658,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid16}}",
+                  "id": "{{uuid10}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -3936,7 +3732,7 @@
           "workspace/shares/{{publish-share.body.shareToken}}.ndjson": {
             "kind": "text",
             "mode": "0600",
-            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid17}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid17}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid17}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"error\",\"count\":1,\"code\":\"WATCH_MEMBER_FAILED\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid18}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid18}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid18}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid19}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid19}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
+            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"error\",\"count\":1,\"code\":\"WATCH_MEMBER_FAILED\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid12}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid12}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid12}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid13}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid13}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
           },
           "workspace/shares/{{publish-share.body.shareToken}}.txt": {
             "kind": "text",
@@ -4077,7 +3873,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid20}}",
+                  "{{uuid14}}",
                   0
                 ]
               ],
@@ -4211,7 +4007,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"count\":3,\"invocationId\":\"{{uuid18}}\",\"kind\":\"watch\",\"requestOrdinal\":8,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"status\":\"unknown\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"count\":3,\"invocationId\":\"{{uuid12}}\",\"kind\":\"watch\",\"requestOrdinal\":8,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"status\":\"unknown\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",
@@ -4219,7 +4015,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid19}}\",\"kind\":\"signal\",\"source\":{\"code\":\"MIXED_SCRIPT_COMMANDS\",\"unavailable\":\"rejected\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid13}}\",\"kind\":\"signal\",\"source\":{\"code\":\"MIXED_SCRIPT_COMMANDS\",\"unavailable\":\"rejected\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",
@@ -4227,7 +4023,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"SIGNAL_INVALID\",\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid19}}\",\"requestOrdinal\":11,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"unknown\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"SIGNAL_INVALID\",\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid13}}\",\"requestOrdinal\":11,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"unknown\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",
@@ -4259,7 +4055,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid17}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return 'synthetic-source-secret'\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid11}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return 'synthetic-source-secret'\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",
@@ -4267,7 +4063,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid17}}\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"returnKind\":\"value\",\"status\":\"ok\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"effectCount\":0,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid11}}\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"returnKind\":\"value\",\"status\":\"ok\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",
@@ -4275,7 +4071,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_MEMBER_FAILED\",\"count\":1,\"invocationId\":\"{{uuid17}}\",\"kind\":\"watch\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_MEMBER_FAILED\",\"count\":1,\"invocationId\":\"{{uuid11}}\",\"kind\":\"watch\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",
@@ -4299,7 +4095,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid18}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return read_chat('synthetic-private-target')\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"invocationId\":\"{{uuid12}}\",\"kind\":\"ordinary\",\"source\":{\"code\":\"return read_chat('synthetic-private-target')\"},\"type\":\"script-request\"},\"message\":\"Agent requested a script\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",
@@ -4307,7 +4103,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"PERMISSION_DENIED\",\"denialCause\":\"executor-limit\",\"effectCount\":1,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid18}}\",\"line\":2,\"requestOrdinal\":8,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"error\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"PERMISSION_DENIED\",\"denialCause\":\"executor-limit\",\"effectCount\":1,\"executorId\":\"remote-synthetic\",\"invocationId\":\"{{uuid12}}\",\"line\":2,\"requestOrdinal\":8,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"returnKind\":\"silent\",\"status\":\"error\",\"type\":\"script-outcome\"},\"message\":\"Script completed.\"}}"
                 ]
               ],
               "transcript_sessions": [],
@@ -4503,7 +4299,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid21}}",
+                  "{{uuid15}}",
                   0,
                   0
                 ]

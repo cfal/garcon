@@ -5,6 +5,19 @@ after the upgrade if the chat had a Script rule set to Ask. Garcon checks
 the saved permissions before delivery. If it reports that the approved
 permissions changed, review the target and schedule the prompt again.
 
+## Replacing XML preambles
+
+Garcon no longer ships the six original `Garcon:` XML preambles, so new
+workspaces do not receive them. Existing copies stay unchanged as custom text
+preambles and can be deleted by the user. An unedited copy that a Canary build
+already marked **Built in** shows an error and is no longer applied; delete it
+and select its replacement in the chats and scheduled prompts that used it.
+
+Use `Script: all calls` for chat identity, `Script: garcon-message` for
+inter-chat messages, `Script: garcon-task` for delegated agents,
+`Script: garcon-schedule` for scheduled prompts, `Script: garcon-ticket`
+for tickets and `Script: garcon-captain` for Captain.
+
 ## Preamble backups and rollback
 
 On first start Garcon keeps the original catalog as `preambles.v1.json` or

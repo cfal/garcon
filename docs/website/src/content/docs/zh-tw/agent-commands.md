@@ -3,7 +3,7 @@ title: "代理程式撰寫的指令"
 description: "了解 Garcon 用來處理識別碼、訊息、委派工作、排程與持久工單的頻內代理程式請求。"
 ---
 
-新的助理請求請使用 [Garcon Script](/zh-tw/garcon-script/)。透過**更多操作 > 設定前置指令**選擇對應的內建 `Script:` 前置指令；若要針對該聊天目前的規則給予專屬指引，則選擇 `Script: all calls`。現有的整合仍可能使用舊版的 `Garcon:` 前置指令發出舊式 XML 指令。輸入框的斜線指令和外部 CLI 各有獨立的進入點。
+新的助理請求請使用 [Garcon Script](/zh-tw/garcon-script/)。透過**更多操作 > 設定前置指令**選擇對應的內建 `Script:` 前置指令；若要針對該聊天目前的規則給予專屬指引，則選擇 `Script: all calls`。現有的整合仍可能發出舊式 XML 指令。輸入框的斜線指令和外部 CLI 各有獨立的進入點。
 
 ## 放置位置與控制項 {#placement-and-controls}
 

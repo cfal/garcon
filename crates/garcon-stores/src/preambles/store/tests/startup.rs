@@ -145,7 +145,7 @@ async fn valid_manual_edit_beats_invalid_pending_and_preserves_other_kind() {
 async fn shipped_install_replaces_only_abandoned_writes() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let bundles = bundled::definitions().unwrap();
+        let bundles = bundled::definitions();
         for (i, name) in [
             "content.txt.new",
             ".script.py.new.123.11111111-1111-4111-8111-111111111111.tmp",

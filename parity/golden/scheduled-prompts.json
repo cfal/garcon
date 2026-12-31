@@ -2107,109 +2107,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Chat identity",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
                   "id": "{{uuid1}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Inter-chat messages",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid2}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Delegated agents",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid3}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Scheduled prompts",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid4}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Tickets",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid5}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Captain",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid6}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2226,7 +2124,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid7}}",
+                  "id": "{{uuid2}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2243,7 +2141,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid8}}",
+                  "id": "{{uuid3}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2260,7 +2158,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid9}}",
+                  "id": "{{uuid4}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2277,7 +2175,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid10}}",
+                  "id": "{{uuid5}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2294,7 +2192,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid11}}",
+                  "id": "{{uuid6}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2311,7 +2209,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid12}}",
+                  "id": "{{uuid7}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2328,7 +2226,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid13}}",
+                  "id": "{{uuid8}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2345,7 +2243,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid14}}",
+                  "id": "{{uuid9}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2362,7 +2260,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid15}}",
+                  "id": "5bdf6aa6-6abe-4e97-8e40-be733a45c340",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -2587,7 +2485,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid16}}",
+                  "{{uuid10}}",
                   0
                 ]
               ],
@@ -2772,7 +2670,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid11}}",
                   0,
                   0
                 ]
@@ -30065,109 +29963,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Chat identity",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
                   "id": "{{uuid1}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Inter-chat messages",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid2}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Delegated agents",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid3}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Scheduled prompts",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid4}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Tickets",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid5}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Garcon: Captain",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid6}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30184,7 +29980,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid7}}",
+                  "id": "{{uuid2}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30201,7 +29997,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid8}}",
+                  "id": "{{uuid3}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30218,7 +30014,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid9}}",
+                  "id": "{{uuid4}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30235,7 +30031,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid10}}",
+                  "id": "{{uuid5}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30252,7 +30048,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid11}}",
+                  "id": "{{uuid6}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30269,7 +30065,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid12}}",
+                  "id": "{{uuid7}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30286,7 +30082,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid13}}",
+                  "id": "{{uuid8}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30303,7 +30099,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid14}}",
+                  "id": "{{uuid9}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30320,7 +30116,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid15}}",
+                  "id": "5bdf6aa6-6abe-4e97-8e40-be733a45c340",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -30488,7 +30284,7 @@
                     "preambleChoice": {
                       "mode": "explicit",
                       "orderedPreambleIds": [
-                        "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87"
+                        "5bdf6aa6-6abe-4e97-8e40-be733a45c340"
                       ]
                     },
                     "projectPath": "{{projectDir}}",
@@ -30747,7 +30543,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid16}}",
+                  "{{uuid10}}",
                   0
                 ]
               ],
@@ -30932,7 +30728,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid11}}",
                   0,
                   0
                 ]
