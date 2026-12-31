@@ -30,7 +30,7 @@ final class CanonicalURLTests: XCTestCase {
 
     func testAmbiguousEngineURLs() {
         for raw in ["127.1/", "127.0.00.1/", "0x7f000001/", "a:080/", "bücher.example/", "a/%2e./",
-                    "a/.%2E/", "a/../", "a/?q='", "a\\@evil.test/", "a?x=/"] {
+                    "a/.%2E/", "a/../", "a/?q='", "a\\@evil.test/", "a?x=/", "a/#bad`fragment"] {
             XCTAssertNil(CanonicalURL.parse("https://" + raw), raw)
         }
     }

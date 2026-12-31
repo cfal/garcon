@@ -5,7 +5,7 @@ import WebKit
 final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     enum Event {
         case committed, routeChanged, inputChanged, backgroundChanged
-        case chooser, reload, close, external(CanonicalURL)
+        case chooser, reload, close, external(URL)
         case failed(String), lost
     }
 
@@ -21,6 +21,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var requestedURL: CanonicalURL?
     private(set) var background = ChooserTheme.background
     private(set) var isLive = false
+    private let finishedNavigations = NSHashTable<WKNavigation>(options: [.weakMemory, .objectPointerPersonality])
     private var committedNavigation: WKNavigation?
     private var load: Load?
     private var generation = 0
@@ -59,7 +60,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     init(deployment: Deployment, timeout: Duration = .seconds(10),
-         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) throws {
+         clock: @escaping () -> TimeInterval = { MonotonicClock.seconds() }) throws {
         self.deployment = deployment
         self.timeout = timeout
         self.clock = clock
@@ -139,19 +140,22 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         start(target, as: .connect)
     }
 
-    func reload() {
+    func reload(target: CanonicalURL? = nil) {
         guard !isRetired, let fallback = lastCommitted else { return }
-        start(isLoading ? fallback : currentURL ?? fallback, as: .reload)
+        start(target ?? (isLoading ? fallback : currentURL ?? fallback), as: .reload)
+    }
+
+    func cancelReload() {
+        guard load == .reload else { return }
+        clearLoad()
+        webView.stopLoading()
+        onEvent?(self, .inputChanged)
     }
 
     private func start(_ target: CanonicalURL, as kind: Load) {
-        generation += 1
-        deadline?.cancel()
+        clearLoad()
         requestedURL = target
         load = kind
-        pendingNavigation = nil
-        denial = nil
-        queuedColor = nil
         resetInput()
         onEvent?(self, .inputChanged)
         guard deployment.allows(target), let url = URL(string: target.text), url.absoluteString == target.text else {
@@ -167,6 +171,10 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             fail("Unable to load the server.")
             return
         }
+        armDeadline()
+    }
+
+    private func armDeadline() {
         let ticket = generation
         deadline = Task { [weak self, timeout] in
             do { try await Task.sleep(for: timeout) } catch { return }
@@ -179,6 +187,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         generation += 1
         deadline?.cancel()
         deadline = nil
+        if let pendingNavigation { finishedNavigations.add(pendingNavigation) }
         pendingNavigation = nil
         load = nil
         requestedURL = nil
@@ -227,22 +236,23 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func receive(_ message: WKScriptMessage) {
         guard !isRetired, message.webView === webView,
               let event = BridgeMessage.parse(message, deployment: deployment) else { return }
-        if case .background(let color) = event, isLoading {
-            queuedColor = color
+        guard lastCommitted != nil else {
+            if case .background(let color) = event, load == .connect { queuedColor = color }
             return
         }
-        guard canInteract else { return }
         switch event {
         case .background(let color): applyBackground(color)
         case .close:
-            if UIApplication.shared.supportsMultipleScenes {
+            if canInteract && UIApplication.shared.supportsMultipleScenes {
                 deferred { if $0.canInteract { $0.onEvent?($0, .close) } }
             }
         case .environment: publishEnvironment(force: true)
         case .steer(let active):
             desiredSteer = active
             onEvent?(self, .inputChanged)
-        case .pointer(let update): webView.pointer.apply(update)
+        case .pointer(let update):
+            if case .suppress = update, !canInteract { return }
+            webView.pointer.apply(update)
         }
     }
 
@@ -292,42 +302,55 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func openNewWindow(_ action: WKNavigationAction) {
         guard canInteract, trustedSource(action), action.request.httpMethod == "GET",
-              !action.shouldPerformDownload, let text = action.request.url?.absoluteString,
-              let target = CanonicalURL.parse(text), popup != text else { return }
-        popup = text
+              !action.shouldPerformDownload, let url = action.request.url,
+              let target = CanonicalURL.parse(url.absoluteString), popup != target.text else { return }
+        popup = target.text
         DispatchQueue.main.async { [weak self] in self?.popup = nil }
         deferred { session in
             guard session.canInteract, let source = session.currentURL else { return }
             if session.deployment.allows(target) {
-                session.start(target, as: .page)
+                if target != source, target.text.prefix(while: { $0 != "#" }) == source.text.prefix(while: { $0 != "#" }) {
+                    session.webView.callAsyncJavaScript("location.assign(target)", arguments: ["target": target.text],
+                                                        in: nil, in: .page, completionHandler: nil)
+                } else {
+                    session.start(target, as: .page)
+                }
             } else if ExternalLinkPolicy.allows(target, from: source, deployment: session.deployment) {
-                session.onEvent?(session, .external(target))
+                session.onEvent?(session, .external(url))
             }
         }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-        guard webView === self.webView, !isRetired, !action.shouldPerformDownload,
-              let text = action.request.url?.absoluteString else { return decisionHandler(.cancel) }
+        guard webView === self.webView, !isRetired, let url = action.request.url else {
+            return decisionHandler(.cancel)
+        }
+        if isLoading && url.scheme == "garcon-host" { return decisionHandler(.cancel) }
+        if action.shouldPerformDownload {
+            decisionHandler(.cancel)
+            if action.targetFrame?.isMainFrame == true, load == .connect || load == .reload {
+                denial = "Unable to load the server."
+            }
+            return
+        }
+        let text = url.absoluteString
         guard let frame = action.targetFrame else {
             decisionHandler(.cancel)
             openNewWindow(action)
             return
         }
         let destination = NavigationPolicy.Destination(text)
-        let redirect = frame.isMainFrame && isLoading && requestedURL.map { $0.text != text } == true
+        let redirect = frame.isMainFrame && action.navigationType == .other && isLoading
+            && requestedURL.map { $0.text != text } == true
         let decision = NavigationPolicy.decide(destination, deployment: deployment, mainFrame: frame.isMainFrame,
             method: action.request.httpMethod ?? "", redirect: redirect, gesture: action.navigationType == .linkActivated)
         decisionHandler(decision == .allow ? .allow : .cancel)
         switch decision {
         case .allow:
-            if frame.isMainFrame, load == nil || load == .page, case .page(let target) = destination,
-               let current = lastCommitted, target.text.split(separator: "#").first != current.text.split(separator: "#").first {
-                requestedURL = target
-            }
+            if frame.isMainFrame, case .page(let target) = destination { requestedURL = target }
         case .deny:
-            if redirect { reject("Server redirected outside its mount.") }
+            if redirect { denial = "Server redirected outside its mount." }
         case .ready: break
         case .chooser, .reload, .prompt:
             guard trustedSource(action), canInteract else { return }
@@ -337,7 +360,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
                 case .chooser: session.onEvent?(session, .chooser)
                 case .reload: session.onEvent?(session, .reload)
                 case .prompt:
-                    if case .page(let target) = destination { session.onEvent?(session, .external(target)) }
+                    session.onEvent?(session, .external(url))
                 default: break
                 }
             }
@@ -360,29 +383,29 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView, !isRetired, let navigation else { return }
-        if pendingNavigation == nil || (load == .page && navigation !== pendingNavigation) {
-            deadline?.cancel()
-            denial = nil
-            queuedColor = nil
-            generation += 1
-            pendingNavigation = navigation
-            load = .page
-            if requestedURL == nil { requestedURL = currentURL }
-            onEvent?(self, .inputChanged)
-        }
+        guard navigation !== pendingNavigation, !finishedNavigations.contains(navigation) else { return }
+        let target = requestedURL ?? currentURL
+        let replacement: Load = load == .reload && !isLive ? .reload : .page
+        clearLoad()
+        pendingNavigation = navigation
+        requestedURL = target
+        load = replacement
+        resetInput()
+        armDeadline()
+        onEvent?(self, .inputChanged)
     }
 
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView, !isRetired, let navigation, pendingNavigation === navigation else { return }
         if let raw = webView.url?.absoluteString,
            CanonicalURL.parse(raw).map(deployment.allows) != true {
-            reject("Server redirected outside its mount.")
+            denial = "Server redirected outside its mount."
         }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard webView === self.webView, !isRetired, let navigation, pendingNavigation === navigation else { return }
-        guard let url = currentURL, denial == nil else {
+        guard let url = currentURL else {
             fail(denial ?? "Server redirected outside its mount.")
             return
         }
@@ -408,9 +431,9 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard webView === self.webView, !isRetired, let navigation, navigation === pendingNavigation else { return }
         let failure = error as NSError
-        if let denial { fail(denial); return }
-        if (failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled)
-            || (failure.domain == "WebKitErrorDomain" && failure.code == 102) {
+        let interrupted = failure.domain == "WebKitErrorDomain" && failure.code == 102
+        if interrupted, let denial { fail(denial); return }
+        if interrupted || (failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled) {
             if load == .page {
                 clearLoad()
                 onEvent?(self, .inputChanged)

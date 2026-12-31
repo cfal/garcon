@@ -113,9 +113,12 @@ test('iOS keyboard bridge deduplicates activation transitions and validates inpu
   expect(() => keyboard.setSteerShortcutActive('yes')).toThrow('Expected keyboard shortcut state');
 });
 
-test('bridge handler name and navigation sentinels match the Rust host constants', () => {
+test('bridge handler name and navigation sentinels match the Rust and Swift host constants', async () => {
+  const swiftMessages = await Bun.file(new URL('../ios/Garcon/Session/BridgeMessage.swift', import.meta.url)).text();
+  const swiftNavigation = await Bun.file(new URL('../ios/Garcon/Policy/NavigationPolicy.swift', import.meta.url)).text();
   for (const [key, name] of Object.entries({ KEYBOARD: 'garconKeyboard', APPEARANCE: 'garconAppearance', POINTER_POLICY: 'garconPointerPolicy', WINDOW: 'garconWindow' })) {
     expect(iosHost).toContain('const ' + key + '_MESSAGE_HANDLER: &str = "' + name + '";');
+    expect(swiftMessages).toContain('"' + name + '"');
     expect(bridge).toContain(name);
   }
   expect(bridge).toContain('messageHandlers?.garconKeyboard?.postMessage');
@@ -125,6 +128,7 @@ test('bridge handler name and navigation sentinels match the Rust host constants
     ['RELOAD_REQUEST', 'garcon-host://reload-server/'],
     ['READY_REQUEST', 'garcon-host://page-ready/'],
   ]) {
+    expect(swiftNavigation).toContain('"' + url + '"');
     expect(platform).toContain(`pub(crate) const ${name}: &str = "${url}";`);
     expect(bridge).toContain(`window.location.assign('${url}')`);
   }

@@ -18,6 +18,11 @@ test('Swift validation jobs build without publishing distribution artifacts', ()
     expect(job.steps.some(step => step.run === 'bun run --cwd native ios:generate')).toBe(true);
     const build = job.steps.find(step => step.run?.includes('xcodebuild ' + action));
     expect(build.run).toContain('CODE_SIGNING_ALLOWED=NO');
+    const suite = job.steps.find(step => step.run?.includes('xcodebuild test'));
+    expect(suite.env.FAMILIES).toBe(id === 'ios-swift' ? 'iPhone' : 'iPhone iPad');
+    expect(suite.run).toContain('select(.version >= [17, 4])');
+    expect(suite.run).toContain('max_by(.version)');
+    expect(suite.run).toContain('for family in $FAMILIES');
     expect(JSON.stringify(job)).not.toContain('upload-artifact');
   }
 });
