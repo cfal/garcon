@@ -446,7 +446,18 @@ final class BrowserSessionTests: XCTestCase {
         try await eventually { !session.webView.isLoading }
         try await session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
         try await eventually { session.steerActive }
+        try await session.runScript("""
+        window.__garconSteerEvents = [];
+        window.addEventListener('garcon-native-key', event => window.__garconSteerEvents.push(event.detail.action);
+        """)
+        let command = try XCTUnwrap(controller.keyCommands?.first { $0.input == "\r" && $0.modifierFlags.contains(.control) })
+        _ = controller.perform(command.action, with: nil)
+        try await eventually {
+            let actions = try await session.webView.evaluateJavaScript("window.__garconSteerEvents") as? [String]
+            return actions == ["steer-or-submit"]
+        }
         controller.chooseInPlace()
+        XCTAssertNil(controller.keyCommands?.first { $0.input == "\r" && $0.modifierFlags.contains(.control) })
         XCTAssertFalse(session.webView.isUserInteractionEnabled)
         XCTAssertTrue(session.webView.accessibilityElementsHidden)
         try await session.runScript("""
@@ -734,7 +745,9 @@ final class BrowserSessionTests: XCTestCase {
         let current = try XCTUnwrap(session.pendingNavigation)
         session.webView(session.webView, didFailProvisionalNavigation: old,
                         withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+        session.webView(session.webView, didCommit: old)
         XCTAssertTrue(session.pendingNavigation === current)
+        XCTAssertEqual(session.document, 1)
         XCTAssertNil(fixture.failure)
         try await fixture.waitForDocument(2)
         fixture.terminate(at: 1)

@@ -284,6 +284,8 @@ test('restored screenshot checks require the route background and reject blank o
   const split = render(x => x < width * .5 ? expected : other);
   expect(() => checkScreen(split, expected)).not.toThrow();
   expect(() => checkScreen(split, other)).not.toThrow();
+  const splitBlack = render((x, y) => x < width * .5 && y >= 150 ? [0, 0, 0] : x < width * .5 ? expected : other);
+  expect(() => checkScreen(splitBlack, expected)).toThrow('Black bottom gap');
   for (const color of [[255, 255, 255], [20, 23, 25], [244, 246, 249], other]) {
     expect(() => checkScreen(render(solid(color)), expected)).toThrow('Expected route background');
   }

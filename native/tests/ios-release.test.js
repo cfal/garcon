@@ -242,6 +242,9 @@ if [[ "$1" == archive ]]; then
   mkdir -p native/ios/build/Garcon.xcarchive
   exit 0
 fi
+if [[ "$1" != -exportArchive || "$2" != -archivePath || "$3" != native/ios/build/Garcon.xcarchive \
+  || "$4" != -exportOptionsPlist || "$5" != native/ios/export_options.plist \
+  || "$6" != -exportPath || "$7" != "$RELEASE_BUILD_DIR/native/artifacts/ios-export" ]]; then exit 1; fi
 printf 'export team=%s\\n' "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"`);
     const env = buildEnv(cwd, {
       CALL_LOG: log, RELEASE_BUILD_DIR: cwd, APPROVED_BUILD_NUMBER: '9',
@@ -312,7 +315,7 @@ test.skipIf(process.platform === 'win32')('release staging verifies synthetic ar
     }
     writeFileSync(resolve(cwd, 'package.json'), read('package.json'));
     writeFileSync(resolve(artifacts, 'ios-export/fixture.ipa'), 'synthetic ipa');
-    for (const name of ['Info.plist', 'PrivacyInfo.xcprivacy', 'Assets.car', 'Garcon', 'embedded.mobileprovision']) {
+    for (const name of ['Info.plist', 'PrivacyInfo.xcprivacy', 'Assets.car', 'Garcon', 'embedded.mobileprovision', 'bridge.js']) {
       writeFileSync(resolve(app, name), 'synthetic');
     }
     const info = makeDeviceInfo();
@@ -359,6 +362,7 @@ if [[ "$input" == profile ]]; then cat "$FIXTURES/profile.json"; else cat "$FIXT
     writeStub(bin, 'ditto', `if [[ "$1" == -x ]]; then
   mkdir -p "$4/Payload"
   cp -R "$ARCHIVE_APP" "$4/Payload/Garcon.app"
+  if [[ -f missing-ipa-bridge ]]; then rm -f "$4/Payload/Garcon.app/bridge.js"; fi
 else
   printf 'symbols' > "$5"
 fi`);
@@ -370,6 +374,8 @@ if [[ "\${FAIL_NM:-false}" == true ]]; then exit 1; fi
 printf '_stat\\n_fstat\\n'`);
     if (patch.missingArchive) rmSync(resolve(cwd, 'native/ios/build'), { recursive: true });
     if (patch.missingIpa) rmSync(resolve(artifacts, 'ios-export/fixture.ipa'));
+    if (patch.missingArchiveBridge) rmSync(resolve(app, 'bridge.js'));
+    if (patch.missingIpaBridge) writeFileSync(resolve(cwd, 'missing-ipa-bridge'), 'true');
     const env = buildEnv(cwd, { FIXTURES: fixtures, ARCHIVE_APP: app, DWARF_BINARY: resolve(dwarf, 'Garcon'),
       RELEASE_BUILD_DIR: cwd, RELEASE_COMMIT: '1'.repeat(40), RELEASE_BUILD_ID: 'synthetic-run', APPROVED_BUILD_NUMBER: '9',
       APPLE_DEVELOPMENT_TEAM: 'TEST', UUID_CALLS: uuidCalls, ...patch });
@@ -413,6 +419,7 @@ printf '_stat\\n_fstat\\n'`);
     [{ IPA_UUID: '12345678-1234-1234-1234-123456789def' }, 'Symbol UUID mismatch'],
     [{ invalidPrivacy: true }, 'Invalid privacy manifest'], [{ APPROVED_BUILD_NUMBER: '10' }, 'Invalid build'],
     [{ missingArchive: true }, 'iOS release verification failed'], [{ missingIpa: true }, 'Expected exactly one matching release artifact'],
+    [{ missingArchiveBridge: 'true' }, 'Missing native bridge'], [{ missingIpaBridge: 'true' }, 'Missing native bridge'],
   ]) {
     const failed = runStage(patch);
     expect(failed.code, failed.output).toBe(1);

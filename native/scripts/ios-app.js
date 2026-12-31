@@ -124,16 +124,26 @@ export async function validateSimulatorApp(app) {
 }
 
 export function checkScreen({ width, height, data }, background) {
+  const columns = new Set(background ? [] : Array.from({ length: width }, (_, x) => x));
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) {
+      const i = (y * width + x) * 4;
+      if (background && matchesColor(data, i, background)) {
+        columns.add(x);
+        break;
+      }
+    }
+  }
   let colored = 0;
   for (let y = 0; y < height; y++) {
     let black = 0;
-    for (let x = 0; x < width; x++) {
+    for (const x of columns) {
       const i = (y * width + x) * 4;
       const r = data[i], g = data[i + 1], b = data[i + 2];
       if (Math.max(r, g, b) < 10) black++;
       if (background && matchesColor(data, i, background)) colored++;
     }
-    if (y > height * .7 && black > width * .92) throw new Error('Black bottom gap');
+    if (y > height * .7 && columns.size > 0 && black > columns.size * .92) throw new Error('Black bottom gap');
   }
   if (colored <= width * height / 3) throw new Error('Expected route background missing');
 }
