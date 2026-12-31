@@ -377,7 +377,9 @@ or another scene when one is available.
 Process recovery reloads the last committed in-mount route once after a
 content-process termination. A failed recovery dispatch, ten seconds without a
 commit, or a second termination within 15 seconds returns only that scene to the
-native chooser and preserves its saved binding.
+native chooser and preserves its saved binding. Exiting and reopening the app
+remains the recovery path when the WebView itself is unusable. Physical
+failed-load, retry, and background/resume behavior remains unverified.
 
 On iPhone, Open server presents the chooser over the current page. Cancel
 resumes that page. On iPad, a new chooser scene can return focus to its
