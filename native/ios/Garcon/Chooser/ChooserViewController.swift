@@ -43,11 +43,14 @@ struct ChooserView: View {
             .toolbar {
                 if state.model.canCancel {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { _ = perform(.cancel) }
+                        Button("Cancel") {
+                            firstLaunchAddress = ""
+                            _ = perform(.cancel)
+                        }
                     }
                 }
             }
-            .sheet(item: $sheet) { mode in
+            .sheet(item: $sheet, onDismiss: { actionError = nil }) { mode in
                 ChooserSheet(mode: mode, perform: handler)
             }
         }
@@ -73,7 +76,7 @@ struct ChooserView: View {
                     Button("Retry") { _ = perform(.retry) }
                 }
             }
-        } else if state.model.servers.isEmpty || !firstLaunchAddress.isEmpty {
+        } else if state.model.servers.isEmpty || (state.model.status == .selection && !firstLaunchAddress.isEmpty) {
             FirstLaunchView(address: $firstLaunchAddress, perform: handler)
         } else {
             List {
