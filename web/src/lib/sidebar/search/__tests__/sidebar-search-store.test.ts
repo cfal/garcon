@@ -8,6 +8,7 @@ import {
 	EMPTY_TRANSCRIPT_SEARCH_INVALIDATION,
 	transcriptSearchInvalidationProjection,
 } from '$lib/sidebar/search/transcript-search-invalidation.js';
+import { mergeTranscriptMatches } from '$lib/sidebar/search/transcript-search-merge.js';
 import type { SavedChatSearch } from '$lib/api/settings';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import { ApiError } from '$lib/api/client';
@@ -933,6 +934,25 @@ describe('SidebarSearchStore', () => {
 			expect(store.transcript.transcriptSearchResults.map((result) => result.chatId)).toEqual([
 				'c2',
 			]);
+		});
+
+		it('checks facets only for live transcript hits absent from metadata matches', () => {
+			const query = 'needle project:garcon';
+			const pathReads: string[] = [];
+			const chats = Array.from({ length: 2_000 }, (_, index) => ({
+				...makeChat({ id: `c${index}` }),
+				get projectPath(): string {
+					pathReads.push(this.id);
+					return this.id === 'c2' ? '/other' : '/garcon';
+				},
+			}));
+			const results = ['c0', 'deleted', 'c3', 'c2', 'c1'].map(makeSearchResult);
+
+			const merged = mergeTranscriptMatches(query, [chats[0]], chats, { query, results });
+
+			expect(pathReads).toHaveLength(3);
+			expect(pathReads.sort()).toEqual(['c1', 'c2', 'c3']);
+			expect(merged.map((chat) => chat.id)).toEqual(['c0', 'c3', 'c1']);
 		});
 
 		it('adds transcript-only matches after metadata matches for the same query', async () => {
