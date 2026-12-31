@@ -101,16 +101,16 @@ export interface TextEditorOptions {
 	onInput?(doc: Text, caret: number): void;
 }
 
-function textExtensions(options: TextEditorOptions, onSave: () => void): Extension {
+function textExtensions({ placeholder: hint, onInput }: TextEditorOptions, onSave: () => void): Extension {
 	return [
 		EditorView.contentAttributes.of({
 			spellcheck: 'true',
 			autocorrect: 'on',
 			autocapitalize: 'sentences',
 		}),
-		options.placeholder
+		hint
 			? [
-					placeholder(options.placeholder),
+					placeholder(hint),
 					EditorView.theme({
 						'&': { backgroundColor: 'transparent' },
 						'.cm-activeLine': { backgroundColor: 'transparent' },
@@ -135,25 +135,27 @@ function textExtensions(options: TextEditorOptions, onSave: () => void): Extensi
 				},
 			}),
 		),
-		EditorView.updateListener.of((update) => {
-			if (update.view.composing) return;
-			if (
-				update.transactions.some(
-					(tr) => tr.isUserEvent('input.type') && !tr.isUserEvent('input.type.compose'),
-				)
-			)
-				options.onInput?.(update.state.doc, update.state.selection.main.head);
-		}),
+		onInput
+			? EditorView.updateListener.of((update) => {
+					if (update.view.composing) return;
+					if (
+						update.transactions.some(
+							(tr) => tr.isUserEvent('input.type') && !tr.isUserEvent('input.type.compose'),
+						)
+					)
+						onInput(update.state.doc, update.state.selection.main.head);
+				})
+			: [],
 	];
 }
 
 export function createWorkflowEditor(
 	view: CodeEditorViewState,
-	settings: EditorPresentationSettings,
+	readSettings: () => EditorPresentationSettings,
 	onSave: () => void,
 	text?: TextEditorOptions,
 ): CodeEditorController {
-	return new CodeEditorController(view, settings, onSave, [
+	return new CodeEditorController(view, readSettings, onSave, [
 		text ? textExtensions(text, onSave) : [],
 		ownerExtensions(onSave),
 	]);

@@ -316,9 +316,6 @@
 		{#key form}<ScheduledPromptText
 				{form}
 				autofocus={!saved && !appShell.isMobile}
-				snippetContext={form.snippetContext}
-				snippetContextKey={form.snippetContextKey}
-				snippetTrigger={form.executionPolicy === 'conversation' ? localSettings.snippetTrigger : ''}
 				onSave={() => void save()}
 			/>{/key}
 	{/snippet}

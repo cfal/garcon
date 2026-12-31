@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sourceEditorSettings } from '$lib/files/editor/preference-definitions.js';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 	setExecutorsTestContext([
@@ -151,21 +152,10 @@
 	session.content = initial.content;
 	session.baseline = session.content;
 	if (session.rendererMode !== 'image') {
-		session.editor = new CodeEditorController(session, {
+		session.editor = new CodeEditorController(session, () => ({
+			...sourceEditorSettings(localSettings),
 			editorThemeId: 'standard-light',
-			get wordWrap() {
-				return localSettings.codeEditorWordWrap;
-			},
-			get showLineNumbers() {
-				return localSettings.codeEditorLineNumbers;
-			},
-			get fontSize() {
-				return Number(localSettings.codeEditorFontSize);
-			},
-			get vimMode() {
-				return localSettings.codeEditorVimMode;
-			},
-		});
+		}));
 	}
 
 	setSurfaceFrameBridge(() => frameBridge);

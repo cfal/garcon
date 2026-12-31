@@ -109,11 +109,7 @@
 		});
 	});
 
-	$effect(() => {
-		view.trackSettings();
-		const controller = view.editor;
-		untrack(() => controller?.reconfigure());
-	});
+	$effect(() => view.editor?.reconfigure());
 
 	function editorShortcut(event: KeyboardEvent) {
 		if (event === vimEscape) {

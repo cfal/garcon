@@ -48,7 +48,7 @@ const response = {
 
 function fixture(catalogs: SnippetCatalogLookups = {}) {
 	const input = { prompt: 'Before selected after', key: 'new-chat:/repo' };
-	const onInsert = vi.fn((_text: string, _range: { start: number; end: number }) => true);
+	const onInsert = vi.fn((_text: string, _range: { from: number; to: number }) => true);
 	const onPendingChange = vi.fn();
 	const onSourceChanged = vi.fn();
 	const controller = new ScheduledPromptSnippets({
@@ -83,8 +83,8 @@ describe('scheduled prompt snippets', () => {
 		controller.open(7, 15);
 		expect(await controller.insert(localItem, 'API')).toBe('inserted');
 		expect(onInsert).toHaveBeenCalledWith('Review API on {{current_date}} for {{chat_id}}', {
-			start: 7,
-			end: 15,
+			from: 7,
+			to: 15,
 		});
 		expect(await controller.insert(localPreamble, '')).toBe('inserted');
 		expect(expand).not.toHaveBeenCalled();
@@ -125,7 +125,7 @@ describe('scheduled prompt snippets', () => {
 			arguments: { type: 'value', value: 'API' },
 			context: { type: 'scheduled-prompt', target: { type: 'new-chat', projectPath: '/repo' } },
 		});
-		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { start: 7, end: 15 });
+		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { from: 7, to: 15 });
 		expect(onPendingChange.mock.calls).toEqual([[true], [false]]);
 	});
 
@@ -136,7 +136,7 @@ describe('scheduled prompt snippets', () => {
 		expect(controller.palette.isOpen).toBe(true);
 		expect(controller.palette.initialQuery).toBe('review');
 		expect(await controller.insert(serverItem, '')).toBe('inserted');
-		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { start: 7, end: 15 });
+		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { from: 7, to: 15 });
 	});
 
 	it('detects input before its parent prompt prop updates', async () => {
@@ -147,7 +147,7 @@ describe('scheduled prompt snippets', () => {
 		expect(controller.palette.initialQuery).toBe('');
 		input.prompt = 'Before ;; after';
 		expect(await controller.insert(serverItem, '')).toBe('inserted');
-		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { start: 7, end: 9 });
+		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { from: 7, to: 9 });
 	});
 
 	it.each(['edit', 'target', 'close'])('discards a delayed response after %s', async (change) => {

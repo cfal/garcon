@@ -142,16 +142,14 @@ test('New Chat grows from one line and a scheduled prompt fills its panel', asyn
       });
       await browserExpect.poll(gaps).toEqual({ left: 1, right: 1, top: 1, bottom: 0, panelBottom: 1 });
       const height = await scroller.evaluate(element => element.clientHeight);
-      await prompt.press('Control+a');
-      await page.keyboard.insertText(Array.from({ length: 60 }, () => 'Synthetic scheduled line').join('\n'));
+      await prompt.fill(Array.from({ length: 60 }, () => 'Synthetic scheduled line').join('\n'));
       await browserExpect.poll(() => scroller.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
       expect(await scroller.evaluate(element => element.clientHeight)).toBe(height);
       await scroller.evaluate(element => { element.scrollTop = 0; });
       await scroller.hover();
       await page.mouse.wheel(0, 200);
       await browserExpect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
-      await prompt.press('Control+a');
-      await page.keyboard.insertText('Synthetic restored prompt');
+      await prompt.fill('Synthetic restored prompt');
       await browserExpect.poll(() => scroller.evaluate(element => element.scrollHeight)).toBe(height);
     }
     assertNoBrowserErrors();

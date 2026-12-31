@@ -53,8 +53,7 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await capture('desktop-options');
     await editor.getByRole('tab', { name: 'Prompt' }).click();
     const prompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
-    await prompt.press('Control+a');
-    await prompt.pressSequentially('Before selected after');
+    await prompt.fill('Before selected after');
     await prompt.press('Control+Home');
     for (let i = 0; i < 7; i++) await prompt.press('ArrowRight');
     for (let i = 0; i < 8; i++) await prompt.press('Shift+ArrowRight');
@@ -92,8 +91,7 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await picker.getByText('Daily code review', { exact: true }).click();
     await editor.getByRole('tab', { name: 'Prompt' }).click();
     const existingPrompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
-    await existingPrompt.press('Control+a');
-    await existingPrompt.pressSequentially(';;');
+    await existingPrompt.fill(';;');
     palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
     await palette.getByRole('combobox').fill('daily-review');
     await palette.getByRole('combobox').press('Enter');
@@ -176,8 +174,7 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     const edited = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true });
     await browserExpect(edited.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
     await browserExpect(edited.locator('#scheduled-prompt-text')).toHaveText(submitted + ' later');
-    await edited.locator('#scheduled-prompt-text').press('Control+a');
-    await edited.locator('#scheduled-prompt-text').pressSequentially(submitted);
+    await edited.locator('#scheduled-prompt-text').fill(submitted);
     await browserExpect(edited.getByText('Saved', { exact: true })).toBeAttached();
     await page.getByRole('button', { name: 'Back to scheduled prompts' }).click();
     await list.waitFor();
@@ -196,8 +193,7 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     const directoryPicker = page.getByRole('dialog', { name: 'Select Directory', exact: true });
     if (await directoryPicker.isVisible()) await directoryPicker.getByRole('button', { name: 'Cancel', exact: true }).click();
     await reopened.getByRole('tab', { name: 'Prompt' }).click();
-    await reopened.getByRole('textbox', { name: 'Prompt', exact: true }).press('Control+a');
-    await reopened.getByRole('textbox', { name: 'Prompt', exact: true }).pressSequentially(newChatText);
+    await reopened.getByRole('textbox', { name: 'Prompt', exact: true }).fill(newChatText);
     await browserExpect(reopened.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
     await reopened.getByRole('button', { name: 'Editor settings' }).click();
     await page.getByRole('menuitemcheckbox', { name: 'Vim mode' }).click();

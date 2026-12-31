@@ -741,12 +741,12 @@ describe('createWorkspaceServices', () => {
 			'command-editor',
 		);
 		session.content = 'local text';
-		const controller = new CodeEditorController(session, {
+		const controller = new CodeEditorController(session, () => ({
 			editorThemeId: 'standard-light',
 			wordWrap: false,
 			showLineNumbers: true,
 			fontSize: 14,
-		});
+		}));
 		session.editor = controller;
 		vi.spyOn(services.files, 'get').mockReturnValue(session);
 		const host = document.createElement('div');

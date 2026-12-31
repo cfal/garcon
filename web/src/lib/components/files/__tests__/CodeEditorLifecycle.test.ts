@@ -6,11 +6,17 @@ import { FileDocumentState } from '$lib/files/documents/file-document-state.svel
 import { FileViewSession } from '$lib/files/sessions/file-view-session.svelte.js';
 import { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
 import { FileDocumentIoCoordinator } from '$lib/files/persistence/file-document-io-coordinator.js';
-import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 import CodeEditorLifecycleTestHost from './CodeEditorLifecycleTestHost.svelte';
 
 afterEach(cleanup);
+
+const getEditorSettings = () => ({
+	editorThemeId: 'standard-light' as const,
+	wordWrap: false,
+	showLineNumbers: true,
+	fontSize: 14,
+});
 
 describe('CodeEditor lifecycle', () => {
 	it('reconfigures once per read-only transition during a mounted disk refresh', async () => {
@@ -25,27 +31,20 @@ describe('CodeEditor lifecycle', () => {
 		file.content = file.baseline = 'initial';
 		file.loadedRevision = 'v1:initial';
 		const session = new FileViewSession(file);
-		const settings = createLocalSettingsStore();
-		const editorSettings = {
-			editorThemeId: 'standard-light',
-			wordWrap: false,
-			showLineNumbers: true,
-			fontSize: 14,
-		} as const;
-		const controller = new CodeEditorController(session, editorSettings);
+		const controller = new CodeEditorController(session, getEditorSettings);
 		session.editor = controller;
 		const reconfigure = vi.spyOn(controller, 'reconfigure');
 		const disk = Promise.withResolvers<{ content: string; path: string; revision: string }>();
 		const io = new FileDocumentIoCoordinator({
 			getSession: (id) => (id === session.id ? session : null),
 			getDocument: (id) => (id === file.id ? file : null),
-			getEditorSettings: () => editorSettings,
+			getEditorSettings,
 			readText: () => disk.promise,
 			isDocumentVisible: () => true,
 		});
 		const bridge = new SurfaceFrameBridge();
 		const activated = bridge.activate(true);
-		const rendered = render(CodeEditorLifecycleTestHost, { session, settings, bridge });
+		const rendered = render(CodeEditorLifecycleTestHost, { session, bridge });
 		try {
 			await activated;
 			await waitFor(() => expect(controller.isAttached).toBe(true));
@@ -80,17 +79,11 @@ describe('CodeEditor lifecycle', () => {
 			);
 			documentState.content = 'local edit';
 			const session = new FileViewSession(documentState);
-			const settings = createLocalSettingsStore();
-			const controller = new CodeEditorController(session, {
-				editorThemeId: 'standard-light',
-				wordWrap: false,
-				showLineNumbers: true,
-				fontSize: 14,
-			});
+			const controller = new CodeEditorController(session, getEditorSettings);
 			session.editor = controller;
 			const bridge = new SurfaceFrameBridge();
 			const activated = bridge.activate(waitForProvider);
-			const rendered = render(CodeEditorLifecycleTestHost, { session, settings, bridge });
+			const rendered = render(CodeEditorLifecycleTestHost, { session, bridge });
 			try {
 				await activated;
 				await waitFor(() => expect(controller.isAttached).toBe(true));
@@ -121,12 +114,7 @@ describe('CodeEditor lifecycle', () => {
 				bridge.deactivate();
 				await waitFor(() => expect(rendered.getByText('Ln 1, Col 6')).toBeTruthy());
 				const sibling = new FileViewSession(documentState);
-				const siblingController = new CodeEditorController(sibling, {
-					editorThemeId: 'standard-light',
-					wordWrap: false,
-					showLineNumbers: true,
-					fontSize: 14,
-				});
+				const siblingController = new CodeEditorController(sibling, getEditorSettings);
 				const siblingHost = document.createElement('div');
 				document.body.append(siblingHost);
 				try {

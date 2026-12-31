@@ -29,6 +29,12 @@
 		promptError: null,
 		promptTransformPending: false,
 		targetType: 'new-chat' as const,
+		executionPolicy: 'conversation' as const,
+		snippetContextKey: 'test',
+		snippetContext: {
+			type: 'scheduled-prompt' as const,
+			target: { type: 'new-chat' as const, projectPath: '/repo', executorId: 'local' },
+		},
 	});
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	const localSettings = new LocalSettingsStore();
@@ -42,16 +48,6 @@
 
 <svelte:window onkeydowncapture={(event) => transientLayers.handleEscape(event)} />
 <div inert={transientLayers.makesMainInert}>
-	<ScheduledPromptField
-		{form}
-		snippetTrigger=";;"
-		snippetContextKey="test"
-		autofocus={false}
-		onSave={() => {}}
-		snippetContext={{
-			type: 'scheduled-prompt',
-			target: { type: 'new-chat', projectPath: '/repo' },
-		}}
-	/>
+	<ScheduledPromptField {form} autofocus={false} onSave={() => {}} />
 </div>
 <output data-testid="prompt-draft">{form.prompt}</output>

@@ -35,7 +35,7 @@ async function editor(document = documentState()) {
 		vimMode: true,
 	};
 	const save = vi.fn();
-	const controller = new CodeEditorController(session, settings, save);
+	const controller = new CodeEditorController(session, () => settings, save);
 	const host = window.document.createElement('div');
 	window.document.body.append(host);
 	controller.attach(host);

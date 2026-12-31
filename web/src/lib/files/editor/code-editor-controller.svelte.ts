@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import * as m from '$lib/paraglide/messages.js';
 import {
 	EditorView,
@@ -242,7 +243,7 @@ export class CodeEditorController {
 
 	constructor(
 		readonly session: CodeEditorViewState,
-		private readonly settings: EditorPresentationSettings,
+		private readonly readSettings: () => EditorPresentationSettings,
 		private readonly onSave?: () => void,
 		private readonly ownerExtensions: Extension = [],
 	) {
@@ -340,7 +341,8 @@ export class CodeEditorController {
 		let editorState = storedState
 			? this.#stateWithCanonicalDocument(storedState)
 			: this.createState(this.#runtime.canonicalState.doc);
-		const extensions = this.dynamicExtensions();
+		const settings = this.readSettings();
+		const extensions = this.dynamicExtensions(settings);
 		if (this.#dynamicCompartment.get(editorState) !== extensions) {
 			editorState = editorState.update({
 				effects: this.#dynamicCompartment.reconfigure(extensions),
@@ -366,7 +368,7 @@ export class CodeEditorController {
 		});
 		this.#view = attachedView;
 		attachedView.scrollDOM.addEventListener('scroll', this.#handleScroll, { passive: true });
-		this.#configureVim();
+		this.#configureVim(settings);
 		void this.applyLanguage();
 		attachedView.requestMeasure({
 			key: this,
@@ -412,17 +414,21 @@ export class CodeEditorController {
 	}
 
 	reconfigure(): void {
+		const settings = this.readSettings();
+		const readOnly = this.#readOnly;
 		const view = this.#view;
 		if (!view) return;
-		const extensions = this.dynamicExtensions();
-		if (this.#dynamicCompartment.get(view.state) !== extensions) {
-			view.dispatch({ effects: this.#dynamicCompartment.reconfigure(extensions) });
-		}
-		this.#configureVim();
+		untrack(() => {
+			const extensions = this.dynamicExtensions(settings, readOnly);
+			if (this.#dynamicCompartment.get(view.state) !== extensions) {
+				view.dispatch({ effects: this.#dynamicCompartment.reconfigure(extensions) });
+			}
+			this.#configureVim(settings);
+		});
 	}
 
-	#configureVim(): void {
-		const enabled = Boolean(this.settings.vimMode);
+	#configureVim(settings: EditorPresentationSettings): void {
+		const enabled = Boolean(settings.vimMode);
 		if (enabled === this.#vimEnabled) return;
 		this.#vimEnabled = enabled;
 		this.vim.configure(enabled);
@@ -565,9 +571,10 @@ export class CodeEditorController {
 	}
 
 	private createState(content: Text, selection?: EditorSelection): EditorState {
+		const settings = this.readSettings();
 		const editorState = EditorState.create({
 			doc: content,
-			selection: selection ?? (this.settings.text ? { anchor: content.length } : undefined),
+			selection: selection ?? (settings.text ? { anchor: content.length } : undefined),
 			extensions: [
 				this.vim.compartment.of([]),
 				EditorState.allowMultipleSelections.of(true),
@@ -612,21 +619,23 @@ export class CodeEditorController {
 					...retainedDefaultKeymap,
 					...retainedSearchKeymap,
 					...foldKeymap,
-					...(this.settings.text ? [] : [{ key: 'Tab', run: indentMore, shift: indentLess }]),
+					...(settings.text ? [] : [{ key: 'Tab', run: indentMore, shift: indentLess }]),
 				]),
 				this.#languageCompartment.of([]),
 				editorFont(SYSTEM_EDITOR_FONT),
 				editorChrome,
 				this.ownerExtensions,
-				this.#dynamicCompartment.of(this.dynamicExtensions()),
+				this.#dynamicCompartment.of(this.dynamicExtensions(settings)),
 			],
 		});
 		return editorState;
 	}
 
-	private dynamicExtensions(): Extension[] {
-		const { fontSize, editorThemeId, showLineNumbers, wordWrap } = this.settings;
-		const readOnly = this.#readOnly;
+	private dynamicExtensions(
+		settings: EditorPresentationSettings,
+		readOnly = this.#readOnly,
+	): Extension[] {
+		const { fontSize, editorThemeId, showLineNumbers, wordWrap } = settings;
 		const current = this.#presentation;
 		if (
 			current &&
@@ -643,7 +652,7 @@ export class CodeEditorController {
 			editorThemeExtension(editorThemeId),
 		];
 		if (showLineNumbers) extensions.push(lineNumbers());
-		if (showLineNumbers || !this.settings.text) extensions.push(foldGutter());
+		if (showLineNumbers || !settings.text) extensions.push(foldGutter());
 		if (wordWrap) extensions.push(EditorView.lineWrapping);
 		if (readOnly) extensions.push(EditorState.readOnly.of(true));
 		this.#presentation = {
