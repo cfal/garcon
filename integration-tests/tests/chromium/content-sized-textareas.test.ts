@@ -5,6 +5,7 @@ import { closeChromiumBrowser, withChromiumFixture, type ChromiumFixture } from 
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { setTypography } from '../../support/typography.js';
+import { setViewportAndFit } from '../../support/viewport-fit.js';
 
 async function withVisibleScrollbars(name: string, run: (fixture: ChromiumFixture) => Promise<void>): Promise<void> {
   const browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
@@ -120,15 +121,32 @@ test('New Chat grows from one line and a scheduled prompt fills its panel', asyn
     await page.getByRole('button', { name: 'More actions', exact: true }).first().click();
     await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
     await page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true }).getByRole('button', { name: 'Edit Synthetic restored prompt', exact: true }).first().click();
-    const prompt = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true }).getByRole('textbox', { name: 'Prompt', exact: true });
+    const editor = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true });
+    const prompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
     await browserExpect(prompt).toHaveValue('Synthetic restored prompt');
     for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: 900 });
+      await setViewportAndFit(page, editor, { width, height: 900 });
+      const gaps = () => prompt.evaluate(element => {
+        const panel = element.parentElement!.parentElement!.getBoundingClientRect();
+        const toolbar = element.previousElementSibling!.getBoundingClientRect();
+        const field = element.getBoundingClientRect();
+        return {
+          left: Math.round(field.left - panel.left),
+          right: Math.round(panel.right - field.right),
+          top: Math.round(field.top - panel.top),
+          bottom: Math.round(toolbar.top - field.bottom),
+          panelBottom: Math.round(panel.bottom - toolbar.bottom),
+        };
+      });
+      await browserExpect.poll(gaps).toEqual({ left: 1, right: 1, top: 1, bottom: 0, panelBottom: 1 });
       const height = await prompt.evaluate(element => element.clientHeight);
-      expect(height).toBeGreaterThan(90);
       await prompt.fill(Array.from({ length: 60 }, () => 'Synthetic scheduled line').join('\n'));
       await browserExpect.poll(() => prompt.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
       expect(await prompt.evaluate(element => element.clientHeight)).toBe(height);
+      await prompt.evaluate(element => { element.scrollTop = 0; });
+      await prompt.hover();
+      await page.mouse.wheel(0, 200);
+      await browserExpect.poll(() => prompt.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
       await prompt.fill('Synthetic restored prompt');
       expect(await prompt.evaluate(element => element.scrollHeight)).toBe(height);
     }

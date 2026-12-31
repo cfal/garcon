@@ -246,6 +246,8 @@ test('a schedule link leaves a preamble draft open above Destination', async () 
     await page.getByRole('button', { name: 'More actions', exact: true }).first().click();
     await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'New', exact: true }).click();
+    await page.locator('#scheduled-prompt-name').fill('Keep schedule draft');
+    await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Draft schedule prompt');
     await page.getByRole('tab', { name: 'Destination' }).click();
     await page.getByRole('button', { name: 'Edit preambles' }).click();
     await page.getByRole('button', { name: 'Manage preambles' }).click();
@@ -265,6 +267,22 @@ test('a schedule link leaves a preamble draft open above Destination', async () 
     await linked;
     await browserExpect(page).toHaveURL(before);
     await browserExpect(title).toHaveValue('Work in progress');
+    await page.getByRole('button', { name: 'Back to preambles', exact: true }).click();
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    const preambles = page.getByRole('dialog', { name: 'Preambles', exact: true });
+    await browserExpect(preambles.locator('#preamble-title')).toHaveCount(0);
+    await preambles.locator('[data-slot="dialog-close"]').click();
+    await browserExpect(preambles).not.toBeVisible();
+    const picker = page.locator('[data-slot="new-chat-preamble-selection-dialog"]');
+    await browserExpect(picker).toBeVisible();
+    await picker.locator('[data-slot="new-chat-preamble-cancel"]').click();
+    await browserExpect(picker).not.toBeVisible();
+    const schedule = page.getByRole('dialog', { name: 'Add Scheduled Prompt', exact: true });
+    await browserExpect(schedule).toBeVisible();
+    await browserExpect(schedule.locator('#scheduled-prompt-name')).toHaveValue('Keep schedule draft');
+    await browserExpect(schedule.locator('#scheduled-prompt-text')).toHaveValue('Draft schedule prompt');
+    await browserExpect(schedule.getByRole('tab', { name: 'Destination', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await browserExpect(schedule.locator('#scheduled-project-path')).toBeVisible();
   });
 }, 90_000);
 

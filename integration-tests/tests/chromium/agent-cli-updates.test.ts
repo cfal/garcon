@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
+import { test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { IntegrationDirectories } from '../../support/integration-fixture.js';
+import { setViewportAndFit } from '../../support/viewport-fit.js';
 
 const PACKAGE = '@anthropic-ai/claude-code';
 const INSTALLED_VERSION = '2.1.285';
@@ -49,10 +50,9 @@ test('Settings updates an outdated Claude Code CLI and reports the result', asyn
     await page.screenshot({ path: join(artifacts, 'agent-cli-updates-succeeded.png') });
 
     phase('fitting a mobile dialog');
-    await page.setViewportSize({ width: 390, height: 844 });
-    await claude.scrollIntoViewIfNeeded();
     const panel = dialog.getByRole('tabpanel');
-    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await setViewportAndFit(page, panel, { width: 390, height: 844 });
+    await claude.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(artifacts, 'agent-cli-updates-mobile.png') });
   }, undefined, {
     resolveServerEnvironment: (directories) => ({

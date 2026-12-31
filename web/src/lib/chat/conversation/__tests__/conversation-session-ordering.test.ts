@@ -13,6 +13,8 @@ import { ApiError } from '$lib/api/client.js';
 import { createQueuedInput, runChat } from '$lib/api/chats.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
 import { trackScriptPolicyWrite } from '../script-policy-write-barrier.js';
+import { ChatDraftStore } from '../../composer/chat-draft-store.svelte.js';
+import { ComposerState } from '../../composer/composer.svelte.js';
 
 function runResponse() {
 	return {
@@ -74,6 +76,42 @@ describe('ConversationSessionController submission ordering', () => {
 		expect(second.chatState.localNotices).toEqual([]);
 		expect(second.composerState.inputText).toBe('');
 		expect(second.composerState.clearAfterSubmit).toHaveBeenCalledOnce();
+	});
+
+	const chipIds = ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000a1'];
+
+	function draftWithTwoChips() {
+		const { deps } = createDeps();
+		const composer = new ComposerState(new ChatDraftStore(), { activeChatId: 'chat-1' });
+		composer.inputText = 'follow up';
+		composer.preambles = chipIds.map((id, index) => ({ id, name: index === 0 ? 'second' : 'first' }));
+		return { composer, session: new ConversationSessionController({ ...deps, composerState: composer }) };
+	}
+
+	it('passes the same ordered chips to run and the busy queue fallback', async () => {
+		const { session } = draftWithTwoChips();
+		mockRunChat.mockRejectedValueOnce(busy);
+		mockCreateQueuedInput.mockResolvedValueOnce(queueResponse());
+
+		await expect(session.submitForChat('chat-1')).resolves.toBe('accepted');
+
+		expect(mockRunChat).toHaveBeenCalledOnce();
+		expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+		expect(mockRunChat.mock.calls[0][0].addPreambleIds).toEqual(chipIds);
+		expect(mockCreateQueuedInput.mock.calls[0][0].addPreambleIds).toEqual(mockRunChat.mock.calls[0][0].addPreambleIds);
+	});
+
+	it('restores both chips when the busy queue fallback refuses', async () => {
+		const { composer, session } = draftWithTwoChips();
+		mockRunChat.mockRejectedValueOnce(busy);
+		mockCreateQueuedInput.mockRejectedValueOnce(new ApiError(409, 'Queue refused', 'SESSION_BUSY'));
+
+		await expect(session.submitForChat('chat-1')).resolves.toBe('rejected');
+
+		expect(mockRunChat).toHaveBeenCalledOnce();
+		expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+		expect(composer.preambles.map(chip => chip.id)).toEqual(chipIds);
+		expect(composer.inputText).toBe('follow up');
 	});
 
 	it('restores the draft and shows only the queue error if both routes refuse it', async () => {

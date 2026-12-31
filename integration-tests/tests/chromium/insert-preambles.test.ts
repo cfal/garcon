@@ -88,6 +88,7 @@ test('adds scripts in a new chat and with run, steer and queue', async () => {
           await browserExpect(input).toHaveValue(text);
         }
         const endpoint = '**/api/v1/chats/' + (route === 'queue' ? 'queue/entries' : route);
+        let expectedScripts = scripts;
         if (route === 'steer') {
           await input.fill('/help');
           await fixture.withExpectedConsoleErrors([/Failed to load resource: .* 422.*/], async () => {
@@ -101,17 +102,21 @@ test('adds scripts in a new chat and with run, steer and queue', async () => {
           await browserExpect(chips).toHaveCount(3);
           await browserExpect(input).toHaveValue('/help');
           await input.fill(text);
-        }
-        expect(await selection()).toEqual(route === 'steer' ? scripts : []);
+          expect(await selection()).toEqual(scripts);
+          await chips.nth(1).getByRole('button').click();
+          await browserExpect(chips).toHaveCount(2);
+          expectedScripts = [scripts[0], scripts[2]];
+          await browserExpect.poll(selection).toEqual(expectedScripts);
+        } else expect(await selection()).toEqual([]);
         const response = page.waitForResponse(endpoint);
         if (route === 'steer') await input.press('Control+Enter');
         else await send.click();
         const accepted = await response;
-        expect(accepted.request().postDataJSON().addPreambleIds).toEqual(scripts);
+        expect(accepted.request().postDataJSON().addPreambleIds).toEqual(expectedScripts);
         expect(accepted.ok()).toBeTrue();
         await browserExpect(chips).toHaveCount(0);
         await browserExpect(input).toHaveValue('');
-        expect(await selection()).toEqual(scripts);
+        expect(await selection()).toEqual(expectedScripts);
         if (route === 'queue') {
           await browserExpect(page.locator('[data-slot="preamble-selection-changed-label"]')).toHaveCount(1);
         }
@@ -119,9 +124,13 @@ test('adds scripts in a new chat and with run, steer and queue', async () => {
         await browserExpect.poll(() => environment.model.requests().at(-1)?.lastUserText,
           { timeout: 20_000 }).toContain(text);
         const received = environment.model.requests().at(-1)!.lastUserText;
-        for (const marker of ['# Garcon-Amp', '# Garcon Task', '# Garcon Ticket', text]) {
+        const markers = route === 'steer'
+          ? ['# Garcon-Amp', '# Garcon Ticket', text]
+          : ['# Garcon-Amp', '# Garcon Task', '# Garcon Ticket', text];
+        for (const marker of markers) {
           expect(received.split(marker).length - 1).toBe(1);
         }
+        if (route === 'steer') expect(received).not.toContain('# Garcon Task');
         await browserExpect(page.locator('[data-slot="preamble-application-label"]')).toHaveCount(1);
       }
       fixture.assertNoBrowserErrors();
