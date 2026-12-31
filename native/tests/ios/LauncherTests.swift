@@ -69,7 +69,7 @@ class LauncherTestCase: XCTestCase {
 
     @MainActor
     func visibleEnabled(_ query: XCUIElementQuery, timeout: TimeInterval = 20) -> Bool {
-        poll(timeout) { pollMatch(query, fallback: .never) != nil } != nil
+        poll(timeout) { pollMatch(query) } != nil
     }
 
     @MainActor
@@ -100,7 +100,7 @@ class LauncherTestCase: XCTestCase {
                 input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
             }
             input.typeText(url)
-            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url ? true : nil
+            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url ? true : nil }
         }
         XCTAssertTrue(entered != nil)
     }
