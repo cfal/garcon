@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Garcon</string>
+    <string name="cancel">Cancel</string>
+    <string name="update">Update Android System WebView</string>
+    <string name="external">Open external link?</string>
+    <string name="open">Open</string>
 </resources>

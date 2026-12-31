@@ -2,6 +2,7 @@ import groovy.json.JsonSlurper
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
 val appVersion = (JsonSlurper().parse(rootDir.resolve("../../package.json")) as Map<*, *>)["version"] as String
@@ -33,18 +34,30 @@ android {
         }
     }
 
+    buildFeatures {
+        compose = true
+    }
+
     sourceSets["main"].assets.srcDir("../../shared/bridge")
     sourceSets["test"].resources.srcDir("../../shared/policy")
     testOptions.unitTests.isReturnDefaultValues = false
 }
 
 dependencies {
+    implementation(platform(libs.compose.bom))
     implementation(libs.webkit)
     implementation(libs.activity)
+    implementation(libs.activity.compose)
     implementation(libs.core)
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.icons)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     androidTestImplementation(libs.runner)
     androidTestImplementation(libs.test.core)
+    androidTestImplementation(libs.uiautomator)
     androidTestImplementation(libs.mockwebserver)
+    androidTestImplementation(libs.okhttp.tls)
 }

@@ -1,0 +1,95 @@
+package com.garconcode.garcon
+
+import okhttp3.mockwebserver.MockResponse
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+class NavigationConfinementTest {
+    @get:Rule val app = GarconRule()
+
+    private fun assertStayed() {
+        app.takeRequest("/mount/")
+        assertNull(app.server.takeRequest(600, TimeUnit.MILLISECONDS))
+        assertEquals(0, app.other.requestCount)
+        app.awaitJs("location.href === '" + app.base + "'")
+    }
+
+    @Test fun automaticFormPostNeverReachesRedirects() {
+        app.respond = { request ->
+            if (request.path == "/mount/") app.html("<form method=post action=post></form><script>document.forms[0].submit()</script>")
+            else MockResponse().setResponseCode(307).setHeader("Location", app.outside)
+        }
+        app.connect()
+        assertStayed()
+    }
+
+    @Test fun clickedPostCannotRedirectOutOfMount() {
+        app.respond = { request ->
+            if (request.path == "/mount/") app.html("<form method=post action=post><button style='position:fixed;inset:0;width:100%;height:100%'>Go</button></form>")
+            else MockResponse().setResponseCode(308).setHeader("Location", app.outside)
+        }
+        app.connectReady()
+        app.tapPage()
+        assertStayed()
+    }
+
+    @Test fun subresourcePostKeepsBodyAndCookie() {
+        app.connect()
+        app.evaluate("document.cookie='test=one';fetch('send',{method:'POST',body:'body'})")
+        val request = app.takeRequest("/mount/send")
+        assertEquals("body", request.body.readUtf8())
+        assertTrue(request.getHeader("Cookie").orEmpty().contains("test=one"))
+    }
+
+    @Test fun siblingRedirectPreservesDocument() {
+        app.respond = { if (it.path == "/mount/") app.html("ready") else
+            MockResponse().setResponseCode(302).setHeader("Location", "/sibling") }
+        app.connect()
+        app.evaluate("location.href='redirect'")
+        app.takeRequest("/mount/redirect")
+        assertNull(app.server.takeRequest(500, TimeUnit.MILLISECONDS))
+        app.awaitJs("document.body.innerText.includes('ready')")
+    }
+
+    @Test fun automaticBlankOutsideIsBlocked() {
+        app.connect()
+        app.evaluate("const a=document.createElement('a');a.href='" + app.outside + "';a.target='_blank';a.click()")
+        assertStayed()
+        assertFalse(app.ui { hasExternalDialog })
+    }
+
+    @Test fun clickedBlankInsideStaysInHost() {
+        app.respond = { app.html("<a target=_blank href=next style='position:fixed;inset:0;width:100%;height:100%'>go</a>") }
+        app.connectReady()
+        app.tapPage()
+        app.takeRequest("/mount/next")
+        assertEquals(0, app.other.requestCount)
+    }
+
+    @Test fun gestureRequiredAndNewDocumentDismissesConfirmation() {
+        app.respond = { app.html("<a href='" + app.outside + "' style='position:fixed;inset:0;width:100%;height:100%'>go</a>") }
+        app.connectReady()
+        app.evaluate("document.links[0].click()")
+        assertStayed()
+        assertFalse(app.ui { hasExternalDialog })
+        app.tapPage()
+        app.eventually("confirmation") { app.ui { hasExternalDialog } }
+        app.evaluate("location.href='next'")
+        app.takeRequest("/mount/next")
+        app.eventually("stale confirmation dismissed") { !app.ui { hasExternalDialog } }
+        assertEquals(0, app.other.requestCount)
+    }
+
+    @Test fun isolatedBlankExternalLinkRequiresConfirmation() {
+        app.respond = {
+            app.html("<a href='" + app.outside + "' target='_blank' rel='noopener noreferrer' " +
+                "style='position:fixed;inset:0;width:100%;height:100%'>external</a>")
+        }
+        app.connectReady()
+        app.tapPage()
+        app.eventually("external confirmation") { app.ui { hasExternalDialog } }
+        assertEquals(0, app.other.requestCount)
+    }
+}

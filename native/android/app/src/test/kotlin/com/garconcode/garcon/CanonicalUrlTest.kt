@@ -53,4 +53,20 @@ class CanonicalUrlTest {
         }
         assertEquals(Action.ALLOW, NavigationPolicy.decide(deployment, deployment.url, committed = false))
     }
+
+    @Test fun rejectsZeroAndPaddedPorts() {
+        for (host in listOf("host", "[::1]")) for (port in listOf("0", "080", "0443")) {
+            val text = "https://$host:$port/"
+            assertNull(CanonicalUrl.parse(text))
+            val error = assertThrows(IllegalArgumentException::class.java) { Deployment.parse(text) }
+            assertEquals("Enter a complete HTTP or HTTPS server URL.", error.message)
+        }
+    }
+
+    @Test fun subframesRequireCanonicalWebTargets() {
+        val deployment = Deployment.parse("https://a.test/")
+        for (text in listOf("https://user@b.test/", "https://b.test:443/", "http://b.test:080/")) {
+            assertEquals(Action.DENY, NavigationPolicy.decide(deployment, NavigationTarget.parse(text), mainFrame = false))
+        }
+    }
 }

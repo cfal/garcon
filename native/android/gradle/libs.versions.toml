@@ -1,15 +1,27 @@
 [versions]
 agp = "9.3.1"
+kotlin = "2.2.10"
+compose-bom = "2025.12.01"
+uiautomator = "2.3.0"
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 
 [libraries]
 webkit = "androidx.webkit:webkit:1.14.0"
 activity = "androidx.activity:activity:1.10.1"
+activity-compose = "androidx.activity:activity-compose:1.10.1"
 core = "androidx.core:core-ktx:1.15.0"
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-icons = { module = "androidx.compose.material:material-icons-extended" }
+uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
 junit = "junit:junit:4.13.2"
 json = "org.json:json:20250107"
 runner = "androidx.test:runner:1.6.2"
 test-core = "androidx.test:core:1.6.1"
 mockwebserver = "com.squareup.okhttp3:mockwebserver:4.12.0"
+okhttp-tls = "com.squareup.okhttp3:okhttp-tls:4.12.0"

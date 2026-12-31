@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 
 const bridge = await Bun.file(new URL('../shared/bridge/bridge.js', import.meta.url)).text();
 const iosHost = await Bun.file(new URL('../src-tauri/src/ios_webview/mod.rs', import.meta.url)).text();
+const androidPolicy = await Bun.file(new URL('../android/app/src/main/kotlin/com/garconcode/garcon/policy/NavigationPolicy.kt', import.meta.url)).text();
 const platform = await Bun.file(new URL('../src-tauri/src/platform.rs', import.meta.url)).text();
 
 function fixture({ childFrame = false, origin = 'https://selected.test/mount/', platform = 'desktop', canCloseWindow = platform === 'desktop', ...options } = {}) {
@@ -129,6 +130,7 @@ test('bridge handler name and navigation sentinels match the Rust and Swift host
     ['READY_REQUEST', 'garcon-host://page-ready/'],
   ]) {
     expect(swiftNavigation).toContain('"' + url + '"');
+    expect(androidPolicy.includes('"' + url + '"')).toBe(name !== 'CLOSE_WINDOW_REQUEST');
     expect(platform).toContain(`pub(crate) const ${name}: &str = "${url}";`);
     expect(bridge).toContain(`window.location.assign('${url}')`);
   }

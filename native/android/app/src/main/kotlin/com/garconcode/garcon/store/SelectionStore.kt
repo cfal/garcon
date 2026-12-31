@@ -29,6 +29,9 @@ class SelectionStore(private val dataDir: File) {
     fun select(deployment: Deployment, name: String?) = persist(saved.select(deployment, name))
 
     @Synchronized
+    fun edit(originalUrl: String, deployment: Deployment, name: String?) = persist(saved.edit(originalUrl, deployment, name))
+
+    @Synchronized
     fun removeRecent(url: String) = persist(saved.removeRecent(url))
 
     private fun persist(next: SavedSelection): SavedSelection {

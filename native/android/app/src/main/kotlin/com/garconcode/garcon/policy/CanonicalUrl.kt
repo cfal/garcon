@@ -85,7 +85,7 @@ class CanonicalUrl private constructor(
             val suffix = authority.drop(end)
             if (suffix.isEmpty()) return host
             val digits = suffix.drop(1)
-            if (!suffix.startsWith(':') || digits.length !in 1..5 || !decimal.matches(digits)) return null
+            if (!suffix.startsWith(':') || digits.length !in 1..5 || digits.first() !in '1'..'9' || !decimal.matches(digits)) return null
             val port = digits.toInt()
             if (port > 65535) return null
             return if (port == (if (scheme == "https") 443 else 80)) host else "$host:$port"

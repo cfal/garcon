@@ -8,18 +8,16 @@ server-entry page, not `web/build`, Bun, providers, or a local execution runtime
 The selected server serves the existing UI and owns all execution. Its **Local**
 executor is local to that server, not the phone or desktop client.
 
-**Android is currently build-only:** its APK displays the launcher but the Rust
-host disables server connections. Android's navigation callback does not cover
-POST forms or their method-preserving redirects. A tested native request guard
-is required before enabling remote pages. **iOS uses a SwiftUI chooser**
-and a confined WKWebView per scene for server switching, reload,
+**Android** runs a standalone Kotlin chooser and a deployment-bound WebView.
+It guards main-frame requests and redirects before connecting. **iOS uses a
+SwiftUI chooser** and a confined WKWebView per scene for server switching, reload,
 and confirmation-gated external links through the associated app or default
 browser. Its iPad keyboard integration uses
 public UIKit APIs to suppress the input accessory and shortcut bars and to
 deliver Ctrl+Enter only while the focused composer is eligible. The desktop chooser uses separate native windows; it is
 not assumed to work on mobile. Physical iPad interaction and App Store
 distribution remain unverified. See
-[platform gates and the pinned Android blocker](PLATFORM_READINESS.md) for the
+[platform gates](PLATFORM_READINESS.md) for the
 regression harness, distribution preflight, and readiness matrix.
 
 ```mermaid
@@ -73,9 +71,8 @@ WebView content via `NSAllowsArbitraryLoadsInWebContent`, not a general native
 networking exception. Apple runtime verification and App Store justification
 remain platform/distribution gates. No certificate bypass, native HTTP bridge,
 or controller CORS change is introduced.
-Android's upstream debug template permits cleartext subresources platform-wide;
-the launcher's URL admission rule is not a network-wide restriction, and Android
-server connections remain disabled.
+Android permits cleartext HTTP for trusted local networks. The main-frame
+guard does not constrain every subresource. Prefer HTTPS.
 
 ## Builds
 
@@ -91,21 +88,24 @@ bun run tauri build --ci --no-sign -- --locked
 
 ### Android
 
-Use `platforms;android-37.0`, Build Tools 37.0.0, NDK 29.0.13846066 and JDK 25.
-The debug APK stays in CI and is excluded from GitHub Releases.
+Use JDK 25, SDK package `platforms;android-37.0` and Build Tools 37.0.0.
+Run these commands in `native/` with `ANDROID_HOME` set.
 
 ```sh
-export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
-rustup target add aarch64-linux-android x86_64-linux-android
-bun run build
-bun run tauri android init --ci --skip-targets-install
-bun run tauri android build --ci --debug --apk --target aarch64 --target x86_64
+android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug
+android/gradlew -p android :app:lintRelease :app:assembleRelease :app:bundleRelease
+bun scripts/verify-android-release.ts
 ```
 
-The Android APK is in
-`src-tauri/gen/android/app/build/outputs/apk/universal/debug/`. It includes arm64
-and x86_64 code. Debug keys generated on ephemeral runners are not stable release
-keys; a later APK may require uninstalling the earlier one, losing app-local data.
+The Kotlin app uses Android System WebView, a native form and the shared
+document-start bridge. It loads the selected server in a fresh session.
+Reopening the same server reloads in place. Back dismisses the chooser,
+navigates within the mount or backgrounds the task. File inputs use the system
+picker. Update Android System WebView if the required capabilities are missing.
+
+Debug APKs in `android/app/build/outputs/apk/debug/` have ephemeral CI keys.
+Changing keys requires uninstalling the old app and loses local data.
+See [Android release checks](ANDROID_RELEASE_PLAN.md) for operator signing.
 
 ### iOS
 
@@ -156,7 +156,7 @@ It does not publish releases or use signing secrets. Its artifacts are:
 - Linux x64: `.deb` and AppImage, built on Ubuntu 22.04.
 - Windows x64: unsigned NSIS installer.
 - macOS arm64 and x64: unsigned/unnotarized DMGs, each built on a matching Mac.
-- Android: build-only debug APK for arm64 and x86_64; connections disabled.
+- Android: Kotlin JVM tests, lint, APK and AAB verification, debug instrumentation and an R8 connection smoke test.
 - iOS: unsigned simulator `.app` zip matching the runner architecture.
 
 The [release workflow](../docs/releases.md) attaches five previews (four desktop targets and the iOS simulator) as separate
@@ -166,7 +166,7 @@ or enable `distribution release`. Extract before installing; AppImages need
 `chmod +x`. macOS Gatekeeper can block unsigned/unnotarized DMGs; these are not
 represented as end-user-ready installers.
 
-The workflow pins Rust, Bun, Tauri, SDK/NDK selections, and dependency lockfiles.
+The workflow pins Rust, Bun, Tauri, SDK selections, and dependency lockfiles.
 Runner images, Xcode, and the emulator's system WebView can still change.
 Build Tools 37.0.0 is installed for APK verification; Gradle's pinned plugin owns
 the build tool selection. Build success does not establish store acceptance or support for every
@@ -290,7 +290,6 @@ Windows, macOS, or mobile interaction correctness.
   on iPhone returns to the chooser in place. Remote pages have no native IPC grants.
   Scene identifiers retain up to 32 server bindings and in-mount routes across
   background disconnects. Explicit close removes the binding and keeps recents.
-  Android connections remain disabled independently.
 - On desktop, opening never closes or replaces another server window. Each window has its own
   deployment-bound navigation and external-link checks. Closing one window leaves
   the others running; closing the last server window returns to the chooser.
@@ -596,16 +595,10 @@ Desktop local-server bundling, native UX parity, signing/notarization, and store
 submission are separate milestones. A website wrapper can face App Store
 minimum-functionality review even after it is signed or its assets are bundled.
 
-Android connections remain disabled until the
-[pre-network loading guard and regression requirements](PLATFORM_READINESS.md#android-loading-blocker)
-are met. JavaScript or stopping a page after load is not a request boundary.
-
 ## References
 
 - [Released Tauri mobile CI](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/.github/workflows/test-api-e2e-mobile.yml)
-- [Released Android SDK/NDK defaults](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri-cli/src/mobile/android/mod.rs#L53)
 - [Remote-origin capability enforcement](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri/src/webview/mod.rs#L2044)
-- [Android browsing-data clearing limitations](https://github.com/tauri-apps/wry/blob/792d0359ba6501a4fc360ece17de2ae42329a47c/src/android/kotlin/RustWebView.kt#L78)
 - [Android navigation callback excludes POST](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/java/android/webkit/WebViewClient.java#L61)
 - [Android request interception excludes redirect destinations](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/java/android/webkit/WebViewClient.java#L204)
 - [Apple minimum-functionality guideline](https://developer.apple.com/app-store/review/guidelines/#minimum-functionality)

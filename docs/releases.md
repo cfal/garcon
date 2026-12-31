@@ -123,9 +123,11 @@ Native status remains [preview-only](../native/PLATFORM_READINESS.md).
 `distribution release` still refuses every target. Extraction is required before
 installation; restore AppImage executable permission with `chmod +x`. Unsigned
 desktop packages can be blocked by OS security policy. Android debug
-APKs stay in CI. iOS includes Swift unit tests and launcher interactions on
-iPhone and iPad, unsigned device archive verification, and upgrade/rollback
-coverage. Checksums and provenance do not confer signing,
+APKs stay in CI. Operators build and sign the standalone Kotlin APK and AAB
+with Gradle and [the Android release script](../native/ANDROID_RELEASE_PLAN.md).
+iOS includes Swift unit tests and launcher interactions on iPhone and iPad,
+unsigned device archive verification, and upgrade/rollback coverage. Checksums
+and provenance do not confer signing,
 notarization, reproducibility, or real-device/workflow qualification.
 
 ## Publish And Recover
