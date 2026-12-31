@@ -25,6 +25,34 @@ await ${body}`], {
 
 const catalog = JSON.stringify({ runtimes: [{ version: '27.2', isAvailable: true, identifier: 'synthetic.iOS-27', supportedDeviceTypes: [{ identifier: 'phone' }, { identifier: 'pad' }] }], devicetypes: [{ identifier: 'phone', name: 'iPhone synthetic' }, { identifier: 'pad', name: 'iPad synthetic' }] });
 
+function simulatorStub(overrides = {}) {
+  const cases = {
+    'list)': `printf '%s\\n' "$CATALOG_JSON" ;;`,
+    'create)': 'echo synthetic-device ;;',
+    'boot)': ': ;;',
+    'bootstatus)': ': ;;',
+    'openurl)': 'curl -fsS "$4loaded" >/dev/null ;;',
+    'terminate)': ': ;;',
+    ...overrides,
+  };
+  return `printf '%s\\n' "$2 $3" >> "$CALLS"
+case "$2" in
+${Object.entries(cases).map(([name, body]) => `${name} ${body}`).join('\n')}
+esac
+`;
+}
+
+const commands = calls => calls.map(call => call.split(' ')[0]);
+
+const fakeClock = `process.getBuiltinModule('node:fs').writeFileSync('clock', '0');
+(Date.now = () => Number(process.getBuiltinModule('node:fs').readFileSync('clock', 'utf8')));
+Bun.sleep = async ms => {
+  const fs = process.getBuiltinModule('node:fs');
+  const now = Number(fs.readFileSync('clock', 'utf8'));
+  fs.writeFileSync('clock', String(now + ms));
+};
+`;
+
 test.skipIf(process.platform === 'win32')('a simctl command that ignores SIGTERM is killed at its limit', () => {
   const { code, output } = withFakeTools({ xcrun: "trap '' TERM\nfor _ in {1..50}; do sleep 0.1; done\n" }, "simctlWithTimeout(200, 'openurl')");
   expect(code).toBe(1);
@@ -32,186 +60,181 @@ test.skipIf(process.platform === 'win32')('a simctl command that ignores SIGTERM
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator success tolerates missing Safari and completes cleanup', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-create) echo synthetic-device ;;
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-openurl) curl -fsS "$4loaded" >/dev/null ;;
-terminate) echo 'Safari is not running' >&2; exit 1 ;;
-esac
-`;
-  const { code, output, calls, artifactsCreated } = withFakeTools({ xcrun }, `withSimulator('iPhone', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  const xcrun = simulatorStub({ 'terminate)': `echo 'Safari is not running' >&2; exit 1 ;;` });
+  const { code, output, calls, artifactsCreated } = withFakeTools({ xcrun }, `await withSimulator('iPhone', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code, output).toBe(0);
   expect(output).toContain('EXERCISED');
   expect(artifactsCreated).toBe(true);
-  expect(calls).toEqual(['list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete']);
+  expect(commands(calls)).toEqual(['list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete']);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator cleanup failures preserve the exercise error', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-create) echo synthetic-device ;;
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-openurl) curl -fsS "$4loaded" >/dev/null ;;
-io|shutdown|delete) exit 1 ;;
-esac
-`;
-  const { code, output, calls } = withFakeTools({ xcrun }, `withSimulator('iPhone', 'synthetic', async () => { throw new Error('original failure'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  const xcrun = simulatorStub({ 'io|shutdown|delete)': 'exit 1 ;;' });
+  const { code, output, calls } = withFakeTools({ xcrun }, `await withSimulator('iPhone', 'synthetic', async () => { throw new Error('original failure'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code).toBe(1);
   expect(output).toContain('original failure');
   expect(output).toContain('simctl io exited 1');
   expect(output).toContain('simctl shutdown exited 1');
   expect(output).toContain('simctl delete exited 1');
-  expect(calls).toEqual(['list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'io', 'shutdown', 'delete']);
+  expect(commands(calls)).toEqual(['list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'io', 'shutdown', 'delete']);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('withSimulators runs iPad after an iPhone failure and fails the job', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-create) echo synthetic-device ;;
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-openurl) curl -fsS "$4loaded" >/dev/null ;;
-esac
-`;
-  const { code, output, calls } = withFakeTools({ xcrun }, `withSimulators(async (device, family) => {
+  const xcrun = simulatorStub();
+  const { code, output, calls } = withFakeTools({ xcrun }, `await withSimulators(async (device, family) => {
   console.log('EXERCISE ' + family);
   if (family === 'iPhone') throw new Error('phone failure');
 })`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code).toBe(1);
   expect(output).toContain('EXERCISE iPad');
+  expect(output.match(/EXERCISE iPhone/g)).toHaveLength(1);
+  expect(output.match(/EXERCISE iPad/g)).toHaveLength(1);
   expect(output).toContain('phone failure');
-  expect(calls).toEqual([
+  expect(commands(calls)).toEqual([
     'list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'io', 'shutdown', 'delete',
     'list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete',
   ]);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator catalog completes on the second read', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-list)
-  count=$(cat list-count 2>/dev/null || printf 0)
+  const xcrun = simulatorStub({
+    'list)': `count=$(cat list-count 2>/dev/null || printf 0)
   count=$((count + 1))
   printf '%s' "$count" > list-count
   if [[ "$count" -eq 1 ]]; then printf '{"runtimes":[],"devicetypes":[]}\\n'; else printf '%s\\n' "$CATALOG_JSON"; fi
-  ;;
-create) echo synthetic-device ;;
-openurl) curl -fsS "$4loaded" >/dev/null ;;
-esac
-`;
+  ;;`,
+  });
   const { code, output, calls } = withFakeTools({ xcrun }, `(Bun.sleep = async () => {});
-withSimulator('iPad', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
+await withSimulator('iPad', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code, output).toBe(0);
   expect(output).toContain('EXERCISED');
-  expect(calls).toEqual(['list', 'list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete']);
+  expect(commands(calls)).toEqual(['list', 'list', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete']);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator catalog failure reports the runtime after all reads', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-list) printf '{"runtimes":[],"devicetypes":[]}\\n' ;;
-esac
-`;
-  const { code, output, calls } = withFakeTools({ xcrun }, `(Bun.sleep = async () => {});
-withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  const xcrun = simulatorStub({
+    'list)': `if [[ ! -f clock ]]; then printf 0 > clock; fi
+  now=$(cat clock)
+  printf '%s' "$((now + 30000))" > clock
+  printf '{"runtimes":[],"devicetypes":[]}\\n'
+  ;;`,
+  });
+  const { code, output, calls } = withFakeTools({ xcrun }, `${fakeClock}await withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code).toBe(1);
-  expect(output).toContain('No supported iOS simulator runtime installed (runtime none, 0 supported device types)');
-  expect(calls).toEqual(Array(13).fill('list'));
+  expect(output).toContain('No supported iOS simulator runtime installed');
+  expect(commands(calls)).toEqual(Array(2).fill('list'));
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator boot is recreated once after a failure', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-create) echo synthetic-device ;;
-boot)
-  count=$(cat boot-count 2>/dev/null || printf 0)
+  const xcrun = simulatorStub({
+    'create)': `count=$(cat create-count 2>/dev/null || printf 0)
+  count=$((count + 1))
+  printf '%s' "$count" > create-count
+  if [[ "$count" -eq 1 ]]; then echo device-one; else echo device-two; fi
+  ;;`,
+    'boot)': `count=$(cat boot-count 2>/dev/null || printf 0)
   count=$((count + 1))
   printf '%s' "$count" > boot-count
   if [[ "$count" -eq 1 ]]; then printf 'first crash\\n' >&2; exit 1; fi
-  ;;
-openurl) curl -fsS "$4loaded" >/dev/null ;;
-esac
-`;
-  const { code, output, calls } = withFakeTools({ xcrun }, `withSimulator('iPhone', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  ;;`,
+  });
+  const { code, output, calls } = withFakeTools({ xcrun }, `await withSimulator('iPhone', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code, output).toBe(0);
   expect(output).toContain('EXERCISED');
-  expect(calls).toEqual(['list', 'create', 'boot', 'delete', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete']);
+  expect(commands(calls)).toEqual(['list', 'create', 'boot', 'shutdown', 'delete', 'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete']);
+  expect(calls.filter(call => call.startsWith('delete '))).toEqual(['delete device-one', 'delete device-two']);
+  expect(calls.filter(call => call.startsWith('shutdown '))).toEqual(['shutdown device-one', 'shutdown device-two']);
+  expect(calls.filter(call => call.startsWith('boot '))).toEqual(['boot device-one', 'boot device-two']);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator warm-up repeats openurl until the page loads', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-create) echo synthetic-device ;;
-openurl)
-  count=$(cat url-count 2>/dev/null || printf 0)
+  const xcrun = simulatorStub({
+    'openurl)': `count=$(cat url-count 2>/dev/null || printf 0)
   count=$((count + 1))
   printf '%s' "$count" > url-count
   if [[ "$count" -gt 1 ]]; then curl -fsS "$4loaded" >/dev/null; fi
-  ;;
-esac
-`;
-  const { code, output, calls } = withFakeTools({ xcrun }, `(Bun.sleep = async () => {});
-withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  ;;`,
+  });
+  const { code, output, calls } = withFakeTools({ xcrun }, `${fakeClock}await withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code, output).toBe(0);
-  expect(calls.filter(call => call === 'openurl')).toHaveLength(2);
+  expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(2);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator warm-up ignores a failed openurl and retries it', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-create) echo synthetic-device ;;
-openurl)
-  count=$(cat url-count 2>/dev/null || printf 0)
+  const xcrun = simulatorStub({
+    'openurl)': `count=$(cat url-count 2>/dev/null || printf 0)
   count=$((count + 1))
   printf '%s' "$count" > url-count
   if [[ "$count" -eq 1 ]]; then printf 'openurl timeout\\n' >&2; exit 60; fi
   curl -fsS "$4loaded" >/dev/null
-  ;;
-esac
-`;
+  ;;`,
+  });
   const { code, output, calls } = withFakeTools({ xcrun }, `(Bun.sleep = async () => {});
-withSimulator('iPad', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
+await withSimulator('iPad', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code, output).toBe(0);
   expect(output).toContain('EXERCISED');
-  expect(calls.filter(call => call === 'openurl')).toHaveLength(2);
+  expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(2);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator warm-up reports the last openurl failure when loading never succeeds', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-create) echo synthetic-device ;;
-openurl) printf 'openurl timeout\\n' >&2; exit 60 ;;
-esac
-`;
-  const { code, output, calls } = withFakeTools({ xcrun }, `(Bun.sleep = async () => {});
-withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  const xcrun = simulatorStub({ 'openurl)': `printf 'openurl timeout\\n' >&2; exit 60 ;;` });
+  const { code, output, calls } = withFakeTools({ xcrun }, `${fakeClock}await withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code).toBe(1);
   expect(output).toContain('Simulator WebKit did not load a page: simctl openurl exited 60 openurl timeout');
-  expect(calls.filter(call => call === 'openurl')).toHaveLength(8);
+  expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(8);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator boot is not recreated after a second failure', () => {
-  const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
-case "$2" in
-list) printf '%s\\n' "$CATALOG_JSON" ;;
-create) echo synthetic-device ;;
-boot)
-  count=$(cat boot-count 2>/dev/null || printf 0)
+  const xcrun = simulatorStub({
+    'create)': `count=$(cat create-count 2>/dev/null || printf 0)
+  count=$((count + 1))
+  printf '%s' "$count" > create-count
+  if [[ "$count" -eq 1 ]]; then echo device-one; else echo device-two; fi
+  ;;`,
+    'boot)': `count=$(cat boot-count 2>/dev/null || printf 0)
   count=$((count + 1))
   printf '%s' "$count" > boot-count
   printf 'crash %s\\n' "$count" >&2
   exit 1
-  ;;
-esac
-`;
-  const { code, output, calls } = withFakeTools({ xcrun }, `withSimulator('iPhone', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  ;;`,
+  });
+  const { code, output, calls } = withFakeTools({ xcrun }, `await withSimulator('iPhone', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code).toBe(1);
+  expect(output).toContain('crash 1');
   expect(output).toContain('crash 2');
-  expect(calls).toEqual(['list', 'create', 'boot', 'delete', 'create', 'boot', 'io', 'shutdown', 'delete']);
+  expect(commands(calls)).toEqual(['list', 'create', 'boot', 'shutdown', 'delete', 'create', 'boot', 'io', 'shutdown', 'delete']);
+  expect(calls.filter(call => call.startsWith('delete '))).toEqual(['delete device-one', 'delete device-two']);
+  expect(calls.filter(call => call.startsWith('shutdown '))).toEqual(['shutdown device-one', 'shutdown device-two']);
+  expect(calls.filter(call => call.startsWith('boot '))).toEqual(['boot device-one', 'boot device-two']);
+}, 30_000);
+
+test.skipIf(process.platform === 'win32')('catalog retries stop at the elapsed deadline with slow commands', () => {
+  const xcrun = simulatorStub({
+    'list)': `if [[ ! -f clock ]]; then printf 0 > clock; fi
+  now=$(cat clock)
+  printf '%s' "$((now + 30000))" > clock
+  printf '{"runtimes":[],"devicetypes":[]}\\n'
+  ;;`,
+  });
+  const { code, output, calls } = withFakeTools({ xcrun }, `${fakeClock}await withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  expect(code).toBe(1);
+  expect(output).toContain('No supported iOS simulator runtime installed');
+  expect(commands(calls)).toEqual(['list', 'list']);
+}, 30_000);
+
+test.skipIf(process.platform === 'win32')('warm-up stops at the elapsed deadline with slow openurl commands', () => {
+  const xcrun = simulatorStub({
+    'openurl)': `if [[ ! -f clock ]]; then printf 0 > clock; fi
+  now=$(cat clock)
+  printf '%s' "$((now + 120000))" > clock
+  printf 'openurl timeout\\n' >&2
+  exit 60
+  ;;`,
+  });
+  const { code, output, calls } = withFakeTools({ xcrun }, `${fakeClock}await withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  expect(code).toBe(1);
+  expect(output).toContain('Simulator WebKit did not load a page');
+  expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(3);
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('runUITest requires a positive passed test count and forwards fixture environment', () => {

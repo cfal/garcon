@@ -395,7 +395,7 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertEqual(session.document, 1)
         XCTAssertTrue(session.canInteract)
         try await eventually { session.webView.scrollView.contentOffset.y > 0 }
-        session.webView.callAsyncJavaScript("while (window.scrollY === 0) { await new Promise(requestAnimationFrame); }\nwindow.scrollTo(0, 0)", arguments: [:], in: nil, in: .page) { _ in }
+        session.webView.callAsyncJavaScript("while (window.scrollY === 0) { await new Promise(requestAnimationFrame); }\nwindow.scrollTo(0, 0)", in: nil, in: .page, completionHandler: nil)
         try await eventually { session.webView.scrollView.contentOffset.y <= 0 }
         try await fixture.session.runScript("document.getElementById('fragment').click()")
         try await eventually { session.webView.scrollView.contentOffset.y > 0 }

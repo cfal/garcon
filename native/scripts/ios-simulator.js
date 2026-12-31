@@ -9,6 +9,10 @@ export const artifacts = resolve(process.env.GARCON_IOS_ARTIFACTS ?? resolve(imp
 const simctlTimeout = 15 * 60_000;
 const cleanupTimeout = 60_000;
 
+function remaining(deadline) {
+  return Math.max(1, deadline - Date.now());
+}
+
 export async function simctl(...args) {
   return simctlWithTimeout(simctlTimeout, ...args);
 }
@@ -42,19 +46,20 @@ async function warmUpWebKit(device) {
       return new Response('<script>fetch("/loaded")</script>', { headers: { 'Content-Type': 'text/html' } });
     },
   });
+  const deadline = started + 480_000;
   try {
     let openError;
     const open = async () => {
       try {
-        await simctlWithTimeout(cleanupTimeout, 'openurl', device, `http://127.0.0.1:${server.port}/`);
+        await simctlWithTimeout(Math.min(180_000, remaining(deadline)), 'openurl', device, `http://127.0.0.1:${server.port}/`);
+        openError = undefined;
       } catch (error) {
         openError = error;
       }
     };
-    await open();
-    for (let second = 0; second < 480 && !loaded; second++) {
-      if (second > 0 && second % 60 === 0) await open();
-      await Bun.sleep(1000);
+    while (!loaded && Date.now() < deadline) {
+      await open();
+      if (!loaded && Date.now() < deadline) await Bun.sleep(Math.min(60_000, remaining(deadline)));
     }
     assert.ok(loaded, `Simulator WebKit did not load a page${openError ? `: ${openError.message}` : ''}`);
   } finally {
@@ -65,17 +70,21 @@ async function warmUpWebKit(device) {
 }
 
 async function chooseDevice(family) {
-  let failure;
-  for (let attempt = 0; attempt <= 12; attempt++) {
+  const deadline = Date.now() + 60_000;
+  while (true) {
     const catalog = JSON.parse(await simctl('list', '--json'));
     try {
       return chooseSimulator(catalog, family);
     } catch (error) {
-      failure = error;
+      if (Date.now() >= deadline) throw error;
     }
-    if (attempt < 12) await Bun.sleep(5000);
+    await Bun.sleep(5000);
   }
-  throw failure;
+}
+
+async function retire(device) {
+  await simctlWithTimeout(cleanupTimeout, 'shutdown', device).catch(() => {});
+  await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
 }
 
 export async function withSimulator(family, label, exercise) {
@@ -85,20 +94,26 @@ export async function withSimulator(family, label, exercise) {
   try {
     try {
       await simctl('boot', device);
-    } catch {
-      await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
-      device = await simctl('create', label, deviceType, runtime);
-      await simctl('boot', device);
+    } catch (firstError) {
+      await retire(device);
+      device = null;
+      try {
+        device = await simctl('create', label, deviceType, runtime);
+        await simctl('boot', device);
+      } catch (secondError) {
+        throw new Error(`${firstError.message}; ${secondError.message}`);
+      }
     }
     await simctl('bootstatus', device, '-b');
     await warmUpWebKit(device);
     await exercise(device);
   } catch (error) {
-    await simctlWithTimeout(cleanupTimeout, 'io', device, 'screenshot', resolve(artifacts, `${label}-failure.png`)).catch(() => {});
+    if (device) {
+      await simctlWithTimeout(cleanupTimeout, 'io', device, 'screenshot', resolve(artifacts, `${label}-failure.png`)).catch(() => {});
+    }
     throw error;
   } finally {
-    await simctlWithTimeout(cleanupTimeout, 'shutdown', device).catch(() => {});
-    await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
+    if (device) await retire(device);
   }
 }
 
