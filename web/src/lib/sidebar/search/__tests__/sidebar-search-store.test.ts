@@ -939,21 +939,16 @@ describe('SidebarSearchStore', () => {
 		it('checks facets only for live transcript hits absent from metadata matches', () => {
 			const query = 'needle project:garcon';
 			const pathReads: string[] = [];
-			const chats = Array.from({ length: 2_000 }, (_, index) => {
-				const id = `c${index}`;
-				return {
-					...makeChat({ id }),
-					get projectPath() {
-						pathReads.push(id);
-						return id === 'c2' ? '/other' : '/garcon';
-					},
-				};
-			});
+			const chats = Array.from({ length: 2_000 }, (_, index) => ({
+				...makeChat({ id: `c${index}` }),
+				get projectPath(): string {
+					pathReads.push(this.id);
+					return this.id === 'c2' ? '/other' : '/garcon';
+				},
+			}));
+			const results = ['c0', 'deleted', 'c3', 'c2', 'c1'].map(makeSearchResult);
 
-			const merged = mergeTranscriptMatches(query, [chats[0]], chats, {
-				query,
-				results: ['c0', 'deleted', 'c3', 'c2', 'c1'].map(makeSearchResult),
-			});
+			const merged = mergeTranscriptMatches(query, [chats[0]], chats, { query, results });
 
 			expect(pathReads).toHaveLength(3);
 			expect(pathReads.sort()).toEqual(['c1', 'c2', 'c3']);
