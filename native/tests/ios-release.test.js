@@ -184,9 +184,10 @@ printf 'PATH=%s\\n' "$PWD/bin:/usr/bin:/bin" >> "$RELEASE_ENV"
   const sha = git('rev-parse', 'HEAD');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const base = buildEnv(cwd, { CALL_LOG: log });
-  const run = (phase, build = '9', refreshReleaseEnv = true) => {
+  let goodRelease = '';
+  const run = (phase, build = '9', release = goodRelease) => {
     if (phase === 'prepare') rmSync(releaseEnv, { force: true });
-    else if (refreshReleaseEnv) writeFileSync(releaseEnv, goodReleaseEnv);
+    else writeFileSync(releaseEnv, release);
     writeFileSync(log, '');
     const result = Bun.spawnSync(['bash', resolve(root, 'native/scripts/ios-guest.sh'), phase, sha, build, 'synthetic-run'],
       { cwd, env: base });
@@ -195,12 +196,12 @@ printf 'PATH=%s\\n' "$PWD/bin:/usr/bin:/bin" >> "$RELEASE_ENV"
   const prepare = run('prepare');
   expect(prepare.code, prepare.output).toBe(0);
   expect(prepare.log).toContain('PREPARE_LATER');
-  const goodReleaseEnv = readFileSync(releaseEnv, 'utf8');
+  goodRelease = readFileSync(releaseEnv, 'utf8');
   const archive = run('archive');
   expect(archive.code, archive.output).toBe(0);
   expect(archive.log).toContain('ios-seal.ts');
-  const rejects = (phase, build = '9', refreshReleaseEnv = true) => {
-    const result = run(phase, build, refreshReleaseEnv);
+  const rejects = (...input) => {
+    const result = run(...input);
     expect(result.code).toBe(1);
     expect(result.log).toBe('');
   };
@@ -219,8 +220,7 @@ printf 'PATH=%s\\n' "$PWD/bin:/usr/bin:/bin" >> "$RELEASE_ENV"
   rmSync(resolve(cwd, 'native/ios/build'), { recursive: true });
   rejects('prepare', '0');
   rejects('archive', '0');
-  writeFileSync(releaseEnv, goodReleaseEnv + 'EXTRA=value\n');
-  rejects('archive', '9', false);
+  for (const release of [goodRelease + 'EXTRA=value\n', 'EXTRA=value\n', 'PATH=\n']) rejects('archive', '9', release);
   writeFileSync(resolve(cwd, '.git/index'), 'garbage');
   for (const phase of ['archive', 'prepare']) rejects(phase);
   git('read-tree', 'HEAD');
