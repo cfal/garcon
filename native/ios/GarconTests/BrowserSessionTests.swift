@@ -1,0 +1,331 @@
+import Network
+import UIKit
+import WebKit
+import XCTest
+@testable import Garcon
+
+@MainActor
+private final class LoopbackServer {
+    private let listener: NWListener
+    private var connections: [NWConnection] = []
+    private(set) var requests: [String] = []
+    private(set) var base = ""
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    func start() async throws {
+        listener.newConnectionHandler = { [weak self] connection in
+            Task { @MainActor in
+                guard let self else { connection.cancel(); return }
+                self.connections.append(connection)
+                connection.start(queue: .main)
+                self.read(connection, Data())
+            }
+        }
+        listener.start(queue: .main)
+        try await eventually { self.listener.port != nil }
+        base = "http://127.0.0.1:\(try XCTUnwrap(listener.port).rawValue)/allowed/"
+    }
+
+    func stop() {
+        listener.cancel()
+        for connection in connections { connection.cancel() }
+    }
+
+    private func read(_ connection: NWConnection, _ previous: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] bytes, _, complete, error in
+            guard let bytes, error == nil else { connection.cancel(); return }
+            let data = previous + bytes
+            let request = String(decoding: data, as: UTF8.self)
+            Task { @MainActor in
+                guard let self else { return }
+                if request.contains("\r\n\r\n"), let path = request.split(separator: " ").dropFirst().first {
+                    self.respond(connection, path: String(path))
+                } else if !complete && data.count < 65536 {
+                    self.read(connection, data)
+                } else {
+                    connection.cancel()
+                }
+            }
+        }
+    }
+
+    private func respond(_ connection: NWConnection, path: String) {
+        requests.append(path)
+        var status = "200 OK"
+        var headers = ""
+        var body = "<html><body>Next</body></html>"
+        switch path {
+        case "/allowed/hung": return
+        case "/allowed/502":
+            status = "502 Bad Gateway"
+            body = ""
+        case "/allowed/302", "/allowed/307", "/allowed/308":
+            status = "\(path.suffix(3)) Redirect"
+            headers = "Location: /escape\r\n"
+        case "/allowed/frame":
+            body = """
+            <script>
+            window.webkit.messageHandlers.garconAppearance.postMessage('#ff0000')
+            window.webkit.messageHandlers.garconKeyboard.postMessage('on')
+            parent.postMessage(typeof window.__GARCON_NATIVE__, '*')
+            </script>
+            """
+        case "/allowed/":
+            body = """
+            <!doctype html><head><script>
+            window.__GARCON_NATIVE__.appearance.setBackgroundColor('#123456')
+            window.addEventListener('message', event => { window.frameHost = event.data })
+            </script></head><body>
+            <iframe src="/allowed/frame"></iframe><iframe src="/escape"></iframe>
+            <a id="inside" target="_blank" href="/allowed/next">Inside</a>
+            <a id="outside" target="_blank" href="https://docs.example.test/guide">Outside</a>
+            </body>
+            """
+        default: break
+        }
+        let response = "HTTP/1.1 \(status)\r\n\(headers)Content-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+    }
+}
+
+@MainActor
+private func eventually(_ predicate: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(8)
+    while !predicate() {
+        guard ContinuousClock.now < deadline else { throw PolicyError("Fixture condition timed out.") }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+@MainActor
+private final class SessionFixture {
+    let session: BrowserSession
+    var failure: String?
+    var external: [String] = []
+    var lost = false
+
+    private final class Clock {
+        var time: TimeInterval = 0
+    }
+
+    private let clock = Clock()
+
+    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(10)) throws {
+        let deployment = try Deployment.parse(server.base)
+        let time = clock
+        session = try BrowserSession(deployment: deployment, timeout: timeout, clock: { time.time })
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
+        session.webView.frame = window.bounds
+        window.addSubview(session.webView)
+        session.onEvent = { [weak self] sender, event in
+            switch event {
+            case .committed: sender.setLive(true)
+            case .failed(let message): self?.failure = message
+            case .external(let target): self?.external.append(target.text)
+            case .lost: self?.lost = true
+            default: break
+            }
+        }
+        session.connect(to: try XCTUnwrap(CanonicalURL.parse(server.base + path)))
+    }
+
+    func terminate(at time: TimeInterval) {
+        clock.time = time
+        session.webViewWebContentProcessDidTerminate(session.webView)
+    }
+
+    func waitForDocument(_ count: Int = 1) async throws {
+        try await eventually { self.session.document == count && !self.session.webView.isLoading }
+    }
+
+    func script(_ expression: String) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            session.webView.evaluateJavaScript(expression) { result, error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume(returning: result as? String ?? "") }
+            }
+        }
+    }
+}
+
+final class BrowserSessionTests: XCTestCase {
+    @MainActor
+    func testConnectBridgeFramesAppearanceAndRetirement() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        let fixture = try SessionFixture(server)
+        let session = fixture.session
+        defer { session.retire() }
+        try await fixture.waitForDocument()
+        let shape = try await fixture.script("""
+        [window.__GARCON_NATIVE__.version, typeof window.__GARCON_NATIVE__.keyboard,
+         typeof window.__GARCON_NATIVE__.lifecycle.requestReload, typeof window.ipc,
+         typeof window.__TAURI_INTERNALS__, window.frameHost].join(',')
+        """)
+        XCTAssertEqual(shape, "1,object,function,undefined,undefined,undefined")
+        XCTAssertTrue(server.requests.contains("/allowed/frame"))
+        XCTAssertFalse(server.requests.contains("/escape"))
+        XCTAssertFalse(session.steerActive)
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        XCTAssertTrue(session.background.getRed(&red, green: &green, blue: &blue, alpha: nil))
+        XCTAssertEqual(red * 255, 18, accuracy: 0.01)
+        XCTAssertEqual(green * 255, 52, accuracy: 0.01)
+        XCTAssertEqual(blue * 255, 86, accuracy: 0.01)
+        _ = try await fixture.script("history.pushState(null, '', '/allowed/chat#message')")
+        try await eventually { session.lastCommitted?.text == server.base + "chat#message" }
+        _ = try await fixture.script("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
+        try await eventually { session.steerActive }
+        session.setLive(false)
+        XCTAssertFalse(session.steerActive)
+        session.setLive(true)
+        XCTAssertTrue(session.steerActive)
+        session.retire()
+        fixture.terminate(at: 1)
+        session.reload()
+        XCTAssertNil(session.pendingNavigation)
+        XCTAssertNil(session.webView.superview)
+        XCTAssertNil(session.webView.navigationDelegate)
+        XCTAssertNil(session.webView.uiDelegate)
+    }
+
+    @MainActor
+    func testRedirectsAndHTTPFailures() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        for code in ["302", "307", "308", "502"] {
+            let fixture = try SessionFixture(server, path: code)
+            defer { fixture.session.retire() }
+            try await eventually { fixture.failure != nil }
+            let expected = code == "502" ? "The server returned HTTP 502." : "Server redirected outside its mount."
+            XCTAssertEqual(fixture.failure, expected, code)
+            XCTAssertEqual(fixture.session.document, 0)
+        }
+        XCTAssertFalse(server.requests.contains("/escape"))
+    }
+
+    @MainActor
+    func testTimeoutAndRefusal() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        let stalled = try SessionFixture(server, path: "hung", timeout: .seconds(1))
+        defer { stalled.session.retire() }
+        try await eventually { stalled.failure != nil }
+        XCTAssertEqual(stalled.failure, "The server did not respond in time.")
+        XCTAssertTrue(server.requests.contains("/allowed/hung"))
+        server.stop()
+        let refused = try SessionFixture(server)
+        defer { refused.session.retire() }
+        try await eventually { refused.failure != nil }
+        XCTAssertEqual(refused.failure, "Unable to load the server.")
+    }
+
+    @MainActor
+    func testNewWindowActions() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        for useLink in [true, false] {
+            let fixture = try SessionFixture(server)
+            defer { fixture.session.retire() }
+            try await fixture.waitForDocument()
+            let preferences = fixture.session.webView.configuration.preferences
+            XCTAssertFalse(preferences.javaScriptCanOpenWindowsAutomatically)
+            preferences.javaScriptCanOpenWindowsAutomatically = true
+            _ = try await fixture.script(useLink ? "document.getElementById('outside').click()" :
+                "void window.open('https://docs.example.test/guide')")
+            try await eventually { !fixture.external.isEmpty }
+            _ = try await fixture.script(useLink ? "document.getElementById('inside').click()" :
+                "void window.open('/allowed/next')")
+            try await fixture.waitForDocument(2)
+            XCTAssertEqual(fixture.external, ["https://docs.example.test/guide"])
+            XCTAssertEqual(fixture.session.lastCommitted?.text, server.base + "next")
+        }
+    }
+
+    @MainActor
+    func testSceneRestoreChooserCancelAndCloseRollback() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let deployment = try Deployment.parse(server.base)
+        try store.select(deployment, name: "Work")
+        try store.saveScene("test", deployment: deployment, url: deployment.url, name: "Work")
+        let app = AppDelegate()
+        app.loadStore { store }
+        let controller = SceneController(app: app, id: "test")
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
+        controller.view.frame = window.bounds
+        window.addSubview(controller.view)
+        defer {
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
+        controller.connect(.restore)
+        try await eventually { controller.live?.canInteract == true }
+        let session = try XCTUnwrap(controller.live)
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        controller.chooseInPlace()
+        XCTAssertTrue(controller.chooserVisible)
+        XCTAssertNil(store.scene("test"))
+        controller.saveRoute()
+        XCTAssertNil(store.scene("test"))
+        chooser.performAction?(.cancel)
+        XCTAssertTrue(controller.live === session)
+        XCTAssertTrue(session.canInteract)
+        XCTAssertEqual(store.restoreURL("test"), deployment.url)
+        controller.beginClose()
+        XCTAssertNil(store.scene("test"))
+        controller.rollbackClose()
+        XCTAssertEqual(store.restoreURL("test"), deployment.url)
+        controller.chooseInPlace()
+        chooser.performAction?(.submit)
+        try await eventually { session.document == 2 }
+        XCTAssertTrue(controller.live === session)
+        controller.closeLastWindow()
+        XCTAssertNil(store.scene("test"))
+        XCTAssertTrue(session.isRetired)
+        XCTAssertFalse(chooser.model.canCancel)
+    }
+
+    @MainActor
+    func testSupersededReloadAndRapidTermination() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        let fixture = try SessionFixture(server)
+        let session = fixture.session
+        defer { session.retire() }
+        try await fixture.waitForDocument()
+        session.reload()
+        let old = try XCTUnwrap(session.pendingNavigation)
+        session.reload()
+        let current = try XCTUnwrap(session.pendingNavigation)
+        session.webView(session.webView, didFailProvisionalNavigation: old,
+                        withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+        XCTAssertTrue(session.pendingNavigation === current)
+        XCTAssertNil(fixture.failure)
+        try await fixture.waitForDocument(2)
+        fixture.terminate(at: 1)
+        try await fixture.waitForDocument(3)
+        fixture.terminate(at: 17)
+        try await fixture.waitForDocument(4)
+        fixture.terminate(at: 30)
+        XCTAssertTrue(fixture.lost)
+        XCTAssertNil(session.pendingNavigation)
+    }
+}
