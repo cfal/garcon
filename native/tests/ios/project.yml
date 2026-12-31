@@ -19,7 +19,7 @@ targets:
   LauncherTests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [LauncherTests.swift, Fixture.swift]
+    sources: [LauncherTests.swift, UpgradeTests.swift, Fixture.swift]
     settings:
       TEST_TARGET_NAME: Harness
       PRODUCT_BUNDLE_IDENTIFIER: test.garcon.launcher

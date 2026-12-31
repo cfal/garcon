@@ -8,7 +8,7 @@ export function manualSigning(spec: Spec, team: string, uuid: string) {
   if (!/^[A-Z0-9]{10}$/.test(team) || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(uuid)) throw new Error('Signing inputs');
   const names = Object.keys(spec.targets).filter(name =>
     spec.targets[name].platform === 'iOS' && spec.targets[name].type === 'application');
-  if (names.length !== 1 || !/^[\w-]+_iOS$/.test(names[0])) throw new Error('Ambiguous target');
+  if (names.length !== 1 || names[0] !== 'Garcon') throw new Error('Ambiguous target');
   const target = names[0];
   const release = {
     CODE_SIGN_STYLE: 'Manual', DEVELOPMENT_TEAM: team, CODE_SIGN_IDENTITY: 'Apple Distribution',

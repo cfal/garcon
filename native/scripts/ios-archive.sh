@@ -11,21 +11,22 @@ if [[ "${RELEASE_BUILD_DIR:-}" != "$(pwd -P)" ]]; then fail RELEASE_BUILD_DIR; f
 if [[ ! "${APPROVED_BUILD_NUMBER:-}" =~ ^[1-9][0-9]*$ ]]; then fail APPROVED_BUILD_NUMBER; fi
 if [[ -z "${APPLE_DEVELOPMENT_TEAM:-}" || -z "${IOS_PROVISIONING_PROFILE_UUID:-}" ]]; then fail SIGNING_INPUTS; fi
 shopt -s nullglob
-set -- native/src-tauri/gen/apple/*.xcodeproj
+set -- native/ios/*.xcodeproj
 if [[ "$#" -ne 1 || ! -d "$1" ]]; then fail XCODE_PROJECT; fi
 for path in native/artifacts/ios-export native/artifacts/ios-release; do
   if [[ -e "$path" || -L "$path" ]]; then fail ARTIFACT_DESTINATION; fi
 done
-set -- native/src-tauri/gen/apple/build/*.xcarchive
+set -- native/ios/build/*.xcarchive
 if [[ "$#" -ne 0 ]]; then fail STALE_ARCHIVE; fi
 bun native/scripts/ios-manual-signing.ts
-options=native/src-tauri/gen/apple/export_options.plist
+options=native/ios/export_options.plist
 printf 'Checking export options\n'
 bun native/scripts/verify-ios-release.ts --options "$options"
-config=$(printf '{"bundle":{"iOS":{"bundleVersion":"%s"}}}' "$APPROVED_BUILD_NUMBER")
 umask 022
-if ! bun run --cwd native tauri ios build --ci --target aarch64 --archive-only --config "$config"; then fail ARCHIVE; fi
-set -- native/src-tauri/gen/apple/build/*.xcarchive
+if ! xcodebuild archive -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration release \
+  -destination 'generic/platform=iOS' -archivePath native/ios/build/Garcon.xcarchive \
+  CURRENT_PROJECT_VERSION="$APPROVED_BUILD_NUMBER"; then fail ARCHIVE; fi
+set -- native/ios/build/*.xcarchive
 if [[ "$#" -ne 1 ]]; then fail ARCHIVE_COUNT; fi
 archive=$1
 bun native/scripts/ios-app.js

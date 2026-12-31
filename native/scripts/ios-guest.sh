@@ -11,15 +11,13 @@ if ! git merge-base --is-ancestor "$APPROVED_SHA" origin/main; then exit 1; fi
 case "$1" in
   prepare)
     bash native/scripts/ios-preflight.sh
-    command -v pod >/dev/null
-    command -v gem >/dev/null
     (set -C; : > "$RELEASE_ENV")
     bash native/scripts/ios-prepare.sh
     ;;
   archive)
     while IFS='=' read -r name value; do
       case "$name" in
-        PATH|RUSTUP_HOME|CARGO_HOME) export "$name=$value" ;;
+        PATH) export "$name=$value" ;;
         *) exit 1 ;;
       esac
     done < "$RELEASE_ENV"
