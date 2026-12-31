@@ -494,6 +494,7 @@ it('takes the writer to missing fields and preserves input when close is cancell
 		onClose: close,
 	});
 	expect(screen.queryByRole('tab', { name: 'Runs' })).toBeNull();
+	await screen.findByRole('textbox', { name: 'Prompt' });
 	const tab = async (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
 	await tab('Schedule');
 	await fireEvent.input(screen.getByLabelText('Date'), { target: { value: '2099-01-02' } });

@@ -217,8 +217,7 @@ test('schedule links respect unsaved edits and restore the address on cancel', a
     await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'New', exact: true }).click();
     const prompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
-    await prompt.press('Control+a');
-    await prompt.pressSequentially('Unfinished');
+    await prompt.fill('Unfinished');
     const before = page.url();
     for (const key of ['workflowSchedule', 'workflowOrigin']) {
       await page.evaluate(key => {
@@ -248,8 +247,7 @@ test('a schedule link leaves a preamble draft open above Destination', async () 
     await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'New', exact: true }).click();
     await page.locator('#scheduled-prompt-name').fill('Keep schedule draft');
-    await page.getByRole('textbox', { name: 'Prompt', exact: true }).press('Control+a');
-    await page.getByRole('textbox', { name: 'Prompt', exact: true }).pressSequentially('Draft schedule prompt');
+    await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Draft schedule prompt');
     await page.getByRole('tab', { name: 'Destination' }).click();
     await page.getByRole('button', { name: 'Edit preambles' }).click();
     await page.getByRole('button', { name: 'Manage preambles' }).click();

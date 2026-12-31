@@ -20,10 +20,8 @@
 	import DirectoryBrowser from '$lib/components/project-paths/DirectoryBrowser.svelte';
 	import ExecutorSelector from '$lib/components/shared/ExecutorSelector.svelte';
 	import WorkflowSourceEditor from '$lib/components/workflows/WorkflowSourceEditor.svelte';
-	import {
-		sourceEditorSettings,
-		WorkflowSourceView,
-	} from '$lib/workflows/source/workflow-source-view.svelte.js';
+	import { sourceEditorSettings } from '$lib/files/editor/preference-definitions.js';
+	import { WorkflowSourceView } from '$lib/workflows/source/workflow-source-view.svelte.js';
 	import { rendererThemeIdFor } from '$lib/theme/themes.js';
 	import {
 		getAppShell,
@@ -33,14 +31,11 @@
 		getSidebarSearch,
 		getThemeRuntime,
 	} from '$lib/context';
-	import { RUNTIME_TEMPLATE_VARIABLES } from '$shared/template-tokens';
 	import type { Preamble, PreambleDefinitionInput } from '$shared/preambles';
 	import { canonicalLfText } from '$lib/workflows/source/workflow-source-offsets.js';
 	import EditorSettingsMenu from '$lib/components/files/EditorSettingsMenu.svelte';
 	import LibraryEditorHeader from '../shared/LibraryEditorHeader.svelte';
-	import TemplateVariableMenu, {
-		captureEditor,
-	} from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
+	import TemplateVariableMenu from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Download from '@lucide/svelte/icons/download';
@@ -94,6 +89,7 @@
 	const form = untrack(() => new PreambleFormState(preamble, python));
 	const { buffer, isScript } = form;
 	let storage = $state<ReturnType<typeof PreambleStoragePanel>>();
+	let textbox = $state<HTMLElement | null>(null);
 	export const hasChanges = () => form.hasChanges || Boolean(storage?.hasChanges());
 	export const writing = () => form.saving || Boolean(storage?.writing());
 	const host = new CompositeRendererProvider();
@@ -285,11 +281,7 @@
 		/>
 		<div class="flex shrink-0 items-center gap-0 sm:gap-2 text-xs text-muted-foreground">
 			{#if !isScript && tab === 'source'}
-				<TemplateVariableMenu
-					variables={RUNTIME_TEMPLATE_VARIABLES}
-					captureInsert={() => captureEditor(view.editor)}
-					disabled={form.readingFile || !view.editor}
-				/>
+				<TemplateVariableMenu target={view.editor} disabled={form.readingFile || !textbox} />
 			{/if}
 
 			<div class="hidden items-center gap-3 sm:flex">
@@ -326,6 +318,7 @@
 			{host}
 			primary
 			describedBy={isScript ? undefined : helpId}
+			bind:textbox
 			label={isScript ? m.preambles_script_python() : m.preambles_content_label()}
 		/>
 	</Tabs.Content>

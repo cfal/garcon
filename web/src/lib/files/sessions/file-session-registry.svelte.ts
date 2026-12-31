@@ -151,7 +151,10 @@ export class FileSessionRegistry {
 		this.#io = new FileDocumentIoCoordinator({
 			getSession: (sessionId) => this.get(sessionId),
 			getDocument: (documentId) => this.documents[documentId] ?? null,
-			getEditorSettings: () => this.#editorSettings(),
+			getEditorSettings: () => ({
+				...deps.getEditorSettings(),
+				editorThemeId: this.#editorThemeId,
+			}),
 			save: (sessionId) => {
 				void this.save(sessionId);
 			},
@@ -828,27 +831,5 @@ export class FileSessionRegistry {
 	#openMainInert<T>(commitOpen: () => T): T {
 		if (this.deps.openMainInert) return this.deps.openMainInert(commitOpen);
 		return commitOpen();
-	}
-
-	#editorSettings(): EditorPresentationSettings {
-		const settings = this.deps.getEditorSettings();
-		const getEditorThemeId = () => this.#editorThemeId;
-		return {
-			get editorThemeId() {
-				return getEditorThemeId();
-			},
-			get wordWrap() {
-				return settings.wordWrap;
-			},
-			get vimMode() {
-				return settings.vimMode;
-			},
-			get showLineNumbers() {
-				return settings.showLineNumbers;
-			},
-			get fontSize() {
-				return settings.fontSize;
-			},
-		};
 	}
 }

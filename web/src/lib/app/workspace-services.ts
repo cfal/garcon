@@ -1,3 +1,4 @@
+import { sourceEditorSettings } from '$lib/files/editor/preference-definitions.js';
 import { DisposalStack } from './disposal-stack.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
@@ -335,6 +336,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 	});
 	lifetime.defer(() => directoryLinkOpener.destroy());
 	const fileDocumentVisibility = new FileDocumentVisibility();
+	const getEditorSettings = () => sourceEditorSettings(deps.localSettings);
 	const files: FileSessionRegistry = new FileSessionRegistry({
 		saveText: async (request, options) => {
 			try {
@@ -357,20 +359,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 				origin,
 				placement?.defaultWindowId ?? 'window-main',
 			),
-		getEditorSettings: () => ({
-			get vimMode() {
-				return deps.localSettings.codeEditorVimMode;
-			},
-			get wordWrap() {
-				return deps.localSettings.codeEditorWordWrap;
-			},
-			get showLineNumbers() {
-				return deps.localSettings.codeEditorLineNumbers;
-			},
-			get fontSize() {
-				return Number.parseInt(deps.localSettings.codeEditorFontSize, 10) || 12;
-			},
-		}),
+		getEditorSettings,
 		getPlacement: () => {
 			if (!placement) throw new Error('Workspace placement is not ready');
 			return placement;
@@ -405,7 +394,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		isDocumentVisible: fileDocumentVisibility.isVisible,
 	});
 	lifetime.defer(() => void files.destroyAll());
-	const workflows = createWorkflowWorkspace(deps.localSettings, files);
+	const workflows = createWorkflowWorkspace(getEditorSettings, files);
 	lifetime.defer(() => workflows.destroy());
 	workflows.restoreSurfaces(
 		Object.values(restore.snapshot.surfaces).filter((surface) => isWorkflowSurface(surface)),

@@ -15,7 +15,7 @@ interface Options extends SnippetCatalogLookups {
 	get prompt(): string;
 	get context(): ScheduledSnippetExpansionContext | null;
 	get interactionKey(): string;
-	onInsert(text: string, range: { start: number; end: number }): boolean;
+	onInsert(text: string, range: { from: number; to: number }): boolean;
 	onPendingChange(pending: boolean): void;
 	onSourceChanged(source: SelectableSnippet['source']): void;
 }
@@ -55,7 +55,7 @@ export class ScheduledPromptSnippets {
 		const range = this.palette.trigger ?? this.#selection;
 		const argumentsInput = { type: 'value', value: argumentsText } as const;
 		const insertExpanded = (expandedText: string): SnippetInsertionResult => {
-			if (!this.options.onInsert(expandedText, { start: range.start, end: range.end }))
+			if (!this.options.onInsert(expandedText, { from: range.start, to: range.end }))
 				return 'cancelled';
 			this.palette.complete();
 			return 'inserted';

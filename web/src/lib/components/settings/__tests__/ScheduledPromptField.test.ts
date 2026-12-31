@@ -4,7 +4,7 @@ import { WorkflowSourceBuffer } from '$lib/workflows/source/workflow-source-buff
 import { getThemeProfile } from '$lib/theme/themes.js';
 import { EditorView } from '@codemirror/view';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import ScheduledPromptField from '../../scheduled-prompts/ScheduledPromptText.svelte';
 import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
@@ -33,72 +33,68 @@ function renderField({
 			promptError,
 			promptTransformPending: false,
 			targetType: 'new-chat' as const,
+			snippetContext: null,
+			snippetContextKey: '',
+			executionPolicy: null,
 		},
-		snippetContext: null,
-		snippetTrigger: '',
-		snippetContextKey: '',
 		autofocus,
 		onSave,
 	};
-	return { ...render(ScheduledPromptField, props), props, buffer, onSave };
+	const { rerender } = render(ScheduledPromptField, props);
+	return { buffer, onSave, rerender };
 }
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
 describe('ScheduledPromptField', () => {
+	it('does not take focus when the viewport widens after opening', async () => {
+		const { rerender } = renderField();
+		const content = await screen.findByRole('textbox', { name: 'Prompt' });
+		await rerender({ autofocus: true });
+		expect(document.activeElement).not.toBe(content);
+	});
+
 	it('keeps focus on a field selected while the editor is loading', async () => {
 		const name = document.createElement('input');
 		document.body.append(name);
-		try {
-			renderField({ autofocus: true });
-			name.focus();
-			await screen.findByRole('textbox', { name: 'Prompt' });
-			expect(document.activeElement).toBe(name);
-		} finally {
-			name.remove();
-		}
+		onTestFinished(() => name.remove());
+		renderField({ autofocus: true });
+		name.focus();
+		await screen.findByRole('textbox', { name: 'Prompt' });
+		expect(document.activeElement).toBe(name);
 	});
 	it('disables insertions until the editor attaches and on load failure', async () => {
-		const load = vi.spyOn(runtime, 'createWorkflowEditor').mockImplementationOnce(() => {
+		vi.spyOn(runtime, 'createWorkflowEditor').mockImplementationOnce(() => {
 			throw new Error('Missing editor');
 		});
-		try {
-			renderField();
-			const tools = () =>
-				['Snippets', 'Insert variable'].map(
-					(name) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled,
-				);
-			expect(tools()).toEqual([true, true]);
-			await screen.findByText(/Missing editor/);
-			expect(tools()).toEqual([true, true]);
-		} finally {
-			load.mockRestore();
-		}
+		renderField();
+		const tools = () =>
+			['Snippets', 'Insert variable'].map(
+				(name) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled,
+			);
+		expect(tools()).toEqual([true, true]);
+		await screen.findByText(/Missing editor/);
+		expect(tools()).toEqual([true, true]);
 	});
 	it('reports a Vim failure without offering to reload an unsaved prompt', async () => {
-		const vim = vi.spyOn(FileVimMode.prototype, 'configure').mockImplementation(function (
-			this: FileVimMode,
-		) {
+		vi.spyOn(FileVimMode.prototype, 'configure').mockImplementation(function (this: FileVimMode) {
 			this.error = 'Missing Vim';
 		});
-		try {
-			renderField();
-			await screen.findByText('Vim mode could not load.');
-			expect(screen.queryByRole('button', { name: 'Reload application' })).toBeNull();
-		} finally {
-			vim.mockRestore();
-		}
+		renderField();
+		await screen.findByText('Vim mode could not load.');
+		expect(screen.queryByRole('button', { name: 'Reload application' })).toBeNull();
 	});
 	it('does not insert into a draft that changed while the variable menu was open', async () => {
 		const { buffer } = renderField();
-		await screen.findByRole('textbox', { name: 'Prompt' });
+		const content = await screen.findByRole('textbox', { name: 'Prompt' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Insert variable' }));
 		buffer.replaceContent('A newer draft');
 		await fireEvent.click(await screen.findByRole('menuitem', { name: /Current date \(UTC\)/ }));
 
-		await waitFor(() =>
-			expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Prompt' })),
-		);
-		expect((await screen.findByRole('textbox', { name: 'Prompt' })).textContent).toBe(
-			'A newer draft',
-		);
+		await waitFor(() => expect(document.activeElement).toBe(content));
+		expect(content.textContent).toBe('A newer draft');
 	});
 	it('appends a variable to text that was never focused', async () => {
 		const { buffer } = renderField({ prompt: 'Review since ' });

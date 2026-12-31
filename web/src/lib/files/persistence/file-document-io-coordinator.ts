@@ -14,11 +14,7 @@ import { isFileRevision, type FileRevision } from '$shared/file-contracts';
 import { isRecord } from '$shared/json';
 
 export interface FileEditorRuntimeModule {
-	CodeEditorController: new (
-		session: FileViewSession,
-		settings: EditorPresentationSettings,
-		onSave?: () => void,
-	) => CodeEditorController;
+	CodeEditorController: typeof CodeEditorController;
 }
 
 type LoadedFileContent =
@@ -129,7 +125,7 @@ export class FileDocumentIoCoordinator {
 				if (runtime && this.options.getSession(session.id) === session && !session.editor) {
 					session.editor = new runtime.CodeEditorController(
 						session,
-						this.options.getEditorSettings(),
+						this.options.getEditorSettings,
 						() => this.options.save?.(session.id),
 					);
 				}
@@ -184,7 +180,7 @@ export class FileDocumentIoCoordinator {
 			const recovered = session.document.editorInitializationFailed;
 			session.editor = new runtime.CodeEditorController(
 				session,
-				this.options.getEditorSettings(),
+				this.options.getEditorSettings,
 				() => this.options.save?.(session.id),
 			);
 			session.document.editorInitializationFailed = false;

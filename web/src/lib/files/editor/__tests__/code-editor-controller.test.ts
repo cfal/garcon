@@ -49,21 +49,12 @@ function createController() {
 		extensions: [history()],
 	});
 	let fontSize = 12;
-	const settings = {
-		get editorThemeId() {
-			return 'standard-light' as const;
-		},
-		get wordWrap() {
-			return false;
-		},
-		get showLineNumbers() {
-			return true;
-		},
-		get fontSize() {
-			return fontSize;
-		},
-	};
-	const controller = new CodeEditorController(session, settings);
+	const controller = new CodeEditorController(session, () => ({
+		editorThemeId: 'standard-light',
+		wordWrap: false,
+		showLineNumbers: true,
+		fontSize,
+	}));
 	controllers.push(controller);
 	return {
 		session,
@@ -102,12 +93,12 @@ describe('CodeEditorController', () => {
 		const { session, controller } = createController();
 		controller.dispose();
 		session.document.editorRuntime!.replaceFromDisk('x');
-		const rebuilt = new CodeEditorController(session, {
+		const rebuilt = new CodeEditorController(session, () => ({
 			editorThemeId: 'standard-light',
 			wordWrap: false,
 			showLineNumbers: true,
 			fontSize: 12,
-		});
+		}));
 		controllers.push(rebuilt);
 		expect(session.editorState?.selection.main.head).toBe(1);
 	});

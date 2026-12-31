@@ -1,3 +1,5 @@
+import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+import type { EditorPresentationSettings } from './code-editor-controller.svelte.js';
 import { booleanPreference, type PreferenceDefinition } from '$lib/utils/preference-definition.js';
 
 const DEFAULT_MARKDOWN_VIEWER_FONT_SIZE = '12';
@@ -17,3 +19,16 @@ export const EDITOR_PREFERENCE_DEFINITIONS = [
 		parse: parseMarkdownViewerFontSize,
 	} satisfies PreferenceDefinition<'markdownViewerFontSize', string>,
 ] as const satisfies readonly PreferenceDefinition[];
+
+export function sourceEditorSettings(
+	settings: LocalSettingsStore,
+	text = false,
+): Omit<EditorPresentationSettings, 'editorThemeId'> {
+	return {
+		text,
+		wordWrap: text ? settings.textEditorWordWrap : settings.codeEditorWordWrap,
+		showLineNumbers: text ? settings.textEditorLineNumbers : settings.codeEditorLineNumbers,
+		fontSize: Number.parseInt(settings.codeEditorFontSize, 10) || 12,
+		vimMode: settings.codeEditorVimMode,
+	};
+}

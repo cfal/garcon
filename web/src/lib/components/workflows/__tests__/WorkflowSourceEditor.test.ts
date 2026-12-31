@@ -1,19 +1,14 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 import * as runtime from '$lib/workflows/source/workflow-editor-runtime.js';
 import { WorkflowSourceBuffer } from '$lib/workflows/source/workflow-source-buffer.svelte.js';
-import {
-	sourceEditorSettings,
-	WorkflowSourceView,
-} from '$lib/workflows/source/workflow-source-view.svelte.js';
-import WorkflowSourceEditorTestHost from './WorkflowSourceEditorTestHost.svelte';
+import { sourceEditorSettings } from '$lib/files/editor/preference-definitions.js';
+import { WorkflowSourceView } from '$lib/workflows/source/workflow-source-view.svelte.js';
+import WorkflowSourceEditor from '../WorkflowSourceEditor.svelte';
 
-afterEach(() => {
-	cleanup();
-	vi.restoreAllMocks();
-});
+afterEach(cleanup);
 
 it('keeps captured text assets in their own file mode', () => {
 	expect(new WorkflowSourceBuffer('helper.py', '').language).toBe('python');
@@ -22,230 +17,147 @@ it('keeps captured text assets in their own file mode', () => {
 
 it('keeps wrapping and numbers independent while sharing font size and Vim', () => {
 	const settings = createLocalSettingsStore();
-	try {
-		settings.set('textEditorWordWrap', false);
-		settings.set('textEditorLineNumbers', true);
-		settings.set('codeEditorWordWrap', true);
-		settings.set('codeEditorLineNumbers', false);
-		settings.set('codeEditorVimMode', true);
-		settings.set('codeEditorFontSize', '16');
-		const shared = { vimMode: true, fontSize: 16 };
-		expect(sourceEditorSettings(settings)).toMatchObject({
-			...shared,
-			wordWrap: true,
-			showLineNumbers: false,
-		});
-		expect(sourceEditorSettings(settings, true)).toMatchObject({
-			...shared,
-			wordWrap: false,
-			showLineNumbers: true,
-		});
-	} finally {
-		settings.destroy();
-	}
+	onTestFinished(() => settings.destroy());
+	settings.set('textEditorWordWrap', false);
+	settings.set('textEditorLineNumbers', true);
+	settings.set('codeEditorWordWrap', true);
+	settings.set('codeEditorLineNumbers', false);
+	settings.set('codeEditorVimMode', true);
+	settings.set('codeEditorFontSize', '16');
+	const shared = { vimMode: true, fontSize: 16 };
+	expect(sourceEditorSettings(settings)).toMatchObject({
+		...shared,
+		wordWrap: true,
+		showLineNumbers: false,
+	});
+	expect(sourceEditorSettings(settings, true)).toMatchObject({
+		...shared,
+		wordWrap: false,
+		showLineNumbers: true,
+	});
 });
 
 const SOURCE =
 	'writer = await wf.start_chat_blocking("Draft")\nworkflow(name="Synthetic", run=run)\n';
 
-function createView(
-	readOnly = false,
-	markers: runtime.WorkflowEditorMarker[] = [],
-	wordWrap = false,
-) {
-	let saves = 0;
+function renderSource(readOnly = false, loadEditorRuntime = async () => runtime) {
+	const markers: runtime.WorkflowEditorMarker[] = [];
 	const buffer = new WorkflowSourceBuffer('workflow.py', SOURCE, readOnly);
 	const view = new WorkflowSourceView(buffer, {
-		loadEditorRuntime: async () => runtime,
+		loadEditorRuntime,
 		editorSettings: () => ({
 			editorThemeId: 'standard-light',
-			wordWrap,
+			wordWrap: false,
 			showLineNumbers: true,
 			fontSize: 13,
 		}),
-		onSave: () => {
-			saves += 1;
-		},
 		markers: () => markers,
 	});
-	return { buffer, view, saves: () => saves };
+	onTestFinished(() => view.dispose());
+	const host = new CompositeRendererProvider();
+	const { container, unmount } = render(WorkflowSourceEditor, {
+		view,
+		host,
+		label: 'Synthetic source',
+		primary: true,
+	});
+	return { view, buffer, host, markers, container, unmount };
 }
 
 describe('WorkflowSourceEditor', () => {
 	it('bounds replacements and places the caret after normalized text', async () => {
-		const { buffer, view } = createView();
-		await view.ensureEditor();
+		const { buffer, view, host } = renderSource();
+		await host.attach();
 		const editor = view.editor!;
-		const lease = editor.attach(document.createElement('div'));
-		try {
-			expect(editor.insertAtSelection('', { from: -1, to: 0 })).toBe(false);
-			expect(editor.insertAtSelection('one\rtwo\r\n', { from: -1, to: SOURCE.length + 10 })).toBe(
-				true,
-			);
-			expect(buffer.content).toBe('one\ntwo\n');
-			expect(editor.selection).toEqual({ from: 8, to: 8 });
-		} finally {
-			editor.detach(lease);
-			view.dispose();
-		}
+		expect(editor.insertAtSelection('', { from: -1, to: 0 })).toBe(false);
+		expect(editor.insertAtSelection('one\rtwo\r\n', { from: -1, to: SOURCE.length + 10 })).toBe(
+			true,
+		);
+		expect(buffer.content).toBe('one\ntwo\n');
+		expect(editor.selection).toEqual({ from: 8, to: 8 });
 	});
 
 	it(
 		'attaches a neutral CodeMirror editor through the composite host with Python support',
 		{ timeout: 20_000 },
 		async () => {
-			const { buffer, view } = createView();
-			const host = new CompositeRendererProvider();
-			const rendered = render(WorkflowSourceEditorTestHost, {
-				view,
-				host,
-				settings: createLocalSettingsStore(),
-			});
-			try {
-				await host.attach();
-				await waitFor(() => expect(view.editor?.isAttached).toBe(true));
-				await waitFor(() => expect(view.editor?.status.syntax).toBe('python'), { timeout: 8_000 });
-				expect(rendered.container.querySelector('.cm-content')?.textContent).toContain(
-					'start_chat_blocking',
-				);
-				host.detach();
-				expect(view.editor?.isAttached).toBe(false);
-				expect(buffer.editorState).not.toBeNull();
-			} finally {
-				rendered.unmount();
-				view.dispose();
-			}
+			const { buffer, view, host, container } = renderSource();
+			await host.attach();
+			expect(view.editor?.isAttached).toBe(true);
+			await waitFor(() => expect(view.editor?.status.syntax).toBe('python'), { timeout: 8_000 });
+			expect(container.querySelector('.cm-content')?.textContent).toContain('start_chat_blocking');
+			host.detach();
+			expect(view.editor?.isAttached).toBe(false);
+			expect(buffer.editorState).not.toBeNull();
 		},
 	);
 
 	it('marks the buffer dirty when edited and keeps diagnostics as decorations without moving the caret', async () => {
-		const markers: runtime.WorkflowEditorMarker[] = [];
-		const { buffer, view } = createView(false, markers);
-		const host = new CompositeRendererProvider();
-		const rendered = render(WorkflowSourceEditorTestHost, {
-			view,
-			host,
-			settings: createLocalSettingsStore(),
-		});
-		try {
-			await host.attach();
-			await waitFor(() => expect(view.editor?.isAttached).toBe(true));
-			const before = buffer.editorState?.selection.main.head;
-			markers.push({ from: 6, to: 12, kind: 'error', message: 'Synthetic problem' });
-			view.syncMarkers();
-			await waitFor(() =>
-				expect(rendered.container.querySelector('[data-workflow-marker="error"]')).not.toBeNull(),
-			);
-			expect(
-				rendered.container.querySelector('.cm-workflow-mark-error')?.getAttribute('title'),
-			).toBe('Synthetic problem');
-			expect(buffer.editorState?.selection.main.head).toBe(before);
-			expect(document.activeElement).not.toBe(rendered.container.querySelector('.cm-content'));
-			buffer.replaceContent(`${SOURCE}# edit`);
-			expect(buffer.dirty).toBe(true);
-			expect(view.editor?.currentContent()).toContain('# edit');
-		} finally {
-			rendered.unmount();
-			view.dispose();
-		}
+		const { buffer, view, host, container, markers } = renderSource();
+		await host.attach();
+		expect(view.editor?.isAttached).toBe(true);
+		const before = buffer.editorState?.selection.main.head;
+		markers.push({ from: 6, to: 12, kind: 'error', message: 'Synthetic problem' });
+		view.syncMarkers();
+		await waitFor(() =>
+			expect(container.querySelector('[data-workflow-marker="error"]')).not.toBeNull(),
+		);
+		expect(container.querySelector('.cm-workflow-mark-error')?.getAttribute('title')).toBe(
+			'Synthetic problem',
+		);
+		expect(buffer.editorState?.selection.main.head).toBe(before);
+		expect(document.activeElement).not.toBe(container.querySelector('.cm-content'));
+		buffer.replaceContent(`${SOURCE}# edit`);
+		expect(buffer.dirty).toBe(true);
+		expect(view.editor?.currentContent()).toContain('# edit');
 	});
 
 	it('refuses edits to pinned read-only sources', async () => {
-		const { view } = createView(true);
-		const host = new CompositeRendererProvider();
-		const rendered = render(WorkflowSourceEditorTestHost, {
-			view,
-			host,
-			settings: createLocalSettingsStore(),
-		});
-		try {
-			await host.attach();
-			await waitFor(() => expect(view.editor?.isAttached).toBe(true));
-			expect(view.editor?.canRun('indent')).toBe(false);
-			expect(view.editor?.run('delete-line')).toBe(false);
-			expect(view.editor?.currentContent()).toBe(SOURCE);
-		} finally {
-			rendered.unmount();
-			view.dispose();
-		}
+		const { view, host } = renderSource(true);
+		await host.attach();
+		expect(view.editor?.isAttached).toBe(true);
+		expect(view.editor?.canRun('indent')).toBe(false);
+		expect(view.editor?.run('delete-line')).toBe(false);
+		expect(view.editor?.currentContent()).toBe(SOURCE);
 	});
 });
 
 describe('WorkflowSourceEditor attach fencing', () => {
 	function deferredView() {
 		const runtimeLoad = Promise.withResolvers<typeof runtime>();
-		const buffer = new WorkflowSourceBuffer('workflow.py', SOURCE);
-		const view = new WorkflowSourceView(buffer, {
-			loadEditorRuntime: () => runtimeLoad.promise,
-			editorSettings: () => ({
-				editorThemeId: 'standard-light',
-				wordWrap: false,
-				showLineNumbers: true,
-				fontSize: 13,
-			}),
-		});
-		return { view, runtimeLoad };
+		return { ...renderSource(false, () => runtimeLoad.promise), runtimeLoad };
 	}
 
 	it('does not attach a late editor after the host was hidden', async () => {
-		const { view, runtimeLoad } = deferredView();
-		const host = new CompositeRendererProvider();
-		const rendered = render(WorkflowSourceEditorTestHost, {
-			view,
-			host,
-			settings: createLocalSettingsStore(),
-		});
-		try {
-			const attaching = host.attach();
-			host.detach();
-			runtimeLoad.resolve(runtime);
-			await attaching;
-			await waitFor(() => expect(view.editor).not.toBeNull());
-			expect(view.editor?.isAttached).toBe(false);
-			expect(rendered.container.querySelector('.cm-editor')).toBeNull();
-		} finally {
-			rendered.unmount();
-			view.dispose();
-		}
+		const { view, host, runtimeLoad, container } = deferredView();
+		const attaching = host.attach();
+		host.detach();
+		runtimeLoad.resolve(runtime);
+		await attaching;
+		expect(view.editor).not.toBeNull();
+		expect(view.editor?.isAttached).toBe(false);
+		expect(container.querySelector('.cm-editor')).toBeNull();
 	});
 
 	it('does not attach a late editor after the component unmounts', async () => {
-		const { view, runtimeLoad } = deferredView();
-		const host = new CompositeRendererProvider();
-		const rendered = render(WorkflowSourceEditorTestHost, {
-			view,
-			host,
-			settings: createLocalSettingsStore(),
-		});
+		const { view, host, runtimeLoad, unmount } = deferredView();
 		const attaching = host.attach();
-		rendered.unmount();
+		unmount();
 		runtimeLoad.resolve(runtime);
 		await attaching;
-		await waitFor(() => expect(view.editor).not.toBeNull());
+		expect(view.editor).not.toBeNull();
 		expect(view.editor?.isAttached).toBe(false);
-		view.dispose();
 	});
 
 	it('releases the exact editor lease when hidden and reattaches when shown again', async () => {
-		const { view, runtimeLoad } = deferredView();
+		const { view, host, runtimeLoad, container } = deferredView();
 		runtimeLoad.resolve(runtime);
-		const host = new CompositeRendererProvider();
-		const rendered = render(WorkflowSourceEditorTestHost, {
-			view,
-			host,
-			settings: createLocalSettingsStore(),
-		});
-		try {
-			await host.attach();
-			await waitFor(() => expect(view.editor?.isAttached).toBe(true));
-			host.detach();
-			expect(view.editor?.isAttached).toBe(false);
-			await host.attach();
-			await waitFor(() => expect(view.editor?.isAttached).toBe(true));
-			expect(rendered.container.querySelectorAll('.cm-editor')).toHaveLength(1);
-		} finally {
-			rendered.unmount();
-			view.dispose();
-		}
+		await host.attach();
+		expect(view.editor?.isAttached).toBe(true);
+		host.detach();
+		expect(view.editor?.isAttached).toBe(false);
+		await host.attach();
+		expect(view.editor?.isAttached).toBe(true);
+		expect(container.querySelectorAll('.cm-editor')).toHaveLength(1);
 	});
 });

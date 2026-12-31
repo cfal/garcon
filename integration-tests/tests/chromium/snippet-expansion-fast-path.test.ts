@@ -222,15 +222,13 @@ test('expands eligible snippets/preambles locally, skips project preflight on fa
     await browserExpect(scheduledPrompt).toHaveText('Summary on {{current_date}}');
     expect(expandCalls).toBe(0);
 
-    await scheduledPrompt.press('Control+a');
-    await scheduledPrompt.press('Backspace');
+    await scheduledPrompt.fill('');
     await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^manual_ctx\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveText('Context for {{chat_id}} on {{current_date}}');
     expect(expandCalls).toBe(0);
 
-    await scheduledPrompt.press('Control+a');
-    await scheduledPrompt.press('Backspace');
+    await scheduledPrompt.fill('');
     await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^path_review\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveText(`Review in ${integration.executionDirs.project}`);

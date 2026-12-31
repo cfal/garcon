@@ -5,7 +5,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import PromptEditorDialog from '$lib/components/prompt-editor/PromptEditorDialog.svelte';
 	import PromptTextField from '$lib/components/prompt-editor/PromptTextField.svelte';
-	import TemplateVariableMenu, {captureInput} from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
+	import TemplateVariableMenu from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
 	import { PromptEditorDialogState } from '$lib/prompt-editor/prompt-editor-dialog-state.svelte.js';
 	import { snippetErrorDetail } from '$lib/snippets/snippet-expansion-controller.svelte.js';
 	import { getNotifications, getSnippets, getTransientLayers } from '$lib/context';
@@ -172,7 +172,11 @@
 					<label for="snippet-template" class="text-sm font-medium text-foreground">
 						{m.snippets_template_label()}
 					</label>
-					<TemplateVariableMenu variables={SNIPPET_TEMPLATE_VARIABLES} captureInsert={() => captureInput(templateTextarea)} disabled={form.saving || refinementPending} />
+					<TemplateVariableMenu
+						variables={SNIPPET_TEMPLATE_VARIABLES}
+						target={templateTextarea}
+						disabled={form.saving || refinementPending}
+					/>
 				</div>
 				<PromptTextField
 					id="snippet-template"

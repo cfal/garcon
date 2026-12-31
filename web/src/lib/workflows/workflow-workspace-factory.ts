@@ -15,7 +15,6 @@ import {
 	stopWorkflowRun,
 	validateWorkflow,
 } from '$lib/api/workflows.js';
-import { sourceEditorSettings, type SourceEditorSettings } from './source/workflow-source-view.svelte.js';
 import { resolveFileIdentity } from '$lib/api/files.js';
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import {
@@ -37,7 +36,7 @@ import {
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 import type { WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
-import { WorkflowWorkspace } from './workflow-workspace.svelte.js';
+import { WorkflowWorkspace, type WorkflowWorkspaceDeps } from './workflow-workspace.svelte.js';
 
 const browserRunReceiptStorage: WorkflowRunReceiptStorage = {
 	read: (key) => getLocalStorageItem(workflowRunReceiptStorageKey(key)),
@@ -78,7 +77,7 @@ const browserIntentReceiptStorage: WorkflowIntentReceiptStorage = {
 };
 
 export function createWorkflowWorkspace(
-	settings: SourceEditorSettings,
+	editorSettings: WorkflowWorkspaceDeps['editorSettings'],
 	files: Pick<FileSessionRegistry, 'documents' | 'open'>,
 ): WorkflowWorkspace {
 	return new WorkflowWorkspace({
@@ -121,6 +120,6 @@ export function createWorkflowWorkspace(
 			previewBudget: previewWorkflowBudget,
 			extendBudget: extendWorkflowBudget,
 		},
-		editorSettings: () => sourceEditorSettings(settings),
+		editorSettings,
 	});
 }

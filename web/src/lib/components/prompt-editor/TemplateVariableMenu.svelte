@@ -1,34 +1,6 @@
-<script module lang="ts">
-	import type { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
-	export function captureInput(input: HTMLInputElement | HTMLTextAreaElement | null) {
-		if (!input) return;
-		const { value, selectionStart, selectionEnd } = input;
-		return (token: string) => {
-			if (!input.isConnected) return;
-			if (input.value === value) {
-				input.setRangeText(
-					token,
-					selectionStart ?? value.length,
-					selectionEnd ?? value.length,
-					'end',
-				);
-				input.dispatchEvent(new Event('input', { bubbles: true }));
-			}
-			input.focus({ preventScroll: true });
-		};
-	}
-	export function captureEditor(editor: CodeEditorController | null) {
-		if (!editor) return;
-		const source = editor.currentContent();
-		const range = editor.selection;
-		return (token: string) => {
-			if (editor.currentContent() === source) editor.insertAtSelection(token, range);
-			else editor.focus();
-		};
-	}
-</script>
-
 <script lang="ts">
+	import type { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
+	import { RUNTIME_TEMPLATE_VARIABLES } from '$shared/template-tokens';
 	import Braces from '@lucide/svelte/icons/braces';
 	import { buttonVariants } from '$lib/components/ui/button';
 	import {
@@ -39,20 +11,46 @@
 	} from '$lib/components/ui/dropdown-menu';
 	import * as m from '$lib/paraglide/messages.js';
 
+	type Target = HTMLInputElement | HTMLTextAreaElement | CodeEditorController | null;
+
 	let {
-		variables,
-		captureInsert,
+		target,
+		variables = RUNTIME_TEMPLATE_VARIABLES,
 		disabled = false,
 	}: {
-		variables: readonly string[];
-		captureInsert: () => ((token: string) => void) | undefined;
+		target: Target;
+		variables?: readonly string[];
 		disabled?: boolean;
 	} = $props();
+
+	function captureInsert(field: Target) {
+		if (!field) return;
+		if ('insertAtSelection' in field) {
+			const source = field.currentContent();
+			const range = field.selection;
+			return (token: string) => {
+				if (field.currentContent() === source) field.insertAtSelection(token, range);
+				else field.focus();
+			};
+		}
+		const { value, selectionStart, selectionEnd } = field;
+		const start = selectionStart ?? value.length;
+		const end = selectionEnd ?? value.length;
+		return (token: string) => {
+			if (!field.isConnected) return;
+			if (field.value === value) {
+				field.setRangeText(token, start, end, 'end');
+				field.dispatchEvent(new Event('input', { bubbles: true }));
+			}
+			field.focus({ preventScroll: true });
+		};
+	}
+
 	let insert: ReturnType<typeof captureInsert>;
 	let token: string | undefined;
 	function captureSelection(open: boolean) {
 		if (!open) return;
-		insert = captureInsert();
+		insert = captureInsert(target);
 		token = undefined;
 	}
 	function restoreInputFocus(event: Event) {

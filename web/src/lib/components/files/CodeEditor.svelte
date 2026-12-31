@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { FileViewSession } from '$lib/files/sessions/file-view-session.svelte.js';
-	import { getLocalSettings, getOptionalWorkspaceShortcuts } from '$lib/context';
+	import { getOptionalWorkspaceShortcuts } from '$lib/context';
 	import { getSurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 	import { registerNativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 	import VimNotices from './VimNotices.svelte';
 
 	let { session }: { session: FileViewSession } = $props();
-	const localSettings = getLocalSettings();
 	const shortcuts = getOptionalWorkspaceShortcuts();
 	const frame = getSurfaceFrameBridge();
 	let editorContainer = $state<HTMLDivElement | null>(null);
@@ -68,17 +67,7 @@
 		});
 	});
 
-	$effect(() => {
-		localSettings.codeEditorWordWrap;
-		localSettings.codeEditorLineNumbers;
-		localSettings.codeEditorFontSize;
-		localSettings.codeEditorVimMode;
-		session.readOnly;
-		session.refreshing;
-		session.document.mixedLineEndings;
-		const controller = session.editor;
-		untrack(() => controller?.reconfigure());
-	});
+	$effect(() => session.editor?.reconfigure());
 </script>
 
 <div class="flex h-full min-h-0 flex-col overflow-hidden">

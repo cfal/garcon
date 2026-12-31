@@ -46,9 +46,7 @@ function renderEditor(items: Snippet[] = [snippet]) {
 }
 
 async function openArguments(shortName = 'review') {
-	const prompt = await screen.findByRole('textbox', { name: 'Prompt' });
-	const view = EditorView.findFromDOM(prompt)!;
-	view.dispatch({ selection: { anchor: view.state.doc.length } });
+	await screen.findByRole('textbox', { name: 'Prompt' });
 	await fireEvent.click(screen.getByRole('button', { name: 'Snippets' }));
 	await fireEvent.click(await screen.findByRole('option', { name: new RegExp(`^${shortName}`) }));
 	return screen.findByRole('dialog', { name: `Arguments for /snippet ${shortName}` });

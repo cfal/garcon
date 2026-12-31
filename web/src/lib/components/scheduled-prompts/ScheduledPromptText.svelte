@@ -9,19 +9,13 @@
 	} from '$lib/context';
 	import ComposerSnippetPalette from '$lib/components/chat/composer/ComposerSnippetPalette.svelte';
 	import EditorSettingsMenu from '$lib/components/files/EditorSettingsMenu.svelte';
-	import TemplateVariableMenu, {
-		captureEditor,
-	} from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
+	import TemplateVariableMenu from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
 	import WorkflowSourceEditor from '$lib/components/workflows/WorkflowSourceEditor.svelte';
 	import { ScheduledPromptSnippets } from '$lib/components/settings/scheduled-prompt-snippets.svelte';
-	import {
-		sourceEditorSettings,
-		WorkflowSourceView,
-	} from '$lib/workflows/source/workflow-source-view.svelte.js';
+	import { sourceEditorSettings } from '$lib/files/editor/preference-definitions.js';
+	import { WorkflowSourceView } from '$lib/workflows/source/workflow-source-view.svelte.js';
 	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 	import { rendererThemeIdFor } from '$lib/theme/themes.js';
-	import { RUNTIME_TEMPLATE_VARIABLES } from '$shared/template-tokens';
-	import type { ScheduledSnippetExpansionContext } from '$shared/snippets';
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -29,19 +23,20 @@
 	let {
 		form,
 		autofocus,
-		snippetContext,
-		snippetContextKey,
-		snippetTrigger,
 		onSave,
 	}: {
 		form: Pick<
 			ScheduledPromptFormState,
-			'buffer' | 'prompt' | 'promptError' | 'targetType' | 'promptTransformPending'
+			| 'buffer'
+			| 'prompt'
+			| 'promptError'
+			| 'targetType'
+			| 'promptTransformPending'
+			| 'snippetContext'
+			| 'snippetContextKey'
+			| 'executionPolicy'
 		>;
 		autofocus: boolean;
-		snippetContext: ScheduledSnippetExpansionContext | null;
-		snippetContextKey: string;
-		snippetTrigger: string;
 		onSave: () => void;
 	} = $props();
 
@@ -51,7 +46,12 @@
 	const snippetCatalog = getSnippets();
 	const preambleCatalog = getPreambles();
 	const helpId = $props.id();
-	const interactionKey = $derived(`${JSON.stringify(snippetContext)}\u0000${snippetContextKey}`);
+	const snippetTrigger = $derived(
+		form.executionPolicy === 'conversation' ? settings.snippetTrigger : '',
+	);
+	const interactionKey = $derived(
+		`${JSON.stringify(form.snippetContext)}\u0000${form.snippetContextKey}`,
+	);
 	const snippets = new ScheduledPromptSnippets({
 		snippets: snippetCatalog,
 		preambles: preambleCatalog,
@@ -59,13 +59,12 @@
 			return form.prompt;
 		},
 		get context() {
-			return snippetContext;
+			return form.snippetContext;
 		},
 		get interactionKey() {
 			return interactionKey;
 		},
-		onInsert: (text, range) =>
-			view.editor?.insertAtSelection(text, { from: range.start, to: range.end }) ?? false,
+		onInsert: (text, range) => view.editor?.insertAtSelection(text, range) ?? false,
 		onPendingChange: (pending) => {
 			form.promptTransformPending = pending;
 			form.buffer.readOnly = pending;
@@ -93,21 +92,21 @@
 		},
 	);
 	let textbox = $state<HTMLElement | null>(null);
-	let initialFocus: Element | null;
+	let initialFocus: Element | null | undefined;
 	onMount(() => {
-		initialFocus = document.activeElement;
+		if (autofocus) initialFocus = document.activeElement;
 		void host.attach();
 		return () => host.detach();
 	});
 	$effect(() => {
-		if (!textbox) return;
+		if (!textbox || initialFocus === undefined) return;
 		if (
 			autofocus &&
 			!textbox.closest('[hidden]') &&
 			(document.activeElement === initialFocus || document.activeElement === document.body)
 		)
 			view.editor?.focus();
-		initialFocus = null;
+		initialFocus = undefined;
 	});
 	$effect(() => {
 		textbox?.setAttribute('aria-invalid', String(Boolean(form.prompt.trim() && form.promptError)));
@@ -139,8 +138,7 @@
 				}}><Scissors class="size-4" />{m.scheduled_prompts_insert_snippet()}</button
 			>
 			<TemplateVariableMenu
-				variables={RUNTIME_TEMPLATE_VARIABLES}
-				captureInsert={() => captureEditor(view.editor)}
+				target={view.editor}
 				disabled={!textbox || snippets.expansion.pending}
 			/>
 		</div>
@@ -178,7 +176,7 @@
 	initialQuery={snippets.palette.initialQuery}
 	{interactionKey}
 	insertionError={snippets.error}
-	contextHint={snippetContext ? null : m.snippets_palette_context_hint()}
+	contextHint={form.snippetContext ? null : m.snippets_palette_context_hint()}
 	onInsert={(snippet, argumentsText) => snippets.insert(snippet, argumentsText)}
 	onCancelled={() => snippets.palette.dismiss()}
 	onReturnFocus={returnFocus}
