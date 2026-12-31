@@ -7,7 +7,17 @@ as explicitly labeled previews with their original blocker manifests. No signing
 credentials, store upload, production distribution, or update channel is enabled
 by these gates.
 
-## Android Loading Blocker
+## Desktop
+
+Linux has a WebView smoke gate. Windows and macOS have packaging gates.
+See the [platform matrix](#platform-matrix) for outstanding qualification.
+
+## Android
+
+The debug APK stays in the Native App workflow under `native-android-debug`.
+GitHub Releases include only the four desktop previews and iOS simulator archive.
+
+### Android Loading Blocker
 
 Pinned inputs: Tauri Rust 2.12.5, Tauri CLI 2.12.4, Wry 0.57.1, from the tracked
 lockfiles. The installed Wry crate's `RustWebViewClient.kt` was byte-compared with
@@ -46,7 +56,7 @@ document request and redirect, installed before the first possible remote load
 and re-established before activity restoration. That remains an upstream/API
 blocker, not a TODO to bypass in the chooser.
 
-## Android Regression Harness
+### Android Regression Harness
 
 `android-tests/NavigationBoundaryTest.kt` contains two deliberately separate gates:
 
@@ -99,7 +109,9 @@ copies tracked instrumentation sources. No manual edit under ignored `gen/` is
 required. Production manifests, activities, Wry clients, and network policy are
 unchanged. Rerun preparation after any `android init` regeneration.
 
-## iPadOS Public API Qualification
+## iOS
+
+### iPadOS Public API Qualification
 
 The iOS host uses the exact dependencies in `src-tauri/Cargo.lock`: Tauri 2.12.5,
 Wry 0.57.1, `objc2` 0.6.5, `objc2-foundation` 0.3.2, `objc2-ui-kit` 0.3.2, and

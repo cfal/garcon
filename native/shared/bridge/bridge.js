@@ -1,17 +1,11 @@
-((titlebarHidden, singleWebview = false, devOrigin = null, canCloseWindow = false, hardwareKeyboardConnected = false) => {
+(({ platform, titlebarHidden = false, canCloseWindow = false, hardwareKeyboardConnected = false, launcherOrigin = null } = {}) => {
+  if (!['desktop', 'ios', 'android'].includes(platform)) throw new Error('Unsupported native bridge platform');
   if (window.top !== window) return;
   const localLauncher = window.location.protocol === 'tauri:'
     ? window.location.hostname === 'localhost' && window.location.port === ''
     : (window.location.protocol === 'http:' || window.location.protocol === 'https:')
       && window.location.hostname === 'tauri.localhost' && window.location.port === '';
-  if (singleWebview && (localLauncher || (devOrigin !== null && window.location.origin === devOrigin))) return;
-  let titlebarSnapshot = Object.freeze({ hidden: titlebarHidden, failed: false });
-  const titlebarListeners = new Set();
-  window.addEventListener('garcon-titlebar-state', ({ detail }) => {
-    if (typeof detail?.hidden !== 'boolean' || typeof detail?.failed !== 'boolean') return;
-    titlebarSnapshot = Object.freeze({ hidden: detail.hidden, failed: detail.failed });
-    for (const listener of titlebarListeners) listener(titlebarSnapshot);
-  });
+  if (platform === 'ios' && (localLauncher || (launcherOrigin !== null && window.location.origin === launcherOrigin))) return;
   const host = {
     version: 1,
     requestServerChooser() {
@@ -26,9 +20,9 @@
       },
     }),
   };
-  if (canCloseWindow) {
+  if (canCloseWindow && platform !== 'android') {
     host.closeWindow = () => {
-      if (singleWebview) {
+      if (platform === 'ios') {
         const handler = window.webkit?.messageHandlers?.garconWindow;
         if (!handler) throw new Error('Window close is unavailable.');
         handler.postMessage('close');
@@ -36,12 +30,24 @@
       else window.location.assign('garcon-host://close-window/');
     };
   }
-  if (singleWebview) {
+  if (platform !== 'desktop') {
+    const androidAppearance = window.garconAppearance;
+    let lastColor;
+    host.appearance = Object.freeze({
+      setBackgroundColor(hex) {
+        if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+        const normalized = hex.toLowerCase();
+        if (lastColor === normalized) return;
+        lastColor = normalized;
+        (platform === 'ios' ? window.webkit?.messageHandlers?.garconAppearance : androidAppearance)?.postMessage(normalized);
+      },
+    });
+  }
+  if (platform === 'ios') {
     let steerShortcutActive = false;
     let keyboardEnvSnapshot = Object.freeze({ hardwareConnected: Boolean(hardwareKeyboardConnected), softwareHeight: 0 });
     const keyboardEnvListeners = new Set();
     let lastRects;
-    let lastColor;
     window.addEventListener('garcon-native-keyboard-env', ({ detail }) => {
       if (typeof detail?.hardwareConnected !== 'boolean' || !Number.isFinite(detail.softwareHeight) || detail.softwareHeight < 0) return;
       keyboardEnvSnapshot = Object.freeze({
@@ -61,15 +67,6 @@
       }));
     });
     window.webkit?.messageHandlers?.garconKeyboard?.postMessage('environment');
-    host.appearance = Object.freeze({
-      setBackgroundColor(hex) {
-        if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
-        const normalized = hex.toLowerCase();
-        if (lastColor === normalized) return;
-        lastColor = normalized;
-        window.webkit?.messageHandlers?.garconAppearance?.postMessage(normalized);
-      },
-    });
     host.keyboard = Object.freeze({
       environment() { return keyboardEnvSnapshot; },
       subscribeEnvironment(listener) {
@@ -105,7 +102,14 @@
       },
     });
   }
-  if (!singleWebview) {
+  if (platform === 'desktop') {
+    let titlebarSnapshot = Object.freeze({ hidden: titlebarHidden, failed: false });
+    const titlebarListeners = new Set();
+    window.addEventListener('garcon-titlebar-state', ({ detail }) => {
+      if (typeof detail?.hidden !== 'boolean' || typeof detail?.failed !== 'boolean') return;
+      titlebarSnapshot = Object.freeze({ hidden: detail.hidden, failed: detail.failed });
+      for (const listener of titlebarListeners) listener(titlebarSnapshot);
+    });
     host.titlebar = Object.freeze({
       requestHidden(hidden) {
         if (typeof hidden !== 'boolean') throw new TypeError('Expected titlebar visibility');

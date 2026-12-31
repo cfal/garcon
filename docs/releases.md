@@ -77,7 +77,7 @@ GitHub cancels a macOS job that waits about 15 minutes without getting a runner.
 **Rerun Unassigned Jobs** reruns such jobs, up to 20 attempts per run, while the
 commit is still current. It leaves runs with any other failure alone.
 
-The draft contains 15 assets. Both Linux x86-64 downloads are built for
+The draft contains 14 assets. Both Linux x86-64 downloads are built for
 `glibc` and `musl`. Prefer glibc on glibc hosts. Use musl on Alpine. Both
 variants link statically. Both the full bundle and the standalone executor
 include `bundle-manifest.json` with the version, tag, repository, source commit,
@@ -97,18 +97,18 @@ may still need matching shared libraries for hostname and account lookups.
   and dynamic linkage to macOS system libraries. The standalone binary is
   `garcon-executor-darwin-arm64`.
 - Windows server downloads return with the native Windows build.
-- Six `garcon-native-preview-v<version>-<platform>.zip` files: Linux x64
-  (`.deb` and AppImage), Windows x64 (NSIS), macOS arm64 and x64 (DMG), Android
-  (universal build-only debug APK), and iOS simulator (original `.app.zip`). Each
+- Five `garcon-native-preview-v<version>-<platform>.zip` files: Linux x64
+  (`.deb` and AppImage), Windows x64 (NSIS), macOS arm64 and x64 (DMG),
+  and iOS simulator (original `.app.zip`). Each
   retains its original distribution manifest and LICENSE. iOS is not universal
   or device-installable. There is no AAB, device IPA, or Windows standalone CLI.
 - `garcon-v<version>-source.tar.gz`, archived from the captured commit including
   tracked lockfiles, scripts, and license, not from a dirty working directory.
 - `release-manifest.json`, recording source repository, commit, version, tag,
   payload sizes/hashes, and preview target identities.
-- `SHA256SUMS`, covering the other 14 assets after final packaging.
+- `SHA256SUMS`, covering the other 13 assets after final packaging.
 
-All 15 final files receive GitHub build provenance attestations. GitHub
+All 14 final files receive GitHub build provenance attestations. GitHub
 stores the attestations separately. Download all assets into
 an empty directory and verify:
 
@@ -122,8 +122,8 @@ for asset in *; do gh attestation verify "$asset" --repo cfal/garcon; done
 Native status remains [preview-only](../native/PLATFORM_READINESS.md).
 `distribution release` still refuses every target. Extraction is required before
 installation; restore AppImage executable permission with `chmod +x`. Unsigned
-desktop packages can be blocked by OS security policy. Android keys are ephemeral,
-connections are disabled, and upgrade continuity is not promised. iOS is simulator
+desktop packages can be blocked by OS security policy. Android debug
+APKs stay in CI. iOS is simulator
 launch/relaunch evidence only. Checksums and provenance do not confer signing,
 notarization, reproducibility, or real-device/workflow qualification.
 

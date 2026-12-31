@@ -113,10 +113,15 @@ fn bridge_script_with_hardware(
     } else {
         None
     };
-    let dev_origin = serde_json::to_string(&dev_origin).unwrap_or_else(|_| "null".into());
     format!(
-        "{}(false, true, {dev_origin}, {can_close_window}, {hardware_keyboard});",
-        include_str!("../../bridge.js")
+        "{}({});",
+        include_str!("../../../shared/bridge/bridge.js"),
+        serde_json::json!({
+            "platform": "ios",
+            "canCloseWindow": can_close_window,
+            "hardwareKeyboardConnected": hardware_keyboard,
+            "launcherOrigin": dev_origin
+        })
     )
 }
 

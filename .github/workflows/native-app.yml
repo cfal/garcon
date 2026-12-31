@@ -6,6 +6,8 @@ on:
     paths:
       - 'native/**'
       - 'rust-toolchain.toml'
+      - 'web/src/app.html'
+      - 'web/src/lib/native/**'
       - 'web/static/icons/**'
       - 'web/static/site.webmanifest'
       - 'web/src/lib/utils/clipboard.ts'
@@ -20,6 +22,8 @@ on:
     paths:
       - 'native/**'
       - 'rust-toolchain.toml'
+      - 'web/src/app.html'
+      - 'web/src/lib/native/**'
       - 'web/static/icons/**'
       - 'web/static/site.webmanifest'
       - 'web/src/lib/utils/clipboard.ts'
@@ -112,7 +116,8 @@ jobs:
             platform::tests::desktop_and_disabled_main_never_admit_remote_content \
             platform::tests::accepts_only_the_local_launcher_routes \
             platform::tests::configured_dev_origin_follows_tauri_mode_not_rust_profile \
-            platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined
+            platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined \
+            platform::tests::reserved_launcher_hosts_rejected_on_any_port
           cargo test --locked --manifest-path native/src-tauri/Cargo.toml --features tauri/custom-protocol --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-custom-protocol.log"
           bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/platform-custom-protocol.log" \
             platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching \
@@ -120,7 +125,8 @@ jobs:
             platform::tests::desktop_and_disabled_main_never_admit_remote_content \
             platform::tests::accepts_only_the_local_launcher_routes \
             platform::tests::configured_dev_origin_follows_tauri_mode_not_rust_profile \
-            platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined
+            platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined \
+            platform::tests::reserved_launcher_hosts_rejected_on_any_port
       - name: Build native packages
         run: bun scripts/bundle.js '${{ matrix.target }}' '${{ matrix.bundles }}'
       - name: Install Linux smoke driver
@@ -220,7 +226,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: garcon-native-android-build-only-debug
+          name: native-android-debug
           path: |
             native/src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
             native/artifacts/distribution-android.json

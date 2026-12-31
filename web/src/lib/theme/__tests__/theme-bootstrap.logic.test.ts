@@ -70,12 +70,17 @@ it('uses edge-to-edge geometry only for the iOS host', () => {
 			setBackgroundColor: (hex: string) => colors.push(hex),
 		},
 	};
-	for (const browser of [undefined, {}, host, { ...host, version: 2, keyboard: {} }]) {
+	for (const browser of [undefined, {}, { ...host, version: 2, keyboard: {} }]) {
 		const result = bootstrap({}, false, {}, browser);
 		expect(result.viewport).toContain('viewport-fit=auto');
 		expect(result.root.dataset.nativeIos).toBeUndefined();
 	}
 	expect(colors).toEqual([]);
+	const android = bootstrap({}, false, {}, host);
+	expect(android.viewport).toBe('width=device-width, viewport-fit=auto');
+	expect(android.root.dataset.nativeIos).toBeUndefined();
+	expect(colors).toEqual([android.attributes.get('content')]);
+	colors.length = 0;
 	const result = bootstrap({}, false, {}, { ...host, keyboard: {} });
 	expect(result.root.dataset.nativeIos).toBe('true');
 	expect(result.viewport).toBe('width=device-width, viewport-fit=cover');
