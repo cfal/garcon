@@ -60,21 +60,37 @@ class LifecycleAndBackTest {
         app.opened()
     }
 
+    @Test fun restoredDialogIsDisabledWhileConnectionHangs() {
+        app.connect()
+        app.openChooser()
+        app.clickTag("add_server")
+        app.setField("name", "Draft")
+        app.respond = { okhttp3.mockwebserver.MockResponse().setSocketPolicy(
+            okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
+        app.scenario.recreate()
+        app.eventually("restored dialog disabled") { app.exists("dialog") && !app.enabled("connect") }
+        assertFalse(app.enabled("connect"))
+        assertEquals("Draft", app.fieldText("name"))
+        app.clickTag("dismiss")
+        app.clickTag("back")
+        assertTrue(app.ui { live == null })
+    }
+
     @Test fun dialogSurvivesOrientationChanges() {
         app.connect()
         app.openChooser()
         app.clickTag("add_server")
         app.setField("name", "Draft")
-        app.ui { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-        app.eventually("landscape") {
-            app.ui { resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE } && app.exists("dialog")
+        for (orientation in listOf(Configuration.ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_PORTRAIT)) {
+            app.ui {
+                requestedOrientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            app.eventually("orientation $orientation") {
+                app.ui { resources.configuration.orientation == orientation } && app.exists("dialog")
+            }
+            assertEquals("Draft", app.fieldText("name"))
         }
-        assertEquals("Draft", app.fieldText("name"))
-        app.ui { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-        app.eventually("portrait") {
-            app.ui { resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT } && app.exists("dialog")
-        }
-        assertEquals("Draft", app.fieldText("name"))
     }
 
     @Test fun rootBackBackgroundsTask() {

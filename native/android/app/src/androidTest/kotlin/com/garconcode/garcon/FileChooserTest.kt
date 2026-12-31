@@ -16,6 +16,7 @@ import org.junit.Test
 
 class FileChooserTest {
     @get:Rule val app = GarconRule()
+    @Volatile private var uploads = 0
 
     private class Monitor(val files: List<Uri>) : Instrumentation.ActivityMonitor() {
         @Volatile var cancel = false
@@ -54,7 +55,8 @@ class FileChooserTest {
                 requireNotNull(resolver.openOutputStream(uri)).use { it.write(byteArrayOf(0, 10, -1, index.toByte())) }
             }
             val attribute = if (multiple) "multiple" else ""
-            app.respond = {
+            app.respond = { request ->
+                if (request.path == "/mount/upload") uploads++
                 app.html("""<input type=file $attribute accept="text/plain" style="position:fixed;inset:0;width:100%;height:100%">
                   <script>
                     const input = document.querySelector('input');
@@ -107,49 +109,47 @@ class FileChooserTest {
         }
     }
 
-    private fun assertNothingUploaded() {
-        var request = app.server.takeRequest(100, java.util.concurrent.TimeUnit.MILLISECONDS)
-        while (request != null) {
-            assertNotEquals("/mount/upload", request.path)
-            request = app.server.takeRequest(100, java.util.concurrent.TimeUnit.MILLISECONDS)
-        }
-        repeat(5) {
-            val next = app.server.takeRequest(100, java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (next != null) assertNotEquals("/mount/upload", next.path)
-        }
+    private fun startHeldPicker(monitor: Monitor) {
+        monitor.hold = true
+        app.tapPage()
+        awaitHeldPicker(monitor)
+    }
+
+    private fun finishHeldPicker(monitor: Monitor) {
+        releasePicker(monitor)
+        app.opened()
+        app.awaitJs("document.readyState==='complete'")
+        app.eventually("picker result") { app.ui { live?.chrome?.picking == false } }
+        assertEquals(0, uploads)
+        app.tapPage()
+        uploaded(1)
+        assertEquals(1, uploads)
+    }
+
+    private fun fileChooserParams() = object : FileChooserParams() {
+        override fun getMode() = MODE_OPEN
+        override fun getAcceptTypes() = emptyArray<String>()
+        override fun isCaptureEnabled() = false
+        override fun getTitle(): CharSequence? = null
+        override fun getFilenameHint(): String? = null
+        override fun createIntent() = Intent(Intent.ACTION_GET_CONTENT)
     }
 
     @Test fun heldResultAfterRecreationDoesNotUpload() = picker { monitor ->
-        monitor.hold = true
-        app.tapPage()
-        awaitHeldPicker(monitor)
+        startHeldPicker(monitor)
         val first = app.ui { this }
         app.ui { recreate() }
         app.eventually("recreated activity") { app.ui { this !== first } }
-        releasePicker(monitor)
-        app.opened()
-        app.awaitJs("document.readyState==='complete'")
-        app.eventually("picker result") { app.ui { live?.chrome?.picking == false } }
-        assertNothingUploaded()
-        app.tapPage()
-        uploaded(1)
+        finishHeldPicker(monitor)
     }
 
     @Test fun heldResultAfterRendererCrashDoesNotUpload() = picker { monitor ->
-        monitor.hold = true
-        app.tapPage()
-        awaitHeldPicker(monitor)
+        startHeldPicker(monitor)
         val crashed = app.ui { requireNotNull(live).view }
         app.ui { crashed.loadUrl("chrome://crash") }
         app.eventually("crashed page retired") { app.ui { live == null } }
-        releasePicker(monitor)
-        app.opened()
+        finishHeldPicker(monitor)
         assertNotSame(crashed, app.ui { requireNotNull(live).view })
-        app.awaitJs("document.readyState==='complete'")
-        app.eventually("picker result") { app.ui { live?.chrome?.picking == false } }
-        assertNothingUploaded()
-        app.tapPage()
-        uploaded(1)
     }
 
     @Test fun secondRequestDoesNotCancelFirst() = picker { monitor ->
@@ -159,14 +159,7 @@ class FileChooserTest {
         app.ui {
             val browser = requireNotNull(live)
             assertTrue(browser.interactive)
-            val params = object : FileChooserParams() {
-                override fun getMode() = MODE_OPEN
-                override fun getAcceptTypes() = emptyArray<String>()
-                override fun isCaptureEnabled() = false
-                override fun getTitle(): CharSequence? = null
-                override fun getFilenameHint(): String? = null
-                override fun createIntent() = Intent(Intent.ACTION_GET_CONTENT)
-            }
+            val params = fileChooserParams()
             assertTrue(browser.chrome.onShowFileChooser(browser.view, { firstAnswers += it }, params))
             assertFalse(browser.chrome.onShowFileChooser(browser.view, { secondAnswers++ }, params))
         }
@@ -200,14 +193,7 @@ class FileChooserTest {
     @Test fun beforeCommitLeavesCallbackToChromium() {
         app.ui {
             val candidate = BrowserSession(this, 100, Deployment.parse(app.base))
-            val params = object : FileChooserParams() {
-                override fun getMode() = MODE_OPEN
-                override fun getAcceptTypes() = emptyArray<String>()
-                override fun isCaptureEnabled() = false
-                override fun getTitle(): CharSequence? = null
-                override fun getFilenameHint(): String? = null
-                override fun createIntent() = Intent(Intent.ACTION_GET_CONTENT)
-            }
+            val params = fileChooserParams()
             try {
                 assertFalse(candidate.chrome.onShowFileChooser(candidate.view, { fail("unexpected callback") }, params))
             } finally {

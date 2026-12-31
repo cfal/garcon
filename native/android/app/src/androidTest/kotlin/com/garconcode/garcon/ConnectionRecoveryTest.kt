@@ -104,8 +104,8 @@ class ConnectionRecoveryTest {
     @Test fun cancelledFailedSwitchPreservesOldDocument() {
         app.connect()
         val first = app.ui { live }
-        app.evaluate("window.marker='untouched';window.__GARCON_NATIVE__.requestServerChooser()")
-        app.eventually("chooser") { app.ui { choosing } }
+        app.evaluate("window.marker='untouched'")
+        app.openChooser()
         val port = ServerSocket(0).use { it.localPort }
         app.submit("http://127.0.0.1:$port/")
         app.status("Unable to load the server.")

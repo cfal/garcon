@@ -1,5 +1,8 @@
 package com.garconcode.garcon
 
+import com.garconcode.garcon.policy.Deployment
+import com.garconcode.garcon.store.SelectionStore
+import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -10,6 +13,9 @@ class ChooserTest {
     @Test fun invalidUrlAndHttpWarning() {
         app.submit("file:///blocked")
         app.status("Use an HTTP or HTTPS server URL.")
+        app.scenario.recreate()
+        app.status("Use an HTTP or HTTPS server URL.")
+        assertEquals("file:///blocked", app.fieldText("address"))
         app.setField("address", app.base)
         assertTrue(app.exists("insecure"))
         assertTrue(app.enabled("connect"))
@@ -19,8 +25,8 @@ class ChooserTest {
         app.submit()
         app.opened()
         app.takeRequest("/mount/")
-        app.evaluate("sessionStorage.setItem('test','yes');window.__GARCON_NATIVE__.requestServerChooser()")
-        app.eventually("launcher") { app.ui { choosing } }
+        app.evaluate("sessionStorage.setItem('test','yes')")
+        app.openChooser()
         app.clickRow(app.base)
         app.opened()
         app.awaitJs("sessionStorage.getItem('test')==='yes'")
@@ -30,8 +36,8 @@ class ChooserTest {
     @Test fun differentServerGetsFreshSession() {
         app.connect()
         val first = app.ui { requireNotNull(live) }
-        app.evaluate("sessionStorage.setItem('test','yes');window.__GARCON_NATIVE__.requestServerChooser()")
-        app.eventually("launcher") { app.ui { choosing } }
+        app.evaluate("sessionStorage.setItem('test','yes')")
+        app.openChooser()
         app.submit(app.outside)
         app.opened()
         app.awaitJs("sessionStorage.getItem('test')===null")
@@ -71,8 +77,7 @@ class ChooserTest {
         app.clickTag("edit")
         app.setField("name", "Edited")
         app.clickTag("connect")
-        app.status("Edited")
-        assertFalse(app.exists("dialog"))
+        app.eventually("edit saved") { !app.exists("dialog") }
         assertEquals(1, app.server.requestCount)
     }
 
@@ -91,5 +96,83 @@ class ChooserTest {
         app.status("This server is already saved.")
         assertTrue(app.exists("dialog"))
         app.clickTag("dismiss")
+    }
+
+    @Test fun damagedSettingsKeepFirstLaunchDisabled() {
+        val file = File(app.instrumentation.targetContext.dataDir, "servers.json")
+        file.writeText("{")
+        app.scenario.recreate()
+        app.status("Saved server settings are invalid.")
+        assertFalse(app.enabled("connect"))
+        assertEquals("{", file.readText())
+    }
+
+    @Test fun mountConflictWithEmptyListShowsError() {
+        val store = SelectionStore(app.instrumentation.targetContext.dataDir)
+        store.select(Deployment.parse(app.base), null)
+        store.removeRecent(app.base)
+        app.scenario.recreate()
+        app.submit(app.base.replace("mount/", "other/"))
+        app.status("This origin was used with another mount")
+        assertEquals(app.base.replace("mount/", "other/"), app.fieldText("address"))
+        assertEquals(0, app.server.requestCount)
+    }
+
+    @Test fun addMountConflictKeepsDialogDraft() {
+        app.submit()
+        app.opened()
+        app.openChooser()
+        app.clickTag("add_server")
+        val address = app.base.replace("mount/", "other/")
+        app.setField("address", address)
+        app.setField("name", "Draft")
+        app.clickTag("connect")
+        app.status("This origin was used with another mount")
+        assertTrue(app.exists("dialog"))
+        assertEquals(address, app.fieldText("address"))
+        assertEquals("Draft", app.fieldText("name"))
+    }
+
+    @Test fun removeLastSavedRowReturnsFirstLaunch() {
+        app.submit()
+        app.opened()
+        app.openChooser()
+        app.openRowMenu(app.base)
+        app.clickTag("remove")
+        app.eventually("first launch") { app.exists("connect") && !app.exists("row:" + app.base) }
+        assertTrue(app.enabled("connect"))
+    }
+
+    @Test fun failedSavedRowNeedsOnlyOneRemove() {
+        app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
+        app.submit()
+        app.status("HTTP 502.")
+        app.openRowMenu(app.base)
+        app.clickTag("remove")
+        app.eventually("failed row removed") { !app.exists("row:" + app.base) }
+        assertTrue(app.enabled("connect"))
+        assertEquals(1, app.server.requestCount)
+    }
+
+    @Test fun httpWarningInDialogUsesInputTrimming() {
+        app.submit()
+        app.opened()
+        app.openChooser()
+        app.clickTag("add_server")
+        app.setField("address", " \u0085http://example.test/")
+        assertTrue(app.exists("insecure"))
+        app.setField("address", "https://example.test/")
+        assertFalse(app.exists("insecure"))
+        app.clickTag("dismiss")
+    }
+
+    @Test fun cancelIsVisibleDuringHangingFirstConnection() {
+        app.respond = { okhttp3.mockwebserver.MockResponse().setSocketPolicy(
+            okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
+        app.submit()
+        app.takeRequest("/mount/")
+        assertTrue(app.enabled("back"))
+        app.clickTag("back")
+        assertTrue(app.ui { live == null })
     }
 }

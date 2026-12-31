@@ -49,12 +49,10 @@ class GarconRule : ExternalResource() {
     }
 
     fun <T> ui(action: MainActivity.() -> T): T {
-        lateinit var result: ResultHolder<T>
-        scenario.onActivity { result = ResultHolder(it.action()) }
-        return result.value
+        var result: Result<T>? = null
+        scenario.onActivity { result = runCatching { it.action() } }
+        return requireNotNull(result).getOrThrow()
     }
-
-    private class ResultHolder<T>(val value: T)
 
     fun eventually(description: String, check: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + 20_000
@@ -65,8 +63,7 @@ class GarconRule : ExternalResource() {
         fail(description)
     }
 
-    private fun node(tag: String) = device.findObject(UiSelector().resourceId(
-        instrumentation.targetContext.packageName + ":id/" + tag))
+    private fun node(tag: String) = device.findObject(UiSelector().resourceId(tag))
 
     fun exists(tag: String) = node(tag).exists()
 
@@ -144,31 +141,23 @@ class GarconRule : ExternalResource() {
     }
 
     fun tapPage() {
-        val point = ui {
-            val view: WebView = requireNotNull(live).view
-            IntArray(2).also {
-                view.getLocationInWindow(it)
-                it[0] += view.width / 2
-                it[1] += view.height / 2
-            }
-        }
-        val down = SystemClock.uptimeMillis()
         ui {
-            val downEvent = MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN,
-                point[0].toFloat(), point[1].toFloat(), 0)
-            downEvent.source = InputDevice.SOURCE_TOUCHSCREEN
-            try {
-                assertTrue(window.decorView.dispatchTouchEvent(downEvent))
-            } finally {
-                downEvent.recycle()
-            }
-            val upEvent = MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
-                point[0].toFloat(), point[1].toFloat(), 0)
-            upEvent.source = InputDevice.SOURCE_TOUCHSCREEN
-            try {
-                window.decorView.dispatchTouchEvent(upEvent)
-            } finally {
-                upEvent.recycle()
+            val view: WebView = requireNotNull(live).view
+            val point = IntArray(2)
+            view.getLocationInWindow(point)
+            point[0] += view.width / 2
+            point[1] += view.height / 2
+            val down = SystemClock.uptimeMillis()
+            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    point[0].toFloat(), point[1].toFloat(), 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try {
+                    val handled = window.decorView.dispatchTouchEvent(event)
+                    if (action == MotionEvent.ACTION_DOWN) assertTrue(handled)
+                } finally {
+                    event.recycle()
+                }
             }
         }
     }

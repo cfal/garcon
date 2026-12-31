@@ -1,8 +1,5 @@
 package com.garconcode.garcon.chooser
 
-import android.content.Context
-import android.view.inputmethod.InputMethodManager
-import android.widget.FrameLayout
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,30 +13,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.LocalTextSelectionColors
-import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.garconcode.garcon.R
-import com.garconcode.garcon.session.Destination
 
 private val LightColors = lightColorScheme(
     primary = Color(0xff096b4b), onPrimary = Color.White,
@@ -78,51 +70,38 @@ private val DarkColors = darkColorScheme(
     inverseSurface = Color(0xffedf0f3), inverseOnSurface = Color(0xff20262d), inversePrimary = Color(0xff096b4b)
 )
 
-class ChooserView(context: Context, private val model: ChooserModel,
-    private val connect: (String, String?) -> Unit, private val retry: () -> Unit,
-    private val cancel: () -> Unit, private val edit: (String, String, String?) -> Unit,
-    private val remove: (String) -> Unit, private val changed: () -> Unit) : FrameLayout(context) {
-    private val content = ComposeView(context)
-
-    init {
-        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        content.setContent {
-            ChooserScreen(model, connect, retry, cancel, edit, remove, changed)
-        }
-    }
-
-    fun fill(text: String, draftName: String? = null) = model.fill(text, draftName)
-
-    fun render(opened: Destination?, pending: Destination?, failed: Destination?, error: String?, canCancel: Boolean) =
-        model.present(opened, pending, failed, error, canCancel)
-
-    fun dismissKeyboard() {
-        content.clearFocus()
-        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
-    }
-}
-
 @Composable
 internal fun ChooserScreen(model: ChooserModel, connect: (String, String?) -> Unit, retry: () -> Unit,
-    cancel: () -> Unit, edit: (String, String, String?) -> Unit, remove: (String) -> Unit, changed: () -> Unit) {
+    cancel: () -> Unit, edit: (String, String, String?) -> Unit, remove: (String) -> Unit) {
     ChooserTheme {
-        Surface(modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-            if (model.rows.isEmpty()) FirstLaunch(model, connect, cancel, changed)
-            else SavedServers(model, connect, retry, cancel, remove)
-            model.dialog?.let { ServerDialog(model, it, connect, edit, changed) }
+        val rows = model.rows
+        val snackbar = remember { SnackbarHostState() }
+        LaunchedEffect(model.failure, model.failed) {
+            val message = model.failure
+            if (model.failed == null && message != null) snackbar.showSnackbar(message, duration = SnackbarDuration.Indefinite)
+            else snackbar.currentSnackbarData?.dismiss()
+        }
+        Scaffold(
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = { if (rows.isNotEmpty() || model.canCancel) ChooserTopBar(model.canCancel, cancel) },
+            snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = { if (rows.isNotEmpty()) AddServerButton(model) }
+        ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+                if (model.saved != null || model.failure != null) {
+                    if (rows.isEmpty()) FirstLaunch(model, connect)
+                    else SavedServers(model, rows, connect, retry, cancel, remove)
+                }
+                model.dialog?.let { ServerDialog(model, it, connect, edit) }
+            }
         }
     }
 }
 
 @Composable
 private fun ChooserTheme(content: @Composable () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) DarkColors else LightColors
-    MaterialTheme(colorScheme = colors) {
-        CompositionLocalProvider(
-            LocalTextSelectionColors provides TextSelectionColors(colors.primary, colors.primary.copy(alpha = 0.35f)),
-            content = content
-        )
-    }
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
 }
 
 @Composable
@@ -139,11 +118,11 @@ private fun GarconLogo(height: Dp) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChooserTopBar(opened: Boolean, cancel: () -> Unit) {
+private fun ChooserTopBar(canCancel: Boolean, cancel: () -> Unit) {
     CenterAlignedTopAppBar(
         title = { GarconLogo(28.dp) },
         navigationIcon = {
-            if (opened) {
+            if (canCancel) {
                 IconButton(onClick = cancel, modifier = Modifier.testTag("back")) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
                 }
@@ -155,113 +134,90 @@ private fun ChooserTopBar(opened: Boolean, cancel: () -> Unit) {
 }
 
 @Composable
-private fun FirstLaunch(model: ChooserModel, connect: (String, String?) -> Unit, cancel: () -> Unit, changed: () -> Unit) {
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), topBar = {
-        if (model.openedUrl != null) ChooserTopBar(true, cancel)
-    }) { padding ->
-        Box(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(bottom = 48.dp),
-            contentAlignment = Alignment.Center
+private fun FirstLaunch(model: ChooserModel, connect: (String, String?) -> Unit) {
+    val draft = model.first
+    Box(
+        modifier = Modifier.fillMaxSize().padding(bottom = 48.dp), contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
-                modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (model.openedUrl == null) {
-                    GarconLogo(48.dp)
-                    Spacer(Modifier.height(24.dp))
-                }
-                Text("Connect to your Garcon server", style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(32.dp))
-                ServerFields(model.url, null, model.insecure, model.fieldError, model.canSubmit,
-                    { model.edit(it); changed() }, {}, { connect(model.url, model.name) })
-                Spacer(Modifier.height(16.dp))
-                Button(
-                    onClick = { connect(model.url, model.name) }, enabled = model.canSubmit,
-                    modifier = Modifier.fillMaxWidth().height(56.dp).testTag("connect")
-                ) { Text("Connect") }
+            if (!model.canCancel) {
+                GarconLogo(48.dp)
+                Spacer(Modifier.height(24.dp))
             }
+            Text("Connect to your Garcon server", style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(32.dp))
+            ServerFields(draft, !model.busy, model.canSubmit,
+                { model.first = model.first.copy(url = it, addressError = null) }, {}, { connect(draft.url, null) }, showName = false)
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { connect(draft.url, null) }, enabled = model.canSubmit,
+                modifier = Modifier.fillMaxWidth().height(56.dp).testTag("connect")
+            ) { Text("Connect") }
         }
     }
 }
 
 @Composable
-private fun SavedServers(model: ChooserModel, connect: (String, String?) -> Unit, retry: () -> Unit,
-    cancel: () -> Unit, remove: (String) -> Unit) {
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = { ChooserTopBar(model.openedUrl != null, cancel) },
-        floatingActionButton = {
-            Box(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                contentAlignment = Alignment.Center) {
-                Box(modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    ExtendedFloatingActionButton(
-                        onClick = { if (model.canSubmit) model.openAdd() },
-                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        text = { Text("Add server") },
-                        containerColor = if (model.canSubmit) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = if (model.canSubmit) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-                        modifier = Modifier.testTag("add_server")
-                            .semantics { if (!model.canSubmit) disabled() }
-                    )
-                }
-            }
-        },
-        snackbarHost = {
-            if (model.failed == null && model.failure != null) {
-                model.failure?.let { failure -> Snackbar(modifier = Modifier.padding(16.dp)) { Text(failure) } }
-            }
-        }
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(
-                modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(bottom = 120.dp)
-            ) {
-                item {
-                    Text(
-                        "Your servers", style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp)
-                    )
-                }
-                itemsIndexed(model.rows, key = { _, row -> row.url }) { index, row ->
-                    val shape = RoundedCornerShape(
-                        topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
-                        bottomStart = if (index == model.rows.lastIndex) 20.dp else 4.dp,
-                        bottomEnd = if (index == model.rows.lastIndex) 20.dp else 4.dp
-                    )
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp).animateItem(),
-                        shape = shape, color = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainer
-                            else MaterialTheme.colorScheme.surfaceContainerLowest
-                    ) {
-                        ServerRow(model, row, connect, retry, cancel, remove)
-                    }
-                }
-            }
+private fun AddServerButton(model: ChooserModel) {
+    Box(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            ExtendedFloatingActionButton(
+                onClick = { if (model.canSubmit) model.openAdd() },
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text("Add server") },
+                containerColor = if (model.canSubmit) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = if (model.canSubmit) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                modifier = Modifier.testTag("add_server").semantics { if (!model.canSubmit) disabled() }
+            )
         }
     }
 }
 
-private enum class AvatarState { OPEN, CONNECTING, FAILED, SAVED }
+@Composable
+private fun SavedServers(model: ChooserModel, rows: List<ChooserRow>, connect: (String, String?) -> Unit,
+    retry: () -> Unit, cancel: () -> Unit, remove: (String) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 120.dp)
+    ) {
+        item {
+            Text(
+                "Your servers", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp).semantics { heading() }
+            )
+        }
+        itemsIndexed(rows, key = { _, row -> row.url }) { index, row ->
+            val shape = RoundedCornerShape(
+                topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
+                bottomStart = if (index == rows.lastIndex) 20.dp else 4.dp,
+                bottomEnd = if (index == rows.lastIndex) 20.dp else 4.dp
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp).animateItem(),
+                shape = shape, color = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLowest
+            ) {
+                ServerRow(model, row, connect, retry, cancel, remove)
+            }
+        }
+    }
+}
 
 @Composable
 private fun ServerAvatar(row: ChooserRow) {
-    val state = when {
-        row.connecting -> AvatarState.CONNECTING
-        row.failure != null -> AvatarState.FAILED
-        row.opened -> AvatarState.OPEN
-        else -> AvatarState.SAVED
-    }
-    Crossfade(targetState = state) { current ->
+    Crossfade(targetState = row.status) { current ->
         val colors = MaterialTheme.colorScheme
         val background = when (current) {
-            AvatarState.OPEN -> colors.primary
-            AvatarState.FAILED -> colors.errorContainer
+            ChooserStatus.OPEN -> colors.primary
+            ChooserStatus.FAILED -> colors.errorContainer
             else -> colors.primaryContainer
         }
         Box(
@@ -269,13 +225,14 @@ private fun ServerAvatar(row: ChooserRow) {
             contentAlignment = Alignment.Center
         ) {
             when (current) {
-                AvatarState.OPEN -> Icon(Icons.Default.Check, contentDescription = "Current server",
-                    tint = colors.onPrimary)
-                AvatarState.CONNECTING -> CircularProgressIndicator(modifier = Modifier.size(40.dp), strokeWidth = 3.dp)
-                AvatarState.FAILED -> Icon(Icons.Default.Warning, contentDescription = "Connection failed",
+                ChooserStatus.OPEN -> Icon(Icons.Default.Check, contentDescription = "Current server", tint = colors.onPrimary)
+                ChooserStatus.CONNECTING -> CircularProgressIndicator(modifier = Modifier.size(40.dp), strokeWidth = 3.dp)
+                ChooserStatus.FAILED -> Icon(Icons.Default.Warning, contentDescription = "Connection failed",
                     tint = colors.onErrorContainer)
-                AvatarState.SAVED -> Text(row.name.take(1).uppercase(), color = colors.onPrimaryContainer,
-                    style = MaterialTheme.typography.titleMedium)
+                ChooserStatus.SAVED -> {
+                    Text(row.initial, color = colors.onPrimaryContainer, style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.clearAndSetSemantics {})
+                }
             }
         }
     }
@@ -284,31 +241,25 @@ private fun ServerAvatar(row: ChooserRow) {
 @Composable
 private fun ServerRow(model: ChooserModel, row: ChooserRow, connect: (String, String?) -> Unit,
     retry: () -> Unit, cancel: () -> Unit, remove: (String) -> Unit) {
+    var open by remember(row.url) { mutableStateOf(false) }
     val enabled = !model.busy
     Box {
         ListItem(
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("row:" + row.url)
-                .semantics {
-                    if (row.connecting) {
-                        stateDescription = "Connecting"
-                        liveRegion = LiveRegionMode.Polite
-                    } else if (row.failure != null) {
-                        stateDescription = row.failure
-                        liveRegion = LiveRegionMode.Assertive
-                    }
-                }
+                .semantics { if (row.status == ChooserStatus.CONNECTING || row.status == ChooserStatus.FAILED) {
+                    liveRegion = LiveRegionMode.Polite
+                } }
                 .combinedClickable(
                     enabled = enabled,
                     onClick = {
-                        model.menuUrl = null
+                        open = false
                         when {
-                            row.connecting -> Unit
-                            row.failure != null -> retry()
-                            row.opened -> cancel()
+                            row.status == ChooserStatus.FAILED -> retry()
+                            row.status == ChooserStatus.OPEN -> cancel()
                             else -> connect(row.url, if (row.saved) model.saved?.names?.get(row.url) else null)
                         }
                     },
-                    onLongClick = { model.menuUrl = row.url }
+                    onLongClick = { open = true }
                 ),
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             leadingContent = { ServerAvatar(row) },
@@ -316,13 +267,12 @@ private fun ServerRow(model: ChooserModel, row: ChooserRow, connect: (String, St
                 maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = {
                 when {
-                    row.connecting -> Text("Connecting", style = MaterialTheme.typography.bodyMedium)
+                    row.status == ChooserStatus.CONNECTING -> Text("Connecting", style = MaterialTheme.typography.bodyMedium)
                     row.failure != null -> Text(row.failure, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("retry"))
+                        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("retry"))
                     else -> Row(verticalAlignment = Alignment.CenterVertically) {
                         if (row.url.startsWith("http:", ignoreCase = true)) {
-                            Icon(Icons.Default.LockOpen, contentDescription = "Unencrypted server",
+                            Icon(painterResource(R.drawable.ic_lock_open), contentDescription = "Unencrypted server",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                         }
@@ -332,48 +282,54 @@ private fun ServerRow(model: ChooserModel, row: ChooserRow, connect: (String, St
                 }
             },
             trailingContent = {
-                IconButton(onClick = { model.menuUrl = row.url }, enabled = enabled,
-                    modifier = Modifier.size(48.dp).testTag("overflow:" + row.url)) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Actions for " + row.name)
+                Box {
+                    IconButton(onClick = { open = true }, enabled = enabled,
+                        modifier = Modifier.size(48.dp).testTag("overflow:" + row.url)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Actions for " + row.name)
+                    }
+                    DropdownMenu(
+                        expanded = open, onDismissRequest = { open = false },
+                        modifier = Modifier.semantics { testTagsAsResourceId = true },
+                        shape = RoundedCornerShape(20.dp), containerColor = dialogContainerColor()
+                    ) {
+                        DropdownMenuItem(text = { Text("Edit") }, modifier = Modifier.height(48.dp).testTag("edit"),
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                open = false
+                                model.openEdit(row)
+                            })
+                        DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
+                            modifier = Modifier.height(48.dp).testTag("remove"),
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error) }, onClick = {
+                                open = false
+                                remove(row.url)
+                            })
+                    }
                 }
             }
         )
-        DropdownMenu(
-            expanded = model.menuUrl == row.url, onDismissRequest = { model.menuUrl = null },
-            shape = RoundedCornerShape(20.dp), containerColor = dialogContainerColor()
-        ) {
-            DropdownMenuItem(text = { Text("Edit") }, modifier = Modifier.height(48.dp).testTag("edit"),
-                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                onClick = { model.openEdit(row) })
-            DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
-                modifier = Modifier.height(48.dp).testTag("remove"),
-                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error) }, onClick = {
-                    model.menuUrl = null
-                    remove(row.url)
-                })
-        }
     }
 }
 
 @Composable
 private fun ServerDialog(model: ChooserModel, draft: ChooserDialog, connect: (String, String?) -> Unit,
-    edit: (String, String, String?) -> Unit, changed: () -> Unit) {
+    edit: (String, String, String?) -> Unit) {
     val submit = {
         val original = draft.originalUrl
         if (original == null) connect(draft.url, draft.name) else edit(original, draft.url, draft.name)
     }
+    val submitEnabled = model.canSubmit && !draft.saving
     AlertDialog(
         onDismissRequest = { if (!draft.saving) model.dialog = null },
-        modifier = Modifier.widthIn(max = 600.dp).testTag("dialog").imePadding(),
+        modifier = Modifier.widthIn(max = 600.dp).testTag("dialog").imePadding()
+            .semantics { testTagsAsResourceId = true },
         shape = RoundedCornerShape(20.dp), containerColor = dialogContainerColor(),
-        title = {
-            Text(if (draft.originalUrl == null) "Add server" else "Edit server",
-                style = MaterialTheme.typography.titleLarge)
-        },
+        title = { Text(if (draft.originalUrl == null) "Add server" else "Edit server",
+            style = MaterialTheme.typography.titleLarge) },
         textContentColor = MaterialTheme.colorScheme.onSurface,
         confirmButton = {
-            Button(onClick = submit, enabled = !draft.saving, modifier = Modifier.testTag("connect")) {
+            Button(onClick = submit, enabled = submitEnabled, modifier = Modifier.testTag("connect")) {
                 Text(if (draft.originalUrl == null) "Connect" else "Save")
             }
         },
@@ -383,36 +339,40 @@ private fun ServerDialog(model: ChooserModel, draft: ChooserDialog, connect: (St
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                ServerFields(draft.url, draft.name, draft.url.startsWith("http:", ignoreCase = true), draft.error,
-                    !draft.saving, { model.editDialogAddress(it); changed() }, { model.editDialogName(it); changed() }, submit)
+                ServerFields(draft, !draft.saving, submitEnabled,
+                    { model.editDialogAddress(it) }, { model.editDialogName(it) }, submit)
+                draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }
     )
 }
 
 @Composable
-private fun ServerFields(address: String, name: String?, insecure: Boolean, error: String?, enabled: Boolean,
-    onAddress: (String) -> Unit, onName: (String) -> Unit, onSubmit: () -> Unit) {
+private fun ServerFields(draft: ChooserDialog, enabled: Boolean, submitEnabled: Boolean,
+    onAddress: (String) -> Unit, onName: (String) -> Unit, onSubmit: () -> Unit, showName: Boolean = true) {
     OutlinedTextField(
-        value = address, onValueChange = onAddress, enabled = enabled,
-        label = { Text("Address") }, singleLine = true, isError = error != null,
+        value = draft.url, onValueChange = onAddress, enabled = enabled,
+        label = { Text("Address") }, singleLine = true, isError = draft.addressError != null,
         supportingText = when {
-            error != null -> ({ FieldMessage(error, false) })
-            insecure -> ({ FieldMessage("This endpoint is unencrypted. Use HTTPS, or connect only over a trusted network or VPN.", true) })
+            draft.addressError != null -> ({ FieldMessage(draft.addressError, false) })
+            draft.insecure -> ({ FieldMessage("This endpoint is unencrypted. Use HTTPS, or connect only over a trusted network or VPN.", true) })
             else -> null
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (enabled) onSubmit() }),
+        keyboardActions = KeyboardActions(onGo = { if (submitEnabled) onSubmit() }),
         modifier = Modifier.fillMaxWidth().testTag("address")
+            .semantics { draft.addressError?.let { error(it) } }
     )
-    if (name != null) {
+    if (showName) {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
-            value = name, onValueChange = onName, enabled = enabled,
-            label = { Text("Name (optional)") }, singleLine = true,
+            value = draft.name, onValueChange = onName, enabled = enabled,
+            label = { Text("Name (optional)") }, singleLine = true, isError = draft.nameError != null,
+            supportingText = draft.nameError?.let { message -> { Text(message) } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { if (enabled) onSubmit() }),
+            keyboardActions = KeyboardActions(onGo = { if (submitEnabled) onSubmit() }),
             modifier = Modifier.fillMaxWidth().testTag("name")
+                .semantics { draft.nameError?.let { error(it) } }
         )
     }
 }
@@ -421,7 +381,7 @@ private fun ServerFields(address: String, name: String?, insecure: Boolean, erro
 private fun FieldMessage(message: String, lock: Boolean) {
     Row(modifier = if (lock) Modifier.testTag("insecure") else Modifier) {
         if (lock) {
-            Icon(Icons.Default.LockOpen, contentDescription = null,
+            Icon(painterResource(R.drawable.ic_lock_open), contentDescription = null,
                 tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
         }

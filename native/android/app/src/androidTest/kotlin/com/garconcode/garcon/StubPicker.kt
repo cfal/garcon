@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 
 class StubPicker : Activity() {
     private var releaseReceiver: BroadcastReceiver? = null
@@ -19,7 +20,8 @@ class StubPicker : Activity() {
                     finish()
                 }
             }
-            registerReceiver(receiver, IntentFilter("com.garconcode.garcon.test.RELEASE_PICKER"), Context.RECEIVER_EXPORTED)
+            ContextCompat.registerReceiver(this, receiver, IntentFilter("com.garconcode.garcon.test.RELEASE_PICKER"),
+                ContextCompat.RECEIVER_EXPORTED)
             releaseReceiver = receiver
             return
         }

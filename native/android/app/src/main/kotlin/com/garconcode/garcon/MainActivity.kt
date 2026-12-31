@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
 import androidx.core.view.*
@@ -38,7 +39,7 @@ class MainActivity : ComponentActivity() {
     private val gate = LaunchGate(SystemClock::elapsedRealtime)
     private val model = ChooserModel()
     private lateinit var frame: FrameLayout
-    private lateinit var chooser: ChooserView
+    private lateinit var chooser: ComposeView
     private lateinit var store: SelectionStore
     private val bridge by lazy { assets.open("bridge.js").bufferedReader().use { it.readText() } + "({\"platform\":\"android\"})" }
     private var dialog: AlertDialog? = null
@@ -46,7 +47,6 @@ class MainActivity : ComponentActivity() {
     private var permissionOutstanding = false
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionOutstanding = false
-        refreshPermission()
         val effects = connection.permissionResult()
         if (effects.isNotEmpty()) applyEffects(effects)
     }
@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
         picking = false
         live?.chrome?.onPickResult(result)
     }
-    private var granted = false
+    private val granted get() = Build.VERSION.SDK_INT < 37 || checkSelfPermission(LAN) == PackageManager.PERMISSION_GRANTED
     private var error: String? = null
     internal var live: BrowserSession? = null
         private set
@@ -85,10 +85,13 @@ class MainActivity : ComponentActivity() {
         }
         model.dialog = savedInstanceState?.getBundle("dialog")?.let { saved ->
             ChooserDialog(saved.getString("originalUrl"), saved.getString("url").orEmpty(),
-                saved.getString("name").orEmpty(), saved.getString("error"))
+                saved.getString("name").orEmpty(), saved.getString("error"), saved.getString("addressError"),
+                saved.getString("nameError"))
         }
-        model.menuUrl = savedInstanceState?.getString("menuUrl")
-        model.fieldError = savedInstanceState?.getString("fieldError")
+        model.first = savedInstanceState?.getBundle("first")?.let { saved ->
+            ChooserDialog(url = saved.getString("url").orEmpty(), addressError = saved.getString("addressError"),
+                nameError = saved.getString("nameError"))
+        } ?: ChooserDialog()
         installChooser()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -96,20 +99,16 @@ class MainActivity : ComponentActivity() {
                 else if (live?.back() != true) moveTaskToBack(true)
             }
         })
-        refreshPermission()
         connection.incoming = savedInstanceState?.getBundle("browser")?.let { saved ->
-            Snapshot(saved.getString("deployment"), saved.getString("name"), saved.getString("route"),
-                saved.getBoolean("chooser"), saved.getString("url").orEmpty(), saved.getString("draft").orEmpty())
+            Snapshot(saved.getString("deployment"), saved.getString("name"), saved.getString("route"), saved.getBoolean("chooser"))
         }
         storage({ store = SelectionStore(dataDir); store.saved }) { failure ->
             error = failure
             val snapshot = connection.incoming
             connection.incoming = null
             if (failure == null && snapshot != null) {
-                chooser.fill(snapshot.draftUrl, snapshot.draftName)
                 applyEffects(connection.restore(snapshot, granted, permissionOutstanding))
             } else {
-                model.saved?.lastUrl?.let { chooser.fill(it) }
                 render()
             }
         }
@@ -138,69 +137,68 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun installChooser() {
-        chooser = ChooserView(this, model, ::connectServer,
-            { applyEffects(connection.retry(granted)) }, ::cancel, ::editServer, ::removeServer, ::draftChanged)
-        frame.addView(chooser)
+        chooser = ComposeView(this)
+        frame.addView(chooser, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT))
+        chooser.setContent {
+            ChooserScreen(model, ::connectServer, { applyEffects(connection.retry(granted)) }, ::cancel, ::editServer, ::removeServer)
+        }
         render()
     }
 
-    private fun validServer(address: String, name: String?): Boolean {
-        try {
+    private fun parseDestination(address: String, name: String?): Destination? {
+        val deployment = try {
             Deployment.parse(address)
-            SavedSelection.serverName(name)
-            return true
         } catch (e: IllegalArgumentException) {
             val open = model.dialog
-            if (open != null) model.dialog = open.copy(error = e.message, saving = false)
-            else model.fieldError = e.message
-            return false
+            if (open != null) model.dialog = open.copy(addressError = e.message)
+            else model.first = model.first.copy(addressError = e.message)
+            return null
         }
+        val serverName = try {
+            SavedSelection.serverName(name)
+        } catch (e: IllegalArgumentException) {
+            val open = model.dialog
+            if (open != null) model.dialog = open.copy(nameError = e.message)
+            else model.first = model.first.copy(nameError = e.message)
+            return null
+        }
+        return Destination(deployment, serverName)
     }
 
     private fun connectServer(address: String, name: String?) {
-        if (!validServer(address, name)) {
-            render()
-            return
-        }
-        model.dialog = null
-        model.fieldError = null
-        applyEffects(connection.submit(address, name))
+        if (!model.canSubmit) return
+        val destination = parseDestination(address, name) ?: return
+        val effects = connection.submit(destination)
+        if (effects.isEmpty()) return
+        model.dialog = model.dialog?.copy(saving = true)
+        applyEffects(effects)
     }
 
     private fun editServer(original: String, address: String, name: String?) {
-        if (!validServer(address, name)) {
-            render()
-            return
-        }
-        val deployment = Deployment.parse(address)
+        if (!model.canSubmit) return
+        val destination = parseDestination(address, name) ?: return
         val draft = model.dialog ?: return
         model.dialog = draft.copy(saving = true, error = null)
-        storage({ store.edit(original, deployment, name) }) { failure ->
-            if (failure == null) model.dialog = null
-            else model.dialog = model.dialog?.copy(saving = false, error = failure)
+        storage({ store.edit(original, destination.deployment, destination.name) }) { failure ->
+            if (failure == null) {
+                model.dialog = null
+                if (connection.failedDestination?.deployment?.url?.text == original) {
+                    connection.draftChanged()
+                    error = null
+                }
+            } else model.dialog = model.dialog?.copy(saving = false, error = failure)
             render()
         }
     }
 
     private fun removeServer(url: String) {
-        if (model.saved?.recents?.contains(url) != true) {
-            if (connection.failedDestination?.deployment?.url?.text == url) {
-                connection.draftChanged()
-                error = null
-            }
-            render()
-            return
-        }
-        storage({ store.removeRecent(url) }) { failure ->
-            if (failure != null || !connection.canRetry) error = failure
-            render()
-        }
-    }
-
-    private fun draftChanged() {
-        if (connection.canRetry) {
+        if (connection.failedDestination?.deployment?.url?.text == url) {
             connection.draftChanged()
             error = null
+        }
+        storage({ store.removeRecent(url) }) { failure ->
+            if (failure != null || connection.failedDestination == null) error = failure
             render()
         }
     }
@@ -218,7 +216,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun render() {
-        chooser.render(connection.openDestination, connection.pendingDestination, connection.failedDestination,
+        model.present(connection.openDestination, connection.pendingDestination, connection.failedDestination,
             error, connection.canCancel)
         paint((if (choosing) null else live?.client?.color) ?: getColor(R.color.surface))
         for (browser in sessions.values) {
@@ -234,9 +232,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancel() {
-        chooser.dismissKeyboard()
+        WindowCompat.getInsetsController(window, frame).hide(WindowInsetsCompat.Type.ime())
         model.dialog = null
-        model.menuUrl = null
         error = null
         applyEffects(connection.cancel())
     }
@@ -246,8 +243,18 @@ class MainActivity : ComponentActivity() {
         for (effect in effects) when (effect) {
             is Effect.Save -> {
                 error = null
-                storage({ store.select(effect.destination.deployment, effect.destination.name) }) {
-                    applyEffects(connection.saved(effect.attempt, granted, it))
+                storage({ store.select(effect.destination.deployment, effect.destination.name) }) { failure ->
+                    val effects = connection.saved(effect.attempt, granted, failure)
+                    if (model.dialog != null && failure != null) {
+                        model.dialog = model.dialog?.copy(saving = false, error = failure)
+                        applyEffects(effects.filterNot { it is Effect.Chooser })
+                    } else {
+                        if (failure == null) {
+                            model.dialog = null
+                            model.first = ChooserDialog()
+                        }
+                        applyEffects(effects)
+                    }
                 }
             }
             is Effect.Create -> {
@@ -278,14 +285,11 @@ class MainActivity : ComponentActivity() {
                 browser.retire()
             }
             is Effect.Chooser -> {
-                if (effect.visible && !choosing && effect.failure != null) {
-                    connection.current?.let { chooser.fill(it.deployment.url.text, it.name) }
-                }
                 error = effect.failure
-                if (!effect.visible) chooser.dismissKeyboard()
+                if (!effect.visible) WindowCompat.getInsetsController(window, frame).hide(WindowInsetsCompat.Type.ime())
                 else if (live != null) {
                     live?.view?.clearFocus()
-                    chooser.dismissKeyboard()
+                    WindowCompat.getInsetsController(window, frame).hide(WindowInsetsCompat.Type.ime())
                 }
                 chooser.isVisible = effect.visible
                 if (effect.visible) chooser.requestFocus()
@@ -293,10 +297,6 @@ class MainActivity : ComponentActivity() {
         }
         render()
         if (!choosing && effects.any { it is Effect.Chooser }) live?.view?.requestFocus()
-    }
-
-    private fun refreshPermission() {
-        granted = Build.VERSION.SDK_INT < 37 || checkSelfPermission(LAN) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun ask() {
@@ -307,17 +307,12 @@ class MainActivity : ComponentActivity() {
 
     internal fun pick(intent: Intent) {
         check(!picking)
+        picker.launch(intent)
         picking = true
-        try {
-            picker.launch(intent)
-        } catch (error: RuntimeException) {
-            picking = false
-            throw error
-        }
     }
 
     internal fun loadError() = "Unable to load the server." + if (granted) "" else
-        " Allow local network access in Android settings or tap Retry to request permission."
+        " Check local network access in Android settings."
 
     internal fun failed(browser: BrowserSession, id: Long, message: String) {
         if (connection.activeAttempt != id) return
@@ -344,7 +339,6 @@ class MainActivity : ComponentActivity() {
         val effects = connection.switchServer(browser.id)
         if (effects.isEmpty()) return
         dialog?.dismiss()
-        connection.current?.let { chooser.fill(it.deployment.url.text, it.name) }
         applyEffects(effects)
     }
 
@@ -367,7 +361,7 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton(R.string.open) { _, _ ->
                 val source = browser.allows(browser.view.url)
                 val uri = Uri.parse(target.text)
-                if (browser.interactive && document == browser.client.document && uri.toString() == target.text &&
+                if (browser.interactive && document == browser.client.document &&
                     source != null && ExternalLinkPolicy.allows(browser.deployment, source, target) && gate.admit()) {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
                 }
@@ -395,7 +389,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         foreground = true
         if (!::chooser.isInitialized) return
-        refreshPermission()
         applyEffects(connection.resume(granted))
     }
 
@@ -409,24 +402,27 @@ class MainActivity : ComponentActivity() {
         if (!::chooser.isInitialized) return
         outState.putBoolean("picking", picking)
         outState.putBoolean("permissionOutstanding", permissionOutstanding)
-        outState.putString("menuUrl", model.menuUrl)
-        outState.putString("fieldError", model.fieldError)
+        outState.putBundle("first", Bundle().apply {
+            putString("url", model.first.url)
+            putString("addressError", model.first.addressError)
+            putString("nameError", model.first.nameError)
+        })
         model.dialog?.let { draft ->
             outState.putBundle("dialog", Bundle().apply {
                 putString("originalUrl", draft.originalUrl)
                 putString("url", draft.url)
                 putString("name", draft.name)
                 putString("error", draft.error)
+                putString("addressError", draft.addressError)
+                putString("nameError", draft.nameError)
             })
         }
-        val snapshot = connection.snapshot(model.url, model.name)
+        val snapshot = connection.snapshot()
         outState.putBundle("browser", Bundle().apply {
             putString("deployment", snapshot.deployment)
             putString("name", snapshot.name)
             putString("route", snapshot.route)
             putBoolean("chooser", snapshot.chooserVisible)
-            putString("url", snapshot.draftUrl)
-            putString("draft", snapshot.draftName)
         })
     }
 

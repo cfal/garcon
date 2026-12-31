@@ -57,7 +57,7 @@ data class SavedSelection(
         require(url == originalUrl || url !in recents) { "This server is already saved." }
         val name = serverName(input)
         admit(deployment)
-        val updatedNames = names - originalUrl
+        val updatedNames = names - originalUrl - url
         return copy(lastUrl = if (lastUrl == originalUrl) url else lastUrl,
             mounts = mounts + (deployment.origin to deployment.mount),
             recents = recents.toMutableList().also { it[index] = url },

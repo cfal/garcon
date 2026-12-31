@@ -42,6 +42,8 @@ class SelectionStoreTest {
         val before = store.saved
         assertThrows(IllegalArgumentException::class.java) { store.edit(a.url.text, b, "Duplicate") }
         assertEquals(before, store.saved)
+        assertThrows(IllegalArgumentException::class.java) { store.edit(a.url.text, Deployment.parse("https://a.test/other/"), null) }
+        assertEquals(before, store.saved)
         store.edit(a.url.text, c, "Edited")
         assertEquals(listOf(b.url.text, c.url.text), store.saved.recents)
         assertEquals("Edited", store.saved.names[c.url.text])
@@ -51,6 +53,20 @@ class SelectionStoreTest {
         assertEquals(a.url.text, store.saved.lastUrl)
         assertFalse(store.saved.names.containsKey(b.url.text))
         assertThrows(IllegalArgumentException::class.java) { store.edit("https://missing.test/", c, null) }
+    }
+
+    @Test fun blankEditDropsPreviousNameAndOriginLimitIsEnforced() {
+        val store = SelectionStore(folder.root)
+        store.select(a, "Old")
+        store.select(b, "B")
+        store.removeRecent(b.url.text)
+        store.edit(a.url.text, b, "")
+        assertFalse(store.saved.names.containsKey(b.url.text))
+        val mounts = (0 until SavedSelection.MAX_ORIGINS).associate { "https://$it.test/" to "/" }
+        val full = SavedSelection(mounts = mounts, recents = listOf(a.url.text))
+        assertThrows(IllegalArgumentException::class.java) {
+            full.edit(a.url.text, Deployment.parse("https://new.test/"), null)
+        }
     }
 
     @Test fun corruptionIsNeverOverwritten() {

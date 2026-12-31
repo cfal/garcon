@@ -1,7 +1,9 @@
 package com.garconcode.garcon
 
 import com.garconcode.garcon.policy.CanonicalUrl
+import com.garconcode.garcon.policy.Deployment
 import com.garconcode.garcon.session.*
+import com.garconcode.garcon.store.SavedSelection
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -14,7 +16,7 @@ class ConnectionStateTest {
     private val page = url(server + "room#entry")
 
     private fun submit(target: String, machine: ConnectionState = state): Long =
-        (machine.submit(target, " Name ").single() as Effect.Save).attempt
+        (machine.submit(Destination(Deployment.parse(target), SavedSelection.serverName(" Name "))).single() as Effect.Save).attempt
 
     private fun connect(): Long {
         val id = submit(server)
@@ -26,7 +28,6 @@ class ConnectionStateTest {
     }
 
     @Test fun validationAndSaveFailuresNeverCreateViews() {
-        assertTrue(state.submit("file:///bad", null).single() is Effect.Chooser)
         val id = submit(server)
         assertEquals(listOf(Effect.Chooser(true, "conflict")), state.saved(id, true, "conflict"))
         assertTrue(state.saved(id, true).isEmpty())
@@ -35,7 +36,7 @@ class ConnectionStateTest {
 
     @Test fun permissionFencesLoadAndOutstandingAnswerUsesLatestAttempt() {
         val first = submit(lan)
-        assertEquals(Effect.AskPermission(first), state.saved(first, false).last())
+        assertEquals(Effect.AskPermission, state.saved(first, false).last())
         assertTrue(state.deadline(first, null).isEmpty())
         assertEquals(listOf(Effect.Retire(first)), state.cancel())
         val second = submit(lan)
@@ -50,7 +51,7 @@ class ConnectionStateTest {
     }
 
     @Test fun answerBeforeRestoreSatisfiesOnlyThatAttempt() {
-        val snapshot = Snapshot(lan, "Name", lan, true, "", "")
+        val snapshot = Snapshot(lan, "Name", lan, true)
         val restored = ConnectionState(37) { now }
         restored.incoming = snapshot
         assertTrue(restored.permissionResult().isEmpty())
@@ -61,21 +62,21 @@ class ConnectionStateTest {
         assertEquals(lan, load.route.text)
         restored.commit(load.attempt, load.route)
         val next = submit("http://other.local/", restored)
-        assertEquals(Effect.AskPermission(next), restored.saved(next, false).last())
+        assertEquals(Effect.AskPermission, restored.saved(next, false).last())
     }
 
     @Test fun answerAfterRestoreContinuesWithoutAnotherPrompt() {
-        val snapshot = Snapshot(lan, "Name", lan, true, "", "")
+        val snapshot = Snapshot(lan, "Name", lan, true)
         val restored = ConnectionState(37) { now }
-        val ask = restored.restore(snapshot, false).filterIsInstance<Effect.AskPermission>().single()
+        restored.restore(snapshot, false).filterIsInstance<Effect.AskPermission>().single()
         val load = restored.permissionResult().filterIsInstance<Effect.Load>().single()
-        assertEquals(ask.attempt, load.attempt)
+        assertEquals(load.attempt, restored.activeAttempt)
         assertTrue(restored.permissionResult().isEmpty())
     }
 
     @Test fun restoreWithOutstandingPromptWaitsForPublicHostnameAnswer() {
         val target = "http://public.test/"
-        val snapshot = Snapshot(target, null, target, true, "", "")
+        val snapshot = Snapshot(target, null, target, true)
         val restored = ConnectionState(37) { now }
         val effects = restored.restore(snapshot, granted = false, permissionOutstanding = true)
         assertTrue(effects.none { it is Effect.Load })
@@ -91,7 +92,7 @@ class ConnectionStateTest {
         state.cancel()
         assertTrue(state.permissionResult().isEmpty())
         val second = submit(lan)
-        assertEquals(Effect.AskPermission(second), state.saved(second, false).last())
+        assertEquals(Effect.AskPermission, state.saved(second, false).last())
     }
 
     @Test fun retryAfterDeniedPermissionPromptsAgain() {
@@ -105,14 +106,14 @@ class ConnectionStateTest {
     }
 
     @Test fun unusedRestoredAnswerDoesNotSuppressLaterPrompt() {
-        val snapshot = Snapshot(null, null, null, true, "", "")
+        val snapshot = Snapshot(null, null, null, true)
         val restored = ConnectionState(37) { now }
         restored.incoming = snapshot
         restored.permissionResult()
         restored.incoming = null
         assertEquals(listOf(Effect.Chooser(true)), restored.restore(snapshot, false))
         val next = submit(lan, restored)
-        assertEquals(Effect.AskPermission(next), restored.saved(next, false).last())
+        assertEquals(Effect.AskPermission, restored.saved(next, false).last())
     }
 
     @Test fun failedCandidatePreservesLiveSessionUntilReplacementCommits() {
@@ -122,15 +123,16 @@ class ConnectionStateTest {
         state.saved(next, true)
         assertTrue(state.commit(next, page).isEmpty())
         assertEquals(listOf(Effect.Retire(next), Effect.Chooser(true, "offline")), state.failure(next, "offline"))
-        assertEquals(page.text, state.snapshot("", "").route)
-        val retry = (state.retry(false).last() as Effect.AskPermission).attempt
-        assertNotEquals(next, retry)
+        assertEquals(page.text, state.snapshot().route)
+        state.retry(false)
+        val retryId = requireNotNull(state.activeAttempt)
+        assertNotEquals(next, retryId)
         state.permissionResult()
         assertTrue(state.commit(next, url(lan)).isEmpty())
-        assertEquals(listOf(Effect.Attach(retry), Effect.Retire(live), Effect.Chooser(false)),
-            state.commit(retry, url(lan)))
+        assertEquals(listOf(Effect.Attach(retryId), Effect.Retire(live), Effect.Chooser(false)),
+            state.commit(retryId, url(lan)))
         assertTrue(state.switchServer(live).isEmpty())
-        state.switchServer(retry)
+        state.switchServer(retryId)
         assertEquals(listOf(Effect.Chooser(false)), state.cancel())
     }
 
@@ -173,8 +175,8 @@ class ConnectionStateTest {
         state.routeChanged(live, url(server + "next"))
         state.routeChanged(live, url(lan))
         state.switchServer(live)
-        val snapshot = state.snapshot("draft", "alias")
-        assertEquals(Snapshot(server, "Name", server + "next", true, "draft", "alias"), snapshot)
+        val snapshot = state.snapshot()
+        assertEquals(Snapshot(server, "Name", server + "next", true), snapshot)
         val restored = ConnectionState(37) { now }
         val load = restored.restore(snapshot, true).filterIsInstance<Effect.Load>().single()
         assertEquals(snapshot.route, load.route.text)
@@ -193,7 +195,7 @@ class ConnectionStateTest {
         assertEquals(listOf(Effect.Retire(load.session),
             Effect.Chooser(true, "WebView stopped unexpectedly. Reopen Garcon to try again.")),
             state.rendererGone(load.session, resumed = true, granted = true))
-        assertFalse(state.connecting)
+        assertNull(state.pendingDestination)
     }
 
     @Test fun refusedOriginFailsBeforePermissionOrNetwork() {
@@ -229,7 +231,7 @@ class ConnectionStateTest {
         val id = connect()
         assertTrue(state.documentLost(id + 1, "late").isEmpty())
         assertEquals(listOf(Effect.Chooser(true, "offline")), state.documentLost(id, "offline"))
-        assertTrue(state.canRetry)
+        assertNotNull(state.failedDestination)
         assertTrue(state.cancel().isEmpty())
         assertTrue(state.switchServer(id).isEmpty())
     }
@@ -239,9 +241,9 @@ class ConnectionStateTest {
             val id = submit(server)
             state.saved(id, true)
             state.failure(id, "offline")
-            assertTrue(state.canRetry)
-            if (edit) state.draftChanged() else state.submit("invalid", null)
-            assertFalse(state.canRetry)
+            assertNotNull(state.failedDestination)
+            if (edit) state.draftChanged() else submit(server)
+            assertNull(state.failedDestination)
             assertTrue(state.retry(true).isEmpty())
         }
     }
@@ -251,10 +253,10 @@ class ConnectionStateTest {
         val save = submit(server)
         assertEquals(listOf(Effect.Retire(live)), state.rendererGone(live, resumed = false, granted = true))
         assertNull(state.current)
-        assertFalse(state.connecting)
+        assertNull(state.pendingDestination)
         assertTrue(state.saved(save, true).isEmpty())
         assertTrue(state.commit(save, page).isEmpty())
-        assertEquals(page.text, state.snapshot("", "").route)
+        assertEquals(page.text, state.snapshot().route)
         val recovery = state.resume(granted = true)
         val replacement = recovery.filterIsInstance<Effect.Create>().single()
         assertNotEquals(live, replacement.session)
@@ -292,11 +294,11 @@ class ConnectionStateTest {
             assertNull(state.current)
             assertFalse(state.canCancel)
             assertTrue(state.resume(granted = true).isEmpty())
-            assertTrue(state.snapshot("", "").chooserVisible)
+            assertTrue(state.snapshot().chooserVisible)
         } else {
             assertTrue(state.documentLost(live, "lost").isEmpty())
         }
-        assertEquals(!edited, state.canRetry)
+        assertEquals(!edited, state.failedDestination != null)
         val retry = state.retry(true)
         if (edited) assertTrue(retry.isEmpty())
         else assertEquals(url(lan), retry.filterIsInstance<Effect.Load>().single().route)
@@ -314,7 +316,7 @@ class ConnectionStateTest {
         state.switchServer(live)
         val save = submit(server)
         assertEquals(listOf(Effect.Retire(live)), state.rendererGone(live, resumed = false, granted = true))
-        assertFalse(state.connecting)
+        assertNull(state.pendingDestination)
         assertTrue(state.saved(save, true).isEmpty())
         assertTrue(state.resume(granted = true).isEmpty())
     }
@@ -330,13 +332,13 @@ class ConnectionStateTest {
 
     @Test fun repeatedRecreationKeepsDraftAndIntendedVisibility() {
         for (visible in listOf(false, true)) {
-            val original = Snapshot(server, "Name", page.text, visible, "draft", "alias")
+            val original = Snapshot(server, "Name", page.text, visible)
             val restored = ConnectionState(37) { now }
             restored.incoming = original
-            assertEquals(original, restored.snapshot("", ""))
+            assertEquals(original, restored.snapshot())
             restored.incoming = null
             restored.restore(original, true)
-            val again = restored.snapshot("draft", "alias")
+            val again = restored.snapshot()
             assertEquals(original, again)
             val next = ConnectionState(37) { now }
             val load = next.restore(again, true).filterIsInstance<Effect.Load>().single()
@@ -346,8 +348,8 @@ class ConnectionStateTest {
 
     @Test fun recoveryOverlayDoesNotBecomeSavedChooser() {
         val live = connect()
-        val original = state.snapshot("", "")
+        val original = state.snapshot()
         state.rendererGone(live, resumed = true, granted = true)
-        assertEquals(original, state.snapshot("", ""))
+        assertEquals(original, state.snapshot())
     }
 }

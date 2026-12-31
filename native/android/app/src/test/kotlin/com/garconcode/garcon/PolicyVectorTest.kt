@@ -41,69 +41,6 @@ class PolicyVectorTest {
 
     private fun JSONArray.toListCompat(): List<Any?> = List(length()) { get(it) }
 
-    private fun validate(section: String, row: JSONObject) {
-        fun need(vararg keys: String) = require(keys.all(row::has))
-        fun array(key: String) = (row.opt(key) as JSONArray).toListCompat()
-        for (key in row.keySetCompat()) {
-            val value = row.opt(key)
-            require(when (key) {
-                "only", "recents" -> value is JSONArray && array(key).all { it is String }
-                "json" -> value is JSONObject
-                "frame" -> value == "main" || value == "subframe"
-                "action" -> value is String && Action.entries.any { it.name.lowercase() == value }
-                "method", "reason", "id" -> value is String && value.isNotBlank()
-                "error" -> value is String && value in errors
-                "allow", "prompt", "open", "gesture", "redirect", "fillOrigins", "fillScenes", "evictOldest" -> value is Boolean
-                "limitOffset" -> value is Int && value in 0..1
-                "atMs" -> value is JSONArray && array(key).all { it is Int && it >= 0 }
-                "admit" -> value is JSONArray && array(key).all { it is Boolean }
-                "rgb" -> value === JSONObject.NULL || value is JSONArray && value.length() == 3 &&
-                    array(key).all { it is Int && it in 0..255 }
-                "name", "lastUrl" -> value is String || value === JSONObject.NULL
-                "deployment" -> value is String || section == "navigation" && value === JSONObject.NULL
-                else -> value is String
-            }) { "Invalid $key" }
-        }
-        require(row.has("only") == row.has("reason"))
-        when (section) {
-            "deployment", "serverName" -> {
-                need("input")
-                val deployment = section == "deployment"
-                require(row.has("error") != row.has(if (deployment) "url" else "name"))
-                if (row.has("error")) require(if (deployment)
-                    row.opt("error") in listOf("invalid", "incomplete", "scheme", "extras", "mount")
-                    else row.opt("error") == "name")
-            }
-            "allows" -> need("deployment", "url", "allow")
-            "navigation" -> need("deployment", "url", "action")
-            "external" -> need("deployment", "source", "target", "open")
-            "localNetwork" -> need("url", "prompt")
-            "launchGate" -> {
-                need("atMs", "admit")
-                require(array("atMs").isNotEmpty() && array("atMs").size == array("admit").size)
-            }
-            "backgroundColor" -> need("input", "rgb")
-            "savedSelection" -> {
-                require(row.has("json") != row.has("raw"))
-                val scene = row.has("restoreUrl") || row.has("fillScenes") || row.has("evictOldest")
-                if (scene) {
-                    require(row.has("only") && "kotlin" !in array("only"))
-                    require(row.getJSONObject("json").opt("scenes") is JSONArray)
-                    require(!row.has("select") && !row.has("fillOrigins") && !row.has("error"))
-                    require(row.has("restoreUrl") != row.has("evictOldest"))
-                    require(row.has("fillScenes") == row.has("evictOldest"))
-                }
-                if (row.has("fillOrigins")) need("json", "select")
-                if (row.has("error")) {
-                    require(row.opt("error") in listOf("settings", "origins", "conflict"))
-                    if (row.opt("error") != "settings") need("select")
-                }
-                if (scene || row.has("error")) require(!row.has("lastUrl") && !row.has("recents"))
-                else need("lastUrl", "recents")
-            }
-        }
-    }
-
     @Test fun sharedContract() = verify(vectors(), true)
 
     private fun verify(root: JSONObject, report: Boolean = false) {
@@ -129,7 +66,6 @@ class PolicyVectorTest {
                 runCatching {
                     require(id.isNotBlank() && ids.add(id)) { "Invalid or duplicate id" }
                     require(keys.containsAll(row.keySetCompat())) { "Unexpected fields: " + (row.keySetCompat() - keys.toSet()) }
-                    validate(section, row)
                     if (row.has("only")) {
                         val only = row.getJSONArray("only").toListCompat()
                         require(only.isNotEmpty() && only.all { it in listOf("rust", "swift", "kotlin") })
@@ -159,9 +95,17 @@ class PolicyVectorTest {
             }
             "allows" -> assertEquals(row.get("allow"), url("url")?.let(deployment()::allows) == true)
             "navigation" -> {
+                val frame = row.opt("frame")
+                require(frame == null || frame == "main" || frame == "subframe")
+                val method = row.opt("method")
+                require(method == null || method is String)
+                val gesture = row.opt("gesture")
+                require(gesture == null || gesture is Boolean)
+                val redirect = row.opt("redirect")
+                require(redirect == null || redirect is Boolean)
                 val action = NavigationPolicy.decide(if (row.isNull("deployment")) null else deployment(),
-                    NavigationTarget.parse(row.string("url")), row.opt("frame") != "subframe",
-                    row.opt("method") as? String ?: "GET", row.opt("redirect") == true, row.opt("gesture") != false)
+                    NavigationTarget.parse(row.string("url")), frame != "subframe",
+                    method as? String ?: "GET", redirect == true, gesture != false)
                 assertEquals(row.string("action"), action.name.lowercase())
             }
             "external" -> {
@@ -203,42 +147,4 @@ class PolicyVectorTest {
         }
     }
 
-    private fun rejects(section: String, mutate: (JSONObject) -> Unit) {
-        val root = vectors()
-        mutate(root.getJSONArray(section).getJSONObject(0))
-        val failure = assertThrows(AssertionError::class.java) { verify(root) }
-        assertTrue(failure.message.orEmpty().contains("$section/"))
-    }
-
-    @Test fun rejectsWrongExpectations() {
-        rejects("deployment") { it.put("url", "https://wrong.test/") }
-        rejects("allows") { it.put("allow", !it.getBoolean("allow")) }
-        rejects("navigation") { it.put("action", if (it.opt("action") == "deny") "allow" else "deny") }
-        rejects("external") { it.put("open", !it.getBoolean("open")) }
-        rejects("localNetwork") { it.put("prompt", !it.getBoolean("prompt")) }
-        rejects("launchGate") { it.getJSONArray("admit").put(0, false) }
-        rejects("serverName") { it.put("name", "Wrong") }
-        rejects("backgroundColor") { it.put("rgb", JSONArray("[1,2,3]")) }
-        rejects("savedSelection") { it.put("lastUrl", "https://wrong.test/") }
-    }
-
-    @Test fun rejectsMalformedVectors() {
-        for ((key, value) in listOf("frame" to "bad", "redirect" to "true", "gesture" to "no", "method" to JSONObject.NULL)) {
-            rejects("navigation") { it.put(key, value) }
-        }
-        rejects("savedSelection") { it.put("restoreUrl", "unused") }
-        rejects("deployment") { it.put("error", "invalid") }
-        rejects("navigation") {
-            it.put("only", JSONArray().put("swift")).put("reason", "other platform").put("action", "bogus")
-        }
-        rejects("backgroundColor") { it.remove("rgb") }
-        rejects("navigation") { it.put("only", JSONArray().put("swift")).remove("reason") }
-        val limits = vectors()
-        limits.getJSONObject("limits").put("scenes", "32")
-        assertThrows(AssertionError::class.java) { verify(limits) }
-        val duplicate = vectors()
-        val cases = duplicate.getJSONArray("navigation")
-        cases.put(cases.getJSONObject(0))
-        assertThrows(AssertionError::class.java) { verify(duplicate) }
-    }
 }

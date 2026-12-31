@@ -14,25 +14,25 @@ data class ChooserDialog(
     val url: String = "",
     val name: String = "",
     val error: String? = null,
+    val addressError: String? = null,
+    val nameError: String? = null,
     val saving: Boolean = false
-)
+) {
+    val insecure get() = url.trimInput().startsWith("http:", ignoreCase = true)
+}
 
-data class ChooserRow(
-    val url: String,
-    val name: String,
-    val saved: Boolean,
-    val opened: Boolean,
-    val connecting: Boolean,
-    val failure: String?
-)
+enum class ChooserStatus { OPEN, CONNECTING, FAILED, SAVED }
+
+data class ChooserRow(val url: String, val name: String, val saved: Boolean,
+    val status: ChooserStatus, val failure: String?) {
+    val initial get() = name.takeIf { it.isNotEmpty() }
+        ?.let { String(Character.toChars(it.codePointAt(0))).uppercase() }.orEmpty()
+}
 
 class ChooserModel {
     var saved by mutableStateOf<SavedSelection?>(null)
-    var url by mutableStateOf("")
-        private set
-    var name by mutableStateOf("")
-    var busy by mutableStateOf(false)
-    var fieldError by mutableStateOf<String?>(null)
+    var first by mutableStateOf(ChooserDialog())
+    var dialog by mutableStateOf<ChooserDialog?>(null)
     var openedUrl by mutableStateOf<String?>(null)
         private set
     var pending by mutableStateOf<Destination?>(null)
@@ -43,21 +43,24 @@ class ChooserModel {
         private set
     var canCancel by mutableStateOf(false)
         private set
-    var dialog by mutableStateOf<ChooserDialog?>(null)
-    var menuUrl by mutableStateOf<String?>(null)
 
+    val busy get() = pending != null
     val canSubmit get() = saved != null && !busy
-    val insecure get() = url.trimInput().startsWith("http:", ignoreCase = true)
     val rows get(): List<ChooserRow> {
         val selection = saved ?: return emptyList()
-        val addresses = selection.recents + listOfNotNull(pending, failed)
-            .map { it.deployment.url.text }.filterNot(selection.recents::contains)
+        val addresses = selection.recents.toMutableSet()
+        for (destination in listOfNotNull(pending, failed)) addresses.add(destination.deployment.url.text)
         return addresses.map { address ->
             val destination = listOfNotNull(pending, failed).firstOrNull { it.deployment.url.text == address }
+            val status = when {
+                pending?.deployment?.url?.text == address -> ChooserStatus.CONNECTING
+                failed?.deployment?.url?.text == address -> ChooserStatus.FAILED
+                openedUrl == address -> ChooserStatus.OPEN
+                else -> ChooserStatus.SAVED
+            }
             ChooserRow(address, selection.names[address] ?: destination?.name ?: host(address),
-                selection.recents.contains(address), openedUrl == address,
-                pending?.deployment?.url?.text == address,
-                if (failed?.deployment?.url?.text == address && failure != null) "$failure Tap to retry." else null)
+                selection.recents.contains(address), status,
+                if (status == ChooserStatus.FAILED && failure != null) "$failure Tap to retry." else null)
         }
     }
 
@@ -71,33 +74,16 @@ class ChooserModel {
         this.pending = pending
         this.failed = failed
         failure = error
-        busy = pending != null
         this.canCancel = canCancel
-    }
-
-    fun edit(text: String) {
-        val previous = savedName(url)
-        url = text
-        fieldError = null
-        val next = savedName(text)
-        if (next != null || name == previous) name = next.orEmpty()
-    }
-
-    fun fill(text: String, draftName: String? = null) {
-        url = text
-        name = draftName ?: savedName(text).orEmpty()
-        fieldError = null
     }
 
     fun openAdd() {
         dialog = ChooserDialog()
-        menuUrl = null
     }
 
     fun openEdit(row: ChooserRow) {
         dialog = ChooserDialog(if (row.saved) row.url else null, row.url,
             if (row.saved) saved?.names?.get(row.url).orEmpty() else row.name)
-        menuUrl = null
     }
 
     fun editDialogAddress(text: String) {
@@ -105,10 +91,10 @@ class ChooserModel {
         val previous = savedName(current.url)
         val next = savedName(text)
         dialog = current.copy(url = text, name = if (next != null || current.name == previous) next.orEmpty() else current.name,
-            error = null)
+            addressError = null, nameError = null, error = null)
     }
 
     fun editDialogName(text: String) {
-        dialog = dialog?.copy(name = text, error = null)
+        dialog = dialog?.copy(name = text, nameError = null, error = null)
     }
 }

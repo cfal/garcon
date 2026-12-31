@@ -9,13 +9,12 @@ data class Destination(val deployment: Deployment, val name: String?, val route:
     init { require(deployment.allows(route)) }
 }
 
-data class Snapshot(val deployment: String?, val name: String?, val route: String?,
-    val chooserVisible: Boolean, val draftUrl: String, val draftName: String)
+data class Snapshot(val deployment: String?, val name: String?, val route: String?, val chooserVisible: Boolean)
 
 sealed interface Effect {
     data class Save(val attempt: Long, val destination: Destination) : Effect
     data class Create(val session: Long, val deployment: Deployment) : Effect
-    data class AskPermission(val attempt: Long) : Effect
+    data object AskPermission : Effect
     data class Load(val attempt: Long, val session: Long, val route: CanonicalUrl, val reload: Boolean) : Effect
     data class Deadline(val attempt: Long, val delayMs: Long) : Effect
     data class Timeout(val session: Long, val attempt: Long) : Effect
@@ -42,8 +41,6 @@ class ConnectionState(private val api: Int, private val clock: () -> Long) {
     private var deferredRecovery: Destination? = null
     private var lastCrash: Long? = null
     val canCancel get() = committed || pending != null || (live != null && failed != null)
-    val connecting get() = pending != null
-    val canRetry get() = failed != null
     val current get() = live
     val activeAttempt get() = pending?.id
     val openDestination get() = live?.takeIf { committed }
@@ -55,20 +52,15 @@ class ConnectionState(private val api: Int, private val clock: () -> Long) {
         return Effect.Chooser(show, error)
     }
 
-    fun submit(url: String, name: String?): List<Effect> {
+    fun submit(destination: Destination): List<Effect> {
         if (pending != null) return emptyList()
         deferredRecovery = null
         failed = null
-        val target = try {
-            Destination(Deployment.parse(url), SavedSelection.serverName(name))
-        } catch (e: IllegalArgumentException) {
-            return listOf(chooser(true, e.message))
-        }
-        val reload = committed && live?.deployment?.url == target.deployment.url
+        val reload = committed && live?.deployment?.url == destination.deployment.url
         val id = ++sequence
-        val destination = if (reload) target.copy(route = requireNotNull(live).route) else target
-        pending = Attempt(id, if (reload) requireNotNull(session) else id, destination, reload, false, Phase.SAVING)
-        return listOf(Effect.Save(id, destination))
+        val target = if (reload) destination.copy(route = requireNotNull(live).route) else destination
+        pending = Attempt(id, if (reload) requireNotNull(session) else id, target, reload, false, Phase.SAVING)
+        return listOf(Effect.Save(id, target))
     }
 
     fun saved(id: Long, granted: Boolean, error: String? = null): List<Effect> {
@@ -82,15 +74,13 @@ class ConnectionState(private val api: Int, private val clock: () -> Long) {
         return listOf(chooser(false)) + load(attempt)
     }
 
-    private fun create(attempt: Attempt, granted: Boolean, retry: Boolean, permissionOutstanding: Boolean = false): List<Effect> {
+    private fun create(attempt: Attempt, granted: Boolean, retry: Boolean, permissionOutstanding: Boolean = false,
+        answered: Boolean = false): List<Effect> {
         val start = Effect.Create(attempt.session, attempt.destination.deployment)
         if (api >= 37 && !granted && (retry || permissionOutstanding || LocalNetwork.shouldPrompt(attempt.destination.route))) {
             attempt.phase = Phase.PERMISSION
-            if (permissionAnswered) {
-                permissionAnswered = false
-                return listOf(start) + load(attempt)
-            }
-            return listOf(start, Effect.AskPermission(attempt.id))
+            if (answered) return listOf(start) + load(attempt)
+            return listOf(start, Effect.AskPermission)
         }
         return listOf(start) + load(attempt)
     }
@@ -176,12 +166,12 @@ class ConnectionState(private val api: Int, private val clock: () -> Long) {
     }
 
     private fun startCandidate(target: Destination, granted: Boolean, keepChooser: Boolean = false,
-        retry: Boolean = false, permissionOutstanding: Boolean = false): List<Effect> {
+        retry: Boolean = false, permissionOutstanding: Boolean = false, answered: Boolean = false): List<Effect> {
         val id = ++sequence
         val attempt = Attempt(id, id, target, false, keepChooser, Phase.PERMISSION)
         pending = attempt
         val overlay = if (retry) emptyList() else listOf(chooser(true))
-        return overlay + create(attempt, granted, retry, permissionOutstanding)
+        return overlay + create(attempt, granted, retry, permissionOutstanding, answered)
     }
 
     fun switchServer(sessionId: Long): List<Effect> =
@@ -194,31 +184,28 @@ class ConnectionState(private val api: Int, private val clock: () -> Long) {
         if (committed) add(chooser(false)) else visible = true
     }
 
-    fun snapshot(draftUrl: String, draftName: String): Snapshot {
+    fun snapshot(): Snapshot {
         incoming?.let { return it }
         val candidate = pending?.takeUnless { it.phase == Phase.SAVING }
         val page = live ?: deferredRecovery ?: candidate?.destination
         val showChooser = if (live == null && candidate != null) candidate.keepChooser else visible
-        return Snapshot(page?.deployment?.url?.text, page?.name, page?.route?.text, showChooser, draftUrl, draftName)
+        return Snapshot(page?.deployment?.url?.text, page?.name, page?.route?.text, showChooser)
     }
 
     fun restore(snapshot: Snapshot, granted: Boolean, permissionOutstanding: Boolean = false): List<Effect> {
+        val answered = permissionAnswered
+        permissionAnswered = false
         if (pending != null || live != null) return emptyList()
-        if (snapshot.deployment == null) {
-            permissionAnswered = false
-            return listOf(chooser(true))
-        }
+        if (snapshot.deployment == null) return listOf(chooser(true))
         val target = try {
             val deployment = Deployment.parse(snapshot.deployment)
             val route = snapshot.route?.let(CanonicalUrl::parse)?.takeIf(deployment::allows) ?: deployment.url
             Destination(deployment, SavedSelection.serverName(snapshot.name), route)
         } catch (_: IllegalArgumentException) {
-            permissionAnswered = false
             return listOf(chooser(true))
         }
-        return startCandidate(target, granted, snapshot.chooserVisible, permissionOutstanding = permissionOutstanding).also { effects ->
-            if (effects.none { it is Effect.AskPermission }) permissionAnswered = false
-        }
+        return startCandidate(target, granted, snapshot.chooserVisible, permissionOutstanding = permissionOutstanding,
+            answered = answered)
     }
 
     fun reload(sessionId: Long): List<Effect> {

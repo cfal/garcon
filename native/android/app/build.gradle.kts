@@ -47,7 +47,6 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.webkit)
     implementation(libs.activity)
-    implementation(libs.activity.compose)
     implementation(libs.core)
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
