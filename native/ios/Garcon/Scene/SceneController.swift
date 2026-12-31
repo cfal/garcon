@@ -145,7 +145,7 @@ final class SceneController: UIViewController {
                 guard let store = app.store else { return app.storageError ?? "Unable to read saved server settings." }
                 let deployment = try Deployment.parse(url)
                 let savedName = try store.editRecent(original, deployment: deployment, name: name)
-                if live?.deployment.url.text == original { liveName = savedName }
+                if live?.deployment.url == deployment.url { liveName = savedName }
                 clearFailedAttempt(for: original)
                 app.registry.refreshChoosers()
             case .remove(let url):
