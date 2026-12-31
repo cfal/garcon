@@ -14,8 +14,6 @@ final class ChooserState {
 
     var model = ChooserModel()
     var performAction: ChooserPerform?
-    var firstLaunchHasDraft = false
-    var firstLaunchDismissal = 0
 }
 
 @MainActor
@@ -80,11 +78,8 @@ struct ChooserView: View {
                     Button("Retry") { _ = perform(.retry) }
                 }
             }
-        } else if state.model.servers.isEmpty || (state.model.status == .selection && state.firstLaunchHasDraft) {
-            FirstLaunchView(perform: handler) {
-                state.firstLaunchHasDraft = $0
-            }
-            .id(state.firstLaunchDismissal)
+        } else if state.model.servers.isEmpty {
+            FirstLaunchView(perform: handler)
         } else {
             List {
                 Section {

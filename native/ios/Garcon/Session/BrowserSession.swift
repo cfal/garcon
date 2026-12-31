@@ -69,7 +69,9 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         installedHardware = hardware
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        configuration.allowsInlineMediaPlayback = true
         configuration.allowsPictureInPictureMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.preferences.isElementFullscreenEnabled = true
         let proxy = BridgeProxy()
         let controller = configuration.userContentController

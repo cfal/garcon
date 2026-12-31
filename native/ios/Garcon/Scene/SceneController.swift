@@ -171,8 +171,6 @@ final class SceneController: UIViewController {
 
     @objc private func dismissChooser() {
         guard chooserVisible, !closing, chooser.model.canCancel else { return }
-        chooser.firstLaunchHasDraft = false
-        chooser.firstLaunchDismissal += 1
         chooserController.view.endEditing(true)
         if candidate != nil {
             candidate?.retire()
