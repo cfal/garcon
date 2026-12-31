@@ -2,12 +2,17 @@ import Observation
 import SwiftUI
 import UIKit
 
-typealias ChooserPerform = (ChooserViewController.Action) -> ChooserViewController.ActionResult
+typealias ChooserPerform = @MainActor (ChooserViewController.Action) -> String?
 
 @MainActor @Observable
 final class ChooserState {
     var model = ChooserModel()
     var performAction: ChooserPerform?
+}
+
+@MainActor
+func announce(_ text: String) {
+    UIAccessibility.post(notification: .announcement, argument: text)
 }
 
 struct ChooserLogo: View {
@@ -26,6 +31,8 @@ struct ChooserLogo: View {
 struct ChooserView: View {
     let state: ChooserState
     @State private var sheet: ChooserSheet.Mode?
+    @State private var actionError: String?
+    @State private var firstLaunchAddress = ""
 
     var body: some View {
         NavigationStack {
@@ -41,7 +48,7 @@ struct ChooserView: View {
                 }
             }
             .sheet(item: $sheet) { mode in
-                ChooserSheet(mode: mode, perform: perform)
+                ChooserSheet(mode: mode, perform: handler)
             }
         }
         .tint(Color(uiColor: ChooserTheme.accent))
@@ -66,19 +73,23 @@ struct ChooserView: View {
                     Button("Retry") { _ = perform(.retry) }
                 }
             }
-        } else if state.model.servers.isEmpty {
-            FirstLaunchView(perform: perform)
+        } else if state.model.servers.isEmpty || !firstLaunchAddress.isEmpty {
+            FirstLaunchView(address: $firstLaunchAddress, perform: handler)
         } else {
             List {
                 Section {
                     ChooserLogo()
                         .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                }
+                Section {
                     ForEach(state.model.servers) { server in
                         row(server)
                     }
                     Button("Add Server") { sheet = .add }
                         .disabled(state.model.status.isConnecting)
+                    if let actionError {
+                        Text(actionError).foregroundStyle(.red)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -90,11 +101,6 @@ struct ChooserView: View {
             choose(server)
         } label: {
             HStack {
-                if connecting(server) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
-                }
                 VStack(alignment: .leading) {
                     Text(server.displayName).foregroundStyle(Color.primary)
                     if connecting(server) {
@@ -106,8 +112,15 @@ struct ChooserView: View {
                     }
                 }
                 Spacer()
+                if connecting(server) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                }
                 if server.insecure {
-                    Image(systemName: "lock.open").accessibilityLabel("Unencrypted HTTP server")
+                    Image(systemName: "lock.open")
+                        .foregroundStyle(Color.secondary)
+                        .accessibilityLabel("Unencrypted HTTP server")
                 }
                 if server.url == state.model.openURL {
                     Image(systemName: "checkmark").accessibilityHidden(true)
@@ -126,6 +139,7 @@ struct ChooserView: View {
             .tint(.red)
             .disabled(state.model.status.isConnecting)
         Button("Edit") { sheet = .edit(server) }
+            .tint(.gray)
             .disabled(state.model.status.isConnecting)
     }
 
@@ -146,12 +160,15 @@ struct ChooserView: View {
         return reason
     }
 
-    private func perform(_ action: ChooserViewController.Action) -> ChooserViewController.ActionResult {
-        state.performAction?(action) ?? .success
+    private var handler: ChooserPerform {
+        state.performAction ?? { _ in nil }
     }
 
-    private func announce(_ text: String) {
-        UIAccessibility.post(notification: .announcement, argument: text)
+    private func perform(_ action: ChooserViewController.Action) -> String? {
+        let message = handler(action)
+        actionError = message
+        if let message { announce(message) }
+        return message
     }
 }
 
@@ -161,11 +178,6 @@ final class ChooserViewController: UIHostingController<ChooserView> {
         case connect(url: String, name: String)
         case edit(original: String, url: String, name: String)
         case retry, cancel, remove(String)
-    }
-
-    enum ActionResult {
-        case success
-        case failure(String)
     }
 
     var model: ChooserModel {
@@ -180,7 +192,6 @@ final class ChooserViewController: UIHostingController<ChooserView> {
 
     init() {
         super.init(rootView: ChooserView(state: ChooserState()))
-        view.accessibilityViewIsModal = true
     }
 
     required init?(coder: NSCoder) { return nil }

@@ -52,7 +52,7 @@ final class SceneController: UIViewController {
             ])
         }
         chooser.didMove(toParent: self)
-        chooser.performAction = { [weak self] action in self?.perform(action) ?? .success }
+        chooser.performAction = { [weak self] action in self?.perform(action) }
     }
 
     func connect(_ intent: LaunchIntent) {
@@ -125,29 +125,27 @@ final class SceneController: UIViewController {
     }
 
     func chooseInPlace() {
-        guard !closing, !chooserVisible, let live else { return }
+        guard !closing, !chooserVisible, live != nil else { return }
         routeCleared = true
         try? app.store?.removeScene(id)
         presentChooser(.selection)
     }
 
-    private func perform(_ action: ChooserViewController.Action) -> ChooserViewController.ActionResult {
-        guard chooserVisible, !closing else { return .success }
+    private func perform(_ action: ChooserViewController.Action) -> String? {
+        guard chooserVisible, !closing else { return nil }
         do {
             switch action {
             case .connect(let url, let name):
-                if url == chooser.model.openURL {
-                    dismissChooser()
-                    return .success
-                }
-                guard let store = app.store else { return .failure(app.storageError ?? "Unable to read saved server settings.") }
+                guard let store = app.store else { return app.storageError ?? "Unable to read saved server settings." }
                 let deployment = try Deployment.parse(url)
                 let savedName = try store.select(deployment, name: name)
                 app.registry.refreshChoosers()
                 begin(RestoredScene(deployment: deployment, url: deployment.url, name: savedName))
             case .edit(let original, let url, let name):
-                guard let store = app.store else { return .failure(app.storageError ?? "Unable to read saved server settings.") }
-                try store.editRecent(original, deployment: Deployment.parse(url), name: name)
+                guard let store = app.store else { return app.storageError ?? "Unable to read saved server settings." }
+                let deployment = try Deployment.parse(url)
+                let savedName = try store.editRecent(original, deployment: deployment, name: name)
+                if live?.deployment.url.text == original { liveName = savedName }
                 clearFailedAttempt(for: original)
                 app.registry.refreshChoosers()
             case .remove(let url):
@@ -166,15 +164,17 @@ final class SceneController: UIViewController {
                 }
             case .cancel: dismissChooser()
             }
-            return .success
+            return nil
         } catch {
-            return .failure(error.localizedDescription)
+            return error.localizedDescription
         }
     }
 
     private func clearFailedAttempt(for url: String) {
         guard case .failed(let server, _) = chooser.model.status, server.url == url else { return }
         retryTarget = nil
+        routeCleared = true
+        try? app.store?.removeScene(id)
         chooser.model.status = .selection
     }
 
@@ -199,7 +199,6 @@ final class SceneController: UIViewController {
         if let live, live.deployment.url == target.deployment.url {
             liveName = target.name
             resume()
-            live.reload()
             return
         }
         candidate?.retire()
