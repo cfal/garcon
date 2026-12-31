@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { PathValidationStatus } from '$lib/chat/new-chat/new-chat-submit.js';
 	import type { NewChatPreambleSelectionState } from '$lib/preambles/new-chat-preamble-selection-state.svelte.js';
 	import { getPreambles } from '$lib/context';
 	import NewChatPreamblePicker from './NewChatPreamblePicker.svelte';
@@ -8,8 +7,6 @@
 
 	interface Props {
 		selection: NewChatPreambleSelectionState;
-		nonblankPath: string;
-		validationStatus: PathValidationStatus;
 		pickerDescription?: string;
 		summaryReadyLabel?: string;
 		summaryEmptyLabel?: string;
@@ -19,8 +16,6 @@
 
 	let {
 		selection,
-		nonblankPath,
-		validationStatus,
 		pickerDescription,
 		summaryReadyLabel,
 		summaryEmptyLabel,
@@ -33,11 +28,6 @@
 	let observedPreambleCatalogRevision: number | null = null;
 	let refreshedPreambleCatalogRevision: number | null = null;
 	let observedPreambleInvalidationVersion: number | null = null;
-
-	const summaryLoading = $derived(
-		nonblankPath.length > 0 &&
-			(validationStatus === 'idle' || validationStatus === 'checking' || selection.previewLoading),
-	);
 
 	$effect(() => {
 		const activeSelection = selection;
@@ -84,9 +74,9 @@
 <div data-slot="new-chat-preamble-controls">
 	<NewChatPreambleSummary
 		preview={selection.preview}
-		loading={summaryLoading}
+		loading={selection.summaryLoading}
 		configurable={selection.configurable}
-		retryable={validationStatus === 'valid'}
+		retryable={selection.canLoadAutomaticPreview}
 		readyLabel={summaryReadyLabel}
 		emptyLabel={summaryEmptyLabel}
 		onEdit={() => (pickerOpen = true)}
@@ -101,7 +91,7 @@
 		previewLoading={selection.previewLoading}
 		canLoadAutomaticPreview={selection.canLoadAutomaticPreview}
 		executorId={selection.executorId}
-		canonicalProjectPath={selection.canonicalProjectPath || nonblankPath}
+		canonicalProjectPath={selection.projectPath}
 		projection={selection.preview}
 		description={pickerDescription}
 		{onOpenCatalog}

@@ -253,6 +253,7 @@ impl QueuedSteerDelivery {
                     })
                 }),
                 user_message_presentation: None,
+                script_profile: submission.script_profile,
             })
             .await;
         let outcome = match result {

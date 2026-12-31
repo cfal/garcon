@@ -65,6 +65,14 @@ pub trait AcceptedInputTranscriptPort {
         self.admit_queued_input(chat_id, message, options)
             .map(Into::into)
     }
+    async fn restore_preamble_boundary(
+        &self,
+        _chat_id: &str,
+        _client_message_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+
     fn discard_prepared_input(
         &self,
         chat_id: &str,
@@ -86,7 +94,7 @@ impl DiagnosticError for MissingAcceptedInputRequestId {
 }
 
 pub struct AcceptedInputTranscript {
-    transcript: Rc<dyn AcceptedInputTranscriptPort>,
+    pub(crate) transcript: Rc<dyn AcceptedInputTranscriptPort>,
     clock: Rc<dyn Clock>,
 }
 

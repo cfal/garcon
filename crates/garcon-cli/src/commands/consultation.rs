@@ -230,6 +230,7 @@ async fn submit_resume(
         handoff: None,
         user_message_presentation: invocation.options.user_message_presentation.clone(),
         question_reply: None,
+        add_preamble_ids: None,
     };
     if let Some(target_agent) = invocation
         .agent_id

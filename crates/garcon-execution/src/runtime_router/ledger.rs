@@ -106,8 +106,10 @@ impl RuntimeRouterLedger for RuntimeTranscriptLedger {
         &self,
         chat_id: &str,
         client_message_id: &str,
-    ) -> ExecutionOperationResult<()> {
-        self.0.take_prepared_input(chat_id, Some(client_message_id));
-        Ok(())
+    ) -> ExecutionOperationResult<String> {
+        Ok(self
+            .0
+            .take_prepared_input(chat_id, Some(client_message_id))
+            .map_or_else(String::new, |input| input.provider_prefix.clone()))
     }
 }

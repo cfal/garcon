@@ -1,5 +1,5 @@
 <script lang="ts">
-	import FileText from '@lucide/svelte/icons/file-text';
+	import Check from '@lucide/svelte/icons/check';
 	import SnippetSearchField from '$lib/components/snippets/SnippetSearchField.svelte';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
@@ -10,6 +10,7 @@
 	import {
 		selectableSnippetPreview,
 		selectableSnippets,
+		type SelectableScript,
 	} from '$lib/snippets/selectable-snippet.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import {
@@ -20,9 +21,24 @@
 		snippetTemplateUsesChatId,
 		snippetTemplateUsesProjectPath,
 	} from '$shared/snippets';
+	import type { NamedPreamble } from '$lib/chat/composer/chat-draft-store.svelte.js';
+	import AttachedPreambleChips from './AttachedPreambleChips.svelte';
+	import PreambleKindIcon from '$lib/components/preambles/PreambleKindIcon.svelte';
+	import { SCRIPT_TAG_CLASSES, TEXT_PREAMBLE_TAG_CLASSES } from '$lib/utils/tag-colors.js';
 	import ComposerSnippetArgumentsDialog from './ComposerSnippetArgumentsDialog.svelte';
 	import { ComposerSnippetPaletteState } from './composer-snippet-palette-state.svelte.js';
 	import { flushSync, untrack } from 'svelte';
+
+	interface PaletteScripts {
+		readonly items: readonly SelectableScript[];
+		readonly loading?: boolean;
+		readonly error?: string | null;
+		readonly removalDisabled?: boolean;
+		readonly has: (id: string) => boolean;
+		readonly chosen?: readonly (NamedPreamble & { script: boolean })[];
+		readonly onAttach: (script: SelectableScript) => boolean;
+		readonly onRemove?: (id: string) => void;
+	}
 
 	interface Props {
 		open: boolean;
@@ -36,6 +52,7 @@
 		onCancelled?: () => void;
 		onReturnFocus: () => void;
 		onEditSnippets: () => void;
+		scripts?: PaletteScripts;
 	}
 
 	let {
@@ -50,6 +67,7 @@
 		onCancelled,
 		onReturnFocus,
 		onEditSnippets,
+		scripts,
 	}: Props = $props();
 
 	const snippets = getSnippets();
@@ -73,7 +91,7 @@
 	const paletteItems = $derived.by(() =>
 		catalogsLoading || catalogsFailed
 			? []
-			: selectableSnippets(snippets.snippets, preambles.preambles),
+			: [...selectableSnippets(snippets.snippets, preambles.preambles), ...(scripts?.items ?? [])],
 	);
 	const palette = new ComposerSnippetPaletteState(uid, {
 		get snippets() {
@@ -87,6 +105,7 @@
 		},
 		onOpenChange: (nextOpen) => onOpenChange(nextOpen),
 		onInsert: (snippet, argumentsText) => onInsert(snippet, argumentsText),
+		onAttach: (script) => !scripts || scripts.onAttach(script),
 		onCancelled: () => onCancelled?.(),
 		onReturnFocus: () => onReturnFocus(),
 		onEditSnippets: () => onEditSnippets(),
@@ -145,6 +164,17 @@
 			/>
 		</div>
 
+		{#if scripts?.chosen?.length}
+			<div class="shrink-0 border-b border-border pb-3">
+				<AttachedPreambleChips
+					label={m.script_permissions_group_this_chat()}
+					preambles={scripts.chosen}
+					disabled={scripts.removalDisabled}
+					onRemove={(id) => scripts.onRemove?.(id)}
+				/>
+			</div>
+		{/if}
+
 		<div id={listId} role="listbox" class="min-h-0 flex-1 overflow-y-auto p-2">
 			{#if catalogsLoading}
 				<p class="px-3 py-8 text-center text-sm text-muted-foreground">{m.snippets_loading()}</p>
@@ -162,7 +192,7 @@
 				</div>
 			{:else if palette.filteredSnippets.length === 0}
 				<p class="px-3 py-8 text-center text-sm text-muted-foreground">
-					{palette.query.trim() ? m.snippets_search_empty() : m.snippets_empty()}
+					{scripts?.loading ? m.snippets_loading() : scripts?.error ?? (palette.query.trim() ? m.snippets_search_empty() : m.snippets_empty())}
 				</p>
 			{:else}
 				<div class="space-y-1">
@@ -186,15 +216,26 @@
 									? 'bg-muted'
 									: ''} {palette.contextAvailable ? 'cursor-pointer' : 'cursor-not-allowed'}"
 							>
-								<FileText class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+								<PreambleKindIcon
+									id={snippet.id}
+									script={snippet.source === 'script'}
+									class="mt-0.5 size-4 shrink-0 text-muted-foreground"
+								/>
 								<span class="min-w-0 flex-1">
 									<span class="flex flex-wrap items-center gap-2">
 										<span class="truncate text-sm font-medium">{snippet.shortName}</span>
-										{#if snippet.source === 'preamble'}
+										{#if snippet.source === 'preamble' || snippet.source === 'script'}
 											<span
-												class="shrink-0 rounded border border-border bg-background px-1.5 text-[10px] text-muted-foreground"
+												class={[
+													'shrink-0 rounded border px-1.5 text-[10px]',
+													snippet.source === 'script'
+														? SCRIPT_TAG_CLASSES
+														: TEXT_PREAMBLE_TAG_CLASSES,
+												]}
 											>
-												{m.snippets_preamble_badge()}
+												{snippet.source === 'script'
+													? m.snippets_script_badge()
+													: m.snippets_preamble_badge()}
 											</span>
 										{/if}
 										{#if snippet.source === 'snippet' && snippetTemplateUsesArguments(snippet.body)}
@@ -232,6 +273,10 @@
 										{selectableSnippetPreview(snippet)}
 									</span>
 								</span>
+								{#if snippet.source === 'script' && scripts?.has(snippet.id)}
+									<span class="sr-only">{m.snippets_script_added()}</span>
+									<Check class="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+								{/if}
 							</div>
 							{#snippet failed()}
 								<div class="px-3 py-2 text-sm text-destructive">{m.snippets_load_error()}</div>

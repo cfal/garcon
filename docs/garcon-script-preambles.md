@@ -34,7 +34,15 @@ required. The guidance marks Ask operations as requiring approval.
 Signal scripts, scheduled starts of new chats and automatic workflow steps
 use the emit-only profile, which omits both
 generated examples and selected script group guidance. Literal-mode messages
-and steering inputs skip the preamble boundary altogether.
+and unattended steering inputs skip the preamble boundary altogether.
+
+Browser sends, queue entries and steers add missing preambles in the order
+picked. Adding a script already selected keeps its group. Preambles stay
+selected even if the message is refused. Sending again adds no duplicates.
+
+A browser steer carries pending preamble text before the person's words.
+If delivery fails, the next message carries the text again. A submitted
+steer counts as delivered.
 
 See [Garcon Script](garcon-script.md) for block placement and how Garcon
 delivers results.

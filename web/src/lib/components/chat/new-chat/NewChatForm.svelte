@@ -190,8 +190,6 @@
 				{#if composer.conversationInput}
 					<NewChatPreambleControls
 						selection={form.preambles}
-						nonblankPath={form.nonblankPath}
-						validationStatus={form.validationStatus}
 						onClear={() => form.preambles.setExplicit([])}
 					/>
 				{/if}
@@ -288,6 +286,7 @@
 					onCancelled={() => composer.cancelPaletteInsertion()}
 					onReturnFocus={() => composer.focus()}
 					onEditSnippets={() => composer.editSnippets()}
+					scripts={{ loading: form.preambles.previewLoading, items: composer.scripts, has: composer.hasPreamble, onAttach: composer.pickScript }}
 				/>
 			</div>
 

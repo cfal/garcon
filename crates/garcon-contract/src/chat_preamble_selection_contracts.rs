@@ -246,7 +246,7 @@ fn ordered_ids(items: &[Field<String>]) -> Result<Vec<PreambleId>, Refusal> {
         Field::Present(id) => Some(id.as_str()),
         _ => None,
     }))
-    .map_err(Refusal::new)
+    .map_err(|message| Refusal::new(format!("orderedPreambleIds {message}")))
 }
 
 impl UpdateChatPreambleSelectionRequest {

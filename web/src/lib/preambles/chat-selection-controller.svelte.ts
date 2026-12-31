@@ -343,7 +343,7 @@ export class ChatPreambleSelectionController {
 		return this.#deps.newRequestId?.() ?? crypto.randomUUID();
 	}
 
-	async save(): Promise<boolean> {
+	async save(onCommitted?: (warning?: string) => void): Promise<boolean> {
 		const target = this.#target;
 		if (!target || !this.canSave) return false;
 		const version = ++this.#saveVersion;
@@ -378,6 +378,8 @@ export class ChatPreambleSelectionController {
 			}
 			return false;
 		}
+		if (outcome.kind === 'committed') onCommitted?.();
+		else if (outcome.partial.selectionCommitted === true) onCommitted?.(outcome.partial.message);
 		if (this.#saveVersion !== version) return false;
 		if (outcome.kind === 'partial') {
 			if (outcome.partial.selectionCommitted === true) {

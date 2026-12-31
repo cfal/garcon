@@ -344,6 +344,28 @@ async fn returns_the_saved_selection_with_a_body_free_projection() {
 }
 
 #[tokio::test]
+async fn concurrent_additions_merge_and_retries_skip_the_view_check() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(false).await;
+            let view = f.view.view_id.as_str();
+            let add =
+                |id: &str, notice| f.service.add(&f.chat_id, view, vec![id.to_owned()], notice);
+            tokio::try_join!(add(A, false), add(B, true)).unwrap();
+            let saved = f.chat().preamble_selection;
+            assert_eq!(saved.ordered_preamble_ids, [A, B]);
+            assert_eq!(saved.revision, 2);
+            f.service
+                .add(&f.chat_id, "stale", vec![A.into()], true)
+                .await
+                .unwrap();
+            assert_eq!(f.chat().preamble_selection, saved);
+            assert_eq!(f.rows().len(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn saves_a_changed_selection_with_a_notice_boundary_and_invalidation() {
     LocalSet::new().run_until(async {
         let f = Fixture::new(false).await;
@@ -973,6 +995,10 @@ async fn saves_qualified_groups_with_canonical_notice_ids_and_rejects_invalid_ch
             let member = format!("{id}:member");
             let outcome = f.update(1, 0, &[&member]).await.unwrap();
             assert_eq!(outcome.projection.eligible_preambles[0].id, member);
+            f.service
+                .add(&f.chat_id, f.view.view_id.as_str(), vec![id.into()], true)
+                .await
+                .unwrap();
             assert_eq!(f.chat().preamble_selection.ordered_preamble_ids, [member]);
             let rows = f.rows();
             let LedgerRowData::Notice {

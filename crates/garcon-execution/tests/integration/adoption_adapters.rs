@@ -432,7 +432,7 @@ impl RuntimeRouterLedger for IdleFacets {
     ) -> ExecutorResult<Box<dyn RouterPermissionClaim>> {
         unused()
     }
-    fn take_prepared_input(&self, _: &str, _: &str) -> ExecutorResult<()> {
+    fn take_prepared_input(&self, _: &str, _: &str) -> ExecutorResult<String> {
         unused()
     }
 }

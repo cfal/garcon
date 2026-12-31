@@ -240,9 +240,14 @@ impl SteerCommands {
                 return Err(error);
             }
         };
-        let client_message_id = entry.submission.as_ref().map_or_else(
-            || input.entry_id.clone(),
-            |submission| submission.client_message_id.clone(),
+        let (client_message_id, script_profile) = entry.submission.as_ref().map_or_else(
+            || (input.entry_id.clone(), Default::default()),
+            |submission| {
+                (
+                    submission.client_message_id.clone(),
+                    submission.script_profile,
+                )
+            },
         );
         let target = match self
             .capture_queueable_target(chat, observed.target, observed.deadline)
@@ -308,6 +313,7 @@ impl SteerCommands {
                             transcript_view_id: input.request.transcript_view_id,
                             question_reply: None,
                             user_message_presentation: None,
+                            script_profile,
                         },
                         expected_revision,
                         expected_reorder_revision,

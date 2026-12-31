@@ -138,6 +138,7 @@ fn steer_input(chat: &str) -> LedgerAcceptInput {
         expected_agent_ownership_epoch: None,
         user_message_presentation: None,
         when_turn_unavailable: None,
+        add_preamble_ids: None,
     };
     steer_acceptance(
         &request,

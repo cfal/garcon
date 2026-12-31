@@ -27,6 +27,17 @@ describe('ChatDraftStore', () => {
 		expect(localStorage.getItem(chatDraftStorageKey('chat-b'))).toBe('beta');
 	});
 
+	it('persists chips and text in one slot and never parses pasted JSON as chips', () => {
+		const drafts = new ChatDraftStore();
+		const preambles = [{ id: '00000000-0000-4000-8000-000000000001', name: 'Review' }];
+		const text = JSON.stringify({ text: 'Sample', preambles });
+		drafts.setTextAndFlush('chat-a', text);
+		expect(new ChatDraftStore().snapshot('chat-a').text).toBe(text);
+		drafts.setPreambles('chat-a', preambles);
+		expect(localStorage.length).toBe(1);
+		expect(new ChatDraftStore().snapshot('chat-a')).toMatchObject({ text, preambles });
+	});
+
 	it('restores persisted text in a new store without persisting attachments', () => {
 		const drafts = new ChatDraftStore();
 		drafts.setTextAndFlush('chat-a', 'unfinished thought');

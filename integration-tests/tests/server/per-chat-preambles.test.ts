@@ -67,6 +67,39 @@ function applicationNotices(page: ChatMessagesPage) {
 }
 
 describe('per-chat preambles', () => {
+  test('send and queue add preambles in order and only queue writes an update notice', async () => {
+    await withIntegrationFixture('add-preambles', async fixture => {
+      const { client, fakeProviders: { openAi }, directAgents: { openAi: agent } } = fixture;
+      const chatId = fixture.newChatId();
+      const first = preambleId(await createPreamble(fixture, globalDefinition('First', 'FIRST_BODY')), 'First');
+      const second = preambleId(await createPreamble(fixture, globalDefinition('Second', 'SECOND_BODY')), 'Second');
+      const opening = openAi.holdNext({ lastUserText: 'Start' });
+      const start = await client.startDirectChat({
+        chatId, content: 'Start', agent, projectPath: fixture.dirs.project, orderedPreambleIds: [],
+      });
+      await opening.received;
+      expect(opening.releaseText('Ready')).toBeTrue();
+      await client.waitForTurnTerminal(chatId, start.turnId);
+
+      const direct = openAi.holdNext({ matchesLastUserText: text => text.endsWith('Direct') });
+      const turn = await client.runChat({
+        ...client.directRunRequest({ chatId, content: 'Direct', agent }), addPreambleIds: [first],
+      });
+      expect((await direct.received).lastUserText).toContain('FIRST_BODY');
+      expect(updateNotices(await client.getMessages(chatId))).toHaveLength(0);
+      const queued = openAi.holdNext({ matchesLastUserText: text => text.endsWith('Queued') });
+      await client.enqueue({ chatId, content: 'Queued', clientRequestId: crypto.randomUUID(), addPreambleIds: [second, first] });
+      expect((await selectionTarget(fixture, chatId)).selection).toEqual({ revision: 2, orderedPreambleIds: [first, second] });
+      expect(updateNotices(await client.getMessages(chatId))).toHaveLength(1);
+      expect(direct.releaseText('Done')).toBeTrue();
+      await client.waitForTurnTerminal(chatId, turn.turnId);
+      expect((await queued.received).lastUserText).toContain('FIRST_BODY\n\nSECOND_BODY');
+      const cursor = client.markEvents();
+      expect(queued.releaseText('Done')).toBeTrue();
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+    });
+  }, 60_000);
+
   test('[PREAMBLE-SELECTION.02-SERVER-01] saves a changed selection, notices it, and applies it in chat order on the next ordinary input', async () => {
     await withIntegrationFixture('preambles', async (fixture) => {
       let catalog = await createPreamble(fixture, globalDefinition('First', 'SYNTHETIC_FIRST_BODY'));

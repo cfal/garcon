@@ -193,8 +193,6 @@
 	<div class="space-y-1.5" data-slot="scheduled-new-chat-preambles">
 		<NewChatPreambleControls
 			selection={startup.preambles}
-			nonblankPath={startup.nonblankPath}
-			validationStatus={startup.validationStatus}
 			pickerDescription={m.scheduled_prompts_preamble_selection_description()}
 			summaryReadyLabel={m.scheduled_prompts_preamble_preview_label()}
 			summaryEmptyLabel={m.scheduled_prompts_preamble_none_current()}

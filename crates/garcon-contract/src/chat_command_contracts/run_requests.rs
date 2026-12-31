@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{
     AgentHandoffRequest, AgentRunCommandRequest, CommandRoutingOverrides, PermissionFallbackPolicy,
-    SteerCommandRequest, SteerUnavailableTurnPolicy, ValidationError,
+    SteerCommandRequest, SteerUnavailableTurnPolicy, ValidationError, optional_preamble_ids,
     request_fields::{
         agent_settings, nullable_trimmed, presentation, question_reply, require_command_or_images,
     },
@@ -76,6 +76,8 @@ pub(super) struct AgentRunBody {
     user_message_presentation: Option<UserMessagePresentation>,
     #[serde(default, deserialize_with = "question_reply")]
     question_reply: Option<AsyncQuestionReply>,
+    #[serde(default)]
+    add_preamble_ids: Option<RequestJson>,
 }
 
 impl TryFrom<AgentRunBody> for AgentRunCommandRequest {
@@ -154,6 +156,7 @@ impl TryFrom<AgentRunBody> for AgentRunCommandRequest {
             handoff: body.handoff,
             user_message_presentation: body.user_message_presentation,
             question_reply: body.question_reply,
+            add_preamble_ids: optional_preamble_ids("addPreambleIds", body.add_preamble_ids)?,
         })
     }
 }
@@ -180,6 +183,8 @@ pub(super) struct SteerBody {
     handoff: Option<Present>,
     #[serde(default)]
     images: Option<RequestJson>,
+    #[serde(default)]
+    add_preamble_ids: Option<RequestJson>,
 }
 
 impl TryFrom<SteerBody> for SteerCommandRequest {
@@ -227,6 +232,7 @@ impl TryFrom<SteerBody> for SteerCommandRequest {
                 .map(NonEmptyTrimmedString::into_string),
             user_message_presentation: body.user_message_presentation,
             when_turn_unavailable: body.when_turn_unavailable,
+            add_preamble_ids: optional_preamble_ids("addPreambleIds", body.add_preamble_ids)?,
         })
     }
 }
@@ -360,6 +366,10 @@ mod tests {
         });
         let settings = json!({"ownerId":"codex","schemaVersion":1,"values":{}});
         for (fields, refusal) in [
+            (
+                json!({"addPreambleIds":["invalid"]}),
+                "addPreambleIds contains an invalid preamble ID",
+            ),
             (json!({"apiProviderId":"provider"}), ROUTING_WITHOUT_MODEL),
             (
                 json!({"model":"model","modelEndpointId":"endpoint"}),

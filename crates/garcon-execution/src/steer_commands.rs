@@ -19,6 +19,7 @@ use garcon_contract::{
     chat_id::ChatId,
     error_codes::{ErrorCode, is_error_code},
     queue_state::QueueEntryKind,
+    script_permissions::ScriptTurnProfile,
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError};
 use garcon_js::json::Opaque;
@@ -95,6 +96,7 @@ pub struct SteerCommands {
 }
 
 struct InlineSteer {
+    script_profile: ScriptTurnProfile,
     input: SteerCommandRequest,
     initial_chat: Option<ChatRegistryEntry>,
     observed: Option<CapturedSteerTarget>,
@@ -121,20 +123,22 @@ impl SteerCommands {
         self: &Rc<Self>,
         input: SteerCommandRequest,
     ) -> ExecutionOperationResult<SteerResponse> {
-        self.submit_with_authority(input, None).await
+        self.submit_with_profile(input, None, ScriptTurnProfile::Unattended)
+            .await
     }
 
-    pub async fn submit_with_authority(
+    pub async fn submit_with_profile(
         self: &Rc<Self>,
         input: SteerCommandRequest,
         authority: Option<AssertAuthority>,
+        profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<SteerResponse> {
         if let Some(check) = &authority {
             check()?;
         }
         assert_content(&input.content, None)?;
-        let request = require_request_id(&input.client_request_id)?.to_owned();
-        let message = require_message_id(&input.client_message_id)?.to_owned();
+        require_request_id(&input.client_request_id)?;
+        require_message_id(&input.client_message_id)?;
         let initial_chat = self.options.support.chats.get_chat(input.chat_id.as_str());
         let deadline = interactive_deadline_at((self.options.support.now)());
         let owner = self.clone();
@@ -143,7 +147,7 @@ impl SteerCommands {
             .tasks
             .spawn_local(async move {
                 owner
-                    .prepare_and_submit(input, request, message, initial_chat, deadline, authority)
+                    .prepare_and_submit(input, initial_chat, deadline, authority, profile)
                     .await
             })
             .await?
@@ -152,16 +156,17 @@ impl SteerCommands {
     async fn prepare_and_submit(
         &self,
         input: SteerCommandRequest,
-        request_id: String,
-        message_id: String,
         initial_chat: Option<ChatRegistryEntry>,
         deadline: f64,
         authority: Option<AssertAuthority>,
+        profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<SteerResponse> {
         if let Some(check) = &authority {
             check()?;
         }
         let chat = input.chat_id.clone();
+        let request_id = require_request_id(&input.client_request_id)?.to_owned();
+        let message_id = require_message_id(&input.client_message_id)?.to_owned();
         let key = format!("chat:{chat}");
         let observed = if initial_chat.is_some() {
             self.options
@@ -193,6 +198,7 @@ impl SteerCommands {
                         self.file_context.resolve(preparation).await?
                     };
                     Ok(InlineSteer {
+                        script_profile: profile,
                         input,
                         initial_chat,
                         observed,
@@ -259,6 +265,7 @@ impl SteerCommands {
             check()?;
         }
         let InlineSteer {
+            script_profile,
             input,
             initial_chat,
             observed,
@@ -408,6 +415,7 @@ impl SteerCommands {
                     content: input.content,
                     client_message_id: message_id,
                     transcript_view_id: input.transcript_view_id,
+                    script_profile,
                     settlement: self.settlement.clone(),
                 })
                 .await?;
@@ -445,6 +453,7 @@ impl SteerCommands {
                 question_reply: input.question_reply,
                 user_message_presentation: input.user_message_presentation,
                 settlement: self.settlement.clone(),
+                script_profile,
             })
             .await?;
         Ok(SteerResponse::Delivered(delivered_ack(

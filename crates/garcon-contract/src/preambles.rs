@@ -159,15 +159,15 @@ pub(crate) fn parse_preamble_selection_ids<'a>(
     ids: impl ExactSizeIterator<Item = Option<&'a str>>,
 ) -> Result<Vec<PreambleId>, &'static str> {
     if ids.len() > PREAMBLE_MAX_COUNT {
-        return Err("orderedPreambleIds is too long");
+        return Err("is too long");
     }
     let mut seen = HashSet::with_capacity(ids.len());
     ids.map(|value| {
-        let selection = value.ok_or("orderedPreambleIds contains an invalid preamble ID")?;
-        let (id, _) = split_preamble_selection(selection)
-            .ok_or("orderedPreambleIds contains an invalid preamble ID")?;
+        let selection = value.ok_or("contains an invalid preamble ID")?;
+        let (id, _) =
+            split_preamble_selection(selection).ok_or("contains an invalid preamble ID")?;
         if !seen.insert(id) {
-            return Err("orderedPreambleIds contains a duplicate ID");
+            return Err("contains a duplicate ID");
         }
         Ok(selection.to_owned())
     })

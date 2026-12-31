@@ -229,6 +229,7 @@ async fn prepare_message(
         handoff: None,
         user_message_presentation: input.user_message_presentation.clone(),
         question_reply: None,
+        add_preamble_ids: None,
     })
 }
 

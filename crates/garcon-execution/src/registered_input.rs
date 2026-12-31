@@ -13,12 +13,13 @@ use garcon_contract::{
     error_codes::ErrorCode,
     input_format::{InputFormat, literal_input_format},
     preambles::{PendingPreambleBoundary, Preamble, same_preamble_boundary},
+    script_permissions::ScriptTurnProfile,
     ws_requests::AgentCommandImage,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::{is_safe_integer, trim_start};
 use garcon_ledger::{
-    contracts::{LedgerUserInputDetail, TranscriptViewId, transcript_view_id},
+    contracts::{LedgerRowData, LedgerUserInputDetail, TranscriptViewId, transcript_view_id},
     errors::LedgerError,
     service::{AppendInput, TranscriptLedgerService},
     store::TranscriptLedgerStore,
@@ -153,6 +154,61 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
         self.commit(chat_id, message, identified.options, view.view_id, true)
     }
 
+    async fn restore_preamble_boundary(
+        &self,
+        chat_id: &str,
+        client_message_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        self.selection_admission_lock
+            .run_exclusive(
+                &format!("chat:{chat_id}"),
+                || async {
+                    let key = self.service.capture_chat_key(chat_id)?;
+                    let _pin = self.service.ensure_open_pinned(&key).await?;
+                    let Some(view) = self.store.current_view(chat_id)? else {
+                        return Ok(());
+                    };
+                    let input = self.store.find_submission_row(
+                        chat_id,
+                        &view.view_id,
+                        client_message_id,
+                    )?;
+                    if !input.is_some_and(|row| {
+                        matches!(row.data, LedgerRowData::UserInput { detail }
+                            if detail.preamble_prefix_receipt.is_some())
+                    }) {
+                        return Ok(());
+                    }
+                    let mut session = self.require_chat(chat_id)?;
+                    let selection = &mut session.preamble_selection;
+                    selection.revision =
+                        crate::preamble_selection::next_preamble_revision(selection.revision)?;
+                    let boundary = PendingPreambleBoundary::SelectionChange {
+                        ownership_epoch: session.agent_ownership_epoch,
+                        selection_revision: selection.revision,
+                    };
+                    let update = self
+                        .chats
+                        .update_chat_phased(
+                            chat_id,
+                            ChatRegistryPatch {
+                                preamble_selection: Some(session.preamble_selection),
+                                pending_preamble_boundary: Some(Some(boundary)),
+                                ..Default::default()
+                            },
+                        )
+                        .await?
+                        .ok_or_else(|| format!("Session not initialized: {chat_id}"))?;
+                    if update.durability == garcon_chats::store::RegistryDurability::Unknown {
+                        return Err("Preamble boundary durability could not be confirmed".into());
+                    }
+                    Ok(())
+                },
+                None,
+            )
+            .await?
+    }
+
     fn discard_prepared_input(
         &self,
         chat_id: &str,
@@ -251,7 +307,11 @@ impl RegisteredInputTranscript {
             .as_ref()
             .is_some_and(|metadata| metadata.content_mode == Some(ChatContentMode::Literal));
         let steer = options.command_type == Some(UserInputCommandType::Steer);
-        let pending = if literal || steer {
+        let pending = if literal
+            || (steer
+                && (options.script_profile != ScriptTurnProfile::Interactive
+                    || options.question_reply.is_some()))
+        {
             None
         } else {
             session.pending_preamble_boundary.as_ref()

@@ -60,6 +60,7 @@ impl ChatExecutionCoordinator {
                         Box::pin(async { Ok(()) })
                     }),
                     user_message_presentation: input.user_message_presentation.clone(),
+                    script_profile: Default::default(),
                 },
                 Some(&guard),
             )

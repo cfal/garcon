@@ -272,13 +272,11 @@ describe('ConversationQueueController', () => {
 		controller.recordComposerClear('chat-1', composerState.draftRevision('chat-1'));
 		controller.recordSubmissionFailure('chat-1', {
 			sequence: second,
-			text: 'second',
-			images: [],
+			draft: { text: 'second', attachments: [], revision: 0 },
 		});
 		controller.recordSubmissionFailure('chat-1', {
 			sequence: first,
-			text: 'first',
-			images: [],
+			draft: { text: 'first', attachments: [], revision: 0 },
 		});
 
 		controller.finishSubmission('chat-1');
@@ -286,7 +284,7 @@ describe('ConversationQueueController', () => {
 		controller.finishSubmission('chat-1');
 
 		expect(composerState.inputText).toBe('first');
-		expect(composerState.restoreDraftIfRevision).toHaveBeenCalledWith('chat-1', 1, 'first', []);
+		expect(composerState.restoreDraftIfRevision).toHaveBeenCalledWith('chat-1', 1, 'first', [], undefined);
 		expect(chatState.clearLocalNoticesForChat).toHaveBeenCalledWith('chat-1');
 	});
 
@@ -294,7 +292,10 @@ describe('ConversationQueueController', () => {
 		const { controller, composerState } = createHarness();
 		const sequence = controller.beginSubmission('chat-1');
 		controller.recordComposerClear('chat-1', composerState.draftRevision('chat-1'));
-		controller.recordSubmissionFailure('chat-1', { sequence, text: 'failed', images: [] });
+		controller.recordSubmissionFailure('chat-1', {
+			sequence,
+			draft: { text: 'failed', attachments: [], revision: 0 },
+		});
 		composerState.inputText = 'new text';
 
 		controller.finishSubmission('chat-1');

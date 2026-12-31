@@ -18,7 +18,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     json::stable_json_stringify,
     preambles::{
-        ChatPreambleSelection, PendingPreambleBoundary, PreambleSelectionProjection,
+        ChatPreambleSelection, PendingPreambleBoundary, PreambleId, PreambleSelectionProjection,
         PreamblesSnapshot,
     },
 };
@@ -196,9 +196,63 @@ impl ChatPreambleSelectionService {
         self: &Rc<Self>,
         input: UpdateChatPreambleSelectionRequest,
     ) -> ExecutionOperationResult<ChatPreambleSelectionUpdateOutcome> {
+        self.write(input.chat_id.clone(), async move |service| {
+            service
+                .update_locked(input, None, true)
+                .await?
+                .ok_or_else(|| "Missing selection outcome".into())
+        })
+        .await
+    }
+
+    pub async fn add(
+        self: &Rc<Self>,
+        chat: &ChatId,
+        view: &str,
+        ids: Vec<PreambleId>,
+        notice: bool,
+    ) -> ExecutionOperationResult<()> {
+        let chat_id = chat.clone();
+        let transcript_view_id = view.to_owned();
+        self.write(chat.clone(), async move |service| {
+            let session = service.require_chat(&chat_id)?;
+            let mut ordered = session.preamble_selection.ordered_preamble_ids;
+            let len = ordered.len();
+            for id in ids {
+                if !ordered
+                    .iter()
+                    .any(|current| current.split(':').next() == id.split(':').next())
+                {
+                    ordered.push(id);
+                }
+            }
+            if ordered.len() == len {
+                return Ok(());
+            }
+            let input = UpdateChatPreambleSelectionRequest {
+                chat_id,
+                transcript_view_id,
+                client_message_id: uuid::Uuid::new_v4().to_string(),
+                client_request_id: String::new(),
+                expected_revision: session.preamble_selection.revision,
+                ordered_preamble_ids: ordered,
+            };
+            service
+                .update_locked(input, Some(len), notice)
+                .await
+                .map(drop)
+        })
+        .await
+    }
+
+    async fn write<T: 'static>(
+        self: &Rc<Self>,
+        chat: ChatId,
+        change: impl AsyncFnOnce(Rc<Self>) -> ExecutionOperationResult<T> + 'static,
+    ) -> ExecutionOperationResult<T> {
+        let key = format!("chat:{chat}");
         let service = self.clone();
         spawn_started(self.writes.track_future(async move {
-            let key = format!("chat:{}", input.chat_id);
             service
                 .deps
                 .chat_mutation_lock
@@ -208,7 +262,7 @@ impl ChatPreambleSelectionService {
                         service
                             .deps
                             .selection_admission_lock
-                            .run_exclusive(&key, || service.update_locked(input), None)
+                            .run_exclusive(&key, || change(service.clone()), None)
                             .await?
                     },
                     None,
@@ -221,7 +275,9 @@ impl ChatPreambleSelectionService {
     async fn update_locked(
         &self,
         input: UpdateChatPreambleSelectionRequest,
-    ) -> ExecutionOperationResult<ChatPreambleSelectionUpdateOutcome> {
+        addition_start: Option<usize>,
+        notice: bool,
+    ) -> ExecutionOperationResult<Option<ChatPreambleSelectionUpdateOutcome>> {
         use PreambleSelectionUpdateStatus::{Duplicate, Unchanged, Updated};
         let chat_id = &input.chat_id;
         self.require_chat(chat_id)?;
@@ -247,11 +303,13 @@ impl ChatPreambleSelectionService {
             "orderedPreambleIds": input.ordered_preamble_ids,
             "transcriptViewId": input.transcript_view_id,
         }));
-        if let Some(existing) = self.deps.transcripts.find_submission_row(
-            chat_id,
-            &view.view_id,
-            &input.client_message_id,
-        )? {
+        if addition_start.is_none()
+            && let Some(existing) = self.deps.transcripts.find_submission_row(
+                chat_id,
+                &view.view_id,
+                &input.client_message_id,
+            )?
+        {
             let LedgerRowData::Notice {
                 detail: LedgerNoticeDetail::PreambleSelectionChanged(detail),
                 ..
@@ -262,14 +320,14 @@ impl ChatPreambleSelectionService {
             if existing.provider_meta.is_some() || detail.request_fingerprint != fingerprint {
                 return Err(identity_conflict().into());
             }
-            return Ok(outcome(
+            return Ok(Some(outcome(
                 &session,
                 &self.deps.preambles.snapshot(),
                 Duplicate,
                 detail.selection_revision,
                 Some(existing.ordinal),
                 session.preamble_selection.clone(),
-            ));
+            )));
         }
         if session.preamble_selection.revision != input.expected_revision {
             return Err(DomainError::new(
@@ -281,28 +339,18 @@ impl ChatPreambleSelectionService {
             .into());
         }
         if session.preamble_selection.ordered_preamble_ids == input.ordered_preamble_ids {
-            return Ok(outcome(
+            return Ok(Some(outcome(
                 &session,
                 &self.deps.preambles.snapshot(),
                 Unchanged,
                 input.expected_revision,
                 None,
                 session.preamble_selection.clone(),
-            ));
+            )));
         }
-        if input.expected_revision == 9_007_199_254_740_991 {
-            return Err(DomainError::new(
-                ErrorCode::PREAMBLE_REVISION_EXHAUSTED,
-                "Preamble selection revision limit reached",
-                409,
-                false,
-            )
-            .into());
-        }
-
         let catalog = self.deps.preambles.snapshot();
         let selection = ChatPreambleSelection {
-            revision: input.expected_revision + 1,
+            revision: crate::preamble_selection::next_preamble_revision(input.expected_revision)?,
             ordered_preamble_ids: input.ordered_preamble_ids,
         };
         validate_selection_update(
@@ -318,6 +366,20 @@ impl ChatPreambleSelectionService {
             &session.project_path,
             session.executor_id.as_deref(),
         );
+        if let Some(start) = addition_start
+            && resolved
+                .unavailable
+                .iter()
+                .any(|entry| selection.ordered_preamble_ids[start..].contains(&entry.id))
+        {
+            return Err(DomainError::new(
+                ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+                "Requested preamble is missing or out of scope",
+                422,
+                false,
+            )
+            .into());
+        }
         assert_preamble_selection_composition(chat_id, &resolved.eligible)?;
         let boundary = self.next_boundary(chat_id, &session, selection.revision)?;
         let patch = ChatRegistryPatch {
@@ -344,6 +406,10 @@ impl ChatPreambleSelectionService {
             ).into());
         }
 
+        if !notice {
+            (self.deps.on_selection_committed)(chat_id, selection.revision);
+            return Ok(None);
+        }
         let detail = LedgerPreambleSelectionChangedNoticeDetail {
             client_message_id: input.client_message_id,
             request_fingerprint: fingerprint,
@@ -379,14 +445,16 @@ impl ChatPreambleSelectionService {
             } => detail.selection_revision,
             _ => return Err("Expected a preamble selection notice".into()),
         };
-        Ok(outcome(
-            &session,
-            &catalog,
-            if notice.inserted { Updated } else { Duplicate },
-            mutation_revision,
-            Some(notice.row.ordinal),
-            selection,
-        ))
+        Ok(addition_start.is_none().then(|| {
+            outcome(
+                &session,
+                &catalog,
+                if notice.inserted { Updated } else { Duplicate },
+                mutation_revision,
+                Some(notice.row.ordinal),
+                selection,
+            )
+        }))
     }
 
     fn next_boundary(

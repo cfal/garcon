@@ -23,6 +23,12 @@ export class SnippetExpansionController {
 
 	constructor(private readonly deps: SnippetExpansionControllerDeps = {}) {}
 
+	beginLookup(): () => boolean {
+		const generation = ++this.#generation;
+		this.pending = true;
+		return () => generation === this.#generation;
+	}
+
 	async run(request: ExpandSnippetRequest): Promise<SnippetExpansionResult> {
 		if (this.pending) return { kind: 'cancelled' };
 		const generation = ++this.#generation;

@@ -1,3 +1,7 @@
+import {
+	steerShortcutRejectionNotice,
+	steerSubmissionRejection,
+} from './steer-submission-policy.js';
 import { freshSession, handoffChat } from '$lib/api/chats.js';
 import { literalInputFormat } from '$shared/input-format';
 import type { ChatDraftSnapshot } from '../composer/chat-draft-store.svelte.js';
@@ -69,7 +73,6 @@ import {
 	submitDraftRoute,
 	submitQueueRoute,
 	submitRunRoute,
-	submitSteerPreferenceRoute,
 	submitSteerRoute,
 } from '$lib/chat/conversation/submission-routes.js';
 import * as m from '$lib/paraglide/messages.js';
@@ -640,7 +643,7 @@ export class ConversationSessionController {
 
 	#captureDelivery(
 		chat: ChatSessionRecord,
-		entry: ReadyEntry,
+		entry: Omit<ReadyEntry, 'commandAgent'>,
 		transcript: SubmissionContext['transcript'],
 		draft: ChatDraftSnapshot,
 		ownsComposer: boolean,
@@ -661,8 +664,7 @@ export class ConversationSessionController {
 				model: literal && !handoff ? (selection.model ?? undefined) : undefined,
 				expectedAgentId: (isDraft ? selection.agentId : chat.agentId) ?? undefined,
 				expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch ?? undefined,
-				previousText: draft.text,
-				previousImages: [...draft.attachments],
+				draft: ownsComposer && !literal ? draft : { ...draft, preambles: undefined },
 				ownsComposer,
 				text: entry.text,
 				content: entry.text,
@@ -828,19 +830,12 @@ export class ConversationSessionController {
 		if (readiness.kind === 'blocked' || !agent) return 'no-op';
 		const text = agent.executionPolicy === 'literal' ? input : input.trim();
 		if (!text) return this.submitForChat(chatId);
-		const submission = {
-			transcript: deps.chatState.captureSubmissionTranscript(chatId),
-			chatId,
-			chat: { ...selected },
-			text,
-			previousText: draft.text,
-			previousImages: [...draft.attachments],
-			contentMode: agent.executionPolicy === 'literal' ? ('literal' as const) : undefined,
-			contentFormat: agent.executionPolicy === 'literal'
-				? literalInputFormat(agent.inputFormatByModel, selection.model ?? '')
-				: undefined,
-			supportsSteering: ownerCatalog.supportsSteering(selected.agentId),
-		};
+		const supportsSteering = ownerCatalog.supportsSteering(selected.agentId);
+		const { context } = this.#captureDelivery(
+			{ ...selected },
+			{ text, agent, isSelected: true, selection, startup: deps.sessions.startupByChatId[chatId] },
+			deps.chatState.captureSubmissionTranscript(chatId), draft, true,
+		);
 		const policyPreflight = this.#scriptPolicyPreflight(
 			chatId,
 			draft.revision,
@@ -850,7 +845,16 @@ export class ConversationSessionController {
 			const outcome = await policyPreflight;
 			if (outcome !== 'ready') return outcome;
 		}
-		return submitSteerPreferenceRoute(deps, this.#acceptedInputs, submission);
+		const rejection = steerSubmissionRejection({
+			prompt: text,
+			supportsSteering,
+			attachmentCount: draft.attachments.length,
+		});
+		if (rejection) {
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', steerShortcutRejectionNotice(rejection));
+			return 'rejected';
+		}
+		return submitSteerRoute(deps, this.#acceptedInputs, context);
 	}
 
 	get handoffForkConfirmation(): HandoffForkConfirmationState {

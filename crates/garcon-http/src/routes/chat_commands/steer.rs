@@ -34,6 +34,7 @@ struct QueuedSteer {
 }
 
 pub fn create_chat_steer_routes(
+    preambles: Rc<super::ChatPreambleSelectionService>,
     registry: Rc<ChatRegistry>,
     commands: Rc<SteerCommands>,
     queries: Rc<dyn ChatExecutionQueries>,
@@ -42,13 +43,28 @@ pub fn create_chat_steer_routes(
     let steer = Route::shared(Default::default(), move |mut request, context| {
         let registry = registry.clone();
         let commands = inline.clone();
+        let preambles = preambles.clone();
         async move {
-            let input: SteerCommandRequest = request
+            let mut input: SteerCommandRequest = request
                 .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
                 .await?;
             let chat_id = input.chat_id.clone();
+            let profile = match super::input_profile(
+                context.browser_principal().is_some(),
+                input.add_preamble_ids.is_some(),
+            ) {
+                Ok(profile) => profile,
+                Err(error) => return command_error(error.into()),
+            };
+            if let Some(ids) = input.add_preamble_ids.take()
+                && let Err(error) = preambles
+                    .add(&input.chat_id, &input.transcript_view_id, ids, false)
+                    .await
+            {
+                return command_error(error);
+            }
             let response = match commands
-                .submit_with_authority(input, context.executor_authority())
+                .submit_with_profile(input, context.executor_authority(), profile)
                 .await
             {
                 Ok(response) => response,

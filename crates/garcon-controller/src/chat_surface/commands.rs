@@ -40,6 +40,7 @@ use garcon_stores::settings::SettingsStore;
 use crate::execution::ExecutionHandles;
 
 pub(super) struct ChatControlServices<'a> {
+    pub selection: &'a Rc<garcon_execution::chat_selection_service::ChatPreambleSelectionService>,
     pub ownership: &'a Rc<AgentOwnershipJournal>,
     pub settings: &'a Rc<SettingsStore>,
     pub feeds: &'a Rc<ChatTransientFeedStore>,
@@ -53,19 +54,27 @@ pub(super) fn chat_command_routes(
     handoffs: Rc<HandoffCommands>,
     controls: ChatControlServices<'_>,
 ) -> Result<RouteMap<Route>, DuplicateRoute> {
+    let preambles = controls.selection;
     let cancel_handoff: Rc<dyn Fn(&str)> = Rc::new({
         let handoffs = execution.handoffs.clone();
         move |chat| handoffs.cancel_preparation(chat)
     });
     compose_routes([
         &create_chat_queue_routes(
+            preambles.clone(),
             chats.clone(),
             execution.runtime.queries.clone(),
             execution.queue_commands.clone(),
         ),
-        &create_chat_run_routes(chats.clone(), execution.session_commands.clone(), handoffs),
+        &create_chat_run_routes(
+            preambles.clone(),
+            chats.clone(),
+            execution.session_commands.clone(),
+            handoffs,
+        ),
         &create_agent_turn_receipt_routes(execution.runtime.command_ledger.clone()),
         &create_chat_steer_routes(
+            preambles.clone(),
             chats.clone(),
             execution.steer_commands.clone(),
             execution.runtime.queries.clone(),

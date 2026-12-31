@@ -211,6 +211,98 @@ fn selection(revision: u64) -> PendingPreambleBoundary {
 }
 
 #[tokio::test]
+async fn human_steer_commits_rendered_preambles_while_unattended_steer_skips_selection() {
+    use garcon_execution::event_bus::TurnEventMetadata;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.catalog(vec![
+                preamble(PREAMBLE, "first body", false),
+                preamble(SECOND, "second body", false),
+            ]);
+            f.arm(selection(1), 1, &[PREAMBLE, SECOND]);
+            f.adapter
+                .registry
+                .events()
+                .track_turn(
+                    CHAT,
+                    &TurnEventMetadata {
+                        turn_id: Some("active".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert!(
+                f.admit_with("human", "human words", false, |options| {
+                    options.command_type = Some(UserInputCommandType::Steer);
+                })
+                .await
+                .unwrap()
+            );
+            assert!(f.pending().is_none());
+            assert!(f.prefix("human").contains("first body\n\nsecond body"));
+            assert_eq!(f.boundaries(), [Some(selection(1))]);
+            f.arm(selection(2), 2, &[PREAMBLE, SECOND]);
+            assert!(
+                f.admit_with("automatic", "automatic words", false, |options| {
+                    options.command_type = Some(UserInputCommandType::Steer);
+                    options.script_profile = ScriptTurnProfile::Unattended;
+                })
+                .await
+                .unwrap()
+            );
+            assert_eq!(f.pending(), Some(selection(2)));
+            f.admit_with("answer", "answer", false, |options| {
+                options.command_type = Some(UserInputCommandType::Steer);
+                options.question_reply =
+                    Some(garcon_contract::async_user_questions::AsyncQuestionReply {
+                        question_id: "question".into(),
+                        question: "Ready?".into(),
+                        answer: "Yes".into(),
+                        source: None,
+                    });
+            })
+            .await
+            .unwrap();
+            assert_eq!(f.pending(), Some(selection(2)));
+            assert_eq!(f.boundaries(), [Some(selection(1)), None, None]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn restoring_applies_a_consumed_addition_once_and_ignores_inputs_without_one() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.catalog(vec![
+                preamble(PREAMBLE, "first body", false),
+                preamble(SECOND, "second body", false),
+            ]);
+            f.arm(selection(1), 1, &[PREAMBLE, SECOND]);
+            assert!(f.admit("steered", "steer words", false).await.unwrap());
+            assert!(f.pending().is_none());
+            f.adapter
+                .restore_preamble_boundary(CHAT, "steered")
+                .await
+                .unwrap();
+            assert_eq!(f.pending(), Some(selection(2)));
+            assert!(f.admit("next", "next words", false).await.unwrap());
+            assert!(f.pending().is_none());
+            assert_eq!(f.boundaries(), [Some(selection(1)), Some(selection(2))]);
+            assert!(f.prefix("next").contains("first body\n\nsecond body"));
+            assert!(f.admit("plain", "plain words", false).await.unwrap());
+            f.adapter
+                .restore_preamble_boundary(CHAT, "plain")
+                .await
+                .unwrap();
+            assert!(f.pending().is_none());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn applies_the_saved_selection_order_skipping_missing_and_including_manual_only_entries() {
     LocalSet::new()
         .run_until(async {
@@ -743,6 +835,11 @@ async fn script_revocation_during_adoption_preserves_input_and_preamble_state() 
                 let error = f
                     .admit_with(ID, "continue", false, |options| {
                         options.command_type = Some(command);
+                        options.script_profile = if command == UserInputCommandType::Steer {
+                            ScriptTurnProfile::Unattended
+                        } else {
+                            ScriptTurnProfile::Interactive
+                        };
                         options.script_control_guard = Some(guard.clone());
                     })
                     .await
@@ -768,6 +865,11 @@ async fn script_revocation_during_adoption_preserves_input_and_preamble_state() 
                 assert!(
                     f.admit_with(ID, "continue", false, |options| {
                         options.command_type = Some(command);
+                        options.script_profile = if command == UserInputCommandType::Steer {
+                            ScriptTurnProfile::Unattended
+                        } else {
+                            ScriptTurnProfile::Interactive
+                        };
                         options.script_control_guard = Some(ScriptControlCheck::new(|| true));
                     })
                     .await

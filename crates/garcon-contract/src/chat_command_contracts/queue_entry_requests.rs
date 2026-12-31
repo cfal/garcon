@@ -15,6 +15,7 @@ use crate::{
         sorted_unique_ordinals,
     },
     js_safe_u64::JsSafeU64,
+    request_json::RequestJson,
     trimmed_string::NonEmptyTrimmedString,
     ws_requests::AgentCommandImage,
 };
@@ -73,6 +74,8 @@ pub(super) struct QueueEntryCreateBody {
     expected_agent_ownership_epoch: Option<NonEmptyTrimmedString>,
     #[serde(default)]
     question_reply: NoQuestionReply,
+    #[serde(default)]
+    add_preamble_ids: Option<RequestJson>,
 }
 
 impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
@@ -93,6 +96,7 @@ impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
             expected_agent_id,
             expected_agent_ownership_epoch,
             question_reply: NoQuestionReply,
+            add_preamble_ids,
         } = body;
         if trim(&content).is_empty() && images.as_ref().is_none_or(Vec::is_empty) {
             return Err(ValidationError::new("content or images are required"));
@@ -113,6 +117,7 @@ impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
             expected_agent_id: expected_agent_id.map(NonEmptyTrimmedString::into_string),
             expected_agent_ownership_epoch: expected_agent_ownership_epoch
                 .map(NonEmptyTrimmedString::into_string),
+            add_preamble_ids: super::optional_preamble_ids("addPreambleIds", add_preamble_ids)?,
         })
     }
 }

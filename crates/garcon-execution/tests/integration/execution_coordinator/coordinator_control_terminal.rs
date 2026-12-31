@@ -179,6 +179,7 @@ async fn treats_an_accepted_queued_steer_without_preparation_as_an_unknown_outco
                         settlement: Rc::new(ChatCommandSettlement::new(ledger.clone())),
                         question_reply: None,
                         user_message_presentation: None,
+                        script_profile: Default::default(),
                     },
                     expected_revision: revision,
                     expected_reorder_revision: queued.control.reorder_revision,

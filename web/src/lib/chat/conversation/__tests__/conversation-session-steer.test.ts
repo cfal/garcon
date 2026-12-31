@@ -206,7 +206,7 @@ describe('ConversationSessionController', () => {
 		);
 		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 		expect(mockRunChat).not.toHaveBeenCalled();
-		expect(deps.composerState.clearAfterSubmit).toHaveBeenCalledWith('chat-1');
+		expect(deps.composerState.clearAfterSubmit).toHaveBeenCalledWith('chat-1', true);
 	});
 
 	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
