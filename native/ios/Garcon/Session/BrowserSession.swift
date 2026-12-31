@@ -341,7 +341,8 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         let destination = NavigationPolicy.Destination(text)
-        let redirect = frame.isMainFrame && action.navigationType == .other && isLoading
+        let redirect = frame.isMainFrame && isLoading
+            && (action.navigationType == .other || action.navigationType == .reload)
             && requestedURL.map { $0.text != text } == true
         let decision = NavigationPolicy.decide(destination, deployment: deployment, mainFrame: frame.isMainFrame,
             method: action.request.httpMethod ?? "", redirect: redirect, gesture: action.navigationType == .linkActivated)
@@ -432,9 +433,13 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard webView === self.webView, !isRetired, let navigation, navigation === pendingNavigation else { return }
         let failure = error as NSError
         let interrupted = failure.domain == "WebKitErrorDomain" && failure.code == 102
-        if interrupted, let denial { fail(denial); return }
-        if interrupted || (failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled) {
-            if load == .page {
+        let cancelled = failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
+        if interrupted, denial != nil || load == .connect || load == .reload {
+            fail(denial ?? "Unable to load the server.")
+            return
+        }
+        if interrupted || cancelled {
+            if load == .page || (cancelled && load == .reload && isLive) {
                 clearLoad()
                 onEvent?(self, .inputChanged)
             }
