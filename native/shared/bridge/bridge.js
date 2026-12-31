@@ -1,11 +1,6 @@
-(({ platform, titlebarHidden = false, canCloseWindow = false, hardwareKeyboardConnected = false, launcherOrigin = null } = {}) => {
+(({ platform, titlebarHidden = false, canCloseWindow = false, hardwareKeyboardConnected = false } = {}) => {
   if (!['desktop', 'ios', 'android'].includes(platform)) throw new Error('Unsupported native bridge platform');
   if (window.top !== window) return;
-  const localLauncher = window.location.protocol === 'tauri:'
-    ? window.location.hostname === 'localhost' && window.location.port === ''
-    : (window.location.protocol === 'http:' || window.location.protocol === 'https:')
-      && window.location.hostname === 'tauri.localhost' && window.location.port === '';
-  if (platform === 'ios' && (localLauncher || (launcherOrigin !== null && window.location.origin === launcherOrigin))) return;
   const host = {
     version: 1,
     requestServerChooser() {

@@ -1,16 +1,13 @@
 use crate::{
     deployment::Deployment,
-    external_links::{LaunchGate, destination},
-    platform::{SingleWebviewNavigation as Nav, single_webview_navigation},
-    selection::ServerSelection,
-    switcher::{Switcher, parse_background_color},
+    external_links::{LAUNCH_GATE_MS, LaunchGate, MAX_EXTERNAL_URL_BYTES, destination},
+    selection::{MAX_NAME_CHARACTERS, MAX_ORIGINS, ServerSelection},
+    test_support::Scratch,
 };
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     fs,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 use url::Url;
@@ -53,51 +50,29 @@ fn message(code: &str) -> &'static str {
 }
 
 fn check_limits(l: &Value) {
-    assert_eq!(
-        l,
-        &json!({"origins":32,"scenes":32,"nameCharacters":120,"externalUrlBytes":8192,"launchGateMs":1000,"pointerRects":64,"suppressMenuMs":1000})
-    );
-    let selection = include_str!("selection.rs");
-    assert!(selection.contains(&format!("name.chars().count() > {}", l["nameCharacters"])));
-    let input = include_str!("ios_webview/input.rs");
-    assert!(input.contains(&format!(".take({})", l["pointerRects"])));
-    assert!(input.contains(&format!("duration_ms.clamp(1, {})", l["suppressMenuMs"])));
-    let mut gate = LaunchGate::default();
-    let start = Instant::now();
-    let interval = Duration::from_millis(l["launchGateMs"].as_u64().unwrap());
-    assert!(gate.admit(start));
-    assert!(!gate.admit(start + interval - Duration::from_millis(1)));
-    assert!(gate.admit(start + interval));
+    assert_eq!(l.as_object().unwrap().len(), 7);
+    for key in ["scenes", "pointerRects", "suppressMenuMs"] {
+        assert!(l[key].is_u64());
+    }
+    assert_eq!(l["origins"], MAX_ORIGINS);
+    assert_eq!(l["nameCharacters"], MAX_NAME_CHARACTERS);
+    assert_eq!(l["externalUrlBytes"], MAX_EXTERNAL_URL_BYTES);
+    assert_eq!(l["launchGateMs"], LAUNCH_GATE_MS);
 }
 
 fn settings(section: &str, c: &Value, l: &Value) -> Result<(), String> {
-    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
-    struct Scratch(PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let dir = std::env::temp_dir().join(format!(
-        "garcon-vectors-{}-{}",
-        std::process::id(),
-        NEXT_DIR.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&dir).unwrap();
-    let scratch = Scratch(dir);
-    let path = scratch.0.join("servers.json");
-    let data = &c["json"];
+    let scratch = Scratch::new();
+    let path = scratch.join("servers.json");
     let bytes = if section == "serverName" {
         json!({"mounts":{}}).to_string()
     } else {
         c["raw"]
             .as_str()
             .map(str::to_owned)
-            .unwrap_or_else(|| data.to_string())
+            .unwrap_or_else(|| c["json"].to_string())
     };
     fs::write(&path, bytes).unwrap();
-    let mut selection = ServerSelection::load(path.clone())?;
-    let d = Deployment::parse("https://example.test/").unwrap();
+    let mut selection = ServerSelection::load(path)?;
     if c["fillOrigins"] == true {
         for i in 0..l["origins"].as_u64().unwrap() {
             let server = Deployment::parse(&format!("https://server{i}.test/")).unwrap();
@@ -105,7 +80,10 @@ fn settings(section: &str, c: &Value, l: &Value) -> Result<(), String> {
         }
     }
     if section == "serverName" {
-        let name = selection.select_named(&d, Some(c["input"].as_str().unwrap().into()))?;
+        let name = selection.select_named(
+            &Deployment::parse("https://example.test/").unwrap(),
+            Some(c["input"].as_str().unwrap().into()),
+        )?;
         assert_eq!(json!(name), c["name"]);
     }
     if let Some(url) = c["select"].as_str() {
@@ -116,23 +94,6 @@ fn settings(section: &str, c: &Value, l: &Value) -> Result<(), String> {
     }
     if c.get("recents").is_some() {
         assert_eq!(json!(selection.recents()), c["recents"]);
-    }
-    if c["fillScenes"] == true {
-        let count = l["scenes"].as_u64().unwrap();
-        for i in 0..=count {
-            selection.save_scene(&i.to_string(), &d, d.url(), None)?;
-        }
-        assert_eq!(selection.saved_scene("0").is_none(), c["evictOldest"]);
-        for i in 1..=count {
-            assert!(selection.saved_scene(&i.to_string()).is_some());
-        }
-    }
-    if let Some(expected) = c["restoreUrl"].as_str() {
-        let id = data["scenes"][0]["id"].as_str().unwrap();
-        let mut host = Switcher::new(Ok(selection));
-        host.register_ios_window("main", Some(id.into()));
-        let (_, url, _) = host.begin_ios_restore("main", id, None).unwrap();
-        assert_eq!(url.as_str(), expected);
     }
     Ok(())
 }
@@ -147,19 +108,6 @@ fn run_case(section: &str, c: &Value, l: &Value) -> Result<(), String> {
             text("url")
         ),
         "allows" => assert_eq!(deployment().allows(&url()), c["allow"]),
-        "navigation" => {
-            let active = c["deployment"].as_str().map(|_| deployment());
-            let action =
-                match single_webview_navigation(active.as_ref(), false, false, &url(), None) {
-                    Nav::Allow => "allow",
-                    Nav::Deny => "deny",
-                    Nav::Ready => "ready",
-                    Nav::ReturnToChooser => "chooser",
-                    Nav::Reload => "reload",
-                    Nav::PromptExternal => "prompt",
-                };
-            assert_eq!(action, text("action"));
-        }
         "external" => {
             let mut target = text("target").to_owned();
             if let Some(offset) = c["limitOffset"].as_u64() {
@@ -182,7 +130,6 @@ fn run_case(section: &str, c: &Value, l: &Value) -> Result<(), String> {
                 .collect();
             assert_eq!(json!(actual), c["admit"]);
         }
-        "backgroundColor" => assert_eq!(json!(parse_background_color(text("input"))), c["rgb"]),
         "serverName" | "savedSelection" => settings(section, c, l)?,
         _ => unreachable!(),
     }
@@ -224,7 +171,10 @@ fn validate(section: &str, c: &Value) {
         "navigation" => {
             nullable("deployment");
             string("url");
-            string("action");
+            assert!(matches!(
+                c["action"].as_str(),
+                Some("allow" | "chooser" | "reload" | "ready" | "prompt" | "deny")
+            ));
             if let Some(frame) = c.get("frame") {
                 assert!(matches!(frame.as_str(), Some("main" | "subframe")));
             }
@@ -280,6 +230,13 @@ fn validate(section: &str, c: &Value) {
                     boolean(key);
                 }
             }
+            if c["json"].get("scenes").is_some()
+                || ["restoreUrl", "fillScenes", "evictOldest"]
+                    .iter()
+                    .any(|key| c.get(*key).is_some())
+            {
+                assert_eq!(c["only"], json!(["swift"]));
+            }
             assert_eq!(c["fillScenes"] == true, c.get("evictOldest").is_some());
             if c.get("lastUrl").is_some() {
                 nullable("lastUrl");
@@ -287,8 +244,9 @@ fn validate(section: &str, c: &Value) {
             if let Some(recents) = c.get("recents") {
                 assert!(recents.as_array().unwrap().iter().all(Value::is_string));
             }
-            assert!(
-                ["error", "lastUrl", "recents", "restoreUrl", "evictOldest"]
+            assert_ne!(
+                c.get("error").is_some(),
+                ["lastUrl", "recents", "restoreUrl", "evictOldest"]
                     .iter()
                     .any(|k| c.get(*k).is_some())
             );
@@ -319,12 +277,11 @@ fn applies(section: &str, keys: &str, c: &Value) -> bool {
             return false;
         }
     }
-    section != "localNetwork"
-        && (section != "navigation"
-            || (c["method"].as_str().unwrap_or("GET") == "GET"
-                && !c["redirect"].as_bool().unwrap_or(false)
-                && c["gesture"].as_bool().unwrap_or(true)
-                && c["frame"].as_str().unwrap_or("main") == "main"))
+    rust_section(section)
+}
+
+fn rust_section(section: &str) -> bool {
+    !matches!(section, "navigation" | "backgroundColor" | "localNetwork")
 }
 
 fn fixtures() -> Value {
@@ -381,7 +338,7 @@ fn verify_vectors(vectors: &Value) -> Result<(), String> {
             }
         }
         println!("{section}: {count} Rust cases");
-        if section != "localNetwork" && count == 0 {
+        if rust_section(section) && count == 0 {
             failures.push(format!("{section}: no cases ran"));
         }
     }
@@ -392,44 +349,77 @@ fn verify_vectors(vectors: &Value) -> Result<(), String> {
     }
 }
 
+fn row<'a>(vectors: &'a mut Value, section: &str, id: &str) -> &'a mut Value {
+    vectors[section]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|case| case["id"].as_str() == Some(id))
+        .expect("expected policy vector id")
+}
+
 #[test]
 fn rejects_wrong_expectations() {
-    let original = fixtures();
-    for (section, key, value) in [
-        ("deployment", "url", json!("https://wrong.test/")),
-        ("allows", "allow", json!(true)),
-        ("navigation", "action", json!("deny")),
-        ("external", "open", json!(false)),
-        ("launchGate", "admit", json!([false, false, true])),
-        ("serverName", "name", json!("wrong")),
-        ("backgroundColor", "rgb", json!([1, 2, 3])),
-        ("savedSelection", "lastUrl", json!("https://wrong.test/")),
-    ] {
-        let mut vectors = original.clone();
-        vectors[section][0][key] = value;
-        assert!(verify_vectors(&vectors).is_err(), "{section}");
+    let mut vectors = fixtures();
+    let wrong_gate = json!([false, false, true]);
+    let mutations = [
+        ("deployment", "default-port", "url", json!("wrong")),
+        ("allows", "sibling-prefix", "allow", json!(true)),
+        ("external", "docs", "open", json!(false)),
+        ("launchGate", "one-per-second", "admit", wrong_gate),
+        ("serverName", "trim", "name", json!("wrong")),
+        ("savedSelection", "desktop-0.5.2", "lastUrl", json!("wrong")),
+    ];
+    for (section, id, key, wrong) in &mutations {
+        let case = row(&mut vectors, section, id);
+        assert_ne!(&case[key], wrong);
+        case[key] = wrong.clone();
     }
+    let failures = verify_vectors(&vectors).unwrap_err();
+    for (section, id, _, _) in mutations {
+        assert!(failures.contains(&format!("{section}/{id}:")), "{failures}");
+    }
+}
+
+fn reject(original: &Value, label: &str, mutate: impl FnOnce(&mut Value)) {
+    let mut vectors = original.clone();
+    mutate(&mut vectors);
+    let error = verify_vectors(&vectors).unwrap_err();
+    assert!(error.contains(label), "{label}: {error}");
 }
 
 #[test]
 fn rejects_malformed_vectors() {
     let original = fixtures();
-    let reject = |mutate: fn(&mut Value)| {
-        let mut v = original.clone();
-        mutate(&mut v);
-        assert!(verify_vectors(&v).is_err());
-    };
-    reject(|v| v["navigation"][0]["frame"] = json!("maim"));
-    reject(|v| v["navigation"][0]["gesture"] = json!("yes"));
-    reject(|v| v["savedSelection"][0]["restoreUrl"] = Value::Null);
-    reject(|v| {
-        v["backgroundColor"][0]
+    for (section, id, key, value) in [
+        ("navigation", "chooser", "frame", json!("maim")),
+        ("navigation", "chooser", "gesture", json!("yes")),
+        ("navigation", "chooser", "action", json!("bogus")),
+        ("savedSelection", "unknown-key", "recents", json!([])),
+        ("savedSelection", "desktop-0.5.2", "restoreUrl", Value::Null),
+        (
+            "savedSelection",
+            "desktop-0.5.2",
+            "restoreUrl",
+            json!("unused"),
+        ),
+        ("localNetwork", "10.0.0.1", "unknown", json!(true)),
+        ("external", "docs", "only", json!(["swift"])),
+    ] {
+        let label = format!("{section}/{id}:");
+        reject(&original, &label, |v| row(v, section, id)[key] = value);
+    }
+    reject(&original, "savedSelection/unknown-key", |v| {
+        row(v, "savedSelection", "unknown-key")["json"]["scenes"] = json!([])
+    });
+    reject(&original, "backgroundColor/short-hex", |v| {
+        row(v, "backgroundColor", "short-hex")
             .as_object_mut()
             .unwrap()
             .remove("rgb");
     });
-    reject(|v| v["unknown"] = json!([]));
-    reject(|v| v["localNetwork"][0]["unknown"] = json!(true));
-    reject(|v| v["allows"][1]["id"] = v["allows"][0]["id"].clone());
-    reject(|v| v["external"][0]["only"] = json!(["swift"]));
+    reject(&original, "unknown section", |v| v["unknown"] = json!([]));
+    reject(&original, "allows/sibling-prefix", |v| {
+        row(v, "allows", "bare")["id"] = json!("sibling-prefix")
+    });
 }

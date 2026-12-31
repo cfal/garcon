@@ -1,15 +1,14 @@
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
 use crate::deployment::Deployment;
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
 use std::time::{Duration, Instant};
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
 use url::Url;
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
+pub(crate) const MAX_EXTERNAL_URL_BYTES: usize = 8192;
+pub(crate) const LAUNCH_GATE_MS: u64 = 1000;
+
 pub(crate) fn destination(deployment: &Deployment, source: &str, target: &str) -> Option<Url> {
     let source = Url::parse(source).ok()?;
     if !deployment.allows(&source)
-        || target.len() > 8192
+        || target.len() > MAX_EXTERNAL_URL_BYTES
         || target.contains('\\')
         || target.chars().any(|c| c.is_control() || c.is_whitespace())
     {
@@ -31,7 +30,6 @@ pub(crate) fn destination(deployment: &Deployment, source: &str, target: &str) -
     Some(url)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn page_destination(
     host: &crate::switcher::Switcher,
     window_id: u64,
@@ -42,7 +40,6 @@ fn page_destination(
     destination(&window.deployment, source, target)
 }
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
 fn is_auth_url(url: &Url) -> bool {
     let auth_segment = |part: &str| {
         matches!(
@@ -89,17 +86,14 @@ fn is_auth_url(url: &Url) -> bool {
             .is_some_and(|fragment| fragment.contains('='))
 }
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
 #[derive(Default)]
 pub(crate) struct LaunchGate(Option<Instant>);
 
-#[cfg(any(target_os = "linux", target_os = "ios", test))]
 impl LaunchGate {
     pub(crate) fn admit(&mut self, now: Instant) -> bool {
-        if self
-            .0
-            .is_some_and(|previous| now.duration_since(previous) < Duration::from_secs(1))
-        {
+        if self.0.is_some_and(|previous| {
+            now.duration_since(previous) < Duration::from_millis(LAUNCH_GATE_MS)
+        }) {
             return false;
         }
         self.0 = Some(now);
@@ -167,11 +161,6 @@ pub(crate) fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::R
     })
 }
 
-#[cfg(all(desktop, not(target_os = "linux")))]
-pub(crate) fn install(_window: &tauri::WebviewWindow, _window_id: u64) -> tauri::Result<()> {
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,23 +205,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_canonical_http_links_without_changing_deployment_scope() {
-        for target in [
-            "https://docs.example.test/guide?q=hello%20world#section",
-            "http://example.test:8080/guide",
-            "https://github.com/example/project/pull/123",
-        ] {
-            assert!(accepts(SOURCE, target), "{target}");
-        }
-        for target in [
-            "https://selected.test/garcon/",
-            "https://selected.test/other/",
-        ] {
-            assert!(!accepts(SOURCE, target), "{target}");
-        }
-    }
-
-    #[test]
     fn rejects_launcher_and_stale_or_out_of_mount_sources() {
         for source in [
             "tauri://localhost/",
@@ -244,67 +216,5 @@ mod tests {
         ] {
             assert!(!accepts(source, "https://example.test/"), "{source}");
         }
-    }
-
-    #[test]
-    fn rejects_unsafe_ambiguous_and_oversized_destinations() {
-        for target in [
-            "javascript:alert(1)",
-            "data:text/html,test",
-            "file:///etc/passwd",
-            "mailto:user@example.test",
-            "blob:https://example.test/id",
-            "about:blank",
-            "https://user:password@example.test/",
-            "https://user@example.test/",
-            "https://@example.test/",
-            "https://example.test\\@other.test/",
-            "https://example.test/a/../b",
-            "https://example.test//path",
-            "https://example.test/%2e%2e/",
-            "https://example.test/%2fother",
-            "https://exa\nmple.test/",
-            " https://example.test/",
-            "//example.test/",
-            "https:example.test",
-            "https://%65xample.test/",
-            "https://example.test:443/",
-        ] {
-            assert!(!accepts(SOURCE, target), "{target}");
-        }
-        assert!(!accepts(
-            SOURCE,
-            &format!("https://example.test/{}", "a".repeat(8192))
-        ));
-    }
-
-    #[test]
-    fn excludes_authentication_and_callback_flows() {
-        for target in [
-            "https://auth.openai.com/codex/device",
-            "https://claude.ai/oauth/authorize",
-            "https://github.com/login/device",
-            "https://accounts.example.test/",
-            "https://example.test/OAuth2/start",
-            "https://example.test/%6cogin",
-            "https://example.test/?client_id=synthetic",
-            "https://example.test/?redirect_uri=https%3A%2F%2Fselected.test",
-            "https://example.test/?%63ode=synthetic",
-            "https://example.test/?STATE=synthetic",
-            "https://example.test/#access_token=synthetic",
-            "https://example.test/callback",
-        ] {
-            assert!(!accepts(SOURCE, target), "{target}");
-        }
-    }
-
-    #[test]
-    fn bounds_repeated_launches_without_scheduling_retries() {
-        let mut gate = LaunchGate::default();
-        let now = Instant::now();
-        assert!(gate.admit(now));
-        assert!(!gate.admit(now));
-        assert!(!gate.admit(now + Duration::from_millis(999)));
-        assert!(gate.admit(now + Duration::from_secs(1)));
     }
 }

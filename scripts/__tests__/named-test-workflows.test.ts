@@ -299,7 +299,6 @@ const PINNED_STEPS: Record<string, string[]> = {
 };
 
 const EXPECTED_STEP_FIELDS: Record<string, Record<string, unknown>> = {
-  'native-app/desktop/Test launcher navigation without debug assertions': { if: "runner.os == 'Linux'", shell: 'bash' },
   'rust-windows/windows-smoke/Test Windows provider process job ownership': { shell: 'bash' },
   'rust-windows/windows-smoke/Test provider server descendant custody': { shell: 'bash' },
   'rust-windows/windows-smoke/Test provider CLI descendant custody': { shell: 'bash' },
@@ -601,181 +600,27 @@ test.each<[string, Record<string, unknown>, string]>([
   ]);
 });
 
-const LAUNCHER_TESTS = [
-  'platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching',
-  'platform::tests::ios_main_changes_from_local_launcher_to_the_confined_deployment',
-  'platform::tests::desktop_and_disabled_main_never_admit_remote_content',
-  'platform::tests::accepts_only_the_local_launcher_routes',
-  'platform::tests::configured_dev_origin_follows_tauri_mode_not_rust_profile',
-  'platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined',
-  'platform::tests::reserved_launcher_hosts_rejected_on_any_port',
-];
-
-const GOOD_LAUNCHER_LINES = [
-  'set -eo pipefail',
-  `cargo test --locked --manifest-path native/src-tauri/Cargo.toml --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-no-debug.log"`,
-  `${CHECKER} "$RUNNER_TEMP/platform-no-debug.log" ${LAUNCHER_TESTS.join(' ')}`,
-  `cargo test --locked --manifest-path native/src-tauri/Cargo.toml --features tauri/custom-protocol --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-custom-protocol.log"`,
-  `${CHECKER} "$RUNNER_TEMP/platform-custom-protocol.log" ${LAUNCHER_TESTS.join(' ')}`,
-];
-
-function goodLauncherStep(): Step {
-  return {
-    name: 'Test launcher navigation without debug assertions',
-    if: "runner.os == 'Linux'",
-    'working-directory': '.',
-    run: GOOD_LAUNCHER_LINES.join('\n'),
-  };
-}
-
-function checkerProblemsForRun(lines: string[], start: number, end: number, runLabel: string): string[] {
-  const line = lines[start]!;
-  const problems: string[] = [];
-  if (!line.includes('--manifest-path native/src-tauri/Cargo.toml')) {
-    problems.push(`${runLabel} does not pass --manifest-path native/src-tauri/Cargo.toml`);
-  }
-  if (!line.includes('profile.test.package.garcon-native.debug-assertions=false')) {
-    problems.push(`${runLabel} is missing the debug-assertions=false config`);
-  }
-  const checkers = lines.slice(start + 1, end).filter(entry => entry.startsWith(CHECKER));
-  if (checkers.length !== 1) {
-    problems.push(`${runLabel} does not have one checker call`);
-    return problems;
-  }
-  const args = checkers[0]!.split(/\s+/).slice(2).map(unquote);
-  const log = cargoLog(line);
-  if (!log || args[0] !== log) problems.push(`${runLabel} checker does not read its own log`);
-  const got = [...args.slice(1)].sort();
-  const expected = [...LAUNCHER_TESTS].sort();
-  if (got.length !== expected.length || got.some((name, i) => name !== expected[i])) {
-    problems.push(`${runLabel} checker does not require all ${LAUNCHER_TESTS.length} platform tests`);
-  }
-  return problems;
-}
-
-function launcherStepProblems(step: Step | undefined): string[] {
-  if (!step || typeof step.run !== 'string') return ['launcher step missing'];
-  const problems: string[] = [];
-  if (step['working-directory'] !== '.') problems.push('launcher step working-directory is not .');
-  const lines = logicalLines(step.run);
-  if (!lines.includes('set -eo pipefail')) problems.push('launcher step is missing set -eo pipefail');
-  const cargoIndexes = lines.map((line, index) => (line.startsWith('cargo test ') ? index : -1)).filter(index => index >= 0);
-  if (cargoIndexes.length !== 2) problems.push('launcher step does not run cargo test twice');
-  cargoIndexes.forEach((start, index) => {
-    const end = index + 1 < cargoIndexes.length ? cargoIndexes[index + 1]! : lines.length;
-    problems.push(...checkerProblemsForRun(lines, start, end, `run ${index + 1}`));
+test('native-app runs both Linux host modes unfiltered without its private checker', () => {
+  const workflow = workflows['native-app']!;
+  const steps = workflow.jobs?.['desktop']?.steps ?? [];
+  expect(steps.filter(step => step.if === "runner.os == 'Linux'" && typeof step.run === 'string' && step.run.startsWith('bun run test:host'))).toEqual([
+    {
+      name: 'Test native host without debug assertions',
+      if: "runner.os == 'Linux'",
+      run: "bun run test:host --config 'profile.test.package.garcon-native.debug-assertions=false'",
+    },
+    {
+      name: 'Test native host with custom protocol',
+      if: "runner.os == 'Linux'",
+      run: 'bun run test:host --features tauri/custom-protocol',
+    },
+  ]);
+  expect(steps.find(step => step.name === 'Test native host')).toEqual({
+    name: 'Test native host',
+    if: "runner.os != 'Linux'",
+    run: 'bun run test:host',
   });
-  const logs = cargoIndexes.map(index => cargoLog(lines[index]!));
-  if (logs[0] && logs[1] && logs[0] === logs[1]) problems.push('both runs write the same log');
-  return problems;
-}
-
-function launcherStepOf(workflow: ParsedWorkflow): Step | undefined {
-  return workflow.jobs?.['desktop']?.steps?.find(step => step.name === 'Test launcher navigation without debug assertions');
-}
-
-function nativeLauncherWorkflowProblems(workflow: ParsedWorkflow): string[] {
-  const problems = cargoTestProblems(workflow, 'native-app');
-  if (!workflow.on?.push?.paths?.includes('scripts/check-cargo-test-names.ts')) problems.push('push trigger missing checker path');
-  if (!workflow.on?.pull_request?.paths?.includes('scripts/check-cargo-test-names.ts')) problems.push('pull_request trigger missing checker path');
-  problems.push(...launcherStepProblems(launcherStepOf(workflow)));
-  return problems;
-}
-
-function workflowWithLauncherStep(step: Step): ParsedWorkflow {
-  const native = structuredClone(workflows['native-app']!);
-  const steps = native.jobs!['desktop']!.steps!;
-  const index = steps.findIndex(entry => entry.name === 'Test launcher navigation without debug assertions');
-  if (index >= 0) steps[index] = step;
-  else steps.push(step);
-  return native;
-}
-
-test('native-app requires all launcher navigation tests by name in both runs and triggers on the checker', () => {
-  expect(nativeLauncherWorkflowProblems(workflows['native-app']!)).toEqual([]);
-  expect(launcherStepProblems(goodLauncherStep())).toEqual([]);
-  expect(cargoTestProblems(workflowWithLauncherStep(goodLauncherStep()), 'native-app')).toEqual([]);
-  const step = launcherStepOf(workflows['native-app']!)!;
-  const lines = logicalLines(step.run as string);
-  const cargoLines = lines.filter(line => line.startsWith('cargo test '));
-  expect(cargoLines).toHaveLength(2);
-  expect(cargoLines[0]).not.toContain('tauri/custom-protocol');
-  expect(cargoLines[1]).toContain('tauri/custom-protocol');
-});
-
-test('checker names and pipefail guard works on multiline launcher run blocks', () => {
-  const multiline = goodLauncherStep();
-  const lines = (multiline.run as string).split('\n');
-  const i = lines.findIndex(line => line.startsWith(CHECKER));
-  const headLine = lines[i]!;
-  const names = headLine.split(/\s+/).slice(2);
-  lines.splice(i, 1, `${CHECKER} ${names[0]} ` + '\\', ...names.slice(1).map((name, index) => (index < names.length - 2 ? `  ${name} ` + '\\' : `  ${name}`)));
-  multiline.run = lines.join('\n');
-  expect(launcherStepProblems(multiline)).toEqual([]);
-});
-
-test.each<[string, (lines: string[], step: Step) => void]>([
-  ['drop a name from run 1', lines => {
-    const idx = lines.findIndex(line => line.startsWith(CHECKER));
-    const before = lines[idx]!;
-    lines[idx] = before.replace(` ${LAUNCHER_TESTS.at(-1)!}`, '');
-    expect(lines[idx]).not.toBe(before);
-  }],
-  ['drop a name from run 2', lines => {
-    const indexes = lines.map((line, i) => (line.startsWith(CHECKER) ? i : -1)).filter(i => i >= 0);
-    const idx = indexes[1]!;
-    const before = lines[idx]!;
-    lines[idx] = before.replace(` ${LAUNCHER_TESTS.at(-1)!}`, '');
-    expect(lines[idx]).not.toBe(before);
-  }],
-  ['rename a name in run 1', lines => {
-    const idx = lines.findIndex(line => line.startsWith(CHECKER));
-    lines[idx] = lines[idx]!.replace('platform::tests::accepts_only_the_local_launcher_routes', 'platform::tests::renamed_launcher_test');
-  }],
-  ['point run 2 checker at run 1 log', lines => {
-    const indexes = lines.map((line, i) => (line.startsWith(CHECKER) ? i : -1)).filter(i => i >= 0);
-    const firstLog = lines[indexes[0]!]!.split(/\s+/)[2]!;
-    const idx = indexes[1]!;
-    lines[idx] = lines[idx]!.replace(/^(\S+\s+\S+\s+)\S+/, `$1${firstLog}`);
-  }],
-  ['remove working-directory', (lines, step) => { delete step['working-directory']; }],
-  ['use relative manifest path', lines => {
-    const idx = lines.findIndex(line => line.startsWith('cargo test '));
-    lines[idx] = lines[idx]!.replaceAll('--manifest-path native/src-tauri/Cargo.toml', '--manifest-path src-tauri/Cargo.toml');
-  }],
-  ['remove pipefail', lines => { lines.shift(); }],
-  ['drop log from run 1', lines => {
-    const idx = lines.findIndex(line => line.startsWith('cargo test '));
-    lines[idx] = lines[idx]!.replace(/\s*\|\s*tee\s+"[^"]+"/, '');
-  }],
-  ['drop log from run 2', lines => {
-    const indexes = lines.map((line, i) => (line.startsWith('cargo test ') ? i : -1)).filter(i => i >= 0);
-    const idx = indexes[1]!;
-    lines[idx] = lines[idx]!.replace(/\s*\|\s*tee\s+"[^"]+"/, '');
-  }],
-])('launcher step guard refuses: %s', (_, mutate) => {
-  const step = goodLauncherStep();
-  const lines = (step.run as string).split('\n');
-  mutate(lines, step);
-  step.run = lines.join('\n');
-  expect(launcherStepProblems(step)).not.toEqual([]);
-});
-
-test('native-app launcher step with if changed or removed is refused by the workflow guard', () => {
-  const wrongIf = workflowWithLauncherStep({ ...goodLauncherStep(), if: "runner.os == 'macOS'" });
-  expect(cargoTestProblems(wrongIf, 'native-app').some(p => p.includes('has an if condition'))).toBe(true);
-  const noIfStep = goodLauncherStep();
-  delete noIfStep.if;
-  expect(cargoTestProblems(workflowWithLauncherStep(noIfStep), 'native-app').some(p => p.includes('has an if condition'))).toBe(true);
-  expect(cargoTestProblems(workflowWithLauncherStep({ ...goodLauncherStep(), 'continue-on-error': true }), 'native-app').some(p => p.includes('continue-on-error'))).toBe(true);
-});
-
-test('native-app push or pull_request path omission is caught by workflow guard', () => {
-  for (const trigger of ['push', 'pull_request'] as const) {
-    const mutated = structuredClone(workflows['native-app']!);
-    mutated.on![trigger]!.paths = (mutated.on![trigger]!.paths ?? []).filter(path => path !== 'scripts/check-cargo-test-names.ts');
-    expect(nativeLauncherWorkflowProblems(mutated)).toContain(`${trigger} trigger missing checker path`);
-  }
+  expect(cargoTestProblems(workflow, 'native-app')).toEqual([]);
 });
 
 test('rust-dist is scanned from the workflows directory and needs no cargo-test table entries', () => {
@@ -840,10 +685,8 @@ test('storage pinned steps refuse changed if, shell or continue-on-error fields'
 });
 
 test('expected step fields entry fails when its step disappears from the workflow', () => {
-  const problems = cargoTestProblems({ jobs: { desktop: { steps: [] } } }, 'native-app');
-  expect(problems).toEqual([
-    'table entry did not match a step: native-app/desktop/Test launcher navigation without debug assertions',
-  ]);
+  const problems = cargoTestProblems({ jobs: { 'windows-smoke': { steps: [] } } }, 'rust-windows');
+  expect(problems).toContain('table entry did not match a step: rust-windows/windows-smoke/Test Windows provider process job ownership');
 });
 
 test('readWorkflows reads both .yml and .yaml files from a directory', () => {
@@ -911,24 +754,7 @@ test('every pinned step compares its effective shell against expected shell', ()
   }] } } }, 'rust-windows').filter(p => !p.startsWith('table entry did not match')))).not.toEqual([]);
 });
 
-test('launcher step guard refuses dropping the debug-assertions config from either run', () => {
-  for (const runIndex of [0, 1]) {
-    const step = goodLauncherStep();
-    const lines = (step.run as string).split('\n');
-    const cargoIndexes = lines.map((line, i) => (line.startsWith('cargo test ') ? i : -1)).filter(i => i >= 0);
-    const idx = cargoIndexes[runIndex]!;
-    lines[idx] = lines[idx]!.replace(" --config 'profile.test.package.garcon-native.debug-assertions=false'", '');
-    step.run = lines.join('\n');
-    expect(launcherStepProblems(step)).not.toEqual([]);
-  }
-});
-
-test('changing desktop job default shell to bash -l {0} or exploration job default to pwsh is rejected', () => {
-  const nativeDesktopCustom = structuredClone(workflows['native-app']!);
-  const desktop = nativeDesktopCustom.jobs!['desktop']!;
-  desktop.defaults = { ...desktop.defaults, run: { ...desktop.defaults?.run, shell: 'bash -l {0}' } };
-  expect(cargoTestProblems(nativeDesktopCustom, 'native-app').some(p => p.includes('shell is'))).toBe(true);
-
+test('changing exploration job default shell to pwsh is rejected', () => {
   const explorationPwsh = structuredClone(workflows['rust-property-exploration']!);
   const explore = explorationPwsh.jobs!['explore']!;
   explore.defaults = { ...explore.defaults, run: { ...explore.defaults?.run, shell: 'pwsh' } };
@@ -944,10 +770,4 @@ test('readWorkflows rejects files with the same stem apart from extension', () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('launcher step refuses dropping -e from set -eo pipefail', () => {
-  const step = goodLauncherStep();
-  step.run = (step.run as string).replace('set -eo pipefail', 'set -o pipefail');
-  expect(launcherStepProblems(step)).not.toEqual([]);
 });

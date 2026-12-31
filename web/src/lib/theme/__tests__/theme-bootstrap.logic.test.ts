@@ -89,12 +89,23 @@ it('uses edge-to-edge geometry only for the iOS host', () => {
 
 describe('inline theme metadata matches the live theme contracts', () => {
 	it.each(THEME_PROFILES)('projects the browser palette for $id', (profile) => {
-		const { root, attributes } = bootstrap({
-			themePreference: { mode: 'fixed', themeId: profile.id },
-		});
+		const colors: string[] = [];
+		const host = {
+			version: 1,
+			appearance: {
+				setBackgroundColor: (hex: string) => colors.push(hex),
+			},
+		};
+		const { root, attributes } = bootstrap(
+			{ themePreference: { mode: 'fixed', themeId: profile.id } },
+			false,
+			{},
+			host,
+		);
 		expect(root.dataset.theme).toBe(profile.id);
 		expect(root.style.colorScheme).toBe(profile.colorScheme);
 		expect(attributes.get('content')).toBe(profile.browserThemeColor);
+		expect(colors).toEqual([profile.browserThemeColor]);
 		if (profile.id === 'classic-dark' || profile.id === 'colorblind-dark') {
 			expect(profile.browserThemeColor).toBe('#1a1a1a');
 		}

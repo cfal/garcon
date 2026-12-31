@@ -132,6 +132,13 @@ async function openedRemote() {
   return current;
 }
 
+async function chooserGeneration() {
+  return webdriver(`/session/${session}/execute/async`, {
+    script: `const done = arguments[arguments.length - 1];
+      window.__TAURI_INTERNALS__.invoke('server_choices').then(choices => done(choices.generation));`, args: [],
+  });
+}
+
 async function openChooser(remote) {
   await remote.run('window.__GARCON_NATIVE__.requestServerChooser(); window.__GARCON_NATIVE__.requestServerChooser();');
   await until(() => evaluate('return !document.querySelector("#cancel").hidden && !document.querySelector("#server-form button").disabled'), 'chooser readiness');
@@ -187,9 +194,12 @@ async function assertHotkeysReachPage(remote) {
 
 async function focusNativeRemote(title = remoteTitle) {
   const pattern = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const visible = Bun.spawn(['xdotool', 'search', '--onlyvisible', '--name', `^${pattern}$`], { stdout: 'pipe', stderr: 'pipe' });
-  const windows = (await new Response(visible.stdout).text()).trim().split('\n');
-  assert.equal(await visible.exited, 0, 'native window must be visible');
+  let windows = [];
+  await until(async () => {
+    const visible = Bun.spawn(['xdotool', 'search', '--onlyvisible', '--name', `^${pattern}$`], { stdout: 'pipe', stderr: 'ignore' });
+    windows = (await new Response(visible.stdout).text()).trim().split('\n');
+    return (await visible.exited) === 0;
+  }, `native window must be visible (${title})`);
   assert.equal(windows.length, 1, 'the named test window must be unambiguous');
   const focus = Bun.spawn(['xdotool', 'windowfocus', '--sync', windows[0]], { stdout: 'ignore', stderr: 'inherit' });
   assert.equal(await focus.exited, 0, 'native remote window focus');
@@ -534,10 +544,7 @@ try {
       assert.equal(await remote.run('return window.cancelSentinel'), 'synthetic-unsaved');
       const focusBeforeTitlebar = await remote.run('return document.activeElement.id');
       await nativeTitlebarChooser();
-      const cancelledGeneration = await webdriver(`/session/${session}/execute/async`, {
-        script: `const done = arguments[arguments.length - 1];
-          window.__TAURI_INTERNALS__.invoke('server_choices').then(choices => done(choices.generation));`, args: [],
-      });
+      const cancelledGeneration = await chooserGeneration();
       await evaluate('document.querySelector("#cancel").click();');
       await until(() => remote.run('return document.hasFocus()'), 'titlebar chooser cancel restores page focus');
       const cancelledSubmission = await webdriver(`/session/${session}/execute/async`, {
@@ -549,6 +556,21 @@ try {
       assert.deepEqual(await webdriver(`/session/${session}/window/handles`), busyHandles, 'cancelled submissions must not create candidates');
       assert.equal(await remote.run('return document.activeElement.id'), focusBeforeTitlebar);
       assert.equal(await remote.run('return window.cancelSentinel'), 'synthetic-unsaved', 'titlebar chooser cancel retains the page');
+      const chooserCountBefore = await evaluate('return window.chooserOpenCount');
+      const generationBefore = await chooserGeneration();
+      await assertNavigationBlocked('garcon-host://switch-server/?other=1', remote.url, remote);
+      await remote.run('window.titlebarSnapshot = {};');
+      await setTitlebarHidden(remote, false);
+      assert.equal(await chooserGeneration(), generationBefore, 'switch-server query variant must not open the chooser');
+      assert.equal(await evaluate('return window.chooserOpenCount'), chooserCountBefore, 'switch-server query variant must not present the chooser');
+      await remote.run('location.assign(arguments[0]); return true;', ['garcon-host://switch-server/']);
+      await until(async () => (await chooserGeneration()) === generationBefore + 1, 'exact switch-server URL opens chooser');
+      await until(() => evaluate('return window.chooserOpenCount > arguments[0]', [chooserCountBefore]), 'exact switch-server URL presents chooser');
+      assert.equal(await evaluate('return window.chooserOpenCount'), chooserCountBefore + 1, 'only the exact switch-server URL opens the chooser');
+      assert.equal(await remote.run('return location.href'), remote.url, 'chooser sentinels never navigate the page');
+      await until(() => evaluate('return !document.querySelector("#cancel").hidden && !document.querySelector("#server-form button").disabled'), 'exact chooser URL ready');
+      await evaluate('document.querySelector("#cancel").click();');
+      await until(() => remote.run('return document.hasFocus()'), 'exact chooser URL cancel restores page focus');
       await nativeTitlebarChooser();
       await connect(outside.url, 'Synthetic B');
       let bHandle = await openedRemote();
@@ -592,7 +614,8 @@ try {
       await openChooser(aPage);
       await evaluate('document.querySelector("#server-url").value = "https://sibling-draft.test/"; document.querySelector("#server-name").value = "Sibling draft"; document.querySelector("#connection-error").textContent = "Synthetic error";');
       const siblingCloseOpenCount = await evaluate('return window.chooserOpenCount');
-      await closeRemote(bHandle, 'Synthetic B \u2014 Garcon');
+      await outside.run('window.__GARCON_NATIVE__.closeWindow();');
+      await until(async () => !(await webdriver(`/session/${session}/window/handles`)).includes(bHandle), 'bridge closes server window B');
       assert.equal(await evaluate('return document.querySelector("#server-url").value'), 'https://sibling-draft.test/');
       assert.equal(await evaluate('return document.querySelector("#server-name").value'), 'Sibling draft');
       assert.equal(await evaluate('return document.querySelector("#connection-error").textContent'), 'Synthetic error');
