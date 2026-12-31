@@ -12,6 +12,7 @@ import type { AddChatRowRequest, ChatRowTargetResponse } from '../../../contract
 import type { ShareChatResponse } from '../../../contract/share-types.js';
 import type { SnippetsSnapshot } from '../../../contract/snippets.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
+import { setViewportAndFit } from '../../support/viewport-fit.js';
 
 const ARTIFACT_DIRECTORY = join(import.meta.dirname, '../../artifacts/chromium');
 
@@ -467,7 +468,7 @@ test('ANSI chrome stays usable on desktop and mobile, and leaves other themes un
     await page
       .getByPlaceholder('How can I help you today?')
       .fill('Synthetic multiline prompt\n'.repeat(20));
-    await page.setViewportSize({ width: 390, height: 420 });
+    await setViewportAndFit(page, newChat, { width: 390, height: 420 });
     await browserExpect(newChat).toHaveCSS('border-top-style', 'double');
     await browserExpect
       .poll(() => newChat.evaluate((element) => element.scrollHeight > element.clientHeight))

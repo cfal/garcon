@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
+import { setViewportAndFit } from '../../support/viewport-fit.js';
 
 test('executor Git labels and GitHub host controls fit desktop and mobile', async () => {
   await withChromiumFixture('executor-git-layout', async (fixture, phase) => {
@@ -85,7 +86,7 @@ test('executor Git labels and GitHub host controls fit desktop and mobile', asyn
     expect(await host.textContent()).not.toContain('GitHub CLI status check failed');
     for (const width of [1440, 390]) {
       phase(`GitHub host controls at ${width}px`);
-      await page.setViewportSize({ width, height: 900 });
+      await setViewportAndFit(page, host, { width, height: 900 });
       await host.scrollIntoViewIfNeeded();
       const geometry = await host.evaluate(element => {
         const bounds = element.getBoundingClientRect();
