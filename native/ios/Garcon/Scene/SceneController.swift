@@ -323,10 +323,9 @@ final class SceneController: UIViewController {
 
     override var keyCommands: [UIKeyCommand]? {
         if chooserVisible && chooser.model.canCancel {
-            return [
-                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissChooser)),
-                UIKeyCommand(input: ".", modifierFlags: .command, action: #selector(dismissChooser))
-            ]
+            let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissChooser))
+            escape.wantsPriorityOverSystemBehavior = true
+            return [escape, UIKeyCommand(input: ".", modifierFlags: .command, action: #selector(dismissChooser))]
         }
         guard interactiveSession?.steerActive == true else { return nil }
         let command = UIKeyCommand(input: "\r", modifierFlags: .control, action: #selector(garconNativeSteerOrSubmit))
