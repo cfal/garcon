@@ -334,6 +334,8 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertFalse(retry.isEnabled)
         XCTAssertEqual(retry.alpha, 0.55, accuracy: 0.001)
         assertButton(retry, color: rgb(0x096b4b), bordered: false, traits)
+        try assertPixel(.zero, of: retry, in: view, ChooserTheme.background)
+        try assertPixel(CGPoint(x: 4, y: 24), of: retry, in: view, rgb(0x73aa99))
         XCTAssertGreaterThanOrEqual(retry.frame.height, 48)
         XCTAssertEqual(retry.accessibilityLabel, "Retry")
 
@@ -344,8 +346,8 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertEqual(cancel.frame.minY - retry.frame.maxY, 12, accuracy: 1)
 
         XCTAssertEqual(heading.text, "Connecting")
-        XCTAssertEqual(heading.font.fontName, expectedFont(20, .semibold, traits).fontName)
-        XCTAssertEqual(heading.font.pointSize, expectedFont(20, .semibold, traits).pointSize, accuracy: 0.5)
+        XCTAssertEqual(heading.font.fontName, expectedFont(20, .bold, traits).fontName)
+        XCTAssertEqual(heading.font.pointSize, expectedFont(20, .bold, traits).pointSize, accuracy: 0.5)
         XCTAssertEqual(serverName.text, "127.0.0.1")
         XCTAssertEqual(serverName.font.fontName, expectedFont(16, .semibold, traits).fontName)
         assertColor(labelColor(serverName), ChooserTheme.text, traits)
@@ -841,6 +843,13 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertEqual(nameField.text, "Office")
         let target = urlField.convert(urlField.bounds, to: scroll)
         XCTAssertTrue(scroll.bounds.contains(target), "url \(target) not in visible \(scroll.bounds)")
+
+        nameField.becomeFirstResponder()
+        XCTAssertTrue(nameField.isFirstResponder)
+        XCTAssertFalse(ring.isHidden)
+        select.sendActions(for: .touchUpInside)
+        XCTAssertFalse(nameField.isFirstResponder)
+        XCTAssertTrue(ring.isHidden)
     }
 
     @MainActor
@@ -858,16 +867,9 @@ final class ChooserModelTests: XCTestCase {
 
         let nameField = try XCTUnwrap(viewByID(UITextField.self, "server.name", in: view))
         let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
-        let ring = try XCTUnwrap(viewByID(UIView.self, "chooser.focusRing", in: view))
         let stack = try XCTUnwrap(viewByID(UIStackView.self, "chooser.stack", in: view))
         let scroll = try XCTUnwrap(stack.superview as? UIScrollView)
 
-        nameField.becomeFirstResponder()
-        view.layoutIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        scroll.setContentOffset(.zero, animated: false)
-        XCTAssertTrue(nameField.isFirstResponder)
-        XCTAssertFalse(ring.isHidden)
         XCTAssertFalse(scroll.bounds.contains(urlField.convert(urlField.bounds, to: scroll)),
                        "expected URL initially out of view in short landscape")
 
@@ -878,8 +880,6 @@ final class ChooserModelTests: XCTestCase {
         view.layoutIfNeeded()
 
         XCTAssertFalse(urlField.isFirstResponder)
-        XCTAssertFalse(nameField.isFirstResponder)
-        XCTAssertTrue(ring.isHidden)
         XCTAssertEqual(urlField.text, recents[0])
         XCTAssertEqual(nameField.text, "Work")
         let target = urlField.convert(urlField.bounds, to: scroll)
