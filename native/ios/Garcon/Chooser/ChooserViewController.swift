@@ -1,20 +1,32 @@
 import Observation
 import SwiftUI
 import UIKit
+
 typealias ChooserPerform = (ChooserViewController.Action) -> ChooserViewController.ActionResult
-@MainActor @Observable final class ChooserState {
+
+@MainActor @Observable
+final class ChooserState {
     var model = ChooserModel()
     var performAction: ChooserPerform?
 }
+
 struct ChooserLogo: View {
     var body: some View {
-        Image("Logo").resizable().scaledToFit().frame(height: 64).frame(maxWidth: .infinity)
-            .padding(.vertical, 8).accessibilityLabel("Garcon").accessibilityAddTraits(.isHeader)
+        Image("Logo")
+            .resizable()
+            .scaledToFit()
+            .frame(height: 64)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .accessibilityLabel("Garcon")
+            .accessibilityAddTraits(.isHeader)
     }
 }
+
 struct ChooserView: View {
     let state: ChooserState
     @State private var sheet: ChooserSheet.Mode?
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -23,21 +35,30 @@ struct ChooserView: View {
             }
             .toolbar {
                 if state.model.canCancel {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { _ = perform(.cancel) } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { _ = perform(.cancel) }
+                    }
                 }
             }
-            .sheet(item: $sheet) { ChooserSheet(mode: $0, perform: perform) }
+            .sheet(item: $sheet) { mode in
+                ChooserSheet(mode: mode, perform: perform)
+            }
         }
         .tint(Color(uiColor: ChooserTheme.accent))
         .onChange(of: state.model.status) { _, status in
             switch status {
-            case .selection: break
-            case .connecting(let server): announce("Connecting to \(server.displayName)")
-            case .failed(let server, let reason): announce("Connection to \(server.displayName) failed. \(reason)")
+            case .selection:
+                break
+            case .connecting(let server):
+                announce("Connecting to \(server.displayName)")
+            case .failed(let server, let reason):
+                announce("Connection to \(server.displayName) failed. \(reason)")
             }
         }
     }
-    @ViewBuilder private var content: some View {
+
+    @ViewBuilder
+    private var content: some View {
         if let storageError = state.model.storageError {
             Form {
                 Section {
@@ -48,22 +69,32 @@ struct ChooserView: View {
         } else if state.model.servers.isEmpty {
             FirstLaunchView(perform: perform)
         } else {
-            VStack(spacing: 0) {
-                ChooserLogo()
-                List {
-                    Section {
-                        ForEach(state.model.servers) { server in row(server) }
-                        Button("Add Server") { sheet = .add }.disabled(state.model.status.isConnecting)
+            List {
+                Section {
+                    ChooserLogo()
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    ForEach(state.model.servers) { server in
+                        row(server)
                     }
+                    Button("Add Server") { sheet = .add }
+                        .disabled(state.model.status.isConnecting)
                 }
-                .listStyle(.insetGrouped)
             }
+            .listStyle(.insetGrouped)
         }
     }
+
     private func row(_ server: ChooserServer) -> some View {
-        Button { choose(server) } label: {
+        Button {
+            choose(server)
+        } label: {
             HStack {
-                if connecting(server) { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                if connecting(server) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading) {
                     Text(server.displayName).foregroundStyle(Color.primary)
                     if connecting(server) {
@@ -75,7 +106,9 @@ struct ChooserView: View {
                     }
                 }
                 Spacer()
-                if server.insecure { Image(systemName: "lock.open").accessibilityLabel("Unencrypted HTTP server") }
+                if server.insecure {
+                    Image(systemName: "lock.open").accessibilityLabel("Unencrypted HTTP server")
+                }
                 if server.url == state.model.openURL {
                     Image(systemName: "checkmark").accessibilityHidden(true)
                 }
@@ -86,41 +119,69 @@ struct ChooserView: View {
         .swipeActions(allowsFullSwipe: false) { editButtons(server) }
         .contextMenu { editButtons(server) }
     }
-    @ViewBuilder private func editButtons(_ server: ChooserServer) -> some View {
-        Button("Remove", role: .destructive) { _ = perform(.remove(server.url)) }.tint(.red)
+
+    @ViewBuilder
+    private func editButtons(_ server: ChooserServer) -> some View {
+        Button("Remove", role: .destructive) { _ = perform(.remove(server.url)) }
+            .tint(.red)
             .disabled(state.model.status.isConnecting)
-        Button("Edit") { sheet = .edit(server) }.disabled(state.model.status.isConnecting)
+        Button("Edit") { sheet = .edit(server) }
+            .disabled(state.model.status.isConnecting)
     }
+
     private func choose(_ server: ChooserServer) {
-        if failure(server) != nil { _ = perform(.retry) }
-        else { _ = perform(.connect(url: server.url, name: server.name)) }
+        if failure(server) != nil {
+            _ = perform(.retry)
+        } else {
+            _ = perform(.connect(url: server.url, name: server.name))
+        }
     }
-    private func connecting(_ server: ChooserServer) -> Bool { state.model.status.server?.url == server.url && state.model.status.isConnecting }
+
+    private func connecting(_ server: ChooserServer) -> Bool {
+        state.model.status.server?.url == server.url && state.model.status.isConnecting
+    }
+
     private func failure(_ server: ChooserServer) -> String? {
         guard case .failed(let active, let reason) = state.model.status, active.url == server.url else { return nil }
         return reason
     }
-    private func perform(_ action: ChooserViewController.Action) -> ChooserViewController.ActionResult { state.performAction?(action) ?? .success }
-    private func announce(_ text: String) { UIAccessibility.post(notification: .announcement, argument: text) }
+
+    private func perform(_ action: ChooserViewController.Action) -> ChooserViewController.ActionResult {
+        state.performAction?(action) ?? .success
+    }
+
+    private func announce(_ text: String) {
+        UIAccessibility.post(notification: .announcement, argument: text)
+    }
 }
-@MainActor final class ChooserViewController: UIHostingController<ChooserView> {
+
+@MainActor
+final class ChooserViewController: UIHostingController<ChooserView> {
     enum Action {
         case connect(url: String, name: String)
         case edit(original: String, url: String, name: String)
         case retry, cancel, remove(String)
     }
-    enum ActionResult { case success, failure(String) }
+
+    enum ActionResult {
+        case success
+        case failure(String)
+    }
+
     var model: ChooserModel {
         get { rootView.state.model }
         set { rootView.state.model = newValue }
     }
+
     var performAction: ChooserPerform? {
         get { rootView.state.performAction }
         set { rootView.state.performAction = newValue }
     }
+
     init() {
         super.init(rootView: ChooserView(state: ChooserState()))
         view.accessibilityViewIsModal = true
     }
+
     required init?(coder: NSCoder) { return nil }
 }
