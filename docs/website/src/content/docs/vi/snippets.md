@@ -7,9 +7,9 @@ description: "Lưu prompt dùng lại được, mở rộng đối số và bi�
 
 ## Lưu và chèn {#save-and-insert}
 
-Mở **Đoạn mẫu** từ menu Thao tác khác. Chọn tên viết tắt, mẫu và đối số mặc định tùy chọn. Chèn bằng bảng chọn, tiền tố gọi nội dòng (mặc định `;;`), hoặc `/snippet <short-name> [arguments]` (`/s <short-name> [arguments]` là tên viết tắt). Tên viết tắt là bắt buộc. Các chỉ dẫn mở đầu có tên viết tắt cũng xuất hiện trong bảng chọn chung.
+Mở **Đoạn mẫu** từ menu Thao tác khác. Chọn bí danh, mẫu và đối số mặc định tùy chọn. Chèn bằng cửa sổ chọn, tiền tố gọi nội dòng (mặc định `;;`), hoặc `/snippet <alias> [arguments]` (`/s` là dạng lệnh ngắn). Đoạn mẫu bắt buộc có bí danh. Các chỉ dẫn mở đầu và tập lệnh có tên cũng xuất hiện trong cửa sổ chọn chung.
 
-Trong cuộc trò chuyện, nhập `/s amp` hoặc chọn tập lệnh bằng `;;` để thêm vào bản nháp. Dùng nút đoạn mẫu để chọn nhiều tập lệnh mà không đóng danh sách. Đoạn mẫu và chỉ dẫn mở đầu dạng văn bản vẫn chèn văn bản có thể chỉnh sửa. Lời nhắc đã lên lịch và Shell không cho chọn tập lệnh.
+Trong cuộc trò chuyện, `/s amp` (viết hoa tùy ý, như `/s AMP`) khớp bí danh chính xác `amp`, còn `;;` mở cửa sổ chọn chung. `/s` chỉ khớp bí danh đã gán, không bao giờ khớp tiêu đề hay tiền tố `garcon-`; nếu không có bí danh nào khớp, cửa sổ chọn mở ra với phần bạn đã nhập làm từ khóa. Trong cửa sổ chọn, tập lệnh và đoạn mẫu được sắp xếp chung theo tên. Tập lệnh giữ biểu tượng và màu tập lệnh như cũ, hiện bí danh (hoặc toàn bộ tiêu đề nếu không có) ở dòng chính, bên dưới là tiêu đề và mô tả (chỉ mô tả khi không có bí danh) trên một dòng. Tìm kiếm trong cửa sổ chọn cũng tìm theo tiêu đề và mô tả. Các chip luôn hiện toàn bộ tiêu đề; đoạn mẫu và chỉ dẫn mở đầu dạng văn bản chèn văn bản có thể chỉnh sửa. Prompt đã lên lịch và Shell không cung cấp tập lệnh.
 
 Ví dụ, hãy lưu một mẫu xem lại:
 

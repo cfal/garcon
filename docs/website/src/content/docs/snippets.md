@@ -7,9 +7,9 @@ Snippets insert reusable, editable text into a prompt. They differ from preamble
 
 ## Save and insert
 
-Open **Snippets** from More actions. Choose a short name, template and optional default arguments. Insert with the picker, the inline trigger (default `;;`), or `/snippet <short-name> [arguments]` (`/s <short-name> [arguments]` is an alias). The short name is required. Named preambles also appear in the shared picker.
+Open **Snippets** from More actions. Choose an alias, template and optional default arguments. Insert with the picker, the inline trigger (default `;;`), or `/snippet <alias> [arguments]` (`/s` is the short command form). The alias is required for snippets. Named preambles and scripts also appear in the shared picker.
 
-In chat, type `/s amp` or choose a script with `;;` to add it to your draft. Use the snippet button to pick several scripts without closing the list. Snippets and text preambles still insert editable text. Scheduled prompts and Shell do not offer scripts.
+In chat, `/s amp` (in any case, such as `/s AMP`) matches the exact alias `amp`, and `;;` opens the shared picker. `/s` matches only the assigned alias, never a title or `garcon-` prefix; if no alias fits, the picker opens with what you typed as its search. In the picker scripts and snippets are sorted together by name. Scripts keep their script icon and colour and show their alias or their whole title when they have none, with title and description below (only description when they have no alias). Picker search also finds titles and descriptions. Pills and chosen-script chips show the whole title; snippets and text preambles insert editable text. Scheduled prompts and Shell do not offer scripts.
 
 For example, save a review template:
 

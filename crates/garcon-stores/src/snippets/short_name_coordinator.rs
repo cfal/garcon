@@ -26,12 +26,28 @@ impl SnippetShortNameCoordinator {
         }
     }
 
-    pub fn has_conflict(&self, short_name: &str, owner: Option<SnippetShortNameOwner<'_>>) -> bool {
-        self.snippets.get_by_short_name(short_name).is_some_and(|entry| {
-            !matches!(owner, Some(SnippetShortNameOwner::Snippet(id)) if id == entry.id)
-        }) || self.preambles.get_by_snippet_short_name(short_name).is_some_and(|entry| {
-            !matches!(owner, Some(SnippetShortNameOwner::Preamble(id)) if id == entry.id)
-        })
+    pub(crate) fn snippet_names(&self) -> HashSet<String> {
+        self.snippets.short_names()
+    }
+
+    pub(crate) fn conflict_message(
+        &self,
+        name: &str,
+        owner: Option<SnippetShortNameOwner<'_>>,
+    ) -> Option<String> {
+        if let Some(entry) = self.snippets.get_by_short_name(name)
+            && !matches!(owner, Some(SnippetShortNameOwner::Snippet(id)) if id == entry.id)
+        {
+            return Some(format!("A snippet named {name} already exists"));
+        }
+        let entry = self.preambles.get_by_snippet_short_name(name)?;
+        if matches!(owner, Some(SnippetShortNameOwner::Preamble(id)) if id == entry.id) {
+            return None;
+        }
+        Some(format!(
+            "The preamble \"{}\" already uses the alias {name}",
+            entry.definition.title
+        ))
     }
 
     pub async fn run_mutation<T: 'static>(
@@ -74,12 +90,7 @@ pub(super) fn assert_catalogs_do_not_overlap(
     snippets: &SnippetStore,
     preambles: &PreambleStore,
 ) -> Result<()> {
-    let names: HashSet<_> = snippets
-        .snapshot()
-        .snippets
-        .into_iter()
-        .map(|entry| entry.definition.short_name)
-        .collect();
+    let names = snippets.short_names();
     let conflict = preambles
         .snapshot()
         .preambles
@@ -87,9 +98,7 @@ pub(super) fn assert_catalogs_do_not_overlap(
         .filter_map(|entry| entry.definition.snippet_short_name)
         .find(|name| names.contains(name));
     if let Some(name) = conflict {
-        return Err(
-            format!("Snippet and preamble catalogs contain the same short name: {name}").into(),
-        );
+        return Err(format!("Snippet and preamble catalogs contain the same alias: {name}").into());
     }
     Ok(())
 }

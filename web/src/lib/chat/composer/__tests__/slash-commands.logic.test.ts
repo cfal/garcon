@@ -264,11 +264,17 @@ describe('parseSnippetCommand', () => {
 		});
 	});
 
-	it('rejects a missing name and accepts a script title', () => {
+	it('rejects a missing name and keeps typed tokens without stripping prefixes', () => {
 		expect(parseSnippetCommand('/s')).toEqual({ kind: 'invalid' });
-		expect(parseSnippetCommand('/s Script: Garcon-Amp')).toMatchObject({
+		expect(parseSnippetCommand('/s Script: Garcon-Amp')).toEqual({
 			kind: 'valid',
-			shortName: 'Garcon-Amp',
+			shortName: 'Script:',
+			arguments: { type: 'value', value: 'Garcon-Amp' },
+		});
+		expect(parseSnippetCommand('/s AMP')).toEqual({
+			kind: 'valid',
+			shortName: 'AMP',
+			arguments: { type: 'default' },
 		});
 	});
 

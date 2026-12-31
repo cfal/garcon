@@ -15,7 +15,7 @@ Los filtros de agente y de etiqueta restringen los valores predeterminados autom
 
 Los chats nuevos resuelven los valores predeterminados elegibles según su ejecutor, proyecto, agente y etiquetas. Para elegir en su lugar, abre el selector de preámbulos en **Nuevo chat**, añade las entradas en el orden que quieras y elige **Aplicar**. Para un chat existente, elige **Más acciones > Configurar preámbulos**, edita la selección ordenada y guarda. El cambio se aplica al siguiente mensaje, incluso si lo envías con Ctrl+Enter. Las entradas ausentes o fuera del ámbito siguen visibles como no disponibles en lugar de convertirse silenciosamente en otro preámbulo.
 
-Escribe `/s amp` para añadir **Script: garcon-amp** al borrador. Añade más scripts en el orden que quieras. Se incorporan al chat al enviar el mensaje, ponerlo en cola o dirigir el turno en curso. Quita un preámbulo activo en **Este chat** para cambiar la selección de inmediato.
+Escribe `/s <alias>` para añadir un script por su alias exacto, en cualquier mayúscula (`/s AMP` encuentra `amp`). `/s` nunca busca por título ni por el prefijo `garcon-`. Si ningún script o fragmento tiene ese alias exacto, el selector de fragmentos se abre con el texto escrito como búsqueda. Añade más scripts en el orden que quieras. Se incorporan al chat al enviar el mensaje, ponerlo en cola o dirigir el turno en curso. Elimina un preámbulo activo en **Este chat** para cambiar la selección de inmediato.
 
 Los preámbulos se aplican en casos como un chat nuevo, una bifurcación, una continuación, un cambio de agente y un cambio explícito de selección. Los preámbulos no se anteponen a ciegas a cada mensaje, y editar un preámbulo no reescribe las filas históricas de la transcripción.
 
@@ -25,20 +25,20 @@ Los inicios por CLI aceptan selecciones repetidas con `--preamble <uuid>` o `--n
 
 Garcon instala con el servidor preámbulos de Python centrados en tareas concretas. Están desactivados por defecto, así que selecciona uno explícitamente para un chat o actívalo como valor predeterminado automático:
 
-| Preámbulo | Propósito |
-| --- | --- |
-| `Script: all calls` | Muestra las llamadas permitidas para este chat y sus reglas de Script actuales. Esta entrada es siempre de solo uso manual. |
-| `Script: garcon-captain` | Buscar, inspeccionar, organizar y coordinar chats. |
-| `Script: garcon-agent` | Iniciar, reanudar y supervisar chats independientes. |
-| `Script: garcon-task` | Delegar y supervisar chats hijos directos. |
-| `Script: garcon-message` | Enviar mensajes entre chats. |
-| `Script: garcon-schedule` | Programar prompts para el chat actual. |
-| `Script: garcon-ticket` | Consultar y cambiar tickets duraderos. |
-| `Script: garcon-amp` | Consultar a Oracle, Finder, Librarian y Reporter en chats hijos separados. |
-| `Script: garcon-manager` | Dirigir un equipo de chats hijos persistentes con etiquetas y perfiles. |
-| `Script: garcon-workflow` | Escribir, guardar e iniciar flujos de trabajo, gestionar preguntas y revisar resultados. |
+| Preámbulo | Alias | Propósito |
+| --- | --- | --- |
+| `Script: all calls` | — | Muestra las llamadas permitidas para este chat y sus reglas de Script actuales. Esta entrada es siempre de solo uso manual. |
+| `Script: garcon-captain` | `captain` | Buscar, inspeccionar, organizar y coordinar chats. |
+| `Script: garcon-agent` | `agent` | Iniciar, reanudar y supervisar chats independientes. |
+| `Script: garcon-task` | `task` | Delegar y supervisar chats hijos directos. |
+| `Script: garcon-message` | `message` | Enviar mensajes entre chats. |
+| `Script: garcon-schedule` | `schedule` | Programar prompts para el chat actual. |
+| `Script: garcon-ticket` | `ticket` | Consultar y cambiar tickets duraderos. |
+| `Script: garcon-amp` | `amp` | Consultar a Oracle, Finder, Librarian y Reporter en chats hijos separados. |
+| `Script: garcon-manager` | `manager` | Dirigir un equipo de chats hijos persistentes con etiquetas y perfiles. |
+| `Script: garcon-workflow` | `workflow` | Escribir, guardar e iniciar flujos de trabajo, gestionar preguntas y revisar resultados. |
 
-Las entradas incluidas tienen la marca **Integrado** y siguen la versión instalada de Garcon. Editar el título, el nombre de fragmento, el texto o el código fuente de Python convierte la entrada en tu propia copia bajo el mismo ID; volver a guardar el título, el nombre de fragmento y el código fuente originales la convierte de nuevo en integrada. Usa **Restaurar preámbulos integrados** al final de la lista para restaurar las entradas eliminadas o reemplazar el título, el nombre de fragmento y el código fuente editados. Las entradas eliminadas vuelven desactivadas con su ámbito original. Las entradas editadas conservan sus demás ajustes. Restaurar nunca cambia la selección guardada de un chat, por lo que un ID eliminado vuelve a ser utilizable al restaurarse.
+Las entradas incluidas tienen la marca **Integrado** y siguen la versión instalada de Garcon. El alias de un script es un ajuste opcional, como activar/desactivar y el alcance: cambiarlo o borrarlo conserva **Integrado** y se mantiene tras reiniciar y actualizar. Un campo vacío significa que el script no tiene nombre. Los alias deben ser únicos entre fragmentos y preámbulos, incluidos los desactivados o con errores; un nombre que elijas y choque se rechaza indicando su dueño. Si tu fragmento o preámbulo ya usa un nombre incluido, ese script queda sin nombre y se encuentra por su título. Cambiar el título o el código fuente de Python de un script lo convierte en tu propia copia bajo el mismo ID. Usa **Restaurar preámbulos integrados** al final de la lista para restaurar las entradas eliminadas o reemplazar el título y el código fuente editados conservando los alias. Las entradas eliminadas vuelven desactivadas con su ámbito original. Las entradas editadas conservan sus demás ajustes. Restaurar nunca cambia la selección guardada de un chat, por lo que un ID eliminado vuelve a ser utilizable al restaurarse.
 
 Los comandos XML y las llamadas de Python usan las mismas [reglas de Script](/es/permissions/#script-rules).
 
@@ -48,4 +48,4 @@ Para compartir tus funciones, elige **Nuevo > Importar .py**. Garcon comprueba e
 
 Las variables de ejecución incluyen `{{chat_id}}`, `{{current_date}}` y `{{current_date_local}}`. Las fechas usan `YYYY-MM-DD`; la fecha local significa la zona horaria del controlador. La entrada en cola conserva su marca de tiempo de entrada en lugar de reescribirse cuando finalmente se ejecuta.
 
-Un preámbulo está limitado a 32 000 caracteres y una aplicación combinada a 64 000. Evita secretos en las instrucciones de aplicación global. Un nombre corto de fragmento opcional te permite insertar un preámbulo como texto editable; consulta [fragmentos](/es/snippets/).
+Un preámbulo está limitado a 32 000 caracteres y una aplicación combinada a 64 000. Evita secretos en las instrucciones de aplicación global. Un alias opcional te permite insertar un preámbulo de texto como texto editable o elegir un script por su alias exacto; consulta [fragmentos](/es/snippets/).

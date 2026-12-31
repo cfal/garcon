@@ -2,7 +2,6 @@ import type { SlashCommand } from '$shared/slash-commands';
 import { hasLeadingSlashCommand } from '$shared/scheduled-prompts';
 import { parseScheduleDuration, type ScheduleDurationError } from '$shared/schedule-duration';
 import type { SnippetArgumentsInput } from '$shared/snippets';
-import { scriptName } from '$lib/snippets/selectable-snippet.js';
 import type { ChatOrderBoundary } from '$shared/chat-order-contracts';
 import { normalizeTags } from '$shared/tags';
 import { parseForkCommand } from './fork-command.js';
@@ -243,7 +242,7 @@ export function parseSnippetCommand(input: string): SnippetCommandParseResult {
 	const afterCommand = input.slice(command[0].length);
 	const nameSeparator = /^\s+/.exec(afterCommand);
 	if (!nameSeparator) return { kind: 'invalid' };
-	const afterSeparator = scriptName(afterCommand.slice(nameSeparator[0].length));
+	const afterSeparator = afterCommand.slice(nameSeparator[0].length);
 	const name = /^\S+/.exec(afterSeparator);
 	const shortName = name?.[0] ?? '';
 	if (!shortName) return { kind: 'invalid' };

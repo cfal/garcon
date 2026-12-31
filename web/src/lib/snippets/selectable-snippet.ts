@@ -21,13 +21,10 @@ export type SelectableSnippet = PaletteEntry & { updatedAt: string } & (
 
 export interface SelectableScript extends PaletteEntry {
 	source: 'script';
+	title: string;
 }
 
 export type PaletteItem = SelectableSnippet | SelectableScript;
-
-export function scriptName(title: string): string {
-	return title.replace(/^script:\s*/i, '');
-}
 
 export function selectableScripts(
 	preambles: readonly Preamble[],
@@ -40,17 +37,10 @@ export function selectableScripts(
 			source: 'script',
 			key: `script:${preamble.id}`,
 			id: preamble.id,
-			shortName: scriptName(preamble.title),
+			shortName: preamble.snippetShortName ?? preamble.title,
+			title: preamble.title,
 			body: /^[ \t]*description="([^"\n]+)"/m.exec(preamble.script ?? '')?.[1] ?? preamble.title,
 		}));
-}
-
-export function findScript(scripts: readonly SelectableScript[], name: string): SelectableScript | undefined {
-	const wanted = name.toLowerCase();
-	const matches = scripts.filter(({ shortName }) =>
-		[wanted, `garcon-${wanted}`].includes(shortName.toLowerCase()),
-	);
-	return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function snippetToSelectable(
@@ -70,7 +60,7 @@ export function snippetToSelectable(
 export function preambleToSelectable(
 	preamble: Preamble,
 ): Extract<SelectableSnippet, { source: 'preamble' }> | null {
-	if (!preamble.content || preamble.snippetShortName === undefined) return null;
+	if (preamble.script !== undefined || !preamble.content || preamble.snippetShortName === undefined) return null;
 	return {
 		source: 'preamble',
 		key: `preamble:${preamble.id}`,
@@ -82,11 +72,16 @@ export function preambleToSelectable(
 	};
 }
 
+function unnamed(item: PaletteItem): boolean {
+	return item.source === 'script' && item.shortName === item.title;
+}
+
 export function selectableSnippets(
 	snippets: readonly Snippet[],
 	preambles: readonly Preamble[],
-): SelectableSnippet[] {
-	const items: SelectableSnippet[] = snippets.map(snippetToSelectable);
+	scripts: readonly SelectableScript[] = [],
+): PaletteItem[] {
+	const items: PaletteItem[] = [...snippets.map(snippetToSelectable), ...scripts];
 	for (const preamble of preambles) {
 		const item = preambleToSelectable(preamble);
 		if (item) items.push(item);
@@ -94,12 +89,14 @@ export function selectableSnippets(
 	return items.sort(
 		(left, right) =>
 			compareSnippetShortNames(left.shortName, right.shortName) ||
+			Number(unnamed(left)) - Number(unnamed(right)) ||
 			left.key.localeCompare(right.key, 'en'),
 	);
 }
 
-export function selectableSnippetPreview(item: PaletteItem): string {
-	return snippetPreview({ template: item.body });
+export function paletteItemDetail(item: PaletteItem): string {
+	if (item.source !== 'script' || unnamed(item)) return snippetPreview({ template: item.body });
+	return item.body === item.title ? item.title : `${item.title} · ${item.body}`;
 }
 
 function matchesSelectableSnippetExpansion(

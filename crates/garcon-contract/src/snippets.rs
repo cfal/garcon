@@ -21,9 +21,8 @@ pub const SNIPPET_TEMPLATE_MAX_LENGTH: usize = 32_000;
 pub const SNIPPET_ARGUMENTS_MAX_LENGTH: usize = 32_000;
 pub const SNIPPET_EXPANDED_MAX_LENGTH: usize = 64_000;
 
-pub(crate) static SNIPPET_SHORT_NAME_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[a-z0-9][a-z0-9_-]{0,63}$").expect("snippet short name pattern")
-});
+pub(crate) static SNIPPET_SHORT_NAME_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9_-]{0,63}$").expect("snippet alias pattern"));
 
 pub(crate) const SNIPPET_TEMPLATE_VARIABLES: &[&str] = &[
     "arguments",

@@ -6,7 +6,7 @@ export function matchesPreambleFilter(preamble: Preamble, query: string): boolea
 	const paths = preamble.scope.type === 'project-paths'
 		? preamble.scope.rules.map((rule) => rule.projectPath)
 		: [];
-	return [preamble.title, preamble.content, ...paths]
+	return [preamble.title, preamble.snippetShortName ?? '', preamble.content, ...paths]
 		.some((value) => value.toLowerCase().includes(needle));
 }
 

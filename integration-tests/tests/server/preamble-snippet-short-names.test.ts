@@ -107,4 +107,68 @@ describe('preamble snippet short names', () => {
       });
     });
   });
+
+  test('keeps built-in script names optional across updates and namespace changes', async () => {
+    await withIntegrationFixture('script-preamble-short-names', async (fixture) => {
+      const snapshot = () => fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      const amp = async () => {
+        const current = await snapshot();
+        const entry = current.preambles.find((entry) => entry.title === 'Script: garcon-amp');
+        if (!entry) throw new Error('Missing built-in Amp script');
+        return { current, entry };
+      };
+      const saveAmp = async (name?: string) => {
+        const { current, entry } = await amp();
+        return fixture.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+          expectedRevision: current.revision,
+          id: entry.id,
+          preamble: {
+            enabled: entry.enabled,
+            title: entry.title,
+            content: entry.content,
+            script: entry.script,
+            scope: entry.scope,
+            agentIds: entry.agentIds,
+            tagFilter: entry.tagFilter,
+            ...(name === undefined ? {} : { snippetShortName: name }),
+          },
+        });
+      };
+      expect((await amp()).entry.snippetShortName).toBe('amp');
+      expect((await snapshot()).preambles.find((entry) => entry.title === 'Script: all calls')?.snippetShortName).toBeUndefined();
+
+      await saveAmp('custom');
+      await fixture.restartGarcon();
+      expect((await amp()).entry).toMatchObject({ builtIn: true, snippetShortName: 'custom' });
+      await saveAmp(undefined);
+      await fixture.restartGarcon();
+      expect((await amp()).entry.snippetShortName).toBeUndefined();
+      await saveAmp('amp');
+      expect((await amp()).entry.snippetShortName).toBe('amp');
+
+      const snippets = await fixture.client.get<SnippetsSnapshot>('/api/v1/snippets');
+      const createAmp = () => fixture.client.post<SnippetsMutationResponse>('/api/v1/snippets', {
+        expectedRevision: snippets.revision,
+        snippet: { shortName: 'amp', template: 'User-owned Amp name', defaultArguments: '' },
+      });
+      expect(await rejectionOf(createAmp())).toMatchObject({
+        status: 409,
+        body: { errorCode: 'SNIPPET_NAME_CONFLICT', error: expect.stringContaining('Script: garcon-amp') },
+      });
+      await saveAmp(undefined);
+      const taken = await createAmp();
+      expect((await amp()).entry.snippetShortName).toBeUndefined();
+      await fixture.restartGarcon();
+      expect((await amp()).entry.snippetShortName).toBeUndefined();
+      const owned = taken.snapshot.snippets.find((entry) => entry.shortName === 'amp');
+      if (!owned) throw new Error('Missing user snippet that took the shipped name');
+      await fixture.client.put<SnippetsMutationResponse>('/api/v1/snippets', {
+        expectedRevision: taken.snapshot.revision,
+        id: owned.id,
+        snippet: { shortName: 'other', template: owned.template, defaultArguments: owned.defaultArguments },
+      });
+      await fixture.restartGarcon();
+      expect((await amp()).entry.snippetShortName).toBeUndefined();
+    });
+  });
 });

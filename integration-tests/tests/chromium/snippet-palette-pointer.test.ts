@@ -20,7 +20,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
       const response = await client.post<SnippetsMutationResponse>('/api/v1/snippets', {
         expectedRevision: snapshot.revision,
         snippet: {
-          shortName: `item-${String(index).padStart(2, '0')}`,
+          shortName: `aa${String(index).padStart(2, '0')}`,
           template: `${index % 2 === 0 ? 'Review' : 'Summarize'} item ${index}`,
           defaultArguments: '',
         },
@@ -48,7 +48,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
       const palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
       const search = palette.getByRole('combobox', { name: 'Search snippets' });
       const options = palette.getByRole('option');
-      const items = options.filter({ hasText: /item-\d{2}/ });
+      const items = options.filter({ hasText: /aa\d{2}/ });
       const assertActive = async (option: Locator) => {
         await settlePaletteLayout(palette);
         await browserExpect(option).toHaveAttribute('aria-selected', 'true');

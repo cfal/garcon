@@ -2,18 +2,21 @@ import { tick } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
+import { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
+import type { Preamble } from '$shared/preambles';
+import { SNIPPET_ERROR_CODES } from '$shared/snippets';
+import { ApiError } from '$lib/api/client.js';
 import * as snippets from '$lib/api/snippets.js';
-import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
-import { findScript, selectableScripts } from '$lib/snippets/selectable-snippet.js';
 import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import * as catalogApi from '$lib/api/preambles.js';
 import * as selection from '$lib/api/chat-preambles.js';
 import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fixtures.js';
 import PromptComposerTestHost from './PromptComposerTestHost.svelte';
 
-const script = {
+const script: Preamble = {
 	...globalPreamble('00000000-0000-4000-8000-000000000001', 'Script: garcon-amp', ''),
-	script: 'preamble(name="Example", groups={"default":{"guidance":"Test"}})',
+	script: 'preamble(name="Example", description="Oracle guidance", groups={"default":{"guidance":"Test"}})',
+	snippetShortName: 'amp',
 };
 const snapshot = { revision: 1, preambles: [script] };
 
@@ -68,19 +71,49 @@ describe('inserting script preambles', () => {
 		vi.restoreAllMocks();
 		localStorage.clear();
 	});
-	it.each(['amp', 'AMP', 'garcon-amp', 'Script: garcon-amp'])(
-		'matches /s %s to the script',
-		name => {
-			const command = parseSnippetCommand('/s ' + name);
-			if (command.kind !== 'valid') throw new Error('Invalid command');
-			expect(findScript(selectableScripts([script], '/workspace'), command.shortName)?.id).toBe(script.id);
+	it.each(['amp', 'AMP'])('attaches script by exact short name %s with title tooltip and trailing text', async name => {
+		const input = show();
+		await fireEvent.input(input, { target: { value: `/s ${name} notes` } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await screen.findByRole('button', { name: 'Remove Script: garcon-amp' });
+		const chipText = screen.getByTitle('Script: garcon-amp');
+		expect(chipText.textContent).toBe('Script: garcon-amp');
+		expect(input.value).toBe('notes');
+	});
+
+	it.each(['garcon-amp', 'script:garcon-amp'])(
+		'does not guess from title or prefixes for /s %s and opens the picker with typed search',
+		async token => {
+			vi.spyOn(snippets, 'expandSnippet').mockRejectedValue(new ApiError(404, 'Not found', SNIPPET_ERROR_CODES.notFound));
+			const input = show();
+			const text = `/s ${token}`;
+			await fireEvent.input(input, { target: { value: text } });
+			await fireEvent.keyDown(input, { key: 'Enter' });
+			const search = (await screen.findByRole('combobox')) as HTMLInputElement;
+			expect(search.value).toBe(token);
+			expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeNull();
 		},
 	);
+
+	it('attaches a script with no short name from the picker by its title', async () => {
+		const { snippetShortName: _unnamedName, ...unnamedBase } = script;
+		const unnamed = { ...unnamedBase, id: '00000000-0000-4000-8000-000000000099', title: 'Script: nameless' };
+		const input = show(false, undefined, { revision: 1, preambles: [script, unnamed] });
+		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: /Snippets/ }));
+		const search = (await screen.findByRole('combobox', { name: 'Search snippets' })) as HTMLInputElement;
+		await fireEvent.input(search, { target: { value: 'nameless' } });
+		const option = await screen.findByRole('option', { name: /Script: nameless/ });
+		expect(option.textContent).toContain('Script: nameless');
+		await fireEvent.click(option);
+		await waitFor(() => expect(screen.getAllByRole('button', { name: 'Remove Script: nameless' }).length).toBeGreaterThan(0));
+		expect(input.value).toBe('');
+	});
 	it('attaches and removes a script locally without sending', async () => {
 		const input = show();
 		await fireEvent.input(input, { target: { value: '/s amp' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
-		const remove = await screen.findByRole('button', { name: 'Remove garcon-amp' });
+		const remove = await screen.findByRole('button', { name: 'Remove Script: garcon-amp' });
 		expect(input.value).toBe('');
 		expect(
 			(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled,
@@ -92,14 +125,15 @@ describe('inserting script preambles', () => {
 			).toBe(false),
 		);
 		await fireEvent.click(remove);
-		expect(screen.queryByText('garcon-amp')).toBeNull();
+		expect(screen.queryByText('Script: garcon-amp')).toBeNull();
 		expect(input.value).toBe('Review');
 		expect(selection.getChatPreambleSelection).not.toHaveBeenCalled();
 	});
 	it('keeps typing but blocks sends and further removals until a returned chip is removed', async () => {
-		const other = { ...script, id: '00000000-0000-4000-8000-000000000002', title: 'Task' };
+		const { snippetShortName: _otherName, ...otherBase } = script;
+		const other = { ...otherBase, id: '00000000-0000-4000-8000-000000000002', title: 'Task' };
 		new ChatDraftStore().setPreambles('chat-1', [
-			{ id: script.id, name: 'garcon-amp', sent: true },
+			{ id: script.id, name: 'Script: garcon-amp', sent: true },
 			{ id: other.id, name: other.title, sent: true },
 		]);
 		const submit = vi.fn();
@@ -109,7 +143,7 @@ describe('inserting script preambles', () => {
 		await fireEvent.input(input, { target: { value: 'Review' } });
 		const send = screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement;
 		await waitFor(() => expect(send.disabled).toBe(false));
-		const remove = screen.getByRole('button', { name: 'Remove garcon-amp' });
+		const remove = screen.getByRole('button', { name: 'Remove Script: garcon-amp' });
 		remove.focus();
 		await fireEvent.click(remove);
 		await fireEvent.keyDown(input, { key: 'Enter' });
@@ -128,21 +162,21 @@ describe('inserting script preambles', () => {
 	});
 
 	it('checks the chat before removing a returned chip and keeps it on failure', async () => {
-		new ChatDraftStore().setPreambles('chat-1', [{ id: script.id, name: 'garcon-amp', sent: true }]);
+		new ChatDraftStore().setPreambles('chat-1', [{ id: script.id, name: 'Script: garcon-amp', sent: true }]);
 		show(true);
 		const put = mockRemoval().mockRejectedValueOnce(new Error('Save failed'));
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove garcon-amp' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove Script: garcon-amp' }));
 		await waitFor(() => expect(put).toHaveBeenCalledWith(expect.objectContaining({ orderedPreambleIds: [] })));
 		await screen.findByText('Save failed');
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove garcon-amp' }));
-		await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove garcon-amp' })).toBeNull());
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove Script: garcon-amp' }));
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeNull());
 		expect(put).toHaveBeenCalledTimes(2);
 	});
 
 	it('ignores a second Enter while looking up a script', async () => {
 		const input = show();
 		const pending = Promise.withResolvers<void>();
-		const load = vi.spyOn(SnippetsStore.prototype, 'loadInBackground').mockReturnValue(pending.promise);
+		const load = vi.spyOn(PreamblesStore.prototype, 'loadInBackground').mockReturnValue(pending.promise);
 		await fireEvent.input(input, { target: { value: '/s amp' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(load).toHaveBeenCalledOnce());
@@ -151,23 +185,27 @@ describe('inserting script preambles', () => {
 		pending.resolve();
 	});
 
-	it('uses ordinary expansion if snippet names could not be loaded', async () => {
-		vi.spyOn(SnippetsStore.prototype, 'loadInBackground').mockResolvedValue();
+	it('keeps snippet expansion for snippet short names when no script has that name', async () => {
 		const expand = vi.spyOn(snippets, 'expandSnippet').mockRejectedValue(new Error('Unavailable'));
 		const input = show();
-		await fireEvent.input(input, { target: { value: '/s amp' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: /Snippets/ }));
+		await screen.findByRole('option', { name: /review/ });
+		await fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search snippets' }), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull());
+		await fireEvent.input(input, { target: { value: '/s review' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(expand).toHaveBeenCalledOnce());
-		expect(screen.queryByRole('button', { name: 'Remove garcon-amp' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeNull();
 	});
 
-	it('opens the picker for ambiguous script names', async () => {
-		const other = { ...script, id: '00000000-0000-4000-8000-000000000002', title: 'amp' };
-		const input = show(false, undefined, { revision: 1, preambles: [script, other] });
-		await fireEvent.input(input, { target: { value: '/s amp' } });
+	it('opens the picker with typed search when no exact short name fits', async () => {
+		vi.spyOn(snippets, 'expandSnippet').mockRejectedValue(new ApiError(404, 'Not found', SNIPPET_ERROR_CODES.notFound));
+		const input = show();
+		await fireEvent.input(input, { target: { value: '/s unknownname' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
-		expect(((await screen.findByRole('combobox')) as HTMLInputElement).value).toBe('amp');
-		expect(await screen.findAllByRole('option')).toHaveLength(2);
+		expect(((await screen.findByRole('combobox')) as HTMLInputElement).value).toBe('unknownname');
+		expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeNull();
 	});
 
 	it('attaches an active script without requesting snippets for uppercase names', async () => {
@@ -176,7 +214,7 @@ describe('inserting script preambles', () => {
 		await fireEvent.input(input, { target: { value: '/s AMP Review' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(input.value).toBe('Review'));
-		expect(screen.queryByRole('button', { name: 'Remove garcon-amp' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeTruthy();
 		expect(load).not.toHaveBeenCalled();
 	});
 
@@ -189,7 +227,7 @@ describe('inserting script preambles', () => {
 		await fireEvent.input(input, { target: { value: '/s amp Review' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 		await waitFor(() => expect(input.value).toBe('Review'));
-		expect(screen.getAllByRole('button', { name: 'Remove garcon-amp' })).toHaveLength(1);
+		expect(screen.getAllByRole('button', { name: 'Remove Script: garcon-amp' })).toHaveLength(1);
 		await screen.findByText('Scripts are off in this chat.');
 		expect(input.value).toBe('Review');
 		expect(
@@ -203,13 +241,14 @@ describe('inserting script preambles', () => {
 		const input = show();
 		await fireEvent.input(input, { target: { value: '/s amp' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Remove garcon-amp' });
+		await screen.findByRole('button', { name: 'Remove Script: garcon-amp' });
 		const image = new File(['image'], 'capture.png', { type: 'image/png' });
 		await fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [image] } });
 		expect((screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled).toBe(false);
 	});
 
-	it('offers partial script names and removes the typed invocation on selection', async () => {
+	it('opens the picker for partial names and removes the typed invocation on selection', async () => {
+		vi.spyOn(snippets, 'expandSnippet').mockRejectedValue(new ApiError(404, 'Not found', SNIPPET_ERROR_CODES.notFound));
 		const input = show();
 		await fireEvent.input(input, { target: { value: '/s am' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
@@ -217,17 +256,16 @@ describe('inserting script preambles', () => {
 			name: 'Search snippets',
 		})) as HTMLInputElement;
 		expect(search.value).toBe('am');
-		expect(selection.getChatPreambleSelection).toHaveBeenCalledOnce();
-		await fireEvent.click(await screen.findByRole('option', { name: /garcon-amp/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /amp/ }));
 		expect(input.value).toBe('');
-		expect(await screen.findByRole('button', { name: 'Remove garcon-amp' })).toBeTruthy();
+		expect(await screen.findByRole('button', { name: 'Remove Script: garcon-amp' })).toBeTruthy();
 	});
 
 	it.each(['Deleted or unavailable', 'Outside this project'])(
 		'blocks a restored chip marked %s',
 		async (reason) => {
 			const drafts = new ChatDraftStore();
-			drafts.setPreambles('chat-1', [{ id: script.id, name: 'garcon-amp' }]);
+			drafts.setPreambles('chat-1', [{ id: script.id, name: 'Script: garcon-amp' }]);
 			const outside = {
 				...script,
 				scope: {
@@ -246,7 +284,7 @@ describe('inserting script preambles', () => {
 			expect(await screen.findByText(reason)).toBeTruthy();
 			const send = screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement;
 			expect(send.disabled).toBe(true);
-			await fireEvent.click(screen.getByRole('button', { name: 'Remove garcon-amp' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Remove Script: garcon-amp' }));
 			expect(send.disabled).toBe(false);
 		},
 	);
@@ -256,7 +294,7 @@ describe('inserting script preambles', () => {
 			{ id: '00000000-0000-4000-8000-000000000002', name: 'Gone' },
 		]);
 		show();
-		const available = screen.getByRole('button', { name: 'Remove garcon-amp' });
+		const available = screen.getByRole('button', { name: 'Remove Script: garcon-amp' });
 		expect(available.parentElement?.className).not.toContain('status-warning');
 		expect(screen.getByRole('button', { name: 'Remove Gone' }).parentElement?.className).toContain(
 			'status-warning',
@@ -279,7 +317,7 @@ describe('inserting script preambles', () => {
 	});
 
 	it('keeps snippets available through a pending and failed selection request', async () => {
-		new ChatDraftStore().setPreambles('chat-1', [{ id: script.id, name: 'garcon-amp', sent: true }]);
+		new ChatDraftStore().setPreambles('chat-1', [{ id: script.id, name: 'Script: garcon-amp', sent: true }]);
 		show();
 		const pending = Promise.withResolvers<never>();
 		vi.mocked(selection.getChatPreambleSelection).mockReturnValueOnce(pending.promise);
@@ -289,7 +327,7 @@ describe('inserting script preambles', () => {
 		const input = screen.getByRole('combobox', { name: 'Search snippets' });
 		await fireEvent.input(input, { target: { value: 'amp' } });
 		expect(screen.queryByText('No snippets match your search.')).toBeNull();
-		const remove = within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove garcon-amp' });
+		const remove = within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove Script: garcon-amp' });
 		expect(remove.hasAttribute('disabled')).toBe(true);
 		pending.reject(new Error('Selection unavailable'));
 		await screen.findByText('Selection unavailable');
@@ -308,48 +346,48 @@ describe('inserting script preambles', () => {
 		await fireEvent.click(screen.getByRole('menuitem', { name: /Snippets/ }));
 		const row = await screen.findByRole('option', { name: /review/ });
 		expect(row.querySelector('svg')).toBeTruthy();
-		expect(screen.queryByRole('option', { name: /garcon-amp/ })).toBeNull();
+		expect(screen.queryByRole('option', { name: /amp/ })).toBeNull();
 	});
 	it('keeps the button list open and removes an active script immediately', async () => {
 		show(true);
 		const put = mockRemoval();
 		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
 		await fireEvent.click(screen.getByRole('menuitem', { name: /Snippets/ }));
-		const option = await screen.findByRole('option', { name: /garcon-amp/ });
+		const option = await screen.findByRole('option', { name: /amp/ });
 		expect(option.textContent).toContain('Added');
 		await fireEvent.click(option);
 		expect(new ChatDraftStore().snapshot('chat-1').preambles).toBeUndefined();
 		const dialog = within(screen.getByRole('dialog', { name: 'Insert Snippet' }));
-		await fireEvent.click(dialog.getByRole('button', { name: 'Remove garcon-amp' }));
+		await fireEvent.click(dialog.getByRole('button', { name: 'Remove Script: garcon-amp' }));
 		await waitFor(() =>
 			expect(put).toHaveBeenCalledWith(
 				expect.objectContaining({ expectedRevision: 1, orderedPreambleIds: [] }),
 			),
 		);
 		await waitFor(() =>
-			expect(screen.queryByRole('button', { name: 'Remove garcon-amp' })).toBeNull(),
+			expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeNull(),
 		);
-		await fireEvent.click(await screen.findByRole('option', { name: /garcon-amp/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /amp/ }));
 		expect(screen.getByRole('dialog', { name: 'Insert Snippet' })).toBeTruthy();
 		expect(put).toHaveBeenCalledOnce();
 	});
 	it.each([true, false])('only removes a chip present when the picker removal started (%s)', async (present) => {
 		const drafts = new ChatDraftStore();
-		for (const id of present ? ['chat-1', 'chat-2'] : ['chat-2']) drafts.setPreambles(id, [{ id: script.id, name: 'garcon-amp' }]);
+		for (const id of present ? ['chat-1', 'chat-2'] : ['chat-2']) drafts.setPreambles(id, [{ id: script.id, name: 'Script: garcon-amp' }]);
 		const input = show(true);
 		const pending = Promise.withResolvers<Awaited<ReturnType<typeof selection.updateChatPreambleSelection>>>();
 		vi.spyOn(selection, 'updateChatPreambleSelection').mockReturnValueOnce(pending.promise);
 		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
 		await fireEvent.click(screen.getByRole('menuitem', { name: /Snippets/ }));
-		await screen.findByRole('option', { name: /garcon-amp/ });
+		await screen.findByRole('option', { name: /amp/ });
 		const dialog = screen.getByRole('dialog');
-		await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove garcon-amp' }));
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Script: garcon-amp' }));
 		await fireEvent.keyDown(dialog, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		if (!present) {
 			await fireEvent.input(input, { target: { value: '/s amp' } });
 			await fireEvent.keyDown(input, { key: 'Enter' });
-			await screen.findByRole('button', { name: 'Remove garcon-amp' });
+			await screen.findByRole('button', { name: 'Remove Script: garcon-amp' });
 		}
 		pending.resolve({
 			kind: 'partial',

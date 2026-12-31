@@ -267,7 +267,12 @@ current list at revision zero, and in-place agent switches preserve the list
 and revision. Application order is the chat's saved order.
 
 Catalog IDs are server-generated canonical lowercase UUID v4 values.
-`preambles.json` version 3 permanently records deleted IDs in a bounded
+Version 4 of `preambles.json` stores optional script short names. On upgrade
+from version 3, installation or restoration of a deleted script, Garcon assigns
+its shipped name only if no snippet or preamble uses it. Changes to built-in
+scripts preserve the stored name, including an empty choice.
+
+`preambles.json` permanently records deleted IDs in a bounded
 tombstone set, so an unavailable saved reference can never resolve to a new
 definition. Active and retired IDs are disjoint, never reused, and protected by
 phase-aware atomic persistence: a renamed catalog candidate remains installed

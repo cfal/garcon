@@ -546,10 +546,10 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
     || typeof raw.content !== 'string'
     || (unavailable
-      ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
+      ? raw.content !== '' || (raw.script !== undefined && raw.script !== '')
       : raw.script === undefined
         ? raw.content.trim().length === 0
-        : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
+        : !nonEmptyString(raw.script) || raw.content !== '')
     || raw.content.length > PREAMBLE_CONTENT_MAX_LENGTH
     || raw.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)
     || !scope

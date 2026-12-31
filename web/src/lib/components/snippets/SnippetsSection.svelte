@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
-	import FileText from '@lucide/svelte/icons/file-text';
+	import Scissors from '@lucide/svelte/icons/scissors';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import Plus from '@lucide/svelte/icons/plus';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -225,7 +225,7 @@
 		</div>
 	{:else if snippets.snippets.length === 0}
 		<div class="flex min-h-48 flex-col items-center justify-center gap-2 text-center">
-			<FileText class="size-7 text-muted-foreground" />
+			<Scissors class="size-7 text-muted-foreground" />
 			<p class="text-sm font-medium text-foreground">{m.snippets_empty()}</p>
 		</div>
 	{:else}

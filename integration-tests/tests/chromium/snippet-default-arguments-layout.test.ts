@@ -183,7 +183,7 @@ describe('snippet default argument layouts', () => {
 
         const form = fixture.page.getByRole('dialog', { name: 'Add Snippet' });
         await form.waitFor();
-        await form.getByRole('textbox', { name: 'Short name' }).fill('layout_test');
+        await form.getByRole('textbox', { name: 'Alias' }).fill('layout_test');
         await form
           .getByRole('textbox', { name: 'Snippet text' })
           .fill(Array.from({ length: 20 }, () => 'Review {{arguments}}').join('\n'));

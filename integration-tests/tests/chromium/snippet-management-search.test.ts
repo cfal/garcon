@@ -64,7 +64,7 @@ describe('snippet management search', () => {
 
         await manager.getByRole('button', { name: 'Edit review', exact: true }).click();
         const form = page.getByRole('dialog', { name: 'Edit Snippet', exact: true });
-        expect(await form.getByRole('textbox', { name: 'Short name' }).inputValue()).toBe('review');
+        expect(await form.getByRole('textbox', { name: 'Alias' }).inputValue()).toBe('review');
         await form.getByRole('button', { name: 'Cancel', exact: true }).click();
         expect(await search.inputValue()).toBe('  REVIEW  ');
         await search.fill('no-such-snippet');

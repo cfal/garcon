@@ -11,59 +11,67 @@ pub(super) struct BundledPreambleDefinition {
     pub definition: PreambleDefinition,
 }
 
-const PYTHON: [(&str, &str, &str); 9] = [
+const PYTHON: [(&str, &str, &str, &str); 9] = [
     (
         "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
-        "garcon-captain",
+        "Script: garcon-captain",
+        "captain",
         include_str!("garcon-captain.py"),
     ),
     (
         "f12a27a5-3ae9-455e-acfe-058123a61a5c",
-        "garcon-agent",
+        "Script: garcon-agent",
+        "agent",
         include_str!("garcon-agent.py"),
     ),
     (
         "e553cc77-d8e1-4694-be4a-79b9eacb688e",
-        "garcon-task",
+        "Script: garcon-task",
+        "task",
         include_str!("garcon-task.py"),
     ),
     (
         "c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e",
-        "garcon-message",
+        "Script: garcon-message",
+        "message",
         include_str!("garcon-message.py"),
     ),
     (
         "0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41",
-        "garcon-schedule",
+        "Script: garcon-schedule",
+        "schedule",
         include_str!("garcon-schedule.py"),
     ),
     (
         "b8d27419-1996-4e4a-a339-598a0c5aae78",
-        "garcon-ticket",
+        "Script: garcon-ticket",
+        "ticket",
         include_str!("garcon-ticket.py"),
     ),
     (
         "93741e2a-fc84-47c3-a3d6-7cb9851919ad",
-        "garcon-amp",
+        "Script: garcon-amp",
+        "amp",
         include_str!("garcon-amp.py"),
     ),
     (
         "02c4ff52-571d-437e-b0ce-9785b0f5918d",
-        "garcon-manager",
+        "Script: garcon-manager",
+        "manager",
         include_str!("garcon-manager.py"),
     ),
     (
         "a42f7939-4761-4aa5-8f5f-6d7ad9a28d41",
-        "garcon-workflow",
+        "Script: garcon-workflow",
+        "workflow",
         include_str!("garcon-workflow.py"),
     ),
 ];
 
 static BUNDLED: LazyLock<Vec<BundledPreambleDefinition>> = LazyLock::new(|| {
-    let mut definitions =
-        Vec::from(PYTHON.map(|(id, title, source)| {
-            definition(id, &format!("Script: {title}"), "", Some(source))
-        }));
+    let mut definitions = Vec::from(
+        PYTHON.map(|(id, title, name, source)| definition(id, title, Some(name), "", Some(source))),
+    );
     definitions.push(script_definition());
     definitions
 });
@@ -75,6 +83,7 @@ pub(super) fn definitions() -> &'static [BundledPreambleDefinition] {
 fn definition(
     id: &str,
     title: &str,
+    short_name: Option<&str>,
     content: &str,
     source: Option<&str>,
 ) -> BundledPreambleDefinition {
@@ -84,7 +93,7 @@ fn definition(
             text_error: None,
             enabled: false,
             title: title.to_owned(),
-            snippet_short_name: None,
+            snippet_short_name: short_name.map(Into::into),
             script: source.map(ScriptSource::stored),
             content: content.to_owned(),
             scope: PreambleScope::Global,
@@ -127,7 +136,6 @@ pub(super) fn needs_builtin_upgrade(entry: &Preamble) -> bool {
 pub(super) fn matches_shipped_definition(id: &str, definition: &PreambleDefinition) -> bool {
     shipped_definition(id).is_some_and(|bundle| {
         bundle.definition.title == definition.title
-            && bundle.definition.snippet_short_name == definition.snippet_short_name
             && bundle.definition.content == definition.content
             && bundle.definition.script == definition.script
     })
@@ -138,12 +146,11 @@ pub(super) fn mark_built_in(entry: &mut Preamble) -> bool {
         return false;
     };
     entry.built_in = true;
+    if entry.id == SCRIPT_PREAMBLE_ID {
+        entry.definition.snippet_short_name = None;
+    }
     entry.definition.text_error = None;
     entry.definition.title.clone_from(&bundle.definition.title);
-    entry
-        .definition
-        .snippet_short_name
-        .clone_from(&bundle.definition.snippet_short_name);
     entry
         .definition
         .content
@@ -162,6 +169,7 @@ pub(super) fn script_definition() -> BundledPreambleDefinition {
     definition(
         SCRIPT_PREAMBLE_ID,
         "Script: all calls",
+        None,
         SCRIPT_PREAMBLE_MARKER,
         None,
     )

@@ -13,7 +13,7 @@
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import Folder from '@lucide/svelte/icons/folder';
 	import * as m from '$lib/paraglide/messages.js';
-	import { isManualOnly } from './preamble-kind.js';
+	import { isManualOnly, snippetShortNameHelp } from './preamble-kind.js';
 	import PreambleKindIcon from './PreambleKindIcon.svelte';
 	const settings = getLocalSettings();
 	interface Props {
@@ -60,6 +60,13 @@
 		return rules.length > 1 ? label + ' +' + (rules.length - 1) : label;
 	});
 	const error = $derived(textError ?? scriptError);
+	const shortNameHelp = $derived(
+		snippetShortNameHelp({
+			name: preamble.snippetShortName ?? '',
+			script: preamble.script !== undefined,
+			trigger: settings.snippetTrigger,
+		}),
+	);
 </script>
 
 <article
@@ -108,8 +115,8 @@
 			{#if preamble.snippetShortName}
 				{@const name = preamble.snippetShortName}
 				<span
-					class="col-start-3 row-start-2 flex max-w-20 items-center sm:max-w-1/3 gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
-					title={m.preambles_snippet_short_name_help({ name, trigger: settings.snippetTrigger })}
+					class="col-start-3 row-start-2 flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground max-w-40 sm:max-w-1/3"
+					title={shortNameHelp}
 					><Scissors class="size-3 shrink-0" /><span class="truncate">{name}</span></span
 				>
 			{/if}
@@ -160,10 +167,7 @@
 	>
 	<span id={descriptionId} class="sr-only">
 		{preamble.builtIn ? m.preambles_built_in_badge() : m.preambles_yours()} · {scope}
-		{#if preamble.snippetShortName}{m.preambles_snippet_short_name_help({
-				name: preamble.snippetShortName,
-				trigger: settings.snippetTrigger,
-			})}{/if}
+		{#if preamble.snippetShortName}{shortNameHelp}{/if}
 		{error ?? ''}
 	</span>
 </article>

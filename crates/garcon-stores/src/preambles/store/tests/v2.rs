@@ -25,7 +25,7 @@ impl Catalog {
 
     async fn disk(&self) -> Value {
         let mut value: Value = json::from_slice(&self.bytes().await).unwrap();
-        if value["version"] == 3 {
+        if value["version"] == 4 {
             for row in value["preambles"].as_array_mut().unwrap() {
                 let body = fs::read_to_string(
                     self.0
@@ -179,7 +179,7 @@ async fn converts_missing_filters_and_preserves_them_on_restart_and_mutation() {
             let original = catalog.seed(input).await;
             let store = catalog.open().await;
             let mut expected =
-                json!({"version":3,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]});
+                json!({"version":4,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]});
             assert_eq!(catalog.disk().await, expected);
             assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
             let backup = catalog.0.path().join(format!("preambles.v{version}.json"));
@@ -215,13 +215,13 @@ async fn moves_a_deleted_id_into_tombstones_atomically_and_preserves_it_across_r
         let store = catalog.open().await;
         store.remove(A.into(), 2, no_references()).await.unwrap();
         assert_eq!(store.snapshot(), snapshot(3, vec![preamble(B)]));
-        assert_eq!(catalog.disk().await, json!({"version":3,"revision":3,"preambles":[preamble(B)],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":4,"revision":3,"preambles":[preamble(B)],"retiredPreambleIds":[A]}));
         let reopened = catalog.open().await;
         assert_eq!(reopened.snapshot(), store.snapshot());
         let error = reopened.create(preamble(A), 3, no_references()).await.unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::ID_COLLISION);
         reopened.create(preamble(C), 3, no_references()).await.unwrap();
-        assert_eq!(catalog.disk().await, json!({"version":3,"revision":4,"preambles":[preamble(B),preamble(C)],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":4,"revision":4,"preambles":[preamble(B),preamble(C)],"retiredPreambleIds":[A]}));
     }).await;
 }
 
@@ -278,7 +278,7 @@ async fn rejects_persisted_duplicate_malformed_or_overlapping_tombstones() {
 async fn rejects_persisted_duplicate_snippet_aliases() {
     let catalog = Catalog::new();
     let bytes = catalog.seed(json!({"version":2,"revision":1,"preambles":[aliased(A),aliased(B)],"retiredPreambleIds":[]})).await;
-    catalog.reject_open("duplicate snippet short names").await;
+    catalog.reject_open("duplicate snippet aliases").await;
     assert_eq!(catalog.bytes().await, bytes);
 }
 
@@ -390,7 +390,7 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
         assert_eq!(fs::read(catalog.0.path().join("preambles.v2.json")).await.unwrap(), original);
         full.remove(active.clone(), 1, no_references()).await.unwrap();
         retired.push(active);
-        assert_eq!(catalog.disk().await, json!({"version":3,"legacyRetiredCount":retired.len()-1,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
+        assert_eq!(catalog.disk().await, json!({"version":4,"legacyRetiredCount":retired.len()-1,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
         restore(&full, vec![deleted.id.clone()], 2)
         .await

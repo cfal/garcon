@@ -42,7 +42,7 @@ use super::{
 use crate::error::StoreError;
 
 mod files;
-const FILE_VERSION: u8 = 3;
+const FILE_VERSION: u8 = 4;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +74,37 @@ impl Default for PreamblesFile {
 }
 
 impl PreamblesFile {
+    fn assign_names(&mut self, start: usize, mut taken: HashSet<String>) {
+        let (existing, added) = self.preambles.split_at_mut(start);
+        taken.extend(
+            existing
+                .iter()
+                .filter_map(|entry| entry.definition.snippet_short_name.clone()),
+        );
+        if self.version < FILE_VERSION {
+            for entry in existing {
+                let name = &mut entry.definition.snippet_short_name;
+                if entry.built_in
+                    && name.is_none()
+                    && let Some(bundle) = super::bundled::shipped_definition(&entry.id)
+                {
+                    *name = bundle
+                        .definition
+                        .snippet_short_name
+                        .clone()
+                        .filter(|n| taken.insert(n.clone()));
+                }
+            }
+            self.version = FILE_VERSION;
+        }
+        for entry in added {
+            let name = &mut entry.definition.snippet_short_name;
+            if name.as_ref().is_some_and(|n| !taken.insert(n.clone())) {
+                *name = None;
+            }
+        }
+    }
+
     fn retired_ids(&self) -> (&[String], &[String]) {
         self.retired_preamble_ids
             .split_at(self.legacy_retired_count.unwrap_or_default())
@@ -158,20 +189,30 @@ impl PreamblesFile {
     }
 }
 
-fn parse_file(value: &Value) -> Result<PreamblesFile> {
+fn file_version(value: &Value) -> Result<u8> {
     let raw = value
         .as_object()
         .ok_or("preambles.json must contain an object")?;
     let version = raw.get("version");
-    let migrated = version.and_then(json::as_number) == Some(1.0);
-    if !matches!(version.and_then(json::as_number), Some(1.0 | 2.0 | 3.0)) {
-        let version = js_string(version.map_or(ErrorInput::Undefined, ErrorInput::Json));
-        return Err(format!("Unsupported preambles.json version: {version}").into());
+    match version.and_then(json::as_number) {
+        Some(number @ (1.0 | 2.0 | 3.0 | 4.0)) => Ok(number as u8),
+        _ => {
+            let version = js_string(version.map_or(ErrorInput::Undefined, ErrorInput::Json));
+            Err(format!("Unsupported preambles.json version: {version}").into())
+        }
     }
+}
+
+fn parse_file(value: &Value, version: u8) -> Result<PreamblesFile> {
+    let raw = value
+        .as_object()
+        .ok_or("preambles.json must contain an object")?;
+    let migrated = version == 1;
+    let metadata = version >= 3;
     if raw.keys().any(|key| match key.as_str() {
         "version" | "revision" | "preambles" => false,
         "retiredPreambleIds" => migrated,
-        "legacyRetiredCount" => version.and_then(json::as_number) != Some(3.0),
+        "legacyRetiredCount" => !metadata,
         _ => true,
     }) {
         return Err("preambles.json is invalid".into());
@@ -182,16 +223,13 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
         .and_then(JsSafeU64::from_f64)
         .ok_or("preambles.json is invalid")?
         .get();
-    let preambles = parse_active(
-        &value["preambles"],
-        version.and_then(json::as_number) == Some(3.0),
-    )?;
+    let preambles = parse_active(&value["preambles"], metadata)?;
     let retired_preamble_ids = if migrated {
         Vec::new()
     } else {
         parse_retired(&value["retiredPreambleIds"], &preambles)?
     };
-    let legacy_retired_count = if version.and_then(json::as_number) == Some(2.0) {
+    let legacy_retired_count = if version == 2 {
         (!retired_preamble_ids.is_empty()).then_some(retired_preamble_ids.len())
     } else {
         raw.get("legacyRetiredCount")
@@ -208,7 +246,7 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
         legacy_retired_count,
         read_only: None,
         broken: Default::default(),
-        version: FILE_VERSION,
+        version: if metadata { version } else { FILE_VERSION },
         revision,
         preambles,
         retired_preamble_ids,
@@ -250,7 +288,7 @@ fn parse_active(raw: &Value, metadata: bool) -> Result<Vec<Preamble>> {
         preambles.push(preamble);
     }
     if duplicate_short_name(&preambles).is_some() {
-        return Err("preambles.json contains duplicate snippet short names".into());
+        return Err("preambles.json contains duplicate snippet aliases".into());
     }
     Ok(preambles)
 }
@@ -396,30 +434,23 @@ impl PreambleStore {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
                 let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
-                match json::as_number(&value["version"]) {
-                    Some(3.0) => files::restore(&path, &mut value, writer.as_ref()).await?,
-                    Some(version @ (1.0 | 2.0)) => {
-                        let mut file = parse_file(&value)?;
-                        if composition_violation(&file.preambles)?.is_some() {
-                            return Err(
-                                "preambles.json contains an invalid combined preamble composition"
-                                    .into(),
-                            );
-                        }
-                        if let Err(error) = files::convert(
-                            writer.as_ref(),
-                            &path,
-                            version as u8,
-                            raw.as_bytes(),
-                            &file,
-                        )
-                        .await
-                        {
-                            file.freeze(format!("Cannot convert {}. {error}", path.display()));
-                        }
-                        file
+                let version = file_version(&value)?;
+                if version >= 3 {
+                    files::restore(&path, &mut value, version, writer.as_ref()).await?
+                } else {
+                    let mut file = parse_file(&value, version)?;
+                    if composition_violation(&file.preambles)?.is_some() {
+                        return Err(
+                            "preambles.json contains an invalid combined preamble composition"
+                                .into(),
+                        );
                     }
-                    _ => parse_file(&value)?,
+                    if let Err(error) =
+                        files::convert(writer.as_ref(), &path, version, raw.as_bytes(), &file).await
+                    {
+                        file.freeze(format!("Cannot convert {}. {error}", path.display()));
+                    }
+                    file
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => PreamblesFile::default(),
@@ -512,6 +543,14 @@ impl PreambleStore {
         })
     }
 
+    pub(crate) fn expandable_snippet(&self, name: &str) -> Option<Preamble> {
+        self.get_by_snippet_short_name(name).filter(|entry| {
+            !entry.definition.unavailable()
+                && !entry.definition.content.is_empty()
+                && !super::bundled::is_script_marker(entry)
+        })
+    }
+
     pub fn lifetime_id_count(&self) -> usize {
         self.catalog.with_state(PreamblesFile::lifetime_id_count)
     }
@@ -521,6 +560,7 @@ impl PreambleStore {
         definitions: &[BundledPreambleDefinition],
         installed_at_ms: i64,
         retain: Option<RetainReferences>,
+        snippet_names: HashSet<String>,
     ) -> Result<usize> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
@@ -548,10 +588,11 @@ impl PreambleStore {
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
             let install = normalized.len().min(slots);
-            let upgrades = file
-                .preambles
-                .iter()
-                .any(super::bundled::needs_builtin_upgrade);
+            let upgrades = file.version < FILE_VERSION
+                || file
+                    .preambles
+                    .iter()
+                    .any(super::bundled::needs_builtin_upgrade);
             (file.revision, normalized.len(), install, upgrades)
         });
         normalized.truncate(install);
@@ -562,7 +603,9 @@ impl PreambleStore {
                         super::bundled::mark_built_in(entry);
                     }
                 }
+                let start = file.preambles.len();
                 file.preambles.extend(normalized);
+                file.assign_names(start, snippet_names);
                 Ok(())
             })
             .await?;
@@ -641,6 +684,9 @@ impl PreambleStore {
             current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
             current.built_in = super::bundled::matches_shipped_definition(&id, &definition);
             current.definition = definition;
+            if super::bundled::is_script_marker(current) {
+                current.definition.snippet_short_name = None;
+            }
             file.broken.remove(&id);
             Ok(())
         })
@@ -653,6 +699,7 @@ impl PreambleStore {
         now_ms: i64,
         expected_revision: u64,
         retain: RetainReferences,
+        snippet_names: HashSet<String>,
     ) -> Result<()> {
         let created_at = to_iso_string(now_ms)?;
         let updated_at = CatalogTimestamp::new(now_ms)?;
@@ -688,6 +735,7 @@ impl PreambleStore {
                         files::sync_root(store.catalog.path()).await?;
                         store
                             .mutate(expected_revision, Some(retain), move |file| {
+                                let start = file.preambles.len();
                                 for candidate in candidates {
                                     if candidate.deleted {
                                         let bundle =
@@ -714,6 +762,7 @@ impl PreambleStore {
                                         file.broken.remove(&candidate.id);
                                     }
                                 }
+                                file.assign_names(start, snippet_names);
                                 Ok(())
                             })
                             .await

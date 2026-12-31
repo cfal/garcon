@@ -20,7 +20,7 @@ async function openCreateForm() {
 	await fireEvent.click(add);
 	return {
 		dialog: screen.getByRole('dialog', { name: 'Add Snippet' }),
-		name: screen.getByRole('textbox', { name: 'Short name' }) as HTMLInputElement,
+		name: screen.getByRole('textbox', { name: 'Alias' }) as HTMLInputElement,
 		template: screen.getByRole('textbox', { name: 'Snippet text' }) as HTMLTextAreaElement,
 	};
 }

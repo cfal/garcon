@@ -19,7 +19,7 @@ Los comandos con barra del editor de mensajes los gestiona Garcon o la integraci
 | `/tag add <tag>...` o `/tag rm <tag>...` | Añadir o quitar una o más etiquetas de chat separadas por espacios |
 | `/steer <guidance>` | Redirigir el turno activo donde se admita |
 | `/st <guidance>` | Alias de `/steer` |
-| `/snippet <short-name> [arguments]` o `/s <short-name> [arguments]` | Expandir un fragmento guardado con nombre dentro del editor de mensajes |
+| `/snippet <alias> [arguments]` o `/s <alias> [arguments]` | Expandir un fragmento guardado por alias o añadir un script por su alias exacto |
 
 El menú tiene en cuenta las capacidades y el modo. También muestra los comandos de agente descubiertos y las skills. Un nombre integrado coincidente tiene prioridad sobre el descubrimiento; la presencia en el menú por sí sola no demuestra que cada entorno de ejecución admita su operación.
 

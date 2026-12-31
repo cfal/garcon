@@ -50,11 +50,8 @@ fn validate_guidance(parsed: &Library) -> Result<()> {
 
 pub(super) fn validate_definition(definition: &PreambleDefinition) -> Result<()> {
     if let Some(source) = &definition.script {
-        if !definition.content.is_empty() || definition.snippet_short_name.is_some() {
-            return Err(invalid(
-                "Script preambles cannot have text content or snippet short names",
-            )
-            .into());
+        if !definition.content.is_empty() {
+            return Err(invalid("Script preambles cannot have text content").into());
         }
         if let Ok(library) = source.library() {
             validate_guidance(library)?;

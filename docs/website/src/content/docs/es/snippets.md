@@ -7,9 +7,9 @@ Los fragmentos insertan texto reutilizable y editable en un prompt. Se diferenci
 
 ## Guardar e insertar {#save-and-insert}
 
-Abre **Fragmentos** desde Más acciones. Elige un nombre corto, una plantilla y argumentos predeterminados opcionales. Inserta con el selector, el disparador en línea (por defecto `;;`) o `/snippet <short-name> [arguments]` (`/s <short-name> [arguments]` es un alias). El nombre corto es obligatorio. Los preámbulos con nombre también aparecen en el selector compartido.
+Abre **Fragmentos** desde Más acciones. Elige un alias, una plantilla y argumentos predeterminados opcionales. Inserta con el selector, el disparador en línea (por defecto `;;`), o `/snippet <alias> [arguments]` (`/s` es la forma corta del comando). El alias es obligatorio para los fragmentos. Los preámbulos y scripts con nombre también aparecen en el selector compartido.
 
-En el chat, escribe `/s amp` o elige un script con `;;` para añadirlo al borrador. Usa el botón de fragmentos para elegir varios scripts sin cerrar la lista. Los fragmentos y preámbulos de texto siguen insertando texto editable. Los mensajes programados y Shell no ofrecen scripts.
+En el chat, `/s amp` (en cualquier mayúscula, como `/s AMP`) coincide con el alias exacto `amp`, y `;;` abre el selector compartido. `/s` solo busca el alias asignado, nunca un título ni el prefijo `garcon-`; si ningún alias coincide, el selector se abre con lo escrito como búsqueda. En el selector, scripts y fragmentos se ordenan juntos por nombre. Los scripts conservan su icono y color de script y muestran su alias (o su título completo si no tienen) como título de fila, con el título y la descripción debajo en una línea (solo la descripción sin alias). La búsqueda del selector también encuentra títulos y descripciones. Las etiquetas muestran siempre el título completo; los fragmentos y preámbulos de texto insertan texto editable. Los prompts programados y Shell no ofrecen scripts.
 
 Por ejemplo, guarda una plantilla de revisión:
 

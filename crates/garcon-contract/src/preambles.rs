@@ -725,7 +725,7 @@ fn normalize_preamble_definition(
     let enabled = raw.get("enabled")?.as_bool()?;
     let script = match raw.get("script") {
         Some(value) => {
-            if !content.is_empty() || snippet_short_name.is_some() {
+            if !content.is_empty() {
                 return None;
             }
             let source = value.as_str()?;
@@ -853,7 +853,6 @@ mod tests {
         for (key, value) in [
             ("content", json!(" ")),
             ("content", json!("@file")),
-            ("snippetShortName", json!("example")),
             ("script", Value::Null),
             ("script", json!("print(1)")),
             (
