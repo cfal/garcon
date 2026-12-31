@@ -6,6 +6,7 @@
 		selectedPath: string;
 		onSelect: (path: string) => void;
 		emptyLabel?: string;
+		pathLabel?: (path: string) => string;
 		disabled?: boolean;
 		labelPrefix?: string;
 		statusId?: string;
@@ -17,6 +18,7 @@
 		selectedPath,
 		onSelect,
 		emptyLabel,
+		pathLabel = (path) => path,
 		disabled = false,
 		labelPrefix,
 		statusId,
@@ -39,7 +41,7 @@
 					: 'border-border/70 bg-muted/40 text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground'} disabled:cursor-not-allowed disabled:opacity-50"
 				onclick={() => onSelect(pinnedPath)}
 			>
-				<span class="block max-w-[calc(var(--app-width,100vw)*0.7)] truncate sm:max-w-[24rem]">{pinnedPath}</span>
+				<span class="block max-w-[calc(var(--app-width,100vw)*0.7)] truncate sm:max-w-[24rem]">{pathLabel(pinnedPath)}</span>
 			</button>
 		{/each}
 	</div>

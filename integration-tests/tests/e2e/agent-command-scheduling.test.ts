@@ -5,6 +5,15 @@ import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { clickOnNextFrame } from '../../support/lightpanda-action.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
+async function tab(page: Page, name: string): Promise<void> {
+  await page.waitForSelector('#scheduled-prompt-name');
+  await page.$$eval('[role="dialog"] [role="tab"]', (tabs, label) => {
+    const button = tabs.find(element => element.textContent?.trim() === label);
+    if (!button) throw new Error('Missing tab ' + label);
+    (button as HTMLElement).click();
+  }, name);
+}
+
 async function selectRadio(page: Page, name: string, value: string): Promise<void> {
   const selector = `input[name="${name}"]`;
   await page.waitForSelector(selector);
@@ -59,7 +68,8 @@ describe('Lightpanda minute scheduling', () => {
       await fixture.waitForSpaWebSocket();
       await openSchedules();
       await app.waitForText('Every 90 minutes');
-      await app.clickButton('Edit prompt');
+      await clickOnNextFrame(fixture.page, 'article button[aria-label^="Edit "]');
+      await tab(fixture.page, 'Schedule');
       await fixture.page.waitForSelector('#scheduled-prompt-interval');
       expect(await fixture.page.$eval('select[aria-label="Interval unit"]', (element) => (element as HTMLSelectElement).value)).toBe('minutes');
       expect(await fixture.page.$eval('#scheduled-prompt-interval', (element) => (element as HTMLInputElement).value)).toBe('90');
@@ -68,32 +78,39 @@ describe('Lightpanda minute scheduling', () => {
       await fixture.page.$eval('#scheduled-prompt-interval', (element) => {
         (element as HTMLInputElement).value = '5'; element.dispatchEvent(new Event('input', { bubbles: true }));
       });
+      await tab(fixture.page, 'Destination');
       await selectRadio(fixture.page, 'busy-behavior', 'skip');
-      await app.waitForButtonEnabled('Save Prompt');
-      await app.clickButton('Save Prompt');
-      await app.waitForTextAbsent('Edit Scheduled Prompt');
+      await app.waitForButtonEnabled('Save');
+      await app.clickButton('Save');
+      await app.waitForText('Saved');
+      await app.clickButton('Back to scheduled prompts');
       await app.waitForText('Every 5 minutes');
       const saved = await integration.client.getScheduledPrompts();
       expect(saved.prompts[0]).toMatchObject({
         schedule: { intervalMinutes: 5, nextRunAt: firstRunAtUtc },
         target: { type: 'existing-chat', chatId, busyBehavior: 'skip' },
       });
-      await app.clickButton('Add Prompt');
+      await app.clickButton('New');
+      await tab(fixture.page, 'Schedule');
       await selectRadio(fixture.page, 'schedule-cadence', 'recurring');
       await fixture.page.select('select[aria-label="Interval unit"]', 'minutes');
       await app.fill('#scheduled-prompt-interval', '5');
+      await tab(fixture.page, 'Destination');
       await selectRadio(fixture.page, 'chat-target', 'existing-chat');
       await app.clickButton('Select chat');
       await fixture.page.waitForSelector('input[placeholder="Search chats..."]');
       await fixture.page.$eval('input[placeholder="Search chats..."]', (element) => {
         element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       });
-      await fixture.page.waitForSelector('[data-slot="scheduled-prompt-field"] textarea');
-      await app.fill('[data-slot="scheduled-prompt-field"] textarea', 'Synthetic five-minute follow-up.');
-      await app.waitForButtonEnabled('Save Prompt');
-      await fixture.page.$eval('[data-slot="scheduled-prompt-field"] textarea', (element) => {
+      await tab(fixture.page, 'Prompt');
+      await fixture.page.waitForSelector('#scheduled-prompt-text');
+      await app.fill('#scheduled-prompt-text', 'Synthetic five-minute follow-up.');
+      await app.waitForButtonEnabled('Save');
+      await fixture.page.$eval('#scheduled-prompt-text', (element) => {
         element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
       });
+      await app.waitForText('Saved');
+      await app.clickButton('Back to scheduled prompts');
       await app.waitForText('Synthetic five-minute follow-up.');
       const created = (await integration.client.getScheduledPrompts()).prompts;
       expect(created).toHaveLength(2);
@@ -152,8 +169,8 @@ describe('Lightpanda minute scheduling', () => {
       await app.clickButton('More actions');
       await app.waitForMenuItemEnabled('Scheduled prompts');
       await app.clickMenuItem('Scheduled prompts');
-      await app.waitForButtonEnabled('Add Prompt');
-      await app.clickButton('Add Prompt');
+      await app.waitForButtonEnabled('New');
+      await app.clickButton('New');
       await fixture.page.waitForFunction(
         (projectPath) =>
           document.querySelector<HTMLInputElement>('#scheduled-project-path')?.value ===
@@ -161,17 +178,19 @@ describe('Lightpanda minute scheduling', () => {
         { timeout: 20_000 },
         fixture.integration.dirs.project,
       );
-      await app.waitForText('Defaults are evaluated when each scheduled chat is created.');
-      await app.waitForText('Current preview');
+      await tab(fixture.page, 'Destination');
+      await fixture.page.waitForSelector('[title="Defaults are evaluated when each scheduled chat is created."]');
       await waitForTextSequence(fixture.page, '[data-slot="new-chat-preamble-pill"]', [
         'Scheduled alpha rules',
         'Scheduled beta rules',
       ]);
+      await tab(fixture.page, 'Prompt');
       await app.fill(
-        '[data-slot="scheduled-prompt-field"] textarea',
+        '#scheduled-prompt-text',
         'Synthetic scheduled preamble task.',
       );
 
+      await tab(fixture.page, 'Destination');
       await clickOnNextFrame(fixture.page, '[data-slot="new-chat-preambles-configure"]');
       await waitForTextSequence(fixture.page, '[data-slot="chat-preamble-selection-row-title"]', [
         ...initialCatalog.preambles.map((preamble) => preamble.title),
@@ -219,7 +238,7 @@ describe('Lightpanda minute scheduling', () => {
 
       await app.clickButton('Manage preambles');
       await fixture.page.waitForSelector('[data-slot="preambles-scroll-body"]');
-      expect(await fixture.page.$('[data-slot="scheduled-prompt-field"] textarea')).not.toBeNull();
+      expect(await fixture.page.$('#scheduled-prompt-text')).not.toBeNull();
       await app.clickButton('Close', { last: true });
       await fixture.page.waitForFunction(
         () => {
@@ -247,13 +266,12 @@ describe('Lightpanda minute scheduling', () => {
         'Scheduled beta rules',
         'Scheduled alpha rules',
       ]);
-      await app.waitForText(
-        'This ordered selection is reused when each scheduled chat is created.',
-      );
-      await app.waitForButtonEnabled('Save Prompt');
-      await app.clickButton('Save Prompt');
+      await fixture.page.waitForSelector('[title="This ordered selection is reused when each scheduled chat is created."]');
+      await app.waitForButtonEnabled('Save');
+      await app.clickButton('Save');
+      await app.waitForText('Saved');
+      await app.clickButton('Back to scheduled prompts');
       await app.waitForText('Synthetic scheduled preamble task.');
-      await app.waitForText('2 preambles selected');
 
       const saved = (await fixture.integration.client.getScheduledPrompts()).prompts.find(
         (prompt) => prompt.prompt === 'Synthetic scheduled preamble task.',
@@ -266,10 +284,9 @@ describe('Lightpanda minute scheduling', () => {
         },
       });
 
-      await app.clickButton('Edit prompt');
-      await app.waitForText(
-        'This ordered selection is reused when each scheduled chat is created.',
-      );
+      await clickOnNextFrame(fixture.page, 'article button[aria-label^="Edit "]');
+      await tab(fixture.page, 'Destination');
+      await fixture.page.waitForSelector('[title="This ordered selection is reused when each scheduled chat is created."]');
       await waitForTextSequence(fixture.page, '[data-slot="new-chat-preamble-pill"]', [
         'Scheduled beta rules',
         'Scheduled alpha rules',

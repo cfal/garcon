@@ -86,7 +86,10 @@ export class NewChatFormState {
 	#thinkingModeTouched = false;
 	#executionDefaults: RemoteExecutionDefaults | null = null;
 	#startupRecents: RecentAgentSetting[] = [];
-	#startupSelectionAutomatic = true;
+	#startupSelectionAutomatic = $state(true);
+	get startupSelectionAutomatic(): boolean {
+		return this.#startupSelectionAutomatic;
+	}
 	#startupSelectionPending = true;
 
 	chatTags = $state.raw<string[]>([]);

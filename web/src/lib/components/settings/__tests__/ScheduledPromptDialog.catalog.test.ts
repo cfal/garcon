@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createExecutorStartupFixture, executorStartupSnapshot } from '$lib/chat/new-chat/__tests__/executor-startup-fixture';
+import {
+	createExecutorStartupFixture,
+	executorStartupSnapshot,
+} from '$lib/chat/new-chat/__tests__/executor-startup-fixture';
 import { remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import { AppShellStore } from '$lib/stores/app-shell.svelte';
@@ -8,17 +11,30 @@ import { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatListEntry } from '$shared/chat-list';
-import type { ScheduledPrompt, ScheduledPromptsDetails, ScheduledPromptsMutationResponse } from '$shared/scheduled-prompts';
-import ScheduledPromptEditorHost from '../ScheduledPromptEditorHost.svelte';
-import { ScheduledPromptsStore, type ScheduledPromptsStoreDeps } from '$lib/scheduling/scheduled-prompts-store.svelte';
-import ScheduledPromptDialog from '../ScheduledPromptDialog.svelte';
+import type {
+	ScheduledPrompt,
+	ScheduledPromptsDetails,
+	ScheduledPromptsMutationResponse,
+} from '$shared/scheduled-prompts';
+import ScheduledPromptEditorHost from '../../scheduled-prompts/ScheduledPromptsDialog.svelte';
+import {
+	ScheduledPromptsStore,
+	type ScheduledPromptsStoreDeps,
+} from '$lib/scheduling/scheduled-prompts-store.svelte';
+
 import { expandSnippet } from '$lib/api/snippets';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
 
 vi.mock('$lib/api/snippets', () => ({ expandSnippet: vi.fn() }));
 
-const snippet = { id: 'synthetic-snippet', shortName: 'command', template: 'printf {{project_path}}',
-	defaultArguments: '', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+const snippet = {
+	id: 'synthetic-snippet',
+	shortName: 'command',
+	template: 'printf {{project_path}}',
+	defaultArguments: '',
+	createdAt: '2026-01-01T00:00:00.000Z',
+	updatedAt: '2026-01-01T00:00:00.000Z',
+};
 
 let prompts: ScheduledPromptsStore;
 let deps: ReturnType<typeof createExecutorStartupFixture>;
@@ -27,7 +43,7 @@ let settings: LocalSettingsStore;
 let snippets: ReturnType<typeof createSnippetsStore>;
 let preambles: ReturnType<typeof createPreamblesStore>;
 vi.mock('$lib/context', async (original) => ({
-	...await original<typeof import('$lib/context')>(),
+	...(await original<typeof import('$lib/context')>()),
 	getScheduledPrompts: () => prompts,
 	getMinuteClock: () => ({ currentTime: new Date('2099-01-01T00:00:00.000Z') }),
 	getModelCatalog: () => deps.modelCatalog,
@@ -35,15 +51,20 @@ vi.mock('$lib/context', async (original) => ({
 	getRemoteSettings: () => deps.remoteSettings,
 	getLocalSettings: () => settings,
 	getChatSessions: () => sessions,
-	getAppShell: () => new AppShellStore(),
+	getAppShell: () => shell,
 	getSnippets: () => snippets,
 	getPreambles: () => preambles,
 }));
-vi.mock('../ScheduledNewChatComposer.svelte', async () => import('./ScheduledPromptDialogTestStub.svelte'));
 
-afterEach(() => { cleanup(); settings?.destroy(); vi.restoreAllMocks(); });
+afterEach(() => {
+	cleanup();
+	settings?.destroy();
+	vi.restoreAllMocks();
+});
 
+let shell: AppShellStore;
 function existingSchedule() {
+	shell = new AppShellStore();
 	localStorage.clear();
 	deps = createExecutorStartupFixture();
 	const snapshot = executorStartupSnapshot();
@@ -54,34 +75,56 @@ function existingSchedule() {
 	snippets = createSnippetsStore({ get: async () => ({ revision: 1, snippets: [snippet] }) });
 	preambles = createPreamblesStore({ get: async () => ({ revision: 0, preambles: [] }) });
 	const chat = {
-		id: '1791420000000010', agentId: 'claude', executorId: remoteExecutor.id,
-		model: 'worker-default', title: 'Synthetic remote chat', projectPath: '/workspace',
+		id: '1791420000000010',
+		agentId: 'claude',
+		executorId: remoteExecutor.id,
+		model: 'worker-default',
+		title: 'Synthetic remote chat',
+		projectPath: '/workspace',
 		agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
-		orderGroup: 'normal', tags: [], permissionMode: 'default', thinkingMode: 'none',
-		activity: { createdAt: null, lastActivityAt: null, lastReadAt: null }, preview: { lastMessage: '' },
-		isPinned: false, isArchived: false, isActive: false, isProcessing: false, processingPhase: null,
-		isUnread: false, activityStatus: null, canReloadFromNativeHistory: false, parentChatId: null, lineage: null, agentOwnershipEpoch: 'epoch-1',
+		orderGroup: 'normal',
+		tags: [],
+		permissionMode: 'default',
+		thinkingMode: 'none',
+		activity: { createdAt: null, lastActivityAt: null, lastReadAt: null },
+		preview: { lastMessage: '' },
+		isPinned: false,
+		isArchived: false,
+		isActive: false,
+		isProcessing: false,
+		processingPhase: null,
+		isUnread: false,
+		activityStatus: null,
+		canReloadFromNativeHistory: false,
+		parentChatId: null,
+		lineage: null,
+		agentOwnershipEpoch: 'epoch-1',
 	} satisfies ChatListEntry;
 	sessions.upsertFromServer([chat]);
 	const prompt: ScheduledPrompt = {
-		id: 'synthetic-schedule', enabled: true, prompt: '  echo {{chat_id}}  \n',
+		id: 'synthetic-schedule',
+		enabled: true,
+		prompt: '  echo {{chat_id}}  \n',
 		schedule: { type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' },
-		createdAt: '2029-01-01T00:00:00.000Z', updatedAt: '2029-01-01T00:00:00.000Z',
+		createdAt: '2029-01-01T00:00:00.000Z',
+		updatedAt: '2029-01-01T00:00:00.000Z',
 		target: { type: 'existing-chat', chatId: chat.id, busyBehavior: 'queue' },
 	};
 	return prompt;
 }
 
-function renderExistingSchedule() {
-	const prompt = existingSchedule();
-	const onSave = vi.fn();
-	render(ScheduledPromptDialog, { open: true, scheduledPrompt: prompt,
-		currentTime: new Date('2099-01-01T00:00:00.000Z'), onSave, onClose: vi.fn() });
+async function renderExistingSchedule(prompt = existingSchedule()) {
+	const onSave = vi.fn().mockResolvedValue({
+		success: true,
+		snapshot: { revision: 2, prompts: [{ ...prompt, name: 'Edited' }], runLog: [] },
+	});
+	await renderEditor(prompt, { update: onSave });
+	await fireEvent.input(screen.getByLabelText(/Task name|Name/), { target: { value: 'Edited' } });
 	return { prompt, onSave };
 }
 
 it('allows cold existing remote schedules without waiting for inventory and retains literal template controls', async () => {
-	const { prompt, onSave } = renderExistingSchedule();
+	const prompt = existingSchedule();
 	const metadata = deps.remoteCatalog.agentMetadata;
 	metadata.claude!.executionPolicy = 'literal';
 	deps.remoteCatalog.agentMetadata = {};
@@ -92,33 +135,51 @@ it('allows cold existing remote schedules without waiting for inventory and reta
 		deps.remoteCatalog.agentMetadata = metadata;
 		deps.remoteCatalog.lastValidatedAt = Date.now();
 	});
+	const { onSave } = await renderExistingSchedule(prompt);
 	await waitFor(() => expect(deps.remoteCatalog.refreshIfStale).toHaveBeenCalled());
-	const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save Prompt' });
+	const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
 	expect(save.disabled).toBe(false);
 	await fireEvent.click(save);
-	expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ prompt: prompt.prompt }));
+	expect(onSave).toHaveBeenCalledWith(
+		expect.objectContaining({
+			scheduledPrompt: expect.objectContaining({ prompt: prompt.prompt }),
+		}),
+	);
 	discovery.resolve();
-	await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save Prompt' }).disabled).toBe(false));
+	await waitFor(() =>
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true),
+	);
 	expect(screen.getByRole('button', { name: 'Insert variable' })).toBeTruthy();
-	expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' }).value).toBe(prompt.prompt);
+	expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' }).value).toBe(
+		prompt.prompt,
+	);
 });
 
 it('cancels pending scheduled snippets when the same target changes execution policy', async () => {
-	const { prompt } = renderExistingSchedule();
+	const { prompt } = await renderExistingSchedule();
 	const pending = Promise.withResolvers<Awaited<ReturnType<typeof expandSnippet>>>();
 	vi.mocked(expandSnippet).mockReturnValueOnce(pending.promise);
 	await screen.findByRole('textbox', { name: 'Prompt' });
-	await fireEvent.click(screen.getByRole('button', { name: 'Insert Snippet' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Snippets' }));
 	await fireEvent.click(await screen.findByRole('option', { name: /^command/ }));
 	await waitFor(() => expect(expandSnippet).toHaveBeenCalledOnce());
 	deps.remoteCatalog.agentMetadata = {
 		...deps.remoteCatalog.agentMetadata,
 		claude: { ...deps.remoteCatalog.agentMetadata.claude!, executionPolicy: 'literal' },
 	};
-	await waitFor(() => expect(vi.mocked(expandSnippet).mock.calls[0][1]?.signal?.aborted).toBe(true));
-	pending.resolve({ success: true, source: 'snippet', sourceId: snippet.id, sourceUpdatedAt: snippet.updatedAt,
-		shortName: snippet.shortName, contextExecutorId: remoteExecutor.id, contextProjectPath: '/workspace',
-		expandedText: 'Must not replace the command draft' });
+	await waitFor(() =>
+		expect(vi.mocked(expandSnippet).mock.calls[0][1]?.signal?.aborted).toBe(true),
+	);
+	pending.resolve({
+		success: true,
+		source: 'snippet',
+		sourceId: snippet.id,
+		sourceUpdatedAt: snippet.updatedAt,
+		shortName: snippet.shortName,
+		contextExecutorId: remoteExecutor.id,
+		contextProjectPath: '/workspace',
+		expandedText: 'Must not replace the command draft',
+	});
 	await pending.promise;
 	const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
 	expect(input.value).toBe(prompt.prompt);
@@ -126,8 +187,8 @@ it('cancels pending scheduled snippets when the same target changes execution po
 });
 
 it('ignores composing save shortcuts while the schedule is valid', async () => {
-	const { onSave } = renderExistingSchedule();
-	const save = await screen.findByRole<HTMLButtonElement>('button', { name: 'Save Prompt' });
+	const { onSave } = await renderExistingSchedule();
+	const save = await screen.findByRole<HTMLButtonElement>('button', { name: 'Save' });
 	await waitFor(() => expect(save.disabled).toBe(false));
 	const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
 	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, isComposing: true });
@@ -138,12 +199,33 @@ it('ignores composing save shortcuts while the schedule is valid', async () => {
 });
 
 it('retains fields but blocks click and keyboard retries after unknown creation', async () => {
-	const { prompt, onSave } = renderExistingSchedule();
-	onSave.mockRejectedValue(new ApiMutationOutcomeUnknownError('Check Scheduled prompts before creating another.'));
-	const save = await screen.findByRole<HTMLButtonElement>('button', { name: 'Save Prompt' });
+	const prompt = existingSchedule();
+	const onSave = vi.fn();
+	prompts = new ScheduledPromptsStore({
+		create: onSave,
+		get: async () => ({
+			snapshot: { revision: 1, prompts: [], runLog: [] },
+			workflowPromptIds: [],
+		}),
+	});
+	prompts.applySnapshot({ revision: 1, prompts: [], runLog: [] });
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'create', initialExistingChatId: '1791420000000010' },
+		onClose: vi.fn(),
+	});
+	const draft = await screen.findByRole('textbox', { name: 'Prompt' });
+	await fireEvent.input(draft, { target: { value: prompt.prompt } });
+	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
+	await fireEvent.input(screen.getByLabelText('Date'), { target: { value: '2099-01-02' } });
+	await fireEvent.click(screen.getByRole('tab', { name: 'Prompt' }));
+	onSave.mockRejectedValue(
+		new ApiMutationOutcomeUnknownError('Check Scheduled prompts before creating another.'),
+	);
+	const save = await screen.findByRole<HTMLButtonElement>('button', { name: 'Save' });
 	await waitFor(() => expect(save.disabled).toBe(false));
 	await fireEvent.click(save);
-	await waitFor(() => expect(save.disabled).toBe(true));
+	await screen.findByText('Check Scheduled prompts before creating another.');
+	expect(save.disabled).toBe(true);
 	const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
 	expect(input.value).toBe(prompt.prompt);
 	await fireEvent.click(save);
@@ -157,7 +239,8 @@ function renderEditor(prompt: ScheduledPrompt, mutations: ScheduledPromptsStoreD
 	prompts = new ScheduledPromptsStore(mutations);
 	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
 	render(ScheduledPromptEditorHost, {
-		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
+		request: { kind: 'edit', initialPrompt: prompt },
+		onClose: vi.fn(),
 	});
 	return screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
 }
@@ -166,7 +249,8 @@ it('preserves the draft on pause and blocks stale edits after another client cha
 	const prompt = existingSchedule();
 	const paused = { ...prompt, enabled: false };
 	const setEnabled = vi.fn(async () => ({
-		success: true as const, snapshot: { revision: 2, prompts: [paused], runLog: [] },
+		success: true as const,
+		snapshot: { revision: 2, prompts: [paused], runLog: [] },
 	}));
 	const update = vi.fn();
 	const input = await renderEditor(prompt, { setEnabled, update });
@@ -176,10 +260,14 @@ it('preserves the draft on pause and blocks stale edits after another client cha
 	await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
 	expect(setEnabled).toHaveBeenCalledWith({ expectedRevision: 1, id: prompt.id, enabled: false });
 	expect(input.value).toBe('Unsaved text');
-	const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save Prompt' });
+	const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
 	prompts.applySnapshot({ revision: 3, prompts: [{ ...paused }], runLog: [] });
 	await waitFor(() => expect(save.disabled).toBe(false));
-	prompts.applySnapshot({ revision: 4, prompts: [{ ...paused, prompt: 'External edit' }], runLog: [] });
+	prompts.applySnapshot({
+		revision: 4,
+		prompts: [{ ...paused, prompt: 'External edit' }],
+		runLog: [],
+	});
 	await waitFor(() => expect(save.disabled).toBe(true));
 	expect(input.value).toBe('Unsaved text');
 	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
@@ -202,10 +290,16 @@ it('does not accept an external edit that overtakes the pause response', async (
 	const toggle = screen.getByRole<HTMLButtonElement>('switch');
 	await fireEvent.click(toggle);
 	expect(toggle.disabled).toBe(true);
-	expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' }).disabled).toBe(true);
+	expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' }).disabled).toBe(
+		true,
+	);
 	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
 	expect(update).not.toHaveBeenCalled();
-	prompts.applySnapshot({ revision: 3, prompts: [{ ...paused, prompt: 'Other edit' }], runLog: [] });
+	prompts.applySnapshot({
+		revision: 3,
+		prompts: [{ ...paused, prompt: 'Other edit' }],
+		runLog: [],
+	});
 	pending.resolve({ success: true, snapshot: { revision: 2, prompts: [paused], runLog: [] } });
 	expect(await screen.findByRole('button', { name: 'Discard edits and reload' })).toBeTruthy();
 	expect(input.value).toBe('Unsaved text');
@@ -220,14 +314,24 @@ it('preserves draft fields on a refused resume and guards removal confirmation a
 	await fireEvent.input(input, { target: { value: '' } });
 	await fireEvent.click(screen.getByRole('switch'));
 	expect(await screen.findByText('Cannot resume this task')).toBeTruthy();
+	expect(screen.getByRole('button', { name: /Still needed: a prompt/ })).toBeTruthy();
+	await fireEvent.input(input, { target: { value: 'Restored' } });
+	expect(screen.queryByText('Cannot resume this task')).toBeNull();
+	await fireEvent.input(input, { target: { value: '' } });
 	const removeButton = screen.getByRole('button', { name: 'Remove prompt' });
 	await fireEvent.click(removeButton);
 	const dialog = () => screen.findByRole('dialog', { name: 'Remove Scheduled Prompt' });
 	await fireEvent.click(within(await dialog()).getByRole('button', { name: 'Cancel' }));
 	expect(input.value).toBe('');
 	await fireEvent.click(removeButton);
-	const confirm = within(await dialog()).getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' });
-	prompts.applySnapshot({ revision: 2, prompts: [{ ...prompt, name: 'Renamed task' }], runLog: [] });
+	const confirm = within(await dialog()).getByRole<HTMLButtonElement>('button', {
+		name: 'Remove prompt',
+	});
+	prompts.applySnapshot({
+		revision: 2,
+		prompts: [{ ...prompt, name: 'Renamed task' }],
+		runLog: [],
+	});
 	await waitFor(() => expect(confirm.disabled).toBe(true));
 	expect(remove).not.toHaveBeenCalled();
 });
@@ -235,23 +339,36 @@ it('preserves draft fields on a refused resume and guards removal confirmation a
 it('warns before permanent pause, never offers edit or resume, and permits removal', async () => {
 	const prompt = existingSchedule();
 	const paused = { ...prompt, enabled: false };
-	const setEnabled = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
-		success: true, snapshot: { revision: 2, prompts: [paused], runLog: [] },
-	});
-	const remove = vi.fn().mockResolvedValue({ success: true, snapshot: { revision: 3, prompts: [], runLog: [] } });
+	const setEnabled = vi
+		.fn()
+		.mockRejectedValueOnce(new Error('Offline'))
+		.mockResolvedValueOnce({
+			success: true,
+			snapshot: { revision: 2, prompts: [paused], runLog: [] },
+		});
+	const remove = vi
+		.fn()
+		.mockResolvedValue({ success: true, snapshot: { revision: 3, prompts: [], runLog: [] } });
 	prompts = new ScheduledPromptsStore({ setEnabled, remove });
 	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] }, [prompt.id]);
 	const onClose = vi.fn();
-	render(ScheduledPromptEditorHost, { request: { kind: 'workflow-prompt', initialPrompt: prompt }, onClose });
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'workflow-prompt', initialPrompt: prompt },
+		onClose,
+	});
 	expect(await screen.findByText(/cannot edit it or resume it after pausing/)).toBeTruthy();
-	expect(screen.queryByRole('button', { name: 'Save Prompt' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 	expect(setEnabled).not.toHaveBeenCalled();
 	const pause = screen.getByRole('button', { name: 'Pause permanently' });
 	await fireEvent.click(pause);
 	expect(await screen.findByText('Offline')).toBeTruthy();
 	await fireEvent.click(pause);
-	expect(await screen.findByText('Paused')).toBeTruthy();
-	expect(setEnabled).toHaveBeenLastCalledWith({ expectedRevision: 1, id: prompt.id, enabled: false });
+	expect(await screen.findAllByText('Paused')).toBeTruthy();
+	expect(setEnabled).toHaveBeenLastCalledWith({
+		expectedRevision: 1,
+		id: prompt.id,
+		enabled: false,
+	});
 	expect(screen.queryByRole('switch')).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Pause permanently' })).toBeNull();
 	await fireEvent.click(screen.getByRole('button', { name: 'Remove prompt' }));
@@ -261,43 +378,418 @@ it('warns before permanent pause, never offers edit or resume, and permits remov
 	expect(remove).toHaveBeenCalledWith({ expectedRevision: 2, id: prompt.id });
 });
 
-it.each(['edit', 'workflow-prompt'] as const)('waits for verified details after invalidation between picker and %s editor', async kind => {
-	const prompt = existingSchedule();
-	const workflowPromptIds = kind === 'workflow-prompt' ? [prompt.id] : [];
-	const pending = Promise.withResolvers<ScheduledPromptsDetails>();
-	const get = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
-		snapshot: { revision: 2, prompts: [prompt], runLog: [] }, workflowPromptIds,
-	});
-	const byChatId = { '1791420000000010': { enabled: 1, total: 1 } };
-	const getSummary = vi.fn().mockResolvedValueOnce({ revision: 1, byChatId }).mockResolvedValueOnce({ revision: 2, byChatId });
-	prompts = new ScheduledPromptsStore({ get, getSummary });
-	await prompts.loadSummaryInBackground();
-	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] }, workflowPromptIds);
-	const closePicker = prompts.watchDetails();
-	closePicker();
-	await prompts.refreshIfLoaded();
-	expect(getSummary).toHaveBeenCalledTimes(2);
-	expect(prompts.snapshot).toBeNull();
-	render(ScheduledPromptEditorHost, { request: { kind, initialPrompt: prompt }, onClose: vi.fn() });
-	const assertUnverified = () => {
+it.each(['edit', 'workflow-prompt'] as const)(
+	'waits for verified details after invalidation between picker and %s editor',
+	async (kind) => {
+		const prompt = existingSchedule();
+		const workflowPromptIds = kind === 'workflow-prompt' ? [prompt.id] : [];
+		const pending = Promise.withResolvers<ScheduledPromptsDetails>();
+		const get = vi
+			.fn()
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce({
+				snapshot: { revision: 2, prompts: [prompt], runLog: [] },
+				workflowPromptIds,
+			});
+		const byChatId = { '1791420000000010': { enabled: 1, total: 1 } };
+		const getSummary = vi
+			.fn()
+			.mockResolvedValueOnce({ revision: 1, byChatId })
+			.mockResolvedValueOnce({ revision: 2, byChatId });
+		prompts = new ScheduledPromptsStore({ get, getSummary });
+		await prompts.loadSummaryInBackground();
+		prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] }, workflowPromptIds);
+		const closePicker = prompts.watchDetails();
+		closePicker();
+		await prompts.refreshIfLoaded();
+		expect(getSummary).toHaveBeenCalledTimes(2);
+		expect(prompts.snapshot).toBeNull();
+		render(ScheduledPromptEditorHost, {
+			request: { kind, initialPrompt: prompt },
+			onClose: vi.fn(),
+		});
+		const assertUnverified = () => {
+			expect(screen.queryByText(/has been removed or has already run/)).toBeNull();
+			expect(
+				screen.getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' }).disabled,
+			).toBe(true);
+			if (kind === 'edit') {
+				expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+				expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(true);
+			} else {
+				expect(screen.queryByRole('button', { name: 'Pause permanently' })).toBeNull();
+			}
+		};
+		expect(await screen.findByText('Loading scheduled prompts...')).toBeTruthy();
+		assertUnverified();
+		pending.reject(new Error('Offline'));
+		expect(await screen.findByText('Offline')).toBeTruthy();
+		assertUnverified();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		const name = kind === 'edit' ? 'Remove prompt' : 'Pause permanently';
+		await waitFor(() =>
+			expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(false),
+		);
 		expect(screen.queryByText(/has been removed or has already run/)).toBeNull();
-		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' }).disabled).toBe(true);
-		if (kind === 'edit') {
-			expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save Prompt' }).disabled).toBe(true);
-			expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(true);
-		} else {
-			expect(screen.queryByRole('button', { name: 'Pause permanently' })).toBeNull();
-		}
-	};
-	expect(await screen.findByText('Loading scheduled prompts...')).toBeTruthy();
-	assertUnverified();
+		prompts.applySnapshot({ revision: 3, prompts: [], runLog: [] }, []);
+		expect(await screen.findByText(/has been removed or has already run/)).toBeTruthy();
+	},
+);
+
+it('keeps a direct draft across all tabs and asks before returning to the list', async () => {
+	const prompt = existingSchedule();
+	const input = await renderEditor(prompt, {});
+	await fireEvent.input(input, { target: { value: 'Pending draft' } });
+	for (const name of ['Schedule', 'Destination', 'Runs', 'Prompt'])
+		await fireEvent.click(screen.getByRole('tab', { name }));
+	expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' }).value).toBe(
+		'Pending draft',
+	);
+	await fireEvent.click(screen.getByRole('button', { name: 'Back to scheduled prompts' }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+	expect(await screen.findByRole('button', { name: 'New' })).toBeTruthy();
+});
+
+it('names the unavailable agent of a saved new-chat prompt and leads to Destination', async () => {
+	const prompt = existingSchedule();
+	await renderEditor(
+		{
+			...prompt,
+			target: {
+				type: 'new-chat',
+				executorId: remoteExecutor.id,
+				agentId: 'retired-agent',
+				projectPath: '/workspace',
+				model: 'worker-saved',
+				apiProviderId: null,
+				modelEndpointId: null,
+				modelProtocol: null,
+				permissionMode: 'default',
+				thinkingMode: 'none',
+				agentSettingsById: {},
+				tags: [],
+				preambleChoice: { mode: 'defaults' },
+			},
+		},
+		{},
+	);
+	await fireEvent.click(
+		await screen.findByRole('button', { name: /selected agent is not available/ }),
+	);
+	expect(screen.getByRole('tab', { name: 'Destination' }).getAttribute('aria-selected')).toBe(
+		'true',
+	);
+	expect(screen.getByText('Saved')).toBeTruthy();
+});
+
+it('takes the writer to missing fields and preserves input when close is cancelled', async () => {
+	existingSchedule();
+	prompts = new ScheduledPromptsStore();
+	prompts.applySnapshot({ revision: 1, prompts: [], runLog: [] });
+	const close = vi.fn();
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'create', initialExistingChatId: null },
+		onClose: close,
+	});
+	expect(screen.queryByRole('tab', { name: 'Runs' })).toBeNull();
+	const tab = async (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+	await tab('Schedule');
+	await fireEvent.input(screen.getByLabelText('Date'), { target: { value: '2099-01-02' } });
+	await tab('Destination');
+	await fireEvent.click(screen.getByRole('radio', { name: 'Existing chat' }));
+	await fireEvent.click(screen.getByRole('button', { name: /Still needed: a prompt/ }));
+	const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	expect(document.activeElement).toBe(draft);
+	await fireEvent.input(draft, { target: { value: 'Keep this' } });
+	await fireEvent.click(screen.getByRole('button', { name: /Still needed: a chat/ }));
+	expect(screen.getByRole('tab', { name: 'Destination' }).getAttribute('aria-selected')).toBe(
+		'true',
+	);
+	await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+	await tab('Prompt');
+	expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' }).value).toBe(
+		'Keep this',
+	);
+	expect(close).not.toHaveBeenCalled();
+});
+
+it('retains the submitted draft when another writer overtakes the save response', async () => {
+	const prompt = existingSchedule();
+	const pending = Promise.withResolvers<ScheduledPromptsMutationResponse>();
+	const update = vi.fn(() => pending.promise);
+	const input = await renderEditor(prompt, { update });
+	await fireEvent.input(input, { target: { value: 'My edit' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await waitFor(() => expect(update).toHaveBeenCalledOnce());
+	prompts.applySnapshot({
+		revision: 3,
+		prompts: [{ ...prompt, prompt: 'Other edit' }],
+		runLog: [],
+	});
+	pending.resolve({
+		success: true,
+		snapshot: { revision: 2, prompts: [{ ...prompt, prompt: 'My edit' }], runLog: [] },
+	});
+	expect(await screen.findByRole('button', { name: 'Discard edits and reload' })).toBeTruthy();
+	expect(input.value).toBe('My edit');
+	expect(prompts.prompts[0].prompt).toBe('Other edit');
+});
+
+it.each(['tray', 'link'])('guards a second request from the %s', async (source) => {
+	const prompt = existingSchedule();
+	const input = await renderEditor(prompt, {});
+	await fireEvent.input(input, { target: { value: 'My draft' } });
+	const next = () =>
+		source === 'tray'
+			? shell.openScheduledPromptEditor({ kind: 'create', initialExistingChatId: null }, vi.fn())
+			: shell.openScheduledPrompts(prompt.id);
+	next();
+	expect(shell.scheduledPromptEditor).toBeNull();
+	expect(shell.scheduledPromptFocusId).toBeNull();
+	await fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+	expect(input.isConnected && input.value).toBe('My draft');
+	next();
+	await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+	if (source === 'tray')
+		expect(
+			(await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' })).value,
+		).toBe('');
+	else expect(await screen.findByRole('button', { name: 'New' })).toBeTruthy();
+});
+
+it('keeps changes during save and follows the returned next run', async () => {
+	const prompt = existingSchedule();
+	const pending = Promise.withResolvers<ScheduledPromptsMutationResponse>();
+	const update = vi.fn(() => pending.promise);
+	const input = await renderEditor(prompt, { update });
+	await fireEvent.input(input, { target: { value: 'Sent' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await waitFor(() => expect(update).toHaveBeenCalledOnce());
+	await fireEvent.input(input, { target: { value: 'Later' } });
+	pending.resolve({
+		success: true,
+		snapshot: {
+			revision: 2,
+			prompts: [
+				{
+					...prompt,
+					prompt: 'Sent',
+					schedule: { type: 'once', nextRunAt: new Date(2099, 0, 4, 10).toISOString() },
+				},
+			],
+			runLog: [],
+		},
+	});
+	await waitFor(() => expect(prompts.prompts[0].prompt).toBe('Sent'));
+	expect(input.value).toBe('Later');
+	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
+	expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2099-01-04');
+	await fireEvent.click(screen.getByRole('button', { name: 'Back to scheduled prompts' }));
+	expect(await screen.findByRole('button', { name: 'Discard' })).toBeTruthy();
+});
+
+it('prevents permanently pausing a changed workflow prompt', async () => {
+	const prompt = existingSchedule();
+	const setEnabled = vi.fn();
+	prompts = new ScheduledPromptsStore({ setEnabled });
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] }, [prompt.id]);
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'workflow-prompt', initialPrompt: prompt },
+		onClose: vi.fn(),
+	});
+	const pause = await screen.findByRole('button', { name: 'Pause permanently' });
+	prompts.applySnapshot({ revision: 2, prompts: [{ ...prompt, prompt: 'Changed' }], runLog: [] }, [
+		prompt.id,
+	]);
+	await fireEvent.click(pause);
+	expect(setEnabled).not.toHaveBeenCalled();
+	prompts.applySnapshot({ revision: 3, prompts: [], runLog: [] }, []);
+	await screen.findByText(/has been removed or has already run/);
+	const back = screen.getByRole('button', { name: 'Back to scheduled prompts' });
+	await waitFor(() => expect(document.activeElement).toBe(back));
+});
+
+it('blocks closing during permanent pause', async () => {
+	const prompt = existingSchedule();
+	const pending = Promise.withResolvers<ScheduledPromptsMutationResponse>();
+	const setEnabled = vi.fn(() => pending.promise);
+	prompts = new ScheduledPromptsStore({ setEnabled });
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] }, [prompt.id]);
+	const onClose = vi.fn();
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'workflow-prompt', initialPrompt: prompt },
+		onClose,
+	});
+	await fireEvent.click(await screen.findByRole('button', { name: 'Pause permanently' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+	expect(onClose).not.toHaveBeenCalled();
 	pending.reject(new Error('Offline'));
 	expect(await screen.findByText('Offline')).toBeTruthy();
-	assertUnverified();
-	await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-	const name = kind === 'edit' ? 'Save Prompt' : 'Pause permanently';
-	await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(false));
-	expect(screen.queryByText(/has been removed or has already run/)).toBeNull();
-	prompts.applySnapshot({ revision: 3, prompts: [], runLog: [] }, []);
-	expect(await screen.findByText(/has been removed or has already run/)).toBeTruthy();
+});
+
+function repeating(): ScheduledPrompt {
+	return {
+		...existingSchedule(),
+		schedule: {
+			type: 'recurring',
+			nextRunAt: new Date(2099, 0, 2, 9).toISOString(),
+			intervalMinutes: 15,
+			endAt: null,
+		},
+	};
+}
+
+it.each([false, true])('adopts a run while editing with a changed time of %s', async (edited) => {
+	const prompt = repeating();
+	const advanced = {
+		...prompt,
+		schedule: { ...prompt.schedule, nextRunAt: new Date(2099, 0, 2, 10).toISOString() },
+		updatedAt: '2099-01-02T09:45:00.000Z',
+	};
+	const update = vi.fn().mockResolvedValue({
+		success: true,
+		snapshot: { revision: 3, prompts: [{ ...advanced, prompt: 'Edited' }], runLog: [] },
+	});
+	const input = await renderEditor(prompt, { update });
+	await fireEvent.input(input, { target: { value: 'Edited' } });
+	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
+	const time = document.querySelector<HTMLInputElement>('input[type=time]')!;
+	if (edited) await fireEvent.input(time, { target: { value: '11:00' } });
+	prompts.applySnapshot({ revision: 2, prompts: [advanced], runLog: [] });
+	await waitFor(() => expect(time.value).toBe(edited ? '11:00' : '10:00'));
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await waitFor(() =>
+		expect(update).toHaveBeenCalledWith(
+			expect.objectContaining({
+				expectedRevision: 2,
+				scheduledPrompt: expect.objectContaining({
+					prompt: 'Edited',
+					schedule: expect.objectContaining({
+						firstRunAtUtc: new Date(2099, 0, 2, edited ? 11 : 10).toISOString(),
+					}),
+				}),
+			}),
+		),
+	);
+});
+
+it('keeps a shifted cadence in conflict', async () => {
+	const prompt = repeating();
+	await renderEditor(prompt, {});
+	prompts.applySnapshot({
+		revision: 2,
+		prompts: [
+			{
+				...prompt,
+				schedule: { ...prompt.schedule, nextRunAt: new Date(2099, 0, 2, 9, 16).toISOString() },
+			},
+		],
+		runLog: [],
+	});
+	expect(await screen.findByRole('button', { name: 'Discard edits and reload' })).toBeTruthy();
+});
+
+it('replaces a save error with a link to the missing prompt', async () => {
+	const input = await renderEditor(existingSchedule(), {
+		update: vi.fn().mockRejectedValue(new Error('Offline')),
+	});
+	await fireEvent.input(input, { target: { value: 'Change' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await screen.findByText('Offline');
+	await fireEvent.input(input, { target: { value: '' } });
+	expect(screen.queryByText('Offline')).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: /Still needed: a prompt/ }));
+	expect(document.activeElement).toBe(input);
+});
+
+it('marks and focuses the offending interval or end date', async () => {
+	await renderEditor(repeating(), {});
+	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
+	const interval = screen.getByRole('spinbutton');
+	await fireEvent.input(interval, { target: { value: '0' } });
+	await fireEvent.click(screen.getByRole('button', { name: /whole-number interval/ }));
+	expect(document.activeElement).toBe(interval);
+	expect(interval.getAttribute('aria-invalid')).toBe('true');
+	await fireEvent.input(interval, { target: { value: '15' } });
+	await fireEvent.click(screen.getByRole('radio', { name: 'On a date' }));
+	const end = screen.getByLabelText('End date');
+	await fireEvent.input(end, { target: { value: '2099-01-01' } });
+	await fireEvent.click(screen.getByRole('button', { name: /end date must/ }));
+	expect(document.activeElement).toBe(end);
+	expect(end.getAttribute('aria-invalid')).toBe('true');
+	expect(document.getElementById('scheduled-prompt-date')?.hasAttribute('aria-invalid')).toBe(
+		false,
+	);
+});
+
+it('names a vanished chat on the prompt tab and focuses the chat picker', async () => {
+	const prompt = existingSchedule();
+	await renderEditor(
+		{ ...prompt, target: { type: 'existing-chat', chatId: 'missing', busyBehavior: 'skip' } },
+		{},
+	);
+	expect(screen.getByRole('button', { name: /Destination Chat no longer exists/ })).toBeTruthy();
+	await fireEvent.click(screen.getByRole('button', { name: /Destination: Chat no longer exists/ }));
+	expect(document.activeElement?.id).toBe('scheduled-prompt-chat');
+});
+
+it('keeps each tab connected to its panel', async () => {
+	await renderEditor(existingSchedule(), {});
+	for (const tab of screen.getAllByRole('tab')) {
+		const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+		expect(panel?.getAttribute('role')).toBe('tabpanel');
+		expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+	}
+});
+
+it('keeps a refused save visible when a run advances until the next user edit', async () => {
+	const prompt = repeating();
+	const update = vi.fn(async () => {
+		prompts.applySnapshot({
+			revision: 2,
+			prompts: [
+				{
+					...prompt,
+					schedule: { ...prompt.schedule, nextRunAt: new Date(2099, 0, 2, 10).toISOString() },
+				},
+			],
+			runLog: [],
+		});
+		throw new Error('Refused');
+	});
+	const input = await renderEditor(prompt, { update });
+	await fireEvent.input(input, { target: { value: 'Changed' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await waitFor(() =>
+		expect(document.querySelector<HTMLInputElement>('input[type=time]')?.value).toBe('10:00'),
+	);
+	expect(screen.getByText('Refused')).toBeTruthy();
+	await fireEvent.input(input, { target: { value: 'Changed again' } });
+	expect(screen.queryByText('Refused')).toBeNull();
+});
+
+it('follows the next run returned when an overdue repeating prompt resumes', async () => {
+	const prompt = { ...repeating(), enabled: false };
+	const resumed = {
+		...prompt,
+		enabled: true,
+		schedule: { ...prompt.schedule, nextRunAt: new Date(2099, 0, 5, 11).toISOString() },
+	};
+	const setEnabled = vi
+		.fn()
+		.mockResolvedValue({
+			success: true,
+			snapshot: { revision: 2, prompts: [resumed], runLog: [] },
+		});
+	await renderEditor(prompt, { setEnabled });
+	await fireEvent.click(screen.getByRole('switch'));
+	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
+	await waitFor(() =>
+		expect(document.querySelector<HTMLInputElement>('#scheduled-prompt-date')?.value).toBe(
+			'2099-01-05',
+		),
+	);
+	expect(document.querySelector<HTMLInputElement>('#scheduled-prompt-time')?.value).toBe('11:00');
+	expect(screen.getByText('Saved')).toBeTruthy();
 });

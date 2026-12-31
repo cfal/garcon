@@ -47,7 +47,7 @@ function renderEditor(items: Snippet[] = [snippet]) {
 async function openArguments(shortName = 'review') {
 	const prompt = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
 	prompt.setSelectionRange(prompt.value.length, prompt.value.length);
-	await fireEvent.click(screen.getByRole('button', { name: 'Insert Snippet' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Snippets' }));
 	await fireEvent.click(await screen.findByRole('option', { name: new RegExp(`^${shortName}`) }));
 	return screen.findByRole('dialog', { name: `Arguments for /snippet ${shortName}` });
 }
@@ -145,7 +145,13 @@ describe('scheduled prompt snippet interactions', () => {
 
 		snippets.applySnapshot({
 			revision: 2,
-			snippets: [{ ...localSnippet, template: 'Updated {{arguments}}', updatedAt: '2026-01-02T00:00:00.000Z' }],
+			snippets: [
+				{
+					...localSnippet,
+					template: 'Updated {{arguments}}',
+					updatedAt: '2026-01-02T00:00:00.000Z',
+				},
+			],
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Insert snippet' }));
 

@@ -8,7 +8,6 @@
 	} from '$shared/preambles';
 	import { onMount, onDestroy, untrack, tick } from 'svelte';
 	import { Tabs } from 'bits-ui';
-	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
 	import {
@@ -38,7 +37,7 @@
 	import { RUNTIME_TEMPLATE_VARIABLES } from '$shared/template-tokens';
 	import type { Preamble, PreambleDefinitionInput } from '$shared/preambles';
 	import { canonicalLfText } from '$lib/workflows/source/workflow-source-offsets.js';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import LibraryEditorHeader from '../shared/LibraryEditorHeader.svelte';
 	import Braces from '@lucide/svelte/icons/braces';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
@@ -96,11 +95,9 @@
 	let storage = $state<ReturnType<typeof PreambleStoragePanel>>();
 	export const hasChanges = () => form.hasChanges || Boolean(storage?.hasChanges());
 	export const writing = () => form.saving || Boolean(storage?.writing());
-	let backButton: HTMLButtonElement;
 	const host = new CompositeRendererProvider();
 	onMount(() => {
 		void host.attach();
-		backButton.focus();
 		if (file) void readFile(file);
 		return () => host.detach();
 	});
@@ -250,18 +247,16 @@
 	);
 </script>
 
-<Dialog.Header
-	class="min-h-12 shrink-0 flex-row items-center gap-2 border-b py-2 ps-3 pe-12 sm:gap-4 sm:pe-20"
+<LibraryEditorHeader
+	{onBack}
+	title={preamble ? m.preambles_edit_title() : m.preambles_add_title()}
+	backLabel={m.preambles_back()}
+	saved={!!preamble}
+	{blocked}
+	changed={form.hasChanges}
+	saving={form.saving}
+	onSave={() => void save()}
 >
-	<Dialog.Title class="sr-only"
-		>{preamble ? m.preambles_edit_title() : m.preambles_add_title()}</Dialog.Title
-	>
-	<button
-		bind:this={backButton}
-		class="grid size-8 shrink-0 place-items-center rounded-md border hover:bg-muted"
-		aria-label={m.preambles_back()}
-		onclick={onBack}><ArrowLeft class="size-4" /></button
-	>
 	<input
 		class="min-w-0 flex-1 rounded-md border bg-background px-2.5 py-1.5 text-base font-medium sm:max-w-md sm:pointer-fine:text-sm"
 		id="preamble-title"
@@ -270,13 +265,7 @@
 		disabled={form.saving}
 		bind:value={form.title}
 	/>
-	<span class="hidden flex-1 text-xs text-muted-foreground sm:block"
-		>{form.hasChanges ? m.canvas_unsaved() : preamble ? m.canvas_saved() : ''}</span
-	>
-	<Button size="sm" disabled={blocked} onclick={() => void save()}
-		>{form.saving ? m.common_saving() : m.common_save()}</Button
-	>
-</Dialog.Header>
+</LibraryEditorHeader>
 
 <Tabs.Root class="flex min-h-0 flex-1 flex-col" bind:value={tab}>
 	<div class="flex shrink-0 items-center justify-between gap-1 border-b px-2 sm:px-4">

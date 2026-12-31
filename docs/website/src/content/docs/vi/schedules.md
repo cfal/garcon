@@ -7,7 +7,7 @@ Prompt theo lịch giữ cấu hình thực thi tương lai trên bộ điều k
 
 ## Tạo lịch chạy {#create-a-schedule}
 
-Mở **Thao tác khác > Prompt theo lịch**. Chọn đích, prompt, chế độ chạy một lần hay lặp lại, và việc cần làm nếu cuộc trò chuyện hiện có đang bận. Hãy kiểm tra trình thực thi hiển thị trong biểu mẫu và danh sách trước khi lưu.
+Mở **Thao tác khác > Prompt theo lịch**. Chọn đích, prompt, chế độ chạy một lần hay lặp lại, và việc cần làm nếu cuộc trò chuyện hiện có đang bận. Hãy kiểm tra trình thực thi hiển thị trong biểu mẫu và danh sách trước khi lưu. Sau khi lưu, trình soạn vẫn mở. Dùng mũi tên để quay lại danh sách hoặc mở **Các lần chạy** để xem lịch sử của prompt.
 
 Để gửi prompt trì hoãn trong một cuộc trò chuyện đã tồn tại, hãy dùng:
 
@@ -17,9 +17,9 @@ Mở **Thao tác khác > Prompt theo lịch**. Chọn đích, prompt, chế đ�
 
 Khoảng thời gian dùng ngày, giờ và phút theo thứ tự, như `1d2h30m`, không có khoảng trắng. Độ trễ một lần nằm trong khoảng từ một phút đến 365 ngày. Chu kỳ lặp do tác nhân tạo hỗ trợ từ một phút đến 3.650 ngày. Thời điểm xác định rõ yêu cầu giá trị có kèm múi giờ; thời điểm kết thúc của lịch lặp được tính cả mốc cuối.
 
-Nếu cuộc trò chuyện đang bận, có đầu vào đang chờ hoặc hàng đợi đang tạm dừng, **Xếp vào hàng đợi** lưu đầu vào để gửi sau còn **Bỏ qua lần gửi này** bỏ lần kích hoạt đó. Trình soạn mặc định chọn **Xếp vào hàng đợi** cho lịch mới nhắm vào cuộc trò chuyện đã có. Tạm dừng lịch không làm thay đổi đầu vào đã nằm trong hàng đợi.
+Nếu cuộc trò chuyện đang bận, có đầu vào đang chờ hoặc hàng đợi đang tạm dừng, **Chờ** lưu đầu vào để gửi sau còn **Bỏ qua** bỏ lần kích hoạt đó. Trình soạn mặc định chọn **Chờ** cho lịch mới nhắm vào cuộc trò chuyện đã có. Tạm dừng lịch không làm thay đổi đầu vào đã nằm trong hàng đợi.
 
-Trong mọi chế độ cuộc trò chuyện, **`/in` luôn bỏ qua việc gửi** khi cuộc trò chuyện đang bận, có đầu vào đang chờ hoặc hàng đợi đang tạm dừng (dùng quy tắc Bỏ qua lần gửi này). Hãy dùng trình soạn và chọn **Xếp vào hàng đợi** nếu bạn muốn prompt phải chờ.
+Trong mọi chế độ cuộc trò chuyện, **`/in` luôn bỏ qua việc gửi** khi cuộc trò chuyện đang bận, có đầu vào đang chờ hoặc hàng đợi đang tạm dừng (dùng quy tắc Bỏ qua). Hãy dùng trình soạn và chọn **Chờ** nếu bạn muốn prompt phải chờ.
 
 ## Lệnh Shell và Notes trì hoãn {#delayed-shell-commands-and-notes}
 

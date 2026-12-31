@@ -38,13 +38,14 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
       await page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true })
-        .getByRole('button', { name: 'Add Prompt', exact: true }).click();
+        .getByRole('button', { name: 'New', exact: true }).click();
       const editor = page.getByRole('dialog', { name: 'Add Scheduled Prompt', exact: true });
+      await editor.getByRole('tab', { name: 'Destination' }).click();
       if (client.executorId !== 'local') {
         await editor.locator('[data-executor-picker]').click();
         await page.getByRole('menuitemradio', { name: 'Integration worker', exact: true }).click();
       }
-      const input = editor.getByRole('textbox', { name: 'Project Path', exact: true });
+      const input = editor.locator('#scheduled-project-path');
       const success = editor.locator('[data-slot="project-path-field"] .text-status-success-foreground');
       await browserExpect(input).toHaveValue(root);
       await browserExpect(success).toBeVisible();
@@ -111,10 +112,9 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         }
         await page.setViewportSize({ width: 1440, height: 900 });
       }
-      await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await editor.getByRole('button', { name: 'Close', exact: true }).click();
+      if (client.executorId !== 'local') await page.getByRole('button', { name: 'Discard', exact: true }).click();
       await browserExpect(editor).toHaveCount(0);
-      await page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true })
-        .getByRole('button', { name: 'Close', exact: true }).first().click();
       expect((await client.listChats()).sessions).toEqual([]);
       assertNoBrowserErrors();
     }, undefined, { executionBackend });

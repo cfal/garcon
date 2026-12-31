@@ -13,11 +13,15 @@
 	import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
-	import ScheduledPromptField from '../ScheduledPromptField.svelte';
-	import { scheduledPromptVariables } from '../prompt-template-variables';
+	import ScheduledPromptField from '../../scheduled-prompts/ScheduledPromptText.svelte';
 
 	let { snippets, preambles }: { snippets: SnippetsStore; preambles: PreamblesStore } = $props();
-	let prompt = $state('Before ');
+	let form = $state({
+		prompt: 'Before ',
+		promptError: null,
+		promptTransformPending: false,
+		targetType: 'new-chat' as const,
+	});
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	const localSettings = new LocalSettingsStore();
 	setAppShell(new AppShellStore());
@@ -31,16 +35,14 @@
 <svelte:window onkeydowncapture={(event) => transientLayers.handleEscape(event)} />
 <div inert={transientLayers.makesMainInert}>
 	<ScheduledPromptField
-		{prompt}
-		promptError={null}
-		variables={scheduledPromptVariables('new-chat')}
-		surface="composer"
-		onPromptChange={(value) => (prompt = value)}
-		onPromptKeydown={() => {}}
+		{form}
+		snippetTrigger=";;"
+		snippetContextKey="test"
+		onKeydown={() => {}}
 		snippetContext={{
 			type: 'scheduled-prompt',
 			target: { type: 'new-chat', projectPath: '/repo' },
 		}}
 	/>
 </div>
-<output data-testid="prompt-draft">{prompt}</output>
+<output data-testid="prompt-draft">{form.prompt}</output>

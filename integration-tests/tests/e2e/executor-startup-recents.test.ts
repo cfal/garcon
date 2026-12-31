@@ -108,10 +108,12 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await app.clickButton('More actions');
       await app.waitForMenuItemEnabled('Scheduled prompts');
       await app.clickMenuItem('Scheduled prompts');
-      await app.waitForButtonEnabled('Add Prompt');
-      await app.clickButton('Add Prompt');
+      await app.waitForButtonEnabled('New');
+      await app.clickButton('New');
+      await app.waitForButtonEnabled('Destination');
+      await app.clickButton('Destination');
       await expectTarget('#scheduled-project-path', 'Integration worker', executionDirs.project);
-      await app.clickButton('Cancel', { last: true });
+      await app.clickButton('Close', { last: true });
       expect((await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings')).recentAgentSettings).toEqual(snapshot.recentAgentSettings);
 
       const nextLocalChatId = fixture.integration.newChatId();

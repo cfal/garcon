@@ -226,7 +226,8 @@ export class ScheduledPromptsStore {
 				expectedRevision: snapshot.revision,
 				scheduledPrompt: definition,
 			});
-			return apply(result.snapshot);
+			apply(result.snapshot);
+			return result.snapshot;
 		} catch (error) {
 			if (error instanceof ApiMutationOutcomeUnknownError) {
 				await this.#loadPromise?.catch(() => {});
@@ -250,7 +251,8 @@ export class ScheduledPromptsStore {
 				id,
 				scheduledPrompt: definition,
 			});
-			return apply(result.snapshot);
+			apply(result.snapshot);
+			return result.snapshot;
 		} catch (error) {
 			await this.#refreshAfterConflict(error);
 			throw error;

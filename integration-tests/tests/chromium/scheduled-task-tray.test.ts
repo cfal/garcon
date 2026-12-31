@@ -181,8 +181,10 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await page.getByRole('button', { name: 'Create new task' }).click();
       const create = page.getByRole('dialog', { name: 'Add Scheduled Prompt' });
       await create.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Synthetic reminder');
-      await create.getByRole('button', { name: 'Save Prompt' }).click();
-      await expect(create).toHaveCount(0);
+      await create.getByRole('button', { name: 'Save' }).click();
+      await expect(edit).toBeVisible();
+      await edit.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(edit).toHaveCount(0);
       await expect(overview).toHaveCount(0);
       await expect(tasks).toBeFocused();
       const saved = (await client.getScheduledPrompts()).prompts;
@@ -207,7 +209,9 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await expect(prompt).toHaveValue('Changed draft');
       await toggle.click();
       await expect(toggle).toBeChecked();
-      await edit.getByRole('button', { name: 'Save Prompt' }).click();
+      await edit.getByRole('button', { name: 'Save' }).click();
+      await expect(edit.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+      await edit.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(edit).toHaveCount(0);
       expect((await client.getScheduledPrompts()).prompts[0]).toMatchObject({ enabled: true, prompt: 'Changed draft' });
 

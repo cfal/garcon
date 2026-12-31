@@ -5,7 +5,7 @@ import type {
 } from '$shared/scheduled-prompts';
 import * as m from '$lib/paraglide/messages.js';
 import {
-	formatScheduledInstant,
+	formatNearbyInstant,
 	formatScheduledTime,
 	localCalendarDayOffset,
 } from './local-schedule';
@@ -54,7 +54,7 @@ export function scheduledInstantLabel(value: string, now = new Date()): string {
 		case 1:
 			return m.scheduled_prompts_tomorrow_at({ time });
 		default:
-			return formatScheduledInstant(value);
+			return formatNearbyInstant(value, now);
 	}
 }
 

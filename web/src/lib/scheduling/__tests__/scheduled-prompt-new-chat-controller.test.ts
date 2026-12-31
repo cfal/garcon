@@ -10,7 +10,7 @@ function fixture() {
 	const render = vi.fn<NonNullable<ScheduledPromptNewChatControllerDeps['render']>>(() => pending.promise);
 	const open = vi.fn();
 	const deps = {
-		active: true as boolean, newChatRequestId: 0, open, render,
+		newChatRequestId: 0, open, render,
 		startupFor: vi.fn(() => scheduledPromptStartup(task, undefined, undefined)),
 	} satisfies ScheduledPromptNewChatControllerDeps;
 	const controller = new ScheduledPromptNewChatController(deps);
@@ -39,10 +39,9 @@ describe('scheduled prompt new-chat preparation', () => {
 		expect(controller.isOpening).toBe(false);
 	});
 
-	it.each(['closed', 'superseded', 'cancelled'] as const)('ignores late rendering after %s', async reason => {
+	it.each(['superseded', 'cancelled'] as const)('ignores late rendering after %s', async reason => {
 		const { task, deps, render, controller, open, resolve } = fixture();
 		const opening = controller.open(task);
-		if (reason === 'closed') deps.active = false;
 		if (reason === 'superseded') deps.newChatRequestId += 1;
 		if (reason === 'cancelled') controller.cancel();
 		resolve();

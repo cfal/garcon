@@ -27,8 +27,7 @@
 
 	const lazyWorkflowModal = () => import('../workflows/WorkflowModal.svelte');
 	const lazySettings = () => import('../settings/Settings.svelte');
-	const lazyScheduledEditor = () => import('../settings/ScheduledPromptEditorHost.svelte');
-	const lazyScheduledPrompts = () => import('../settings/ScheduledPromptsDialog.svelte');
+	const lazyScheduledPrompts = () => import('../scheduled-prompts/ScheduledPromptsDialog.svelte');
 	const lazyPreambles = () => import('../preambles/PreamblesSection.svelte');
 	const lazyChatPreambleSelection = () => import('../preambles/ChatPreambleSelectionDialog.svelte');
 	const lazySnippets = () => import('../snippets/SnippetsDialog.svelte');
@@ -861,31 +860,15 @@
 	</LazyDialog>
 {/if}
 
-{#if appShell.showScheduledPrompts}
-	<LazyDialog
-		load={lazyScheduledPrompts}
-		label={m.scheduled_prompts_title()}
-		onClose={() => appShell.closeScheduledPrompts()}
-	>
+{#if appShell.showScheduledPrompts || appShell.scheduledPromptEditor}
+	{@const request = appShell.scheduledPromptEditor}
+	{@const close = () =>
+		request ? appShell.closeScheduledPromptEditor(request) : appShell.closeScheduledPrompts()}
+	<LazyDialog load={lazyScheduledPrompts} label={m.scheduled_prompts_title()} onClose={close}>
 		{#snippet children({ default: ScheduledPromptsDialog })}
-			<ScheduledPromptsDialog />
+			<ScheduledPromptsDialog {request} onClose={close} />
 		{/snippet}
 	</LazyDialog>
-{/if}
-
-{#if appShell.scheduledPromptEditor}
-	{@const request = appShell.scheduledPromptEditor}
-	{#key request}
-		<LazyDialog
-			load={lazyScheduledEditor}
-			label={request.kind === 'create' ? m.scheduled_prompts_add_title() : m.scheduled_prompts_edit_title()}
-			onClose={() => appShell.closeScheduledPromptEditor(request)}
-		>
-			{#snippet children({ default: Editor })}
-				<Editor {request} onClose={() => appShell.closeScheduledPromptEditor(request)} />
-			{/snippet}
-		</LazyDialog>
-	{/key}
 {/if}
 
 {#if appShell.showPreambles}
