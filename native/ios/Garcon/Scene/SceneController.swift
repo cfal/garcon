@@ -115,6 +115,7 @@ final class SceneController: UIViewController {
         reveal?.cancel()
         cover.isHidden = true
         chooser.view.endEditing(true)
+        chooser.model.error = nil
         chooser.view.isHidden = true
         chooserVisible = false
         retryTarget = nil
