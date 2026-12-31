@@ -52,6 +52,19 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
+    func focus(_ query: XCUIElementQuery, _ label: String) -> XCUIElement {
+        let input = hittable(query, label, timeout: 20)
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<3 {
+            input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            let expectation = XCTNSPredicateExpectation(predicate: focused, object: input)
+            if XCTWaiter.wait(for: [expectation], timeout: 10) == .completed { return input }
+        }
+        XCTFail("\(label) has no keyboard focus")
+        return input
+    }
+
+    @MainActor
     func visibleEnabled(_ query: XCUIElementQuery, timeout: TimeInterval = 20) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
@@ -93,8 +106,7 @@ class LauncherTestCase: XCTestCase {
         let query = field("Server URL")
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
-            let input = hittable(query, "URL field", timeout: 20)
-            input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            let input = focus(query, "URL field")
             let current = input.value as? String ?? ""
             if !current.isEmpty && current != "https://garcon.example.com/" {
                 input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
@@ -147,8 +159,7 @@ final class LauncherTests: LauncherTestCase {
     private func addServer(_ url: String, named name: String) {
         hittable(button("Add Server"), "Add Server", timeout: 15).tap()
         enterInitialURL(url)
-        hittable(field("Name"), "Name field", timeout: 15).tap()
-        hittable(field("Name"), "Name field", timeout: 15).typeText(name)
+        focus(field("Name"), "Name field").typeText(name)
         hittable(button("Connect"), "Connect", timeout: 15).tap()
     }
 
@@ -210,8 +221,7 @@ final class LauncherTests: LauncherTestCase {
         let current = hittable(row("127.0.0.1"), "Current server", timeout: 15)
         swipe(current, action: "Edit")
         expectFieldValue(fixtureURL)
-        hittable(field("Name"), "Name field", timeout: 15).tap()
-        hittable(field("Name"), "Name field", timeout: 15).typeText("Synthetic")
+        focus(field("Name"), "Name field").typeText("Synthetic")
         hittable(button("Save"), "Save server", timeout: 15).tap()
         XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: 15))
         XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
