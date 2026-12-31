@@ -222,7 +222,8 @@ final class SceneController: UIViewController {
     }
 
     private var isLiveTarget: Bool {
-        chooser.model.status.target?.deployment.url == live?.deployment.url
+        guard let target = chooser.model.status.target else { return false }
+        return target.deployment.url == live?.deployment.url
     }
 
     private var retryingLive: Bool {

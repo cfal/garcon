@@ -104,13 +104,13 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func setLive(_ active: Bool) {
         guard !isRetired else { return }
+        if !active { webView.endEditing(true) }
         isLive = active
         webView.isUserInteractionEnabled = active
         webView.accessibilityElementsHidden = !active
         if active {
             publishEnvironment()
         } else {
-            webView.endEditing(true)
             resetInput()
         }
         onEvent?(self, .inputChanged)
@@ -225,7 +225,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func receive(_ message: WKScriptMessage) {
         guard !isRetired, message.webView === webView, lastCommitted != nil,
-              trustedSource(mainFrame: message.frameInfo.isMainFrame, request: message.frameInfo.request),
+              trustedSource(message.frameInfo),
               let payload = message.body as? String else { return }
         switch (message.name, payload) {
         case ("garconWindow", "close"):
@@ -284,14 +284,14 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         return true
     }
 
-    private func trustedSource(mainFrame: Bool, request: URLRequest?) -> Bool {
-        guard mainFrame, let text = request?.url?.absoluteString,
+    private func trustedSource(_ frame: WKFrameInfo) -> Bool {
+        guard frame.isMainFrame, let text = frame.request.url?.absoluteString,
               let url = CanonicalURL.parse(text) else { return false }
         return deployment.allows(url)
     }
 
     private func openNewWindow(_ action: WKNavigationAction) {
-        guard canInteract, trustedSource(mainFrame: action.sourceFrame.isMainFrame, request: action.sourceFrame.request),
+        guard canInteract, trustedSource(action.sourceFrame),
               action.request.httpMethod == "GET", !action.shouldPerformDownload, let url = action.request.url,
               let target = CanonicalURL.parse(url.absoluteString), popup != target.text else { return }
         popup = target.text
@@ -345,7 +345,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .reload: event = .reload
         case .prompt: event = .external(url)
         }
-        guard trustedSource(mainFrame: action.sourceFrame.isMainFrame, request: action.sourceFrame.request), canInteract else { return }
+        guard trustedSource(action.sourceFrame), canInteract else { return }
         deferred { session in
             if session.canInteract { session.onEvent?(session, event) }
         }

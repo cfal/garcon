@@ -94,20 +94,19 @@ final class SelectionStore {
     }
 
     func saveScene(_ id: String, deployment: Deployment, url: CanonicalURL) throws {
+        let name = recents.contains(deployment.url.text) ? names[deployment.url.text] : scene(id)?.name
         if let old = scene(id), old.deploymentURL == deployment.url.text, old.lastURL == url.text,
-           old.name == names[deployment.url.text] {
+           old.name == name {
             return
         }
         var next = saved
         next.scenes.removeAll { $0.id == id }
-        next.scenes.append(SavedScene(id: id, deploymentURL: deployment.url.text, lastURL: url.text,
-                                      name: names[deployment.url.text]))
+        next.scenes.append(SavedScene(id: id, deploymentURL: deployment.url.text, lastURL: url.text, name: name))
         next.scenes = Array(next.scenes.suffix(Self.sceneLimit))
         try persist(next)
     }
 
     func removeScene(_ id: String) throws {
-        guard saved.scenes.contains(where: { $0.id == id }) else { return }
         saved.scenes.removeAll { $0.id == id }
         try persist(saved)
     }
