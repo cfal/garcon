@@ -374,12 +374,14 @@ jobs:
              | .version = (.key | split("iOS-")[1] | split("-") | map(tonumber))
              | select(.version >= [17, 4])]
             | max_by(.version) | .value // error("No iOS runtime >= 17.4")')
+          status=0
           for family in $FAMILIES; do
             device=$(jq -er --arg family "$family" '
               [.[] | select(.name | startswith($family))][0].udid
-              // error("Missing " + $family + " simulator on newest iOS runtime")' <<< "$devices")
-            xcodebuild test -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration debug -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
+              // error("Missing " + $family + " simulator on newest iOS runtime")' <<< "$devices") || { status=1; continue; }
+            xcodebuild test -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration debug -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO || status=1
           done
+          exit "$status"
 
   ios-swift-xcode27:
     runs-on: xcode-27

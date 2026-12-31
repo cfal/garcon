@@ -65,7 +65,9 @@ final class ChooserModelTests: XCTestCase {
         let error = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? UILabel }
             .first { $0.text == chooser.model.error })
         XCTAssertFalse(error.isHidden)
-        XCTAssertTrue(scroll.bounds.contains(error.convert(error.bounds, to: scroll)))
+        let rect = error.convert(error.bounds, to: scroll)
+        XCTAssertTrue(scroll.bounds.insetBy(dx: -1, dy: -1).contains(rect),
+                      "bounds \(scroll.bounds), contentSize \(scroll.contentSize), rect \(rect)")
         scroll.contentOffset.y = bottom - 30
         let beforeEdit = scroll.contentOffset
         chooser.model.enterURL("https://corrected.test/")

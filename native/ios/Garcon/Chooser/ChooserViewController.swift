@@ -192,8 +192,15 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             if previous?.status != model.status {
                 scroll.setContentOffset(.zero, animated: false)
             } else if model.status == .selection && !error.isHidden {
+                view.setNeedsLayout()
                 view.layoutIfNeeded()
-                scroll.scrollRectToVisible(error.convert(error.bounds, to: scroll), animated: false)
+                scroll.layoutIfNeeded()
+                let target = error.convert(error.bounds, to: scroll)
+                scroll.scrollRectToVisible(target, animated: false)
+                if target.maxY > scroll.bounds.maxY {
+                    let bottom = min(target.maxY, scroll.contentSize.height)
+                    scroll.contentOffset.y = max(0, bottom - scroll.bounds.height)
+                }
             }
             if let announcement = error.text ?? heading.text {
                 UIAccessibility.post(notification: .announcement, argument: announcement)

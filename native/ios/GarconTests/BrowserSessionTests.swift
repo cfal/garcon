@@ -9,6 +9,7 @@ private final class LoopbackServer {
     var hang = true
     var rejectRoot = false
     private let listener: NWListener
+    private var startup: Result<Void, Error>?
     private var connections: [NWConnection] = []
     private(set) var requests: [String] = []
     private(set) var base = ""
@@ -28,9 +29,24 @@ private final class LoopbackServer {
                 self.read(connection, Data())
             }
         }
+        listener.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self, self.startup == nil else { return }
+                switch state {
+                case .ready: self.startup = .success(())
+                case .failed(let error): self.startup = .failure(error)
+                case .cancelled: self.startup = .failure(CancellationError())
+                default: break
+                }
+            }
+        }
         listener.start(queue: .main)
-        try await eventually { self.listener.port != nil }
-        base = "http://127.0.0.1:\(try XCTUnwrap(listener.port).rawValue)/allowed/"
+        try await eventually { self.startup != nil }
+        try XCTUnwrap(startup).get()
+        guard let port = listener.port, port.rawValue != 0 else {
+            throw PolicyError("Ready listener has no assigned port.")
+        }
+        base = "http://127.0.0.1:\(port.rawValue)/allowed/"
     }
 
     func stop() {
@@ -261,17 +277,18 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testBridgeCanInterruptLiveReload() async throws {
-        let cases: [(String, [String])] = [
-            ("window.__GARCON_NATIVE__.lifecycle.requestReload()", ["reload"]),
-            ("window.__GARCON_NATIVE__.requestServerChooser()", ["chooser"]),
-            ("window.__GARCON_NATIVE__.lifecycle.reportReady()", []),
-            ("document.getElementById('outside').target = '_self'; document.getElementById('outside').click()", [])
+        let cases: [(String, [String], [String])] = [
+            ("window.__GARCON_NATIVE__.lifecycle.requestReload()", ["reload"], []),
+            ("window.__GARCON_NATIVE__.requestServerChooser()", ["chooser"], []),
+            ("window.__GARCON_NATIVE__.lifecycle.reportReady()", [], []),
+            ("document.getElementById('outside').target = '_self'; document.getElementById('outside').click()", [],
+             ["https://docs.example.test/guide"])
         ]
-        for (script, expected) in cases {
+        for (script, expected, external) in cases {
             let server = try LoopbackServer()
             defer { server.stop() }
             try await server.start()
-            let fixture = try SessionFixture(server, timeout: .seconds(1))
+            let fixture = try SessionFixture(server)
             let session = fixture.session
             defer { session.retire() }
             try await fixture.waitForDocument()
@@ -280,8 +297,9 @@ final class BrowserSessionTests: XCTestCase {
             session.reload()
             try await eventually { server.requests.contains("/allowed/hung") }
             try await session.runScript(script)
-            try await eventually { session.canInteract && fixture.actions == expected }
-            try await Task.sleep(for: .milliseconds(1100))
+            try await eventually { session.canInteract && fixture.actions == expected && fixture.external == external }
+            XCTAssertFalse(session.isLoading, script)
+            XCTAssertEqual(fixture.external, external, script)
             XCTAssertNil(fixture.failure, script)
             XCTAssertTrue(session.canInteract, script)
             XCTAssertEqual(fixture.actions, expected, script)
