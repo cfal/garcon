@@ -189,7 +189,12 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         recents.isHidden = fields.isHidden || model.recents.isEmpty
         if previous?.recents != model.recents || previous?.names != model.names { rebuildRecents() }
         if previous?.status != model.status || previous?.error != model.error || previous?.storageError != model.storageError {
-            scroll.setContentOffset(.zero, animated: false)
+            if previous?.status != model.status {
+                scroll.setContentOffset(.zero, animated: false)
+            } else if model.status == .selection && !error.isHidden {
+                view.layoutIfNeeded()
+                scroll.scrollRectToVisible(error.convert(error.bounds, to: scroll), animated: false)
+            }
             if let announcement = error.text ?? heading.text {
                 UIAccessibility.post(notification: .announcement, argument: announcement)
             }

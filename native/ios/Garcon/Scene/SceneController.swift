@@ -275,10 +275,13 @@ final class SceneController: UIViewController {
             chooser.model.enterName(liveName ?? "")
             presentChooser(.failed(reason))
         case .lost:
+            let wasRetryingLive = retryingLive
             session.retire()
             live = nil
             liveName = nil
-            if !chooserVisible {
+            if wasRetryingLive && candidate == nil {
+                presentChooser(.failed("Unable to load the server."))
+            } else if !chooserVisible {
                 chooser.model = ChooserModel()
                 presentChooser(.selection)
             } else { refreshChooser() }
