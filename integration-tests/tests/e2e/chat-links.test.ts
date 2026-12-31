@@ -3,6 +3,25 @@ import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
 describe('Lightpanda chat links', () => {
+  test('explains how to return an image outside the chat file root', async () => {
+    await withE2eFixture('chat-blocked-image', async ({ page, integration }) => {
+      const app = new SpaDriver(page, integration);
+      const chatId = integration.newChatId();
+      const started = await integration.client.startDirectChat({
+        chatId, content: '![Example](sandbox:/mnt/data/example.png)',
+        projectPath: integration.executionDirs.project, agent: integration.directAgents.openAi,
+      });
+      await integration.client.waitForTurnTerminal(chatId, started.turnId);
+      await app.openChat(chatId);
+      const selector = '[data-chat-message-type="assistant-message"] .markdown-image-error';
+      await page.waitForFunction(selector =>
+        document.querySelector(selector)?.textContent?.includes('outside the accessible folder'), {}, selector);
+      const message = await page.$eval(selector, element => element.textContent);
+      expect(message).toContain(integration.executionDirs.project);
+      expect(message).toContain('Ask the agent to save a copy');
+    });
+  });
+
   test('opens a referenced chat in the current workspace window', async () => {
     await withE2eFixture('chat-links', async (fixture) => {
       const app = new SpaDriver(fixture.page, fixture.integration);

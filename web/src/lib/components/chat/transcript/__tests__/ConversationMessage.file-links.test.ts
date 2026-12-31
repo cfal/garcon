@@ -15,6 +15,7 @@ import {
 } from '$shared/chat-types';
 import { parseChatId } from '$shared/chat-id';
 import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
+import { ApiError } from '$lib/api/client.js';
 import * as filesApi from '$lib/api/files.js';
 import ConversationMessageHost from './ConversationMessageHost.svelte';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
@@ -575,6 +576,7 @@ describe('ConversationMessage local images', () => {
 	});
 
 	it.each([
+		'sandbox:/mnt/data/example.png',
 		'/outside/capture.png',
 		'../../capture.png',
 		'file:///workspace/../outside.png',
@@ -585,10 +587,45 @@ describe('ConversationMessage local images', () => {
 			render(ConversationMessageHost, {
 				message: new AssistantMessage(TS, `![Capture](${href})`),
 			});
-			await waitFor(() => expect(screen.getByText('Unable to load image')).toBeTruthy());
+			expect(screen.getByText(/outside the accessible folder \/workspace/).textContent)
+				.toContain('Ask the agent to save a copy');
+			expect(screen.queryByRole('button', { name: 'Retry image Capture' })).toBeNull();
 			expect(filesApi.readContent).not.toHaveBeenCalled();
 		},
 	);
+
+	it('distinguishes a blocked sandbox image from a missing project copy on its executor', async () => {
+		vi.mocked(filesApi.readContent).mockRejectedValueOnce(
+			new ApiError(404, 'Missing', 'FILE_NOT_FOUND'),
+		);
+		render(ConversationMessageHost, {
+			message: new AssistantMessage(TS, '![Example](sandbox:/mnt/data/example.png)\n\n![Copy](example.png)'),
+			chatContext: { chatId: 'remote-chat', executorId: remoteExecutor.id, projectPath: '/worker/demo' },
+			executors: [
+				{ ...localExecutor, projectBasePath: '/mnt/data' },
+				{ ...remoteExecutor, executorServices: { ...remoteExecutor.executorServices, files: true } },
+			],
+		});
+		expect(screen.getByText(/outside the accessible folder \/worker/).textContent)
+			.toContain('relative path');
+		await screen.findByRole('button', { name: 'Retry image Copy' });
+		expect(screen.getByText('Unable to load image')).toBeTruthy();
+		expect(filesApi.readContent).toHaveBeenCalledExactlyOnceWith(
+			{ executorId: remoteExecutor.id, projectPath: '/worker', filePath: 'demo/example.png' },
+			{ signal: expect.any(AbortSignal), cache: 'no-store' },
+		);
+	});
+
+	it('explains an executor boundary rejection for an apparently in-root image', async () => {
+		vi.mocked(filesApi.readContent).mockRejectedValueOnce(
+			new ApiError(403, 'Outside root', 'FILE_OUTSIDE_ROOT'),
+		);
+		render(ConversationMessageHost, { message: new AssistantMessage(TS, content) });
+		await screen.findByText(/outside the accessible folder \/workspace/);
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry image Capture' }));
+		await screen.findByRole('img', { name: 'Capture' });
+		expect(screen.queryByText(/outside the accessible folder/)).toBeNull();
+	});
 
 	it('never falls back to Local for an unavailable remote executor', async () => {
 		render(ConversationMessageHost, {

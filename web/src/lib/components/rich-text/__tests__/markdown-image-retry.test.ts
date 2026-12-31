@@ -423,17 +423,15 @@ describe('Markdown image recovery', () => {
 		expect(disconnect).toHaveBeenCalledOnce();
 	});
 
-	it.each(['/outside/capture.png', 'notes.txt'])(
-		'offers no retry when the trusted resolver rejects %s',
-		async (href) => {
-			const resolver = vi.fn(resolveImageFile);
-			render(Markdown, { source: `![Capture](${href})`, resolveImageFile: resolver });
-			expect(screen.getByText('Unable to load image')).toBeTruthy();
-			expect(resolver).toHaveReturnedWith(null);
-			expect(screen.queryByRole('button')).toBeNull();
-			expect(filesApi.readContent).not.toHaveBeenCalled();
-		},
-	);
+	it.each([
+		['/outside/capture.png', /outside the accessible folder \/workspace/],
+		['notes.txt', /Unable to load image/],
+	] as const)('offers no retry when the trusted resolver rejects %s', (href, message) => {
+		render(Markdown, { source: `![Capture](${href})`, resolveImageFile });
+		expect(screen.getByText(message)).toBeTruthy();
+		expect(screen.queryByRole('button')).toBeNull();
+		expect(filesApi.readContent).not.toHaveBeenCalled();
+	});
 
 	it.each(['guide.md', 'https://example.com/guide'])(
 		'preserves exact text surrounding a link to %s',

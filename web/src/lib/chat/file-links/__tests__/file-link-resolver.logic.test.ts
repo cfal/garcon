@@ -32,9 +32,17 @@ describe('Markdown image file targets', () => {
 		});
 	});
 
+	it.each(['../../outside.png', '/outside.png', '/workspace/%2e%2e/example.png'])(
+		'reports the accessible root for blocked image %s',
+		(href) => {
+			expect(resolveImageFileTarget(href, { ...opts, ...context })).toEqual({
+				blockedReason: 'outside-root',
+				fileRootPath: opts.fileRootPath,
+			});
+		},
+	);
+
 	it.each([
-		'../../outside.png',
-		'/outside.png',
 		'notes.txt',
 		'https://example.com/a.png',
 		'data:image/png;base64,x',
@@ -80,7 +88,7 @@ describe('Markdown image file targets', () => {
 					fileRootPath,
 					sourceDirectoryPath: `${fileRootPath}/project`,
 				}),
-			).toBeNull();
+			).toEqual({ blockedReason: 'outside-root', fileRootPath: '//server/share/workspace' });
 		},
 	);
 

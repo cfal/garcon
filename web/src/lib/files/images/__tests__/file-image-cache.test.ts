@@ -337,7 +337,7 @@ describe('FileImageCache', () => {
 		expect(lease.image).toMatchObject({ url: 'blob:image-2', revision: 'v1:changed-again' });
 		expect(URL.revokeObjectURL).toHaveBeenCalledWith(oldImage.url);
 		lease.reportDisplayError(oldImage.url);
-		expect(lease.failed).toBe(false);
+		expect(lease.failure).toBeNull();
 	});
 
 	it('cancels refresh on last release while preserving the previous image', async () => {
@@ -387,7 +387,7 @@ describe('FileImageCache', () => {
 		expect(revision).toHaveBeenCalledTimes(2);
 	});
 
-	it.each(['missing', 'forbidden', 'content-type', 'decode'])(
+	it.each(['missing', 'forbidden', 'outside-root', 'content-type', 'decode'])(
 		'drops definitive %s failures instead of retaining obsolete content',
 		async (failure) => {
 			const { cache, revision, read, decode } = setup();
@@ -397,13 +397,15 @@ describe('FileImageCache', () => {
 			revision.mockResolvedValue({ status: 'ready', revision: 'v1:changed' });
 			if (failure === 'missing') revision.mockResolvedValue({ status: 'missing' });
 			if (failure === 'forbidden') revision.mockRejectedValue(new ApiError(403, 'Denied'));
+			if (failure === 'outside-root')
+				revision.mockRejectedValue(new ApiError(403, 'Denied', 'FILE_OUTSIDE_ROOT'));
 			if (failure === 'content-type')
 				read.mockResolvedValue({ ...result, blob: new Blob(['private'], { type: 'text/plain' }) });
 			if (failure === 'decode') decode.mockRejectedValue(new Error('Undecodable'));
 			await lease.ensureCurrent();
-			expect(lease.failed).toBe(true);
+			expect(lease.failure).toBe(failure === 'outside-root' ? 'outside-root' : 'unavailable');
 			expect(lease.image).toBeNull();
-			expect(cache.acquire(target).failed).toBe(false);
+			expect(cache.acquire(target).failure).toBeNull();
 		},
 	);
 
@@ -427,7 +429,7 @@ describe('FileImageCache', () => {
 		cache.destroy();
 		replacement.release();
 		expect(replacement.image).toBeNull();
-		expect(cache.acquire(target).failed).toBe(true);
+		expect(cache.acquire(target).failure).toBe('unavailable');
 		expect(vi.getTimerCount()).toBe(0);
 	});
 });

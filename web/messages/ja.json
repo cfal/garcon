@@ -1092,6 +1092,7 @@
 	"image_loading": "画像を読み込み中…",
 	"image_open": "画像「{name}」を開く",
 	"image_retry": "画像「{name}」を再試行",
+	"image_outside_root": "この画像はアクセス可能なフォルダー {root} の外にあります。プロジェクト内にコピーを保存し、相対パスで画像を埋め込むようエージェントに依頼してください。",
 	"image_unable_to_load": "画像を読み込めません",
 	"image_viewer_title": "添付画像",
 	"image_viewer_description": "ズームとパンができる拡大表示の画像",

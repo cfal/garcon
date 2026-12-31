@@ -12,6 +12,7 @@
 	} from '$lib/context/markdown-link-actions-context.js';
 	import {
 		FileImageCache,
+		type FileImageFailure,
 		type FileImageLease,
 	} from '$lib/files/images/file-image-cache.svelte.js';
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
@@ -41,7 +42,8 @@
 	});
 
 	const externalSource = $derived(href && /^(https?:)?\/\//i.test(href) ? href : undefined);
-	const file = $derived(href && !externalSource ? resolveImageFile?.(href) : null);
+	const resolution = $derived(href && !externalSource ? resolveImageFile?.(href) : null);
+	const file = $derived(resolution && 'executorId' in resolution ? resolution : null);
 	const executorId = $derived(file?.executorId);
 	const executorContextKey = $derived(file?.executorContextKey);
 	const projectPath = $derived(file?.projectPath);
@@ -73,16 +75,19 @@
 	let held = $state.raw<{ attempt: typeof attempt; lease: FileImageLease }>();
 	let placeholderSize = $state.raw<{ attempt: typeof attempt; width: number; height: number }>();
 	const size = $derived(placeholderSize?.attempt === attempt ? placeholderSize : undefined);
-	let failed = $state.raw<typeof attempt>();
+	let failed = $state.raw<{ attempt: typeof attempt; reason: FileImageFailure }>();
 	const lease = $derived(held?.attempt === attempt ? held.lease : undefined);
 	const source = $derived(externalSource ?? lease?.image?.url);
 	const externalRetryPending = $derived(
 		Boolean(externalSource && requestedRetry === attempt && loaded !== attempt),
 	);
+	const failure = $derived(failed?.attempt === attempt ? failed.reason : lease?.failure);
+	const blockedRoot = $derived.by(() => {
+		if (resolution && 'blockedReason' in resolution) return resolution.fileRootPath;
+		return failure === 'outside-root' ? projectPath : undefined;
+	});
 	const unavailable = $derived(
-		failed === attempt ||
-			(!externalSource &&
-				(!executorId || !projectPath || !filePath || !cache.available || lease?.failed)),
+		failure != null || (!externalSource && (!executorId || !projectPath || !filePath || !cache.available)),
 	);
 	const retryFailed = $derived(unavailable && requestedRetry === attempt && loaded !== attempt);
 
@@ -128,7 +133,7 @@
 				if (bounds.width > 0 && bounds.height > 0)
 					placeholderSize = { attempt: current, width: bounds.width, height: bounds.height };
 			}
-			if (acquired.failed) failed = current;
+			if (acquired.failure) failed = { attempt: current, reason: acquired.failure };
 			acquired.release();
 			acquired = undefined;
 			held = undefined;
@@ -208,7 +213,7 @@
 
 	function failImage(current: typeof attempt, url: string): void {
 		if (current !== attempt) return;
-		if (externalSource) failed = current;
+		if (externalSource) failed = { attempt: current, reason: 'unavailable' };
 		else lease?.reportDisplayError(url);
 	}
 
@@ -277,7 +282,9 @@
 		>
 			<CircleAlert class="size-3.5 shrink-0" aria-hidden="true" />
 			<span class="min-w-0 break-words">
-				<span class="block">{m.image_unable_to_load()}</span>
+				<span class="block [overflow-wrap:anywhere]">
+					{blockedRoot ? m.image_outside_root({ root: blockedRoot }) : m.image_unable_to_load()}
+				</span>
 				{#if imageName}
 					<span class="block text-xs [overflow-wrap:anywhere]">{imageName}</span>
 				{/if}

@@ -11,6 +11,14 @@ Open **Files** from the workspace add menu. Confirm the executor and directory, 
 
 Use file search and editor navigation for larger repositories. Directory listings and reads are bounded; a large tree or binary is not guaranteed to load as an unlimited text document. File mentions in chat use the same executor-qualified project context.
 
+To show a generated image in chat, ask the agent to save a PNG of up to 4 MiB as `example.png` in the chat’s project directory on its executor. Ask it to include this Markdown in its reply.
+
+```markdown
+![Example](example.png)
+```
+
+If the image is outside the accessible folder, ask for a copy in the project. A `sandbox:` link still uses the same folder limits.
+
 ## Edit safely
 
 Save from the editor or use Cmd/Ctrl+S while the file view is focused. Garcon uses revision-aware saves to detect changes made since the file was read. If an agent or another tool changed the file, compare current content before overwriting it.

@@ -1092,6 +1092,7 @@
 	"image_loading": "正在加载图片…",
 	"image_open": "打开图片 {name}",
 	"image_retry": "重试加载图片 {name}",
+	"image_outside_root": "此图片不在可访问的文件夹 {root} 内。请让智能体在项目中保存一份副本，并使用相对路径嵌入图片。",
 	"image_unable_to_load": "无法加载图片",
 	"image_viewer_title": "图片附件",
 	"image_viewer_description": "已展开的图片，带缩放和平移控件",

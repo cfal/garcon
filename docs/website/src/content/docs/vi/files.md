@@ -11,6 +11,14 @@ Mở **Tệp** từ menu thêm của không gian làm việc. Xác nhận trình
 
 Dùng tìm kiếm tệp và điều hướng trong trình soạn thảo cho các kho lớn hơn. Việc liệt kê thư mục và đọc tệp có giới hạn; một cây lớn hoặc tệp nhị phân không được bảo đảm tải như tài liệu văn bản không giới hạn. Việc nhắc tệp trong cuộc trò chuyện dùng cùng ngữ cảnh dự án gắn với trình thực thi đó.
 
+Để hiển thị ảnh đã tạo trong cuộc trò chuyện, hãy yêu cầu tác nhân lưu một tệp PNG tối đa 4 MiB dưới tên `example.png` trong thư mục dự án của cuộc trò chuyện trên trình thực thi tương ứng. Yêu cầu tác nhân đưa đoạn Markdown sau vào câu trả lời.
+
+```markdown
+![Example](example.png)
+```
+
+Nếu ảnh nằm ngoài thư mục có thể truy cập, hãy yêu cầu lưu một bản sao trong dự án. Liên kết `sandbox:` cũng chịu giới hạn truy cập thư mục này.
+
 ## Chỉnh sửa an toàn {#edit-safely}
 
 Lưu từ trình soạn thảo hoặc dùng Cmd/Ctrl+S khi khung xem tệp đang có tiêu điểm. Garcon dùng lưu theo phiên bản để phát hiện thay đổi đã xảy ra kể từ khi tệp được đọc. Nếu tác nhân hoặc công cụ khác đã đổi tệp, hãy so sánh nội dung hiện tại trước khi ghi đè lên.

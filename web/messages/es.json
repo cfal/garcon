@@ -1183,6 +1183,7 @@
 	"image_loading": "Cargando imagen…",
 	"image_open": "Abrir imagen {name}",
 	"image_retry": "Volver a cargar la imagen {name}",
+	"image_outside_root": "Esta imagen está fuera de la carpeta accesible {root}. Pide al agente que guarde una copia en el proyecto y la inserte usando una ruta relativa.",
 	"image_unable_to_load": "No se puede cargar la imagen",
 	"image_viewer_title": "Imagen adjunta",
 	"image_viewer_description": "Imagen ampliada con controles de zoom y desplazamiento",

@@ -89,6 +89,52 @@ test('Markdown images use authenticated file reads on the owning remote executor
   }, undefined, { executionBackend: 'remote-executor-dials', projectRoots: 'separate' });
 }, 60_000);
 
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+  test(`assistant images distinguish blocked, usable and invalid copies on ${executionBackend}`, async () => {
+    await withChromiumFixture(`markdown-artifacts-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }) => {
+      const { client, executionDirs, directAgents, garcon } = integration;
+      const project = join(executionDirs.project, 'demo');
+      await mkdir(project);
+      const png = await createImageBuffer(page, { width: 64, height: 32 });
+      const outside = join(executionDirs.root, 'example.png');
+      const inside = join(project, 'example.png');
+      await writeFile(outside, png);
+      await writeFile(inside, png);
+      await writeFile(join(project, 'invalid.png'), 'synthetic invalid image');
+      const chatId = integration.newChatId();
+      const started = await client.startDirectChat({
+        chatId, projectPath: project, agent: directAgents.openAi,
+        content: [
+          `![Blocked](sandbox:${outside})`,
+          '![Copy](example.png)',
+          `![In project](sandbox:${inside})`,
+          '![Invalid](invalid.png)',
+        ].join('\n\n'),
+      });
+      await client.waitForTurnTerminal(chatId, started.turnId);
+      const reads: string[] = [];
+      page.on('request', request => {
+        const { pathname, searchParams } = new URL(request.url());
+        if (pathname === '/api/v1/files/content') {
+          reads.push([searchParams.get('executorId'), searchParams.get('projectPath'), searchParams.get('path')].join(':'));
+        }
+      });
+      await page.goto(`${garcon.baseUrl}/chat/${chatId}`);
+      const assistant = page.locator('[data-chat-message-type="assistant-message"]');
+      const blocked = assistant.locator('.markdown-image-error').filter({ hasText: 'Blocked' });
+      await browserExpect(blocked).toContainText(`outside the accessible folder ${executionDirs.project}`);
+      await browserExpect(blocked).toContainText('Ask the agent to save a copy');
+      await browserExpect(blocked.getByRole('button')).toHaveCount(0);
+      await expectDecodedImage(assistant.getByRole('img', { name: 'Copy', exact: true }));
+      await expectDecodedImage(assistant.getByRole('img', { name: 'In project', exact: true }));
+      await browserExpect(assistant.getByRole('button', { name: 'Retry image Invalid' })).toBeVisible();
+      expect(reads.sort()).toEqual(['example.png', 'invalid.png'].map(file =>
+        `${client.executorId}:${executionDirs.project}:demo/${file}`));
+      assertNoBrowserErrors();
+    }, undefined, { executionBackend, projectRoots: 'separate' });
+  }, 60_000);
+}
+
 test('persists inline image size limits and bounds local and external images without distortion', async () => {
   await withChromiumFixture('markdown-image-layout', async ({ page, integration, assertNoBrowserErrors }) => {
     const { client, executionDirs, directAgents } = integration;

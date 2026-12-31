@@ -20,9 +20,11 @@ interface CachedImage {
 	height: number;
 }
 
+export type FileImageFailure = 'outside-root' | 'unavailable';
+
 export interface FileImageLease {
 	readonly image: CachedImage | null;
-	readonly failed: boolean;
+	readonly failure: FileImageFailure | null;
 	ensureCurrent(): Promise<void>;
 	reportDisplayError(url: string): void;
 	release(): void;
@@ -43,7 +45,7 @@ const MIN_IMAGE_BYTES = 16 * 1024;
 
 class ImageEntry {
 	image = $state.raw<CachedImage | null>(null);
-	failed = $state(false);
+	failure = $state<FileImageFailure | null>(null);
 	refs = 0;
 	checkedAt = -Infinity;
 	releasedAt = 0;
@@ -105,7 +107,7 @@ export class FileImageCache {
 			if (!entry) {
 				entry = new ImageEntry(key, { ...target });
 				if (this.available) this.#entries.set(key, entry);
-				else entry.failed = true;
+				else entry.failure = 'unavailable';
 			}
 			const acquired = entry;
 			acquired.refs += 1;
@@ -115,8 +117,8 @@ export class FileImageCache {
 				get image() {
 					return acquired.image;
 				},
-				get failed() {
-					return acquired.failed;
+				get failure() {
+					return acquired.failure;
 				},
 				ensureCurrent: () =>
 					untrack(() => {
@@ -175,7 +177,7 @@ export class FileImageCache {
 		operation?.controller.abort();
 	}
 
-	#drop(entry: ImageEntry): void {
+	#drop(entry: ImageEntry, failure: FileImageFailure = 'unavailable'): void {
 		if (this.#entries.get(entry.key) === entry) {
 			this.#entries.delete(entry.key);
 			this.#idle.delete(entry.key);
@@ -183,7 +185,7 @@ export class FileImageCache {
 		this.#cancel(entry);
 		if (entry.image) URL.revokeObjectURL(entry.image.url);
 		entry.image = null;
-		entry.failed = true;
+		entry.failure = failure;
 	}
 
 	#scheduleTrim(delay: number): void {
@@ -292,7 +294,7 @@ export class FileImageCache {
 				),
 			};
 			candidateUrl = undefined;
-			entry.failed = false;
+			entry.failure = null;
 			entry.checkedAt = Date.now();
 			if (previous) {
 				await tick();
@@ -307,7 +309,12 @@ export class FileImageCache {
 					!error.retryable &&
 					[400, 403, 404, 413].includes(error.status))
 			) {
-				this.#drop(entry);
+				this.#drop(
+					entry,
+					error instanceof ApiError && error.errorCode === 'FILE_OUTSIDE_ROOT'
+						? 'outside-root'
+						: 'unavailable',
+				);
 			} else if (!(error instanceof ApiError && error.status === 401)) {
 				entry.checkedAt = Date.now();
 			}

@@ -1092,6 +1092,7 @@
 	"image_loading": "正在載入圖片…",
 	"image_open": "開啟圖片「{name}」",
 	"image_retry": "重試載入圖片「{name}」",
+	"image_outside_root": "此圖片不在可存取的資料夾 {root} 內。請讓代理程式在專案中儲存一份副本，並使用相對路徑嵌入圖片。",
 	"image_unable_to_load": "無法載入圖片",
 	"image_viewer_title": "圖片附件",
 	"image_viewer_description": "已展開的圖片，含縮放和平移控制項",

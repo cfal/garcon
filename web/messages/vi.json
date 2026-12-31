@@ -1092,6 +1092,7 @@
 	"image_loading": "Đang tải ảnh...",
 	"image_open": "Mở ảnh {name}",
 	"image_retry": "Thử tải lại ảnh {name}",
+	"image_outside_root": "Ảnh này nằm ngoài thư mục có thể truy cập {root}. Hãy yêu cầu tác nhân lưu một bản sao trong dự án và nhúng ảnh bằng đường dẫn tương đối.",
 	"image_unable_to_load": "Không tải được ảnh",
 	"image_viewer_title": "Hình ảnh đính kèm",
 	"image_viewer_description": "Hình ảnh mở rộng kèm công cụ thu phóng và di chuyển",

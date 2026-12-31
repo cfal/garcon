@@ -4,7 +4,14 @@ import type { FileImageTarget } from '$lib/files/images/file-image-cache.svelte.
 
 export type MarkdownImageFileTarget = FileImageTarget;
 
-export type ResolveMarkdownImageFile = (href: string) => MarkdownImageFileTarget | null;
+interface OutsideFileRoot {
+	blockedReason: 'outside-root';
+	fileRootPath: string;
+}
+
+type ImageFileResolution = MarkdownImageFileTarget | OutsideFileRoot | null;
+
+export type ResolveMarkdownImageFile = (href: string) => ImageFileResolution;
 
 export interface ResolveFileLinkTargetOptions {
 	fileRootPath: string;
@@ -84,22 +91,27 @@ function relativeFromRoot(targetPath: string, rootPath: string): string {
 	return targetPath.slice(prefix.length);
 }
 
-export function resolveFileLinkTarget(
+function resolveFileLink(
 	rawHref: string | undefined | null,
 	options: ResolveFileLinkTargetOptions,
-): ResolvedFileLinkTarget | null {
+): ResolvedFileLinkTarget | OutsideFileRoot | null {
 	const fileRootPath = normalizeAbsolutePath(options.fileRootPath);
 	const sourceDirectoryPath = normalizeAbsolutePath(options.sourceDirectoryPath);
 	if (!fileRootPath || !sourceDirectoryPath) return null;
 	if (!isWithinRoot(sourceDirectoryPath, fileRootPath)) return null;
 
 	const parsed = parseFileLink(rawHref, { projectBasePath: fileRootPath });
-	if (parsed.kind !== 'file') return null;
+	if (parsed.kind !== 'file') {
+		return parsed.blockedReason === 'outside-root'
+			? { blockedReason: parsed.blockedReason, fileRootPath }
+			: null;
+	}
 
 	const path = decodeURIComponent(splitFileHref(parsed.rawHref).path);
 	const basePath = isAbsolutePath(path) ? fileRootPath : sourceDirectoryPath;
 	const targetPath = normalizeAbsolutePath(joinUnderRoot(basePath, parsed.relativePath));
-	if (!targetPath || !isWithinRoot(targetPath, fileRootPath)) return null;
+	if (!targetPath) return null;
+	if (!isWithinRoot(targetPath, fileRootPath)) return { blockedReason: 'outside-root', fileRootPath };
 
 	return {
 		fileRootPath,
@@ -107,6 +119,14 @@ export function resolveFileLinkTarget(
 		line: parsed.line,
 		col: parsed.col,
 	};
+}
+
+export function resolveFileLinkTarget(
+	rawHref: string | undefined | null,
+	options: ResolveFileLinkTargetOptions,
+): ResolvedFileLinkTarget | null {
+	const result = resolveFileLink(rawHref, options);
+	return result && 'blockedReason' in result ? null : result;
 }
 
 function relativeDirectoryPath(filePath: string): string {
@@ -158,8 +178,10 @@ export function resolveImageFileTarget(
 	href: string,
 	options: ResolveFileLinkTargetOptions &
 		Pick<MarkdownImageFileTarget, 'executorId' | 'executorContextKey'>,
-): MarkdownImageFileTarget | null {
-	return imageFileTarget(options, resolveFileLinkTarget(href, options));
+): ImageFileResolution {
+	const result = resolveFileLink(href, options);
+	if (result && 'blockedReason' in result) return result;
+	return imageFileTarget(options, result);
 }
 
 export function resolveImageFileFromFile(

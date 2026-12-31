@@ -1092,6 +1092,7 @@
 	"image_loading": "Loading image...",
 	"image_open": "Open image {name}",
 	"image_retry": "Retry image {name}",
+	"image_outside_root": "This image is outside the accessible folder {root}. Ask the agent to save a copy in the project and embed it using a relative path.",
 	"image_unable_to_load": "Unable to load image",
 	"image_viewer_title": "Image attachment",
 	"image_viewer_description": "Expanded image with zoom and pan controls",
