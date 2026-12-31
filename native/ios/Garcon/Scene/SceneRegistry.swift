@@ -50,7 +50,7 @@ final class SceneRegistry {
         options.requestingScene = scene
         let request = UISceneSessionActivationRequest(userActivity: activity, options: options)
         let original = controller.live
-        UIApplication.shared.activateSceneSession(for: request) { [weak controller, weak original] _ in
+        UIApplication.shared.activateSceneSession(for: request) { @Sendable [weak controller, weak original] _ in
             Task { @MainActor [weak controller, weak original] in
                 guard let controller, let original, controller.live === original, original.canInteract else { return }
                 controller.chooseInPlace()
@@ -78,7 +78,7 @@ final class SceneRegistry {
         }
         controller.beginClose()
         refreshChoosers()
-        UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil) { [weak controller] _ in
+        UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil) { @Sendable [weak controller] _ in
             Task { @MainActor [weak controller] in controller?.rollbackClose() }
         }
     }
