@@ -122,6 +122,7 @@ bun run test:ios-launch
 The unsigned preview at `artifacts/Garcon-simulator.app.zip` runs on the simulator.
 CI runs Swift unit tests and launcher interactions on iPhone and iPad with the
 macOS 15 default Xcode, and verifies the unsigned device archive with Xcode 27.
+The `ios-device` job also runs the Swift unit tests on both families with Xcode 27.
 Artifact validation alone cannot attest to those runtime checks. The
 [iOS release plan](IOS_RELEASE_PLAN.md) covers operator-triggered device signing
 and Internal TestFlight uploads. A trusted operator runs

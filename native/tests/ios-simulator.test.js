@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { checkScreen, chooseSimulator, validateSimulatorMetadata } from '../scripts/ios-app.js';
@@ -10,14 +10,14 @@ function withFakeTools(stubs, body, environment = {}) {
   try {
     for (const [name, stub] of Object.entries(stubs)) writeFileSync(resolve(cwd, name), '#!/usr/bin/env bash\n' + stub, { mode: 0o755 });
     const result = Bun.spawnSync([process.execPath, '-e', `
-import { runUITest, simctlWithTimeout, withSimulator, withSimulators } from '${resolve(import.meta.dir, '../scripts/ios-simulator.js')}';
+import { runSwiftTests, runUITest, simctlWithTimeout, withSimulator, withSimulators } from '${resolve(import.meta.dir, '../scripts/ios-simulator.js')}';
 await ${body}`], {
       cwd,
       timeout: 30_000,
-      env: { ...process.env, ...environment, PATH: cwd + ':' + process.env.PATH },
+      env: { ...process.env, GARCON_IOS_ARTIFACTS: resolve(cwd, 'artifacts'), ...environment, PATH: cwd + ':' + process.env.PATH },
     });
     const calls = environment.CALLS ? readFileSync(resolve(cwd, environment.CALLS), 'utf8').trim().split('\n') : [];
-    return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString(), calls };
+    return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString(), calls, artifactsCreated: existsSync(resolve(cwd, 'artifacts')) };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -29,7 +29,7 @@ test.skipIf(process.platform === 'win32')('a simctl command that ignores SIGTERM
   const { code, output } = withFakeTools({ xcrun: "trap '' TERM\nfor _ in {1..50}; do sleep 0.1; done\n" }, "simctlWithTimeout(200, 'openurl')");
   expect(code).toBe(1);
   expect(output).toContain('simctl openurl killed by SIGKILL (limit 200ms)');
-});
+}, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator success tolerates missing Safari and completes cleanup', () => {
   const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
@@ -39,11 +39,12 @@ openurl) curl -fsS "$4loaded" >/dev/null ;;
 terminate) echo 'Safari is not running' >&2; exit 1 ;;
 esac
 `;
-  const { code, output, calls } = withFakeTools({ xcrun }, `withSimulator(${catalog}, 'iPhone', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls' });
+  const { code, output, calls, artifactsCreated } = withFakeTools({ xcrun }, `withSimulator(${catalog}, 'iPhone', 'synthetic', async () => { console.log('EXERCISED'); })`, { CALLS: 'calls' });
   expect(code, output).toBe(0);
   expect(output).toContain('EXERCISED');
+  expect(artifactsCreated).toBe(true);
   expect(calls).toEqual(['create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete']);
-});
+}, 30_000);
 
 test.skipIf(process.platform === 'win32')('simulator cleanup failures preserve the exercise error', () => {
   const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
@@ -60,7 +61,7 @@ esac
   expect(output).toContain('simctl shutdown exited 1');
   expect(output).toContain('simctl delete exited 1');
   expect(calls).toEqual(['create', 'boot', 'bootstatus', 'openurl', 'terminate', 'io', 'shutdown', 'delete']);
-});
+}, 30_000);
 
 test.skipIf(process.platform === 'win32')('withSimulators runs iPad after an iPhone failure and fails the job', () => {
   const xcrun = `printf '%s\\n' "$2" >> "$CALLS"
@@ -80,7 +81,7 @@ esac
     'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'io', 'shutdown', 'delete',
     'create', 'boot', 'bootstatus', 'openurl', 'terminate', 'shutdown', 'delete',
   ]);
-});
+}, 30_000);
 
 test.skipIf(process.platform === 'win32')('runUITest requires a positive passed test count and forwards fixture environment', () => {
   const stubs = {
@@ -98,7 +99,16 @@ printf '%s\\n' "$TEST_RUNNER_fixtureURL" >> "$CALLS"
     expect(failed.code).not.toBe(0);
     expect(failed.output).toContain('did not pass any tests');
   }
-});
+}, 30_000);
+
+test.skipIf(process.platform === 'win32')('runSwiftTests fails when no test passed', () => {
+  const stubs = { xcodebuild: 'exit 0\n', xcrun: "printf '%s\\n' \"$SUMMARY_JSON\"\n" };
+  for (const summary of ['{"passedTests":0}', '{}']) {
+    const failed = withFakeTools(stubs, "runSwiftTests('synthetic-device', 'iPhone')", { SUMMARY_JSON: summary });
+    expect(failed.code).not.toBe(0);
+    expect(failed.output).toContain('did not pass any tests');
+  }
+}, 30_000);
 
 test('restored screenshot checks require the route background and reject blank or mostly black screens', () => {
   const width = 100;

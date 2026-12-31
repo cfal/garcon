@@ -157,30 +157,77 @@ fi`);
   expect(github.githubPath).not.toContain('PATH=');
 }, 30000);
 
-test.skipIf(process.platform === 'win32')('guest rejects dirty source stale projects bad build numbers and invalid release environments', () => withTempDir(cwd => {
-  const sha = '1'.repeat(40);
+test.skipIf(process.platform === 'win32')('guest proves success before rejecting each invalid input without running later commands', () => withTempDir(parent => {
+  const cwd = resolve(parent, 'garcon');
+  mkdirSync(cwd);
+  const git = (...args) => {
+    const result = Bun.spawnSync(['git', '-C', cwd, ...args]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return result.stdout.toString().trim();
+  };
+  git('init', '--initial-branch=main');
+  git('config', 'user.name', 'Synthetic');
+  git('config', 'user.email', 'synthetic@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
   const bin = resolve(cwd, 'bin');
   mkdirSync(bin, { recursive: true });
-  writeStub(bin, 'git', `case "$1" in
-rev-parse) printf '%s\\n' "${sha}" ;;
-merge-base) exit 0 ;;
-status) printf '%s' "\${MOCK_STATUS:-}" ;;
-esac`);
-  const base = buildEnv(cwd, { APPROVED_SHA: sha, APPROVED_BUILD_NUMBER: '9', MOCK_STATUS: '' });
-  const run = (phase, patch = {}) => {
-    const result = Bun.spawnSync(['bash', resolve(root, 'native/scripts/ios-guest.sh'), phase, sha, '9', 'synthetic-run'],
-      { cwd, env: { ...base, ...patch } });
-    return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString() };
+  const log = resolve(parent, 'calls.log');
+  const releaseEnv = resolve(parent, 'release.env');
+  writeStub(bin, 'bun', "printf '%s\\n' \"$*\" >> \"$CALL_LOG\"");
+  mkdirSync(resolve(cwd, 'native/scripts'), { recursive: true });
+  writeFileSync(resolve(cwd, 'native/scripts/ios-prepare.sh'), `printf 'PREPARE_LATER\\n' >> "$CALL_LOG"
+printf 'PATH=%s\\n' "$PATH" >> "$RELEASE_ENV"
+`);
+  writeFileSync(resolve(cwd, '.gitignore'), 'native/ios/Garcon.xcodeproj/\nnative/ios/build/\n');
+  git('add', '.');
+  git('commit', '-m', 'Synthetic fixture');
+  const sha = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const base = buildEnv(cwd, { CALL_LOG: log });
+  const run = (phase, build = '9') => {
+    if (phase === 'prepare') rmSync(releaseEnv, { force: true });
+    writeFileSync(log, '');
+    const result = Bun.spawnSync(['bash', resolve(root, 'native/scripts/ios-guest.sh'), phase, sha, build, 'synthetic-run'],
+      { cwd, env: base });
+    return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString(), log: readFileSync(log, 'utf8') };
   };
-  expect(run('prepare', { MOCK_STATUS: ' M native/scripts/ios-guest.sh' }).code).toBe(1);
-  expect(run('prepare', { MOCK_STATUS: '?? native/ios/Garcon/New.swift' }).code).toBe(1);
+  const prepare = run('prepare');
+  expect(prepare.code, prepare.output).toBe(0);
+  expect(prepare.log).toContain('PREPARE_LATER');
+  const archive = run('archive');
+  expect(archive.code, archive.output).toBe(0);
+  expect(archive.log).toContain('ios-seal.ts');
+  writeFileSync(resolve(cwd, 'native/scripts/ios-prepare.sh'), readFileSync(resolve(cwd, 'native/scripts/ios-prepare.sh'), 'utf8') + '\n');
+  expect(run('prepare').code).toBe(1);
+  expect(run('prepare').log).toBe('');
+  git('restore', '.');
+  mkdirSync(resolve(cwd, 'native/ios'), { recursive: true });
+  writeFileSync(resolve(cwd, 'native/ios/New.swift'), '');
+  expect(run('prepare').code).toBe(1);
+  expect(run('prepare').log).toBe('');
+  rmSync(resolve(cwd, 'native/ios/New.swift'));
   mkdirSync(resolve(cwd, 'native/ios/Garcon.xcodeproj'), { recursive: true });
   expect(run('prepare').code).toBe(1);
-  expect(run('prepare', { APPROVED_BUILD_NUMBER: '0' }).code).toBe(1);
-  expect(run('archive', { MOCK_STATUS: ' M native/scripts/ios-guest.sh' }).code).toBe(1);
-  const releaseEnv = resolve(cwd, 'release.env');
+  expect(run('prepare').log).toBe('');
+  rmSync(resolve(cwd, 'native/ios/Garcon.xcodeproj'), { recursive: true });
+  expect(run('prepare', '0').code).toBe(1);
+  expect(run('prepare', '0').log).toBe('');
+  expect(run('archive', '0').code).toBe(1);
+  expect(run('archive', '0').log).toBe('');
   writeFileSync(releaseEnv, 'PATH=/bin\nEXTRA=value\n');
-  expect(run('archive', { RELEASE_ENV: releaseEnv }).code).toBe(1);
+  expect(run('archive').code).toBe(1);
+  expect(run('archive').log).toBe('');
+  writeFileSync(releaseEnv, 'PATH=/bin\n');
+  writeFileSync(resolve(cwd, '.git/index'), 'garbage');
+  for (const phase of ['archive', 'prepare']) {
+    const rejected = run(phase);
+    expect(rejected.code).toBe(1);
+    expect(rejected.log).toBe('');
+  }
+  git('read-tree', 'HEAD');
+  writeFileSync(resolve(cwd, 'native/scripts/ios-prepare.sh'), readFileSync(resolve(cwd, 'native/scripts/ios-prepare.sh'), 'utf8') + '\n');
+  expect(run('archive').code).toBe(1);
+  expect(run('archive').log).toBe('');
 }), 30000);
 
 test.skipIf(process.platform === 'win32')('archive stubs cover signing modes secret scrubbing and post-archive checks', () => {

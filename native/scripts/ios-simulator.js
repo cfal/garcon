@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chooseSimulator } from './ios-app.js';
 
-export const artifacts = resolve(import.meta.dir, '../artifacts');
+export const artifacts = resolve(process.env.GARCON_IOS_ARTIFACTS ?? resolve(import.meta.dir, '../artifacts'));
 
 const simctlTimeout = 15 * 60_000;
 const cleanupTimeout = 60_000;
@@ -44,7 +44,7 @@ async function warmUpWebKit(device) {
   });
   try {
     await simctl('openurl', device, `http://127.0.0.1:${server.port}/`);
-    for (let second = 0; second < 240 && !loaded; second++) await Bun.sleep(1000);
+    for (let second = 0; second < 480 && !loaded; second++) await Bun.sleep(1000);
     assert.ok(loaded, 'Simulator WebKit did not load a page');
   } finally {
     await simctlWithTimeout(cleanupTimeout, 'terminate', device, 'com.apple.mobilesafari').catch(() => {});
@@ -54,6 +54,7 @@ async function warmUpWebKit(device) {
 }
 
 export async function withSimulator(catalog, family, label, exercise) {
+  await mkdir(artifacts, { recursive: true });
   const { runtime, deviceType } = chooseSimulator(catalog, family);
   const device = await simctl('create', label, deviceType, runtime);
   try {

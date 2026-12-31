@@ -87,8 +87,6 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       await runUITest(project, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'), {
         fixtureURL: `http://127.0.0.1:${server.port}/mount/`,
         writtenURL: `http://127.0.0.1:${writtenServer.port}/written/`,
-        stalledURL: `http://127.0.0.1:${server.port}/mount/`,
-        failureURL: `http://127.0.0.1:${server.port}/mount/`,
         isIPad: String(family === 'iPad'),
         hasScenes: String(hasScenes),
       });

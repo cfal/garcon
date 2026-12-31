@@ -23,11 +23,11 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func poll<T>(_ timeout: TimeInterval, interval: TimeInterval = 0.2, condition: () -> T?) -> T? {
+    func poll(_ timeout: TimeInterval, interval: TimeInterval = 0.2, until condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
-            if let result = condition() { return result }
-            if Date() >= deadline { return nil }
+            if condition() { return true }
+            if Date() >= deadline { return false }
             RunLoop.current.run(until: Date().addingTimeInterval(interval))
         }
     }
@@ -44,12 +44,13 @@ class LauncherTestCase: XCTestCase {
     func hittable(_ query: XCUIElementQuery, _ label: String, timeout: TimeInterval = 10) -> XCUIElement {
         let fallbackAt = min(timeout, 2)
         let started = Date()
-        if let found = poll(timeout, condition: {
+        var found: XCUIElement?
+        _ = poll(timeout) {
             let allowFallback = !isIPad && Date().timeIntervalSince(started) >= fallbackAt
-            return pollMatch(query, fallback: allowFallback ? .singleMatch : .never)
-        }) {
-            return found
+            found = pollMatch(query, fallback: allowFallback ? .singleMatch : .never)
+            return found != nil
         }
+        if let found { return found }
         XCTFail("No usable \(label)")
         return query.firstMatch
     }
@@ -69,25 +70,27 @@ class LauncherTestCase: XCTestCase {
 
     @MainActor
     func visibleEnabled(_ query: XCUIElementQuery, timeout: TimeInterval = 20) -> Bool {
-        poll(timeout) { pollMatch(query) } != nil
+        poll(timeout) { pollMatch(query) != nil }
     }
 
     @MainActor
     func expectPage(_ label: String) {
         let page = button(label)
         let chooserControls = ["Open server", "Add Server", "Connect", "Cancel"].map(button)
-        let found = poll(20, interval: 0.5) {
+        XCTAssertTrue(poll(20, interval: 0.5) {
             page.allElementsBoundByIndex.contains(where: { $0.isHittable })
-                && chooserControls.allSatisfy({ !$0.allElementsBoundByIndex.contains(where: { $0.isHittable }) }) ? true : nil
-        }
-        XCTAssertTrue(found != nil)
+                && chooserControls.allSatisfy({ !$0.allElementsBoundByIndex.contains(where: { $0.isHittable }) })
+        })
     }
 
     @MainActor
     func expectFieldValue(_ value: String, timeout: TimeInterval = 15) {
         let query = field("Server URL")
-        let found = poll(timeout) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == value ? true : nil }
-        XCTAssertTrue(found != nil)
+        let found = poll(timeout) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == value }
+        if !found {
+            let actual = pollMatch(query, fallback: .singleMatch)?.value as? String ?? "nil"
+            XCTFail("Expected \(value), got \(actual)")
+        }
     }
 
     @MainActor
@@ -100,9 +103,12 @@ class LauncherTestCase: XCTestCase {
                 input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
             }
             input.typeText(url)
-            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url ? true : nil }
+            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url }
         }
-        XCTAssertTrue(entered != nil)
+        if !entered {
+            let actual = pollMatch(query, fallback: .singleMatch)?.value as? String ?? "nil"
+            XCTFail("Expected \(url), got \(actual)")
+        }
     }
 
     @MainActor
