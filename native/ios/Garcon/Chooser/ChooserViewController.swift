@@ -37,12 +37,12 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
 
     private var stackTop: NSLayoutConstraint!
     private var stackBottom: NSLayoutConstraint!
-    private var logoWidth: NSLayoutConstraint!
-    private var logoHeight: NSLayoutConstraint!
     private var recentsMaxHeight: NSLayoutConstraint!
     private var statusMinHeight: NSLayoutConstraint!
     private var fieldHeights: [NSLayoutConstraint] = []
     private var buttonHeights: [NSLayoutConstraint] = []
+    private var urlRingConstraints: [NSLayoutConstraint] = []
+    private var nameRingConstraints: [NSLayoutConstraint] = []
     private var lastShortMode: Bool?
 
     override func viewDidLoad() {
@@ -63,11 +63,16 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             group.spacing = group === recents ? 8 : 0
         }
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.accessibilityIdentifier = "chooser.stack"
         scroll.addSubview(stack)
         let safe = view.safeAreaLayoutGuide
         let guide = scroll.contentLayoutGuide
         stackTop = stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: 24)
         stackBottom = stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -24)
+        let maxViewportWidth = stack.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
+        maxViewportWidth.priority = UILayoutPriority(999)
+        let stackWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
+        stackWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: safe.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
@@ -78,10 +83,9 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             stackBottom,
             stack.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 472),
+            maxViewportWidth,
+            stackWidth,
         ])
-        let stackWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
-        stackWidth.priority = .defaultHigh
-        stackWidth.isActive = true
 
         configureHeader()
         stack.addArrangedSubview(header)
@@ -106,17 +110,9 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
 
         configureLabel(error)
         error.textColor = ChooserTheme.danger
+        error.accessibilityIdentifier = "chooser.error"
         stack.addArrangedSubview(error)
         for item in [retry, cancel] { stack.addArrangedSubview(item) }
-
-        focusRing.backgroundColor = .clear
-        focusRing.isUserInteractionEnabled = false
-        focusRing.isAccessibilityElement = false
-        focusRing.accessibilityIdentifier = "chooser.focusRing"
-        focusRing.layer.borderWidth = 3
-        focusRing.layer.cornerRadius = 10.5
-        focusRing.isHidden = true
-        scroll.addSubview(focusRing)
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: ChooserViewController, _: UITraitCollection) in
             controller.applyTheme()
@@ -138,17 +134,17 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             stackTop.constant = short ? 8 : 24
             stackBottom.constant = short ? -12 : -24
             updateSpacings()
-            view.layoutIfNeeded()
+            scroll.layoutIfNeeded()
         }
-        updateFocusRing()
     }
 
     private func scaledFont(_ size: CGFloat, _ weight: UIFont.Weight, _ style: UIFont.TextStyle = .body) -> UIFont {
-        UIFontMetrics(forTextStyle: style).scaledFont(for: .systemFont(ofSize: size, weight: weight))
+        UIFontMetrics(forTextStyle: style).scaledFont(for: .systemFont(ofSize: size, weight: weight),
+                                                      compatibleWith: traitCollection)
     }
 
     private func metric(_ value: CGFloat) -> CGFloat {
-        UIFontMetrics(forTextStyle: .body).scaledValue(for: value)
+        UIFontMetrics(forTextStyle: .body).scaledValue(for: value, compatibleWith: traitCollection)
     }
 
     private func configureLabel(_ label: UILabel) {
@@ -167,9 +163,10 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         logo.isAccessibilityElement = false
         logo.accessibilityIdentifier = "chooser.logo"
         logo.translatesAutoresizingMaskIntoConstraints = false
-        logoWidth = logo.widthAnchor.constraint(equalToConstant: 48)
-        logoHeight = logo.heightAnchor.constraint(equalToConstant: 48)
-        NSLayoutConstraint.activate([logoWidth, logoHeight])
+        NSLayoutConstraint.activate([
+            logo.widthAnchor.constraint(equalToConstant: 48),
+            logo.heightAnchor.constraint(equalToConstant: 48),
+        ])
         titleLabel.text = "Garcon"
         titleLabel.numberOfLines = 0
         titleLabel.accessibilityIdentifier = "chooser.title"
@@ -182,12 +179,13 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         recentsScroll.contentInsetAdjustmentBehavior = .never
         recentsScroll.showsHorizontalScrollIndicator = false
         recentsScroll.alwaysBounceVertical = false
+        recentsScroll.accessibilityIdentifier = "chooser.recentsList"
         recentsScroll.translatesAutoresizingMaskIntoConstraints = false
         recents.translatesAutoresizingMaskIntoConstraints = false
         recentsScroll.addSubview(recents)
         recentsMaxHeight = recentsScroll.heightAnchor.constraint(lessThanOrEqualToConstant: 200)
         let recentsFit = recentsScroll.heightAnchor.constraint(equalTo: recents.heightAnchor)
-        recentsFit.priority = .defaultHigh
+        recentsFit.priority = UILayoutPriority(500)
         NSLayoutConstraint.activate([
             recents.leadingAnchor.constraint(equalTo: recentsScroll.contentLayoutGuide.leadingAnchor),
             recents.trailingAnchor.constraint(equalTo: recentsScroll.contentLayoutGuide.trailingAnchor),
@@ -222,14 +220,36 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         nameLabel.accessibilityIdentifier = "chooser.nameLabel"
         fields.addArrangedSubview(nameLabel)
         configureField(name, "Name (optional)", "Work", "server.name")
+        fields.addArrangedSubview(submit)
+
+        focusRing.backgroundColor = .clear
+        focusRing.isUserInteractionEnabled = false
+        focusRing.isAccessibilityElement = false
+        focusRing.accessibilityIdentifier = "chooser.focusRing"
+        focusRing.layer.borderWidth = 3
+        focusRing.layer.cornerRadius = 10.5
+        focusRing.isHidden = true
+        focusRing.translatesAutoresizingMaskIntoConstraints = false
+        fields.addSubview(focusRing)
+        for field in [url, name] {
+            let edges = [
+                focusRing.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: -6),
+                focusRing.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: 6),
+                focusRing.topAnchor.constraint(equalTo: field.topAnchor, constant: -6),
+                focusRing.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
+            ]
+            if field === url { urlRingConstraints = edges } else { nameRingConstraints = edges }
+        }
     }
 
     private func configureField(_ field: UITextField, _ title: String, _ placeholder: String, _ id: String) {
         field.delegate = self
         field.accessibilityLabel = title
         field.accessibilityIdentifier = id
+        field.placeholder = placeholder
         field.returnKeyType = .go
         field.textColor = ChooserTheme.text
+        field.tintColor = .systemBlue
         field.backgroundColor = ChooserTheme.field
         field.layer.borderWidth = 1
         field.layer.cornerRadius = 6
@@ -268,6 +288,8 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         configuration.baseForegroundColor = foreground
         configuration.background = .clear()
         configuration.contentInsets = insets
+        configuration.titleLineBreakMode = .byWordWrapping
+        configuration.titleAlignment = .center
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = font
@@ -275,6 +297,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             return outgoing
         }
         button.configuration = configuration
+        button.titleLabel?.numberOfLines = 0
         button.tintColor = foreground
         button.backgroundColor = background
         button.layer.cornerRadius = 6
@@ -300,14 +323,11 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             field.font = body
             field.textColor = ChooserTheme.text
             field.backgroundColor = ChooserTheme.field
-            let text = field === url ? "https://garcon.example.com/" : "Work"
-            field.attributedPlaceholder = NSAttributedString(string: text, attributes: [
+            field.attributedPlaceholder = NSAttributedString(string: field.placeholder ?? "", attributes: [
                 .font: body, .foregroundColor: ChooserTheme.placeholder,
             ])
         }
-        logoWidth.constant = metric(48)
-        logoHeight.constant = metric(48)
-        recentsMaxHeight.constant = metric(200)
+        recentsMaxHeight.constant = min(metric(200), 320)
         for constraint in fieldHeights + buttonHeights { constraint.constant = metric(48) }
         if statusMinHeight == nil {
             statusMinHeight = detail.heightAnchor.constraint(greaterThanOrEqualToConstant: metric(48))
@@ -441,11 +461,10 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
     private func updateFocusRing() {
         guard isViewLoaded else { return }
         let active: UITextField? = url.isFirstResponder ? url : (name.isFirstResponder ? name : nil)
-        let show = active != nil && model.status == .selection
-        focusRing.isHidden = !show
-        if let active, show {
-            focusRing.frame = fields.convert(active.frame, to: scroll).insetBy(dx: -6, dy: -6)
-        }
+        NSLayoutConstraint.deactivate(urlRingConstraints + nameRingConstraints)
+        focusRing.isHidden = active == nil || model.status != .selection
+        guard let active, !focusRing.isHidden else { return }
+        NSLayoutConstraint.activate(active === url ? urlRingConstraints : nameRingConstraints)
     }
 
     private func rebuildRecents() {
@@ -499,7 +518,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
                         bordered: true, insets: NSDirectionalEdgeInsets(top: 11, leading: 4, bottom: 11, trailing: 4))
             remove.accessibilityLabel = "Remove \(server) from recents"
             remove.accessibilityIdentifier = "server.recent.remove"
-            remove.widthAnchor.constraint(equalToConstant: metric(48)).isActive = true
+            remove.widthAnchor.constraint(equalToConstant: 48).isActive = true
             remove.addAction(UIAction { [weak self] _ in self?.performAction?(.remove(server)) }, for: .touchUpInside)
 
             let row = UIStackView(arrangedSubviews: [select, remove])

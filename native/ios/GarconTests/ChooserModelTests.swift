@@ -96,8 +96,8 @@ final class ChooserModelTests: XCTestCase {
     }
 
     @MainActor
-    private func mountChooser(width: CGFloat, height: CGFloat,
-                              style: UIUserInterfaceStyle = .light) throws -> (UIViewController, ChooserViewController) {
+    private func mountChooser(width: CGFloat, height: CGFloat, style: UIUserInterfaceStyle = .light,
+                              contentSizeCategory: UIContentSizeCategory? = nil) throws -> (UIViewController, ChooserViewController) {
         let window = try keyWindow()
         let host = UIViewController()
         host.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
@@ -105,6 +105,9 @@ final class ChooserModelTests: XCTestCase {
         let chooser = ChooserViewController()
         chooser.overrideUserInterfaceStyle = style
         host.addChild(chooser)
+        if let contentSizeCategory {
+            host.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: contentSizeCategory), forChild: chooser)
+        }
         host.view.addSubview(chooser.view)
         chooser.view.frame = host.view.bounds
         chooser.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -136,6 +139,18 @@ final class ChooserModelTests: XCTestCase {
         if let match = root as? T, match.accessibilityIdentifier == id { result.append(match) }
         for child in root.subviews { result.append(contentsOf: viewsByID(type, id, in: child)) }
         return result
+    }
+
+    @MainActor
+    private func isShown(_ view: UIView, under root: UIView) -> Bool {
+        guard view.isDescendant(of: root) else { return false }
+        var current: UIView? = view
+        while let item = current {
+            if item.isHidden { return false }
+            if item === root { return true }
+            current = item.superview
+        }
+        return false
     }
 
     private func components(_ color: UIColor, _ traits: UITraitCollection) -> [CGFloat] {
@@ -183,13 +198,27 @@ final class ChooserModelTests: XCTestCase {
         return label.textColor
     }
 
-    private func expectedFont(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: size, weight: weight))
+    private func expectedFont(_ size: CGFloat, _ weight: UIFont.Weight, _ traits: UITraitCollection? = nil) -> UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: size, weight: weight), compatibleWith: traits)
     }
 
     private func rgb(_ hex: Int) -> UIColor {
         UIColor(red: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
                 blue: CGFloat(hex & 255) / 255, alpha: 1)
+    }
+
+    @MainActor
+    private func assertRingAround(_ ring: UIView, _ field: UIView, in root: UIView,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(ring.isHidden, file: file, line: line)
+        let ringRect = ring.convert(ring.bounds, to: root)
+        let fieldRect = field.convert(field.bounds, to: root)
+        XCTAssertGreaterThan(fieldRect.width, 0, file: file, line: line)
+        XCTAssertGreaterThan(ringRect.width, 0, file: file, line: line)
+        XCTAssertEqual(fieldRect.minX - ringRect.minX, 6, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(ringRect.maxX - fieldRect.maxX, 6, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(fieldRect.minY - ringRect.minY, 6, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(ringRect.maxY - fieldRect.maxY, 6, accuracy: 0.5, file: file, line: line)
     }
 
     @MainActor
@@ -210,8 +239,8 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertEqual(logoFrame.minY, view.safeAreaInsets.top + 24, accuracy: 1)
         XCTAssertEqual(logoFrame.minX, 24, accuracy: 1)
         XCTAssertEqual(titleFrame.minX - logoFrame.maxX, 12, accuracy: 0.5)
-        XCTAssertEqual(garcon.font.fontName, expectedFont(24, .semibold).fontName)
-        XCTAssertEqual(garcon.font.pointSize, expectedFont(24, .semibold).pointSize, accuracy: 0.5)
+        XCTAssertEqual(garcon.font.fontName, expectedFont(24, .semibold, view.traitCollection).fontName)
+        XCTAssertEqual(garcon.font.pointSize, expectedFont(24, .semibold, view.traitCollection).pointSize, accuracy: 0.5)
         XCTAssertEqual(addFrame.minY - logoFrame.maxY, 36, accuracy: 1)
         XCTAssertEqual(addFrame.minX, 24, accuracy: 1)
         XCTAssertEqual(addFrame.width, 354, accuracy: 1)
@@ -267,13 +296,13 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertEqual(cancel.frame.minY - retry.frame.maxY, 12, accuracy: 1)
 
         XCTAssertEqual(heading.text, "Connecting")
-        XCTAssertEqual(heading.font.fontName, expectedFont(20, .semibold).fontName)
-        XCTAssertEqual(heading.font.pointSize, expectedFont(20, .semibold).pointSize, accuracy: 0.5)
+        XCTAssertEqual(heading.font.fontName, expectedFont(20, .semibold, traits).fontName)
+        XCTAssertEqual(heading.font.pointSize, expectedFont(20, .semibold, traits).pointSize, accuracy: 0.5)
         XCTAssertEqual(serverName.text, "127.0.0.1")
-        XCTAssertEqual(serverName.font.fontName, expectedFont(16, .semibold).fontName)
+        XCTAssertEqual(serverName.font.fontName, expectedFont(16, .semibold, traits).fontName)
         assertColor(labelColor(serverName), ChooserTheme.text, traits)
         XCTAssertEqual(address.text, "http://127.0.0.1:19322/")
-        XCTAssertEqual(address.font.fontName, expectedFont(16, .regular).fontName)
+        XCTAssertEqual(address.font.fontName, expectedFont(16, .regular, traits).fontName)
         assertColor(labelColor(address), ChooserTheme.text, traits)
         XCTAssertEqual(status.text, "Waiting for Garcon...")
         XCTAssertTrue(urlField.superview?.isHidden == true)
@@ -296,7 +325,7 @@ final class ChooserModelTests: XCTestCase {
         chooser.model = model
         view.layoutIfNeeded()
         XCTAssertEqual(serverName.text, "studio.example.test")
-        XCTAssertEqual(address.text, "https://studio.example.test:8443/mount")
+        XCTAssertEqual(address.text, "https://studio.example.test:8443/mount/")
     }
 
     @MainActor
@@ -327,7 +356,7 @@ final class ChooserModelTests: XCTestCase {
         assertBorder(plain, ChooserTheme.border, traits)
         let namedTitle = try XCTUnwrap(named.titleLabel)
         XCTAssertEqual(namedTitle.text, "Office")
-        XCTAssertEqual(labelFont(namedTitle).fontName, expectedFont(16, .semibold).fontName)
+        XCTAssertEqual(labelFont(namedTitle).fontName, expectedFont(16, .semibold, traits).fontName)
         assertColor(labelColor(namedTitle), ChooserTheme.text, traits)
         let subtitle = try XCTUnwrap(named.subtitleLabel)
         XCTAssertEqual(subtitle.text, "http://127.0.0.1:19323/")
@@ -345,7 +374,7 @@ final class ChooserModelTests: XCTestCase {
             XCTAssertEqual(remove.frame.width, 48, accuracy: 0.5)
             XCTAssertGreaterThanOrEqual(remove.frame.height, 48)
             let removeTitle = try XCTUnwrap(remove.titleLabel)
-            XCTAssertEqual(labelFont(removeTitle).fontName, expectedFont(16, .semibold).fontName)
+            XCTAssertEqual(labelFont(removeTitle).fontName, expectedFont(16, .semibold, traits).fontName)
             assertColor(labelColor(removeTitle), ChooserTheme.text, traits)
         }
         XCTAssertEqual(removes[0].frame.minX - named.frame.maxX, 8, accuracy: 1)
@@ -359,7 +388,7 @@ final class ChooserModelTests: XCTestCase {
             assertColor(button.backgroundColor, ChooserTheme.field, traits)
             XCTAssertGreaterThanOrEqual(button.frame.height, 48)
             let buttonTitle = try XCTUnwrap(button.titleLabel)
-            XCTAssertEqual(labelFont(buttonTitle).fontName, expectedFont(16, .semibold).fontName)
+            XCTAssertEqual(labelFont(buttonTitle).fontName, expectedFont(16, .semibold, traits).fontName)
             assertColor(labelColor(buttonTitle), ChooserTheme.text, traits)
         }
         let submit = try XCTUnwrap(viewByID(UIButton.self, "server.open", in: view))
@@ -377,7 +406,7 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertEqual(urlField.layer.borderWidth, 1)
         assertBorder(urlField, ChooserTheme.border, traits)
         assertColor(urlField.backgroundColor, ChooserTheme.field, traits)
-        XCTAssertEqual(urlField.font?.fontName, expectedFont(16, .regular).fontName)
+        XCTAssertEqual(urlField.font?.fontName, expectedFont(16, .regular, traits).fontName)
         XCTAssertEqual(urlField.frame.height, 48, accuracy: 0.5)
         let placeholderColor = urlField.attributedPlaceholder?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
         assertColor(placeholderColor, rgb(0xa9a9a9), traits)
@@ -385,8 +414,8 @@ final class ChooserModelTests: XCTestCase {
 
         let urlLabel = try XCTUnwrap(viewByID(UILabel.self, "chooser.urlLabel", in: view))
         let nameLabel = try XCTUnwrap(viewByID(UILabel.self, "chooser.nameLabel", in: view))
-        XCTAssertEqual(urlLabel.font.fontName, expectedFont(16, .regular).fontName)
-        XCTAssertEqual(nameLabel.font.fontName, expectedFont(16, .regular).fontName)
+        XCTAssertEqual(urlLabel.font.fontName, expectedFont(16, .regular, traits).fontName)
+        XCTAssertEqual(nameLabel.font.fontName, expectedFont(16, .regular, traits).fontName)
 
         func frameInView(_ subview: UIView) -> CGRect { subview.convert(subview.bounds, to: view) }
         var https = model
@@ -405,10 +434,11 @@ final class ChooserModelTests: XCTestCase {
         view.layoutIfNeeded()
         let warning = try XCTUnwrap(viewByID(UILabel.self, "chooser.warning", in: view))
         XCTAssertFalse(warning.isHidden)
-        XCTAssertEqual(labelFont(warning).pointSize, expectedFont(14, .regular).pointSize, accuracy: 0.5)
+        XCTAssertEqual(labelFont(warning).pointSize, expectedFont(14, .regular, traits).pointSize, accuracy: 0.5)
         assertColor(labelColor(warning), ChooserTheme.danger, traits)
         let paragraph = warning.attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-        XCTAssertEqual(paragraph?.minimumLineHeight ?? 0, UIFontMetrics(forTextStyle: .body).scaledValue(for: 21), accuracy: 0.5)
+        let expectedLineHeight = UIFontMetrics(forTextStyle: .body).scaledValue(for: 21, compatibleWith: traits)
+        XCTAssertEqual(paragraph?.minimumLineHeight ?? 0, expectedLineHeight, accuracy: 0.5)
         XCTAssertEqual(frameInView(warning).minY - frameInView(urlField).maxY, 8, accuracy: 1)
         XCTAssertEqual(frameInView(nameLabel).minY - frameInView(warning).maxY, 16, accuracy: 1)
 
@@ -427,6 +457,277 @@ final class ChooserModelTests: XCTestCase {
     }
 
     @MainActor
+    func testControlsInHierarchyAcrossStates() throws {
+        let mounted = try mountChooser(width: 402, height: 1000)
+        defer { cleanup(mounted) }
+        let view = mounted.1.view!
+        let stack = try XCTUnwrap(viewByID(UIStackView.self, "chooser.stack", in: view))
+        let scroll = try XCTUnwrap(stack.superview as? UIScrollView)
+        XCTAssertNotNil(view.window)
+
+        let checkVisible = { (id: String, label: String?, file: StaticString, line: UInt) in
+            guard let control = self.viewByID(UIView.self, id, in: view) else {
+                XCTFail("Control \(id) missing from view tree", file: file, line: line)
+                return
+            }
+            self.assertVisibleControl(control, id: id, label: label, root: view, stack: stack, scroll: scroll, file: file, line: line)
+        }
+        func checkRecentRows(_ expectedURLs: [String]) {
+            let selects = self.viewsByID(UIButton.self, "server.recent", in: view)
+            let removes = self.viewsByID(UIButton.self, "server.recent.remove", in: view)
+            XCTAssertEqual(selects.count, expectedURLs.count)
+            XCTAssertEqual(removes.count, expectedURLs.count)
+            for select in selects {
+                self.assertVisibleControl(select, id: "server.recent", label: nil, root: view, stack: stack, scroll: scroll)
+                let text = select.accessibilityLabel ?? select.titleLabel?.text ?? ""
+                XCTAssertFalse(text.isEmpty)
+            }
+            for remove in removes {
+                self.assertVisibleControl(remove, id: "server.recent.remove", label: nil, root: view, stack: stack, scroll: scroll)
+            }
+            let actualLabels = Set(removes.map { $0.accessibilityLabel ?? "" })
+            XCTAssertEqual(actualLabels, Set(expectedURLs.map { "Remove \($0) from recents" }))
+        }
+
+        let recents = ["https://one.example.test/", "https://two.example.test/"]
+        let base = ChooserModel()
+        var selection = base
+        selection.canDismiss = true
+        selection.update(lastURL: "https://one.example.test/", recents: recents, names: [recents[0]: "One"])
+        mounted.1.model = selection
+        view.layoutIfNeeded()
+        checkVisible("chooser.logo", nil, #filePath, #line)
+        checkVisible("chooser.title", "Garcon", #filePath, #line)
+        checkVisible("server.add", "Add Server", #filePath, #line)
+        checkVisible("server.url", "Server URL", #filePath, #line)
+        checkVisible("server.name", "Name (optional)", #filePath, #line)
+        checkVisible("server.open", "Open server", #filePath, #line)
+        checkVisible("server.cancel", "Cancel", #filePath, #line)
+        checkRecentRows(recents)
+        let retry = try XCTUnwrap(viewByID(UIButton.self, "server.retry", in: view))
+        XCTAssertFalse(isShown(retry, under: view))
+
+        var connecting = selection
+        connecting.status = .connecting
+        mounted.1.model = connecting
+        view.layoutIfNeeded()
+        checkVisible("chooser.logo", nil, #filePath, #line)
+        checkVisible("chooser.title", "Garcon", #filePath, #line)
+        checkVisible("server.retry", "Retry", #filePath, #line)
+        checkVisible("server.cancel", "Cancel", #filePath, #line)
+        checkVisible("chooser.heading", "Connecting", #filePath, #line)
+        checkVisible("chooser.serverName", "One", #filePath, #line)
+        checkVisible("chooser.connectionURL", "https://one.example.test/", #filePath, #line)
+        checkVisible("chooser.status", "Waiting for Garcon...", #filePath, #line)
+        let submit = try XCTUnwrap(viewByID(UIButton.self, "server.open", in: view))
+        let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
+        XCTAssertFalse(isShown(submit, under: view))
+        XCTAssertFalse(isShown(urlField, under: view))
+
+        var failed = connecting
+        failed.status = .failed("The server did not respond in time.")
+        mounted.1.model = failed
+        view.layoutIfNeeded()
+        checkVisible("chooser.logo", nil, #filePath, #line)
+        checkVisible("chooser.title", "Garcon", #filePath, #line)
+        checkVisible("server.retry", "Retry", #filePath, #line)
+        checkVisible("server.cancel", "Cancel", #filePath, #line)
+        checkVisible("chooser.heading", "Connection not ready", #filePath, #line)
+        checkVisible("chooser.serverName", "One", #filePath, #line)
+        checkVisible("chooser.connectionURL", "https://one.example.test/", #filePath, #line)
+        checkVisible("chooser.status", "The server did not respond in time.", #filePath, #line)
+        XCTAssertFalse(isShown(submit, under: view))
+        XCTAssertTrue(retry.isEnabled)
+
+        var storage = selection
+        storage.storageError = "Storage unavailable"
+        mounted.1.model = storage
+        view.layoutIfNeeded()
+        checkVisible("chooser.logo", nil, #filePath, #line)
+        checkVisible("chooser.title", "Garcon", #filePath, #line)
+        checkVisible("server.add", "Add Server", #filePath, #line)
+        checkVisible("server.url", "Server URL", #filePath, #line)
+        checkVisible("server.name", "Name (optional)", #filePath, #line)
+        checkVisible("server.open", "Open server", #filePath, #line)
+        checkVisible("server.retry", "Retry", #filePath, #line)
+        checkVisible("server.cancel", "Cancel", #filePath, #line)
+        checkVisible("chooser.error", "Storage unavailable", #filePath, #line)
+        checkRecentRows(recents)
+        XCTAssertFalse(submit.isEnabled)
+        let addButton = try XCTUnwrap(viewByID(UIButton.self, "server.add", in: view))
+        XCTAssertFalse(addButton.isEnabled)
+        XCTAssertTrue(retry.isEnabled)
+    }
+
+    @MainActor
+    private func assertVisibleControl(_ control: UIView, id: String, label: String?, root: UIView,
+                                      stack: UIStackView, scroll: UIScrollView,
+                                      file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(control.isDescendant(of: root), "\(id) not under root", file: file, line: line)
+        XCTAssertTrue(control.window != nil && control.window === root.window, "\(id) not in window", file: file, line: line)
+        XCTAssertTrue(isShown(control, under: root), "\(id) hidden", file: file, line: line)
+        let inStack = control.convert(control.bounds, to: stack)
+        let inContent = inStack.offsetBy(dx: stack.frame.minX, dy: stack.frame.minY)
+        XCTAssertGreaterThan(inContent.width, 0, id, file: file, line: line)
+        XCTAssertGreaterThan(inContent.height, 0, id, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(inContent.minX, -0.5, id, file: file, line: line)
+        XCTAssertLessThanOrEqual(inContent.maxX, scroll.contentSize.width + 0.5, id, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(inContent.minY, -0.5, id, file: file, line: line)
+        XCTAssertLessThanOrEqual(inContent.maxY, scroll.contentSize.height + 0.5, id, file: file, line: line)
+        if let label {
+            if let textLabel = control as? UILabel {
+                XCTAssertEqual(textLabel.text, label, id, file: file, line: line)
+            } else {
+                XCTAssertEqual(control.accessibilityLabel, label, id, file: file, line: line)
+            }
+        }
+    }
+
+    @MainActor
+    func testNarrowWidthKeepsRowsInBoundsAtLargestText() throws {
+        let category = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
+        let mounted = try mountChooser(width: 320, height: 900, contentSizeCategory: category)
+        defer { cleanup(mounted) }
+        let chooser = mounted.1
+        let view = chooser.view!
+        let stack = try XCTUnwrap(viewByID(UIStackView.self, "chooser.stack", in: view))
+        XCTAssertEqual(view.traitCollection.preferredContentSizeCategory, category)
+        let scaledHeight = UIFontMetrics(forTextStyle: .body).scaledValue(for: 48, compatibleWith: view.traitCollection)
+        XCTAssertGreaterThan(scaledHeight, 72)
+
+        let longPart = String(repeating: "longsegment", count: 12)
+        let recents = (0..<4).map { "https://server\($0).\(longPart).example.test/\(longPart)" }
+        var names: [String: String] = [:]
+        for (index, server) in recents.enumerated() {
+            names[server] = String(repeating: "SavedServerName\(index)", count: 4)
+        }
+        var model = ChooserModel()
+        model.update(lastURL: nil, recents: recents, names: names)
+        chooser.model = model
+        mounted.0.view.layoutIfNeeded()
+        view.layoutIfNeeded()
+
+        XCTAssertEqual(stack.frame.width, 272, accuracy: 1)
+        XCTAssertLessThanOrEqual(stack.frame.width, 272.5)
+        let selects = viewsByID(UIButton.self, "server.recent", in: view)
+        let removes = viewsByID(UIButton.self, "server.recent.remove", in: view)
+        XCTAssertEqual(selects.count, 4)
+        XCTAssertEqual(removes.count, 4)
+        for (select, remove) in zip(selects, removes) {
+            let selectFrame = select.convert(select.bounds, to: view)
+            let removeFrame = remove.convert(remove.bounds, to: view)
+            XCTAssertGreaterThan(selectFrame.width, 0)
+            XCTAssertGreaterThan(removeFrame.width, 0)
+            XCTAssertGreaterThanOrEqual(selectFrame.minX, -0.5)
+            XCTAssertLessThanOrEqual(selectFrame.maxX, 320.5)
+            XCTAssertGreaterThanOrEqual(removeFrame.minX, -0.5)
+            XCTAssertLessThanOrEqual(removeFrame.maxX, 320.5)
+            XCTAssertEqual(removeFrame.width, 48, accuracy: 0.5)
+            XCTAssertEqual(removeFrame.minX - selectFrame.maxX, 8, accuracy: 1)
+        }
+        for id in ["server.add", "server.open"] {
+            let button = try XCTUnwrap(viewByID(UIButton.self, id, in: view))
+            let frame = button.convert(button.bounds, to: view)
+            XCTAssertGreaterThanOrEqual(frame.minX, -0.5)
+            XCTAssertLessThanOrEqual(frame.maxX, 320.5)
+        }
+    }
+
+    @MainActor
+    func testFormWidth354WithWarningAndLongURL() throws {
+        let mounted = try mountChooser(width: 402, height: 900)
+        defer { cleanup(mounted) }
+        let chooser = mounted.1
+        let view = chooser.view!
+        var model = ChooserModel()
+        let longHost = String(repeating: "longhost", count: 30)
+        model.enterURL("http://\(longHost).example.test/\(String(repeating: "path", count: 30))")
+        chooser.model = model
+        view.layoutIfNeeded()
+
+        let stack = try XCTUnwrap(viewByID(UIStackView.self, "chooser.stack", in: view))
+        let warning = try XCTUnwrap(viewByID(UILabel.self, "chooser.warning", in: view))
+        let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
+        let submit = try XCTUnwrap(viewByID(UIButton.self, "server.open", in: view))
+        XCTAssertTrue(model.warnHTTP)
+        XCTAssertTrue(isShown(warning, under: view))
+        XCTAssertEqual(stack.frame.width, 354, accuracy: 0.5)
+        let stackInView = stack.convert(stack.bounds, to: view)
+        XCTAssertEqual(stackInView.minX, 24, accuracy: 0.5)
+        XCTAssertEqual(stackInView.maxX, 378, accuracy: 0.5)
+        XCTAssertEqual(urlField.frame.width, 354, accuracy: 0.5)
+        XCTAssertEqual(submit.frame.width, 354, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testFourNamedServersKeepFullRowHeightAndScroll() throws {
+        let category = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
+        let mounted = try mountChooser(width: 402, height: 1000, contentSizeCategory: category)
+        defer { cleanup(mounted) }
+        let chooser = mounted.1
+        let view = chooser.view!
+        let recents = ["https://alpha.example.test/mount", "https://beta.example.test/mount",
+                       "https://gamma.example.test/mount", "https://delta.example.test/mount"]
+        var model = ChooserModel()
+        model.update(lastURL: nil, recents: recents,
+                     names: [recents[0]: "Alpha", recents[1]: "Beta", recents[2]: "Gamma", recents[3]: "Delta"])
+        chooser.model = model
+        view.layoutIfNeeded()
+
+        let list = try XCTUnwrap(viewByID(UIScrollView.self, "chooser.recentsList", in: view))
+        XCTAssertTrue(isShown(list, under: view))
+        XCTAssertEqual(list.frame.height, 320, accuracy: 1)
+        XCTAssertGreaterThan(list.contentSize.height, list.bounds.height + 10)
+
+        let selects = viewsByID(UIButton.self, "server.recent", in: view)
+        XCTAssertEqual(selects.count, 4)
+        let rows = selects.compactMap(\.superview)
+        XCTAssertEqual(rows.count, 4)
+        let actualHeights = rows.map(\.frame.height)
+        let naturalHeights = rows.map {
+            $0.systemLayoutSizeFitting(CGSize(width: $0.bounds.width, height: UIView.layoutFittingCompressedSize.height),
+                                       withHorizontalFittingPriority: .required,
+                                       verticalFittingPriority: .fittingSizeLevel).height
+        }
+        view.layoutIfNeeded()
+        for (actual, natural) in zip(actualHeights, naturalHeights) {
+            XCTAssertGreaterThan(actual, 80)
+            XCTAssertEqual(actual, natural, accuracy: 2)
+        }
+    }
+
+    @MainActor
+    func testFocusRingStaysAroundFieldOnWarningAndResize() throws {
+        let mounted = try mountChooser(width: 402, height: 900)
+        defer { cleanup(mounted) }
+        let chooser = mounted.1
+        let view = chooser.view!
+        let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
+        let ring = try XCTUnwrap(viewByID(UIView.self, "chooser.focusRing", in: view))
+
+        urlField.becomeFirstResponder()
+        view.layoutIfNeeded()
+        assertRingAround(ring, urlField, in: view)
+
+        var model = chooser.model
+        model.enterURL("http://example.test/a-long-path-segment-for-width")
+        chooser.model = model
+        view.layoutIfNeeded()
+        XCTAssertTrue(urlField.isFirstResponder)
+        assertRingAround(ring, urlField, in: view)
+
+        mounted.0.view.frame = CGRect(x: 0, y: 0, width: 360, height: 700)
+        mounted.0.view.layoutIfNeeded()
+        view.layoutIfNeeded()
+        assertRingAround(ring, urlField, in: view)
+
+        mounted.0.view.frame = CGRect(x: 0, y: 0, width: 700, height: 380)
+        mounted.0.view.layoutIfNeeded()
+        view.layoutIfNeeded()
+        assertRingAround(ring, urlField, in: view)
+    }
+
+    @MainActor
     func testFocusRingAndDarkColors() throws {
         let mounted = try mountChooser(width: 402, height: 700)
         defer { cleanup(mounted) }
@@ -435,12 +736,15 @@ final class ChooserModelTests: XCTestCase {
         let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
         let ring = try XCTUnwrap(viewByID(UIView.self, "chooser.focusRing", in: view))
         XCTAssertTrue(ring.isHidden)
+        assertColor(urlField.tintColor, .systemBlue, view.traitCollection)
+        assertColor(view.tintColor, ChooserTheme.accent, view.traitCollection)
         urlField.becomeFirstResponder()
         view.layoutIfNeeded()
         XCTAssertTrue(urlField.isFirstResponder)
         XCTAssertFalse(ring.isHidden)
         XCTAssertEqual(ring.layer.borderWidth, 3)
         assertBorder(ring, ChooserTheme.accent, view.traitCollection)
+        assertRingAround(ring, urlField, in: view)
         let ringInSuper = ring.convert(ring.bounds, to: view)
         let fieldInSuper = urlField.convert(urlField.bounds, to: view)
         XCTAssertEqual(fieldInSuper.minX - (ringInSuper.minX + ring.layer.borderWidth), 3, accuracy: 0.5)
@@ -448,21 +752,67 @@ final class ChooserModelTests: XCTestCase {
         view.layoutIfNeeded()
         XCTAssertTrue(ring.isHidden)
 
+        var model = chooser.model
+        model.update(lastURL: "https://saved.example.test/",
+                     recents: ["https://saved.example.test/", "https://other.example.test/"],
+                     names: ["https://saved.example.test/": "Saved"])
+        chooser.model = model
+        urlField.becomeFirstResponder()
+        view.layoutIfNeeded()
+        XCTAssertFalse(ring.isHidden)
+        let lightTraits = view.traitCollection
+        let lightURLBorder = components(UIColor(cgColor: try XCTUnwrap(urlField.layer.borderColor)), lightTraits)
+        let lightRingBorder = components(UIColor(cgColor: try XCTUnwrap(ring.layer.borderColor)), lightTraits)
+        let initialSelect = try XCTUnwrap(viewsByID(UIButton.self, "server.recent", in: view).first)
+        let lightRowBorder = components(UIColor(cgColor: try XCTUnwrap(initialSelect.layer.borderColor)), lightTraits)
+        assertBorder(urlField, rgb(0xc5cbd2), lightTraits)
+        assertBorder(ring, rgb(0x096b4b), lightTraits)
+        assertBorder(initialSelect, rgb(0xc5cbd2), lightTraits)
+
+        chooser.overrideUserInterfaceStyle = .dark
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+
+        XCTAssertEqual(view.traitCollection.userInterfaceStyle, .dark)
+        let darkTraits = view.traitCollection
+        XCTAssertFalse(ring.isHidden)
+        assertRingAround(ring, urlField, in: view)
+        assertBorder(urlField, ChooserTheme.border, darkTraits)
+        assertBorder(urlField, rgb(0x50585e), darkTraits)
+        assertBorder(ring, ChooserTheme.accent, darkTraits)
+        assertBorder(ring, rgb(0x82d8b0), darkTraits)
+        let darkURLBorder = components(UIColor(cgColor: try XCTUnwrap(urlField.layer.borderColor)), darkTraits)
+        let darkRingBorder = components(UIColor(cgColor: try XCTUnwrap(ring.layer.borderColor)), darkTraits)
+        XCTAssertNotEqual(darkURLBorder, lightURLBorder)
+        XCTAssertNotEqual(darkRingBorder, lightRingBorder)
+        let darkAdd = try XCTUnwrap(viewByID(UIButton.self, "server.add", in: view))
+        assertBorder(darkAdd, rgb(0x50585e), darkTraits)
+        let darkSelects = viewsByID(UIButton.self, "server.recent", in: view)
+        let darkRemoves = viewsByID(UIButton.self, "server.recent.remove", in: view)
+        XCTAssertEqual(darkSelects.count, 2)
+        XCTAssertEqual(darkRemoves.count, 2)
+        for rowButton in darkSelects + darkRemoves {
+            assertBorder(rowButton, rgb(0x50585e), darkTraits)
+            let darkRowBorder = components(UIColor(cgColor: try XCTUnwrap(rowButton.layer.borderColor)), darkTraits)
+            XCTAssertNotEqual(darkRowBorder, lightRowBorder)
+        }
+
         let dark = try mountChooser(width: 402, height: 700, style: .dark)
         defer { cleanup(dark) }
         let darkView = dark.1.view!
-        let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+        let freshDarkTraits = UITraitCollection(userInterfaceStyle: .dark)
         let darkURL = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: darkView))
         let darkPlaceholder = darkURL.attributedPlaceholder?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
-        assertColor(darkPlaceholder, rgb(0xa9a9a9), darkTraits)
-        assertColor(darkURL.textColor, ChooserTheme.text, darkTraits)
-        assertColor(darkURL.textColor, rgb(0xedf0f3), darkTraits)
-        assertBorder(darkURL, ChooserTheme.border, darkTraits)
-        assertBorder(darkURL, rgb(0x50585e), darkTraits)
+        assertColor(darkPlaceholder, rgb(0xa9a9a9), freshDarkTraits)
+        assertColor(darkURL.textColor, ChooserTheme.text, freshDarkTraits)
+        assertColor(darkURL.textColor, rgb(0xedf0f3), freshDarkTraits)
+        assertBorder(darkURL, ChooserTheme.border, freshDarkTraits)
+        assertBorder(darkURL, rgb(0x50585e), freshDarkTraits)
         let darkSubmit = try XCTUnwrap(viewByID(UIButton.self, "server.open", in: darkView))
-        assertColor(darkSubmit.backgroundColor, ChooserTheme.accent, darkTraits)
-        assertColor(darkSubmit.backgroundColor, rgb(0x82d8b0), darkTraits)
-        assertColor(labelColor(try XCTUnwrap(darkSubmit.titleLabel)), ChooserTheme.accentText, darkTraits)
-        assertColor(labelColor(try XCTUnwrap(darkSubmit.titleLabel)), rgb(0x10271e), darkTraits)
+        assertColor(darkSubmit.backgroundColor, ChooserTheme.accent, freshDarkTraits)
+        assertColor(darkSubmit.backgroundColor, rgb(0x82d8b0), freshDarkTraits)
+        assertColor(labelColor(try XCTUnwrap(darkSubmit.titleLabel)), ChooserTheme.accentText, freshDarkTraits)
+        assertColor(labelColor(try XCTUnwrap(darkSubmit.titleLabel)), rgb(0x10271e), freshDarkTraits)
     }
 }
