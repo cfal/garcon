@@ -47,9 +47,15 @@ final class ChooserModelTests: XCTestCase {
         let app = AppDelegate()
         app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
         let controller = SceneController(app: app, id: "small")
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
         controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
+        window.addSubview(controller.view)
+        defer {
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
         controller.connect(.restore)
-        defer { controller.disconnect() }
         let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
         let recents = (0..<15).map { "https://server\($0).test/" }
         chooser.model.update(lastURL: nil, recents: recents, names: [:])
@@ -57,6 +63,7 @@ final class ChooserModelTests: XCTestCase {
         controller.view.layoutIfNeeded()
         let scroll = try XCTUnwrap(chooser.view.subviews.compactMap { $0 as? UIScrollView }.first)
         let stack = try XCTUnwrap(scroll.subviews.compactMap { $0 as? UIStackView }.first)
+        XCTAssertGreaterThan(scroll.bounds.height, 400)
         let bottom = scroll.contentSize.height - scroll.bounds.height
         XCTAssertGreaterThan(bottom, 0)
         scroll.contentOffset.y = bottom
