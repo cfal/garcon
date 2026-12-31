@@ -94,8 +94,10 @@ final class SelectionStore {
     }
 
     func saveScene(_ id: String, deployment: Deployment, url: CanonicalURL) throws {
-        let name = recents.contains(deployment.url.text) ? names[deployment.url.text] : scene(id)?.name
-        if let old = scene(id), old.deploymentURL == deployment.url.text, old.lastURL == url.text,
+        let old = scene(id)
+        let name = recents.contains(deployment.url.text) ? names[deployment.url.text] :
+            (old?.deploymentURL == deployment.url.text ? old?.name : nil)
+        if let old, old.deploymentURL == deployment.url.text, old.lastURL == url.text,
            old.name == name {
             return
         }

@@ -8,29 +8,12 @@ import XCTest
 final class LoopbackServer {
     var hang = true
     var rejectRoot = false
-    var startsListener = true
     private let listener: NWListener
     private var stopped = false
-    private var startup: Startup?
+    private var startup: Result<Void, Error>?
     private var connections: [NWConnection] = []
     private(set) var requests: [String] = []
     private(set) var base = ""
-    var isStarting: Bool { startup != nil }
-
-    @MainActor
-    private final class Startup {
-        private var continuation: CheckedContinuation<Void, Error>?
-
-        init(_ continuation: CheckedContinuation<Void, Error>) {
-            self.continuation = continuation
-        }
-
-        func finish(with result: Result<Void, Error>) {
-            let continuation = self.continuation
-            self.continuation = nil
-            continuation?.resume(with: result)
-        }
-    }
 
     init() throws {
         let parameters = NWParameters.tcp
@@ -47,53 +30,30 @@ final class LoopbackServer {
                 self.read(connection, Data())
             }
         }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let startup = Startup(continuation)
-            self.startup = startup
-            listener.stateUpdateHandler = { [weak self, startup] state in
-                MainActor.assumeIsolated {
-                    if let self {
-                        self.update(state)
-                    } else if let result = Self.result(for: state) {
-                        startup.finish(with: result)
-                    }
+        listener.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self, self.startup == nil else { return }
+                switch state {
+                case .ready: self.startup = .success(())
+                case .failed(let error): self.startup = .failure(error)
+                case .cancelled: self.startup = .failure(CancellationError())
+                default: break
                 }
             }
-            if startsListener { listener.start(queue: .main) }
         }
+        listener.start(queue: .main)
+        try await eventually("Loopback listener readiness") { self.startup != nil }
+        try XCTUnwrap(startup).get()
         guard let port = listener.port, port.rawValue != 0 else {
             throw PolicyError("Ready listener has no assigned port.")
         }
         base = "http://127.0.0.1:\(port.rawValue)/allowed/"
     }
 
-    private static func result(for state: NWListener.State) -> Result<Void, Error>? {
-        switch state {
-        case .ready:
-            return .success(())
-        case .failed(let error):
-            return .failure(error)
-        case .waiting:
-            return .failure(PolicyError("Loopback listener is waiting."))
-        case .cancelled:
-            return .failure(CancellationError())
-        default:
-            return nil
-        }
-    }
-
-    func update(_ state: NWListener.State) {
-        guard let result = Self.result(for: state) else { return }
-        listener.stateUpdateHandler = nil
-        let startup = self.startup
-        self.startup = nil
-        startup?.finish(with: result)
-    }
-
     func stop() {
         guard !stopped else { return }
         stopped = true
-        update(.cancelled)
+        listener.stateUpdateHandler = nil
         listener.newConnectionHandler = nil
         listener.cancel()
         for connection in connections { connection.cancel() }
@@ -242,37 +202,6 @@ final class BrowserSessionTests: XCTestCase {
         addTeardownBlock { await MainActor.run { server.stop() } }
         try await server.start()
         return server
-    }
-
-    @MainActor
-    func testLoopbackStartupFailuresResumeOnce() async throws {
-        let waiting = try LoopbackServer()
-        waiting.startsListener = false
-        defer { waiting.stop() }
-        let waitingStart = Task { try await waiting.start() }
-        try await eventually { waiting.isStarting }
-        waiting.update(.waiting)
-        do {
-            try await waitingStart.value
-            XCTFail("Waiting listener started")
-        } catch {
-            XCTAssertEqual((error as? PolicyError)?.message, "Loopback listener is waiting.")
-        }
-        waiting.update(.ready)
-
-        let stopped = try LoopbackServer()
-        stopped.startsListener = false
-        defer { stopped.stop() }
-        let stoppedStart = Task { try await stopped.start() }
-        try await eventually { stopped.isStarting }
-        stopped.stop()
-        do {
-            try await stoppedStart.value
-            XCTFail("Stopped listener started")
-        } catch {
-            XCTAssertTrue(error is CancellationError)
-        }
-        stopped.update(.ready)
     }
 
     @MainActor
