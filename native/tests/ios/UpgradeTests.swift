@@ -34,7 +34,7 @@ final class UpgradeTests: LauncherTestCase {
             }
             focus(query, "URL field").typeText(url)
             attempt += 1
-            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url ? true : nil
+            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url ? true : nil }
         }
         XCTAssertTrue(entered != nil)
     }
