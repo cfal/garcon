@@ -6,6 +6,22 @@ import { resolve } from 'node:path';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const workflow = Bun.YAML.parse(read('../../.github/workflows/native-app.yml'));
 
+const previewJobs = Object.entries(workflow.jobs)
+  .filter(([id]) => !['ios-device', 'ios-swift', 'ios-swift-xcode27'].includes(id))
+  .map(([, job]) => job);
+
+test('Swift validation jobs build without publishing distribution artifacts', () => {
+  for (const [id, runner, action] of [['ios-swift', 'macos-15', 'test'], ['ios-swift-xcode27', 'xcode-27', 'build']]) {
+    const job = workflow.jobs[id];
+    expect(job['runs-on']).toBe(runner);
+    expect(job['continue-on-error']).toBeUndefined();
+    expect(job.steps.some(step => step.run === 'bun run --cwd native ios:generate')).toBe(true);
+    const build = job.steps.find(step => step.run?.includes('xcodebuild ' + action));
+    expect(build.run).toContain('CODE_SIGNING_ALLOWED=NO');
+    expect(JSON.stringify(job)).not.toContain('upload-artifact');
+  }
+});
+
 test('Linux desktop CI lints the native host after building launcher assets', () => {
   const { steps } = workflow.jobs.desktop;
   const launcher = steps.findIndex(step => step.name === 'Build launcher and icons');
@@ -80,7 +96,7 @@ ${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile }
   expect(JSON.stringify(device)).not.toContain('RELEASE_ENV="$GITHUB_ENV"');
   expect(JSON.stringify(device)).not.toMatch(/upload-artifact|signing|secrets\./);
   expect(device.steps.some(step => step.run?.includes('--target aarch64 --no-sign --archive-only'))).toBe(true);
-  for (const job of Object.values(workflow.jobs).filter(job => job !== device)) {
+  for (const job of previewJobs) {
     expect(job['continue-on-error']).toBeUndefined();
     const upload = job.steps.find(step => step.uses === 'actions/upload-artifact@v4');
     expect(upload.with['if-no-files-found']).toBe('error');
@@ -88,7 +104,7 @@ ${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile }
 });
 
 test('mobile safety and artifact gates precede uploads without signing secrets', () => {
-  for (const job of Object.values(workflow.jobs).filter(job => job !== workflow.jobs['ios-device'])) {
+  for (const job of previewJobs) {
     const steps = job.steps;
     const upload = steps.findIndex(step => step.uses === 'actions/upload-artifact@v4');
     const validate = steps.findIndex(step => step.run?.includes('distribution preview'));
