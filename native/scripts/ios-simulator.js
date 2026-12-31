@@ -57,9 +57,13 @@ async function warmUpWebKit(device) {
         openError = error;
       }
     };
+    let nextOpen = started;
     while (!loaded && Date.now() < deadline) {
-      await open();
-      if (!loaded && Date.now() < deadline) await Bun.sleep(Math.min(60_000, remaining(deadline)));
+      if (Date.now() >= nextOpen) {
+        await open();
+        nextOpen = Date.now() + 60_000;
+      }
+      if (!loaded) await Bun.sleep(1000);
     }
     assert.ok(loaded, `Simulator WebKit did not load a page${openError ? `: ${openError.message}` : ''}`);
   } finally {
