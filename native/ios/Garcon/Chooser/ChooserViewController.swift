@@ -13,20 +13,37 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
 
     private let url = UITextField()
     private let name = UITextField()
+    private let header = UIStackView()
+    private let logo = UIImageView()
+    private let titleLabel = UILabel()
     private let fields = UIStackView()
+    private let recentsScroll = UIScrollView()
     private let recents = UIStackView()
     private let stack = UIStackView()
     private let heading = UILabel()
+    private let serverName = UILabel()
+    private let address = UILabel()
     private let detail = UILabel()
-    private let endpoint = UILabel()
+    private let urlLabel = UILabel()
+    private let nameLabel = UILabel()
     private let warning = UILabel()
-    private let openedFrom = UILabel()
     private let error = UILabel()
     private let submit = UIButton(type: .system)
     private let retry = UIButton(type: .system)
     private let cancel = UIButton(type: .system)
     private let add = UIButton(type: .system)
+    private let focusRing = UIView()
     private let scroll = UIScrollView()
+
+    private var stackTop: NSLayoutConstraint!
+    private var stackBottom: NSLayoutConstraint!
+    private var logoWidth: NSLayoutConstraint!
+    private var logoHeight: NSLayoutConstraint!
+    private var recentsMaxHeight: NSLayoutConstraint!
+    private var statusMinHeight: NSLayoutConstraint!
+    private var fieldHeights: [NSLayoutConstraint] = []
+    private var buttonHeights: [NSLayoutConstraint] = []
+    private var lastShortMode: Bool?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -43,188 +60,452 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         view.addSubview(scroll)
         for group in [stack, fields, recents] {
             group.axis = .vertical
-            group.spacing = 12
+            group.spacing = group === recents ? 8 : 0
         }
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         let safe = view.safeAreaLayoutGuide
         let guide = scroll.contentLayoutGuide
-        let width = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
-        width.priority = .defaultHigh
+        stackTop = stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: 24)
+        stackBottom = stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -24)
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: safe.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             guide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -24),
+            stackTop,
+            stackBottom,
             stack.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
-            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -40),
-            width
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 472),
         ])
-        let title = label("Garcon", style: .largeTitle)
-        title.accessibilityTraits.insert(.header)
-        stack.addArrangedSubview(title)
+        let stackWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
+        stackWidth.priority = .defaultHigh
+        stackWidth.isActive = true
+
+        configureHeader()
+        stack.addArrangedSubview(header)
+        configureAction(submit, "Open server", "server.open", #selector(openServer))
+        configureAction(retry, "Retry", "server.retry", #selector(retryConnection))
+        configureAction(cancel, "Cancel", "server.cancel", #selector(cancelAction))
+        configureAction(add, "Add Server", "server.add", #selector(addServer))
         stack.addArrangedSubview(fields)
-        configureLabel(openedFrom, .footnote)
-        fields.addArrangedSubview(openedFrom)
-        fields.addArrangedSubview(recents)
-        configure(add, "Add Server", "server.add", #selector(addServer))
+        fields.accessibilityIdentifier = "chooser.fields"
+        configureFields()
+
+        for item in [heading, serverName, address, detail] {
+            configureLabel(item)
+            item.isHidden = true
+            stack.addArrangedSubview(item)
+        }
+        heading.accessibilityIdentifier = "chooser.heading"
+        serverName.accessibilityIdentifier = "chooser.serverName"
+        address.accessibilityIdentifier = "chooser.connectionURL"
+        detail.accessibilityIdentifier = "chooser.status"
+        heading.accessibilityTraits.insert(.header)
+
+        configureLabel(error)
+        error.textColor = ChooserTheme.danger
+        stack.addArrangedSubview(error)
+        for item in [retry, cancel] { stack.addArrangedSubview(item) }
+
+        focusRing.backgroundColor = .clear
+        focusRing.isUserInteractionEnabled = false
+        focusRing.isAccessibilityElement = false
+        focusRing.accessibilityIdentifier = "chooser.focusRing"
+        focusRing.layer.borderWidth = 3
+        focusRing.layer.cornerRadius = 10.5
+        focusRing.isHidden = true
+        scroll.addSubview(focusRing)
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: ChooserViewController, _: UITraitCollection) in
+            controller.applyTheme()
+            controller.render(previous: controller.model)
+        }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChooserViewController, _: UITraitCollection) in
+            controller.applyTheme()
+            controller.render(previous: controller.model)
+        }
+        applyTheme()
+        render(previous: nil)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let short = scroll.bounds.height <= 500
+        if lastShortMode != short {
+            lastShortMode = short
+            stackTop.constant = short ? 8 : 24
+            stackBottom.constant = short ? -12 : -24
+            updateSpacings()
+            view.layoutIfNeeded()
+        }
+        updateFocusRing()
+    }
+
+    private func scaledFont(_ size: CGFloat, _ weight: UIFont.Weight, _ style: UIFont.TextStyle = .body) -> UIFont {
+        UIFontMetrics(forTextStyle: style).scaledFont(for: .systemFont(ofSize: size, weight: weight))
+    }
+
+    private func metric(_ value: CGFloat) -> CGFloat {
+        UIFontMetrics(forTextStyle: .body).scaledValue(for: value)
+    }
+
+    private func configureLabel(_ label: UILabel) {
+        label.numberOfLines = 0
+        label.textColor = ChooserTheme.text
+        label.font = scaledFont(16, .regular)
+        label.adjustsFontForContentSizeCategory = false
+    }
+
+    private func configureHeader() {
+        header.axis = .horizontal
+        header.spacing = 12
+        header.alignment = .center
+        logo.image = UIImage(named: "Logo")
+        logo.contentMode = .scaleAspectFit
+        logo.isAccessibilityElement = false
+        logo.accessibilityIdentifier = "chooser.logo"
+        logo.translatesAutoresizingMaskIntoConstraints = false
+        logoWidth = logo.widthAnchor.constraint(equalToConstant: 48)
+        logoHeight = logo.heightAnchor.constraint(equalToConstant: 48)
+        NSLayoutConstraint.activate([logoWidth, logoHeight])
+        titleLabel.text = "Garcon"
+        titleLabel.numberOfLines = 0
+        titleLabel.accessibilityIdentifier = "chooser.title"
+        titleLabel.accessibilityTraits.insert(.header)
+        header.addArrangedSubview(logo)
+        header.addArrangedSubview(titleLabel)
+    }
+
+    private func configureFields() {
+        recentsScroll.contentInsetAdjustmentBehavior = .never
+        recentsScroll.showsHorizontalScrollIndicator = false
+        recentsScroll.alwaysBounceVertical = false
+        recentsScroll.translatesAutoresizingMaskIntoConstraints = false
+        recents.translatesAutoresizingMaskIntoConstraints = false
+        recentsScroll.addSubview(recents)
+        recentsMaxHeight = recentsScroll.heightAnchor.constraint(lessThanOrEqualToConstant: 200)
+        let recentsFit = recentsScroll.heightAnchor.constraint(equalTo: recents.heightAnchor)
+        recentsFit.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            recents.leadingAnchor.constraint(equalTo: recentsScroll.contentLayoutGuide.leadingAnchor),
+            recents.trailingAnchor.constraint(equalTo: recentsScroll.contentLayoutGuide.trailingAnchor),
+            recents.topAnchor.constraint(equalTo: recentsScroll.contentLayoutGuide.topAnchor),
+            recents.bottomAnchor.constraint(equalTo: recentsScroll.contentLayoutGuide.bottomAnchor),
+            recents.widthAnchor.constraint(equalTo: recentsScroll.frameLayoutGuide.widthAnchor),
+            recentsMaxHeight,
+            recentsFit,
+        ])
+        fields.addArrangedSubview(recentsScroll)
         fields.addArrangedSubview(add)
-        configure(url, "Server URL", "https://garcon.example.com/", "server.url")
+
+        configureLabel(urlLabel)
+        urlLabel.text = "Server URL"
+        urlLabel.accessibilityIdentifier = "chooser.urlLabel"
+        fields.addArrangedSubview(urlLabel)
+        configureField(url, "Server URL", "https://garcon.example.com/", "server.url")
         url.keyboardType = .URL
         url.autocapitalizationType = .none
         url.autocorrectionType = .no
         url.spellCheckingType = .no
         url.smartDashesType = .no
         url.smartQuotesType = .no
-        configureLabel(warning, .footnote)
+
+        configureLabel(warning)
         warning.textColor = ChooserTheme.danger
-        warning.text = "This endpoint is unencrypted. Use HTTPS, or connect only over a trusted network or VPN."
+        warning.accessibilityIdentifier = "chooser.warning"
         fields.addArrangedSubview(warning)
-        configure(name, "Name (optional)", "Work", "server.name")
-        configure(submit, "Open server", "server.open", #selector(openServer))
-        submit.backgroundColor = ChooserTheme.accent
-        submit.tintColor = ChooserTheme.background
-        fields.addArrangedSubview(submit)
-        for item in [heading, endpoint, detail, error] {
-            configureLabel(item, item === heading ? .title2 : .body)
-            stack.addArrangedSubview(item)
-        }
-        error.textColor = ChooserTheme.danger
-        configure(retry, "Retry", "server.retry", #selector(retryConnection))
-        configure(cancel, "Cancel", "server.cancel", #selector(cancelAction))
-        for item in [retry, cancel] { stack.addArrangedSubview(item) }
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: ChooserViewController, _: UITraitCollection) in
-            controller.updateBorders()
-        }
-        updateBorders()
-        render(previous: nil)
+
+        configureLabel(nameLabel)
+        nameLabel.text = "Name (optional)"
+        nameLabel.accessibilityIdentifier = "chooser.nameLabel"
+        fields.addArrangedSubview(nameLabel)
+        configureField(name, "Name (optional)", "Work", "server.name")
     }
 
-    private func configureLabel(_ label: UILabel, _ style: UIFont.TextStyle) {
-        label.numberOfLines = 0
-        label.font = .preferredFont(forTextStyle: style)
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = ChooserTheme.text
-    }
-
-    private func label(_ text: String, style: UIFont.TextStyle) -> UILabel {
-        let label = UILabel()
-        configureLabel(label, style)
-        label.text = text
-        return label
-    }
-
-    private func configure(_ button: UIButton, _ text: String, _ id: String, _ selector: Selector) {
-        button.setTitle(text, for: .normal)
-        button.accessibilityLabel = text
-        button.accessibilityIdentifier = id
-        button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.layer.cornerRadius = 9
-        let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
-        height.priority = UILayoutPriority(999)
-        height.isActive = true
-        button.addTarget(self, action: selector, for: .touchUpInside)
-    }
-
-    private func configure(_ field: UITextField, _ title: String, _ placeholder: String, _ id: String) {
+    private func configureField(_ field: UITextField, _ title: String, _ placeholder: String, _ id: String) {
         field.delegate = self
         field.accessibilityLabel = title
         field.accessibilityIdentifier = id
-        field.placeholder = placeholder
         field.returnKeyType = .go
-        field.font = .preferredFont(forTextStyle: .body)
-        field.adjustsFontForContentSizeCategory = true
         field.textColor = ChooserTheme.text
         field.backgroundColor = ChooserTheme.field
         field.layer.borderWidth = 1
-        field.layer.cornerRadius = 9
-        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+        field.layer.cornerRadius = 6
+        let left = UIView(frame: CGRect(x: 0, y: 0, width: 13, height: 1))
+        let right = UIView(frame: CGRect(x: 0, y: 0, width: 13, height: 1))
+        left.isUserInteractionEnabled = false
+        right.isUserInteractionEnabled = false
+        field.leftView = left
         field.leftViewMode = .always
-        let height = field.heightAnchor.constraint(greaterThanOrEqualToConstant: 50)
+        field.rightView = right
+        field.rightViewMode = .always
+        let height = field.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
         height.priority = UILayoutPriority(999)
         height.isActive = true
+        fieldHeights.append(height)
         field.addTarget(self, action: #selector(edit(_:)), for: .editingChanged)
-        fields.addArrangedSubview(label(title, style: .headline))
         fields.addArrangedSubview(field)
     }
 
-    private func updateBorders() {
-        let color = ChooserTheme.border.resolvedColor(with: traitCollection).cgColor
-        url.layer.borderColor = color
-        name.layer.borderColor = color
+    private func configureAction(_ button: UIButton, _ title: String, _ id: String, _ selector: Selector) {
+        button.accessibilityLabel = title
+        button.accessibilityIdentifier = id
+        button.layer.cornerRadius = 6
+        let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+        buttonHeights.append(height)
+        button.addTarget(self, action: selector, for: .touchUpInside)
+    }
+
+    private func styleButton(_ button: UIButton, title: String, font: UIFont, foreground: UIColor,
+                            background: UIColor, bordered: Bool,
+                            insets: NSDirectionalEdgeInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)) {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = title
+        configuration.baseForegroundColor = foreground
+        configuration.background = .clear()
+        configuration.contentInsets = insets
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = font
+            outgoing.foregroundColor = foreground
+            return outgoing
+        }
+        button.configuration = configuration
+        button.tintColor = foreground
+        button.backgroundColor = background
+        button.layer.cornerRadius = 6
+        button.layer.borderWidth = bordered ? 1 : 0
+        button.layer.borderColor = bordered ? ChooserTheme.border.resolvedColor(with: traitCollection).cgColor : nil
+    }
+
+    private func applyTheme() {
+        let body = scaledFont(16, .regular)
+        titleLabel.font = scaledFont(24, .semibold)
+        titleLabel.textColor = ChooserTheme.text
+        for label in [urlLabel, nameLabel, address] {
+            label.font = body
+            label.textColor = ChooserTheme.text
+        }
+        heading.font = scaledFont(20, .semibold)
+        heading.textColor = ChooserTheme.text
+        serverName.font = scaledFont(16, .semibold)
+        serverName.textColor = ChooserTheme.text
+        error.font = body
+        error.textColor = ChooserTheme.danger
+        for field in [url, name] {
+            field.font = body
+            field.textColor = ChooserTheme.text
+            field.backgroundColor = ChooserTheme.field
+            let text = field === url ? "https://garcon.example.com/" : "Work"
+            field.attributedPlaceholder = NSAttributedString(string: text, attributes: [
+                .font: body, .foregroundColor: ChooserTheme.placeholder,
+            ])
+        }
+        logoWidth.constant = metric(48)
+        logoHeight.constant = metric(48)
+        recentsMaxHeight.constant = metric(200)
+        for constraint in fieldHeights + buttonHeights { constraint.constant = metric(48) }
+        if statusMinHeight == nil {
+            statusMinHeight = detail.heightAnchor.constraint(greaterThanOrEqualToConstant: metric(48))
+            statusMinHeight.priority = UILayoutPriority(999)
+            statusMinHeight.isActive = true
+        } else {
+            statusMinHeight.constant = metric(48)
+        }
+        styleButton(submit, title: "Open server", font: scaledFont(16, .semibold), foreground: ChooserTheme.accentText, background: ChooserTheme.accent, bordered: false)
+        styleButton(retry, title: "Retry", font: scaledFont(16, .semibold), foreground: ChooserTheme.accentText, background: ChooserTheme.accent, bordered: false)
+        styleButton(add, title: "Add Server", font: scaledFont(16, .semibold), foreground: ChooserTheme.text, background: ChooserTheme.field, bordered: true)
+        styleButton(cancel, title: "Cancel", font: scaledFont(16, .semibold), foreground: ChooserTheme.text, background: ChooserTheme.field, bordered: true)
+        updateBorderColors()
+        rebuildRecents()
+    }
+
+    private func updateBorderColors() {
+        let border = ChooserTheme.border.resolvedColor(with: traitCollection).cgColor
+        url.layer.borderColor = border
+        name.layer.borderColor = border
+        add.layer.borderColor = border
+        cancel.layer.borderColor = border
+        focusRing.layer.borderColor = ChooserTheme.accent.resolvedColor(with: traitCollection).cgColor
+    }
+
+    private func setLineHeight(_ label: UILabel, _ text: String?, _ font: UIFont, _ color: UIColor, _ lineHeight: CGFloat) {
+        guard let text, !text.isEmpty else {
+            label.text = nil
+            label.attributedText = nil
+            return
+        }
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = lineHeight
+        style.maximumLineHeight = lineHeight
+        style.lineBreakMode = .byWordWrapping
+        label.attributedText = NSAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: color, .paragraphStyle: style,
+        ])
     }
 
     private func render(previous: ChooserModel?) {
         if url.text != model.url { url.text = model.url }
         if name.text != model.name { name.text = model.name }
         warning.isHidden = !model.warnHTTP
+        setLineHeight(warning, "This endpoint is unencrypted. Use HTTPS, or connect only over a trusted network or VPN.",
+                      scaledFont(14, .regular), ChooserTheme.danger, metric(21))
+
         submit.isEnabled = model.canSubmit
+        submit.alpha = submit.isEnabled ? 1 : 0.55
         add.isEnabled = model.storageError == nil
-        openedFrom.text = model.openedFrom.map { "Opened from: " + $0 }
-        openedFrom.isHidden = openedFrom.text == nil
-        fields.isHidden = model.status != .selection
-        error.text = model.storageError ?? model.error
-        error.isHidden = error.text == nil
-        cancel.isHidden = !model.canCancel
-        retry.isHidden = model.storageError == nil
-        endpoint.text = model.name.isEmpty ? model.url : model.name + "\n" + model.url
+        add.alpha = add.isEnabled ? 1 : 0.55
+
+        let selection = model.status == .selection
+        fields.isHidden = !selection
+        heading.isHidden = selection
+        serverName.isHidden = selection
+        address.isHidden = selection
+        detail.isHidden = selection
+
+        let parsed = try? Deployment.parse(model.url)
         switch model.status {
         case .selection:
             heading.text = nil
+            serverName.text = nil
+            address.text = nil
+            detail.attributedText = nil
             detail.text = nil
         case .connecting:
             heading.text = "Connecting"
-            detail.text = "Waiting for Garcon..."
+            serverName.text = model.name.isEmpty ? (parsed?.url.hostText ?? model.url) : model.name
+            address.text = parsed?.url.text ?? model.url
+            setLineHeight(detail, "Waiting for Garcon...", scaledFont(16, .regular), ChooserTheme.text, metric(24))
         case .failed(let reason):
             heading.text = "Connection not ready"
-            detail.text = reason
-            retry.isHidden = false
+            serverName.text = model.name.isEmpty ? (parsed?.url.hostText ?? model.url) : model.name
+            address.text = parsed?.url.text ?? model.url
+            setLineHeight(detail, reason, scaledFont(16, .regular), ChooserTheme.text, metric(24))
         }
-        for label in [endpoint, heading, detail] { label.isHidden = !fields.isHidden }
-        recents.isHidden = fields.isHidden || model.recents.isEmpty
-        if previous?.recents != model.recents || previous?.names != model.names { rebuildRecents() }
+
+        error.text = model.storageError ?? model.error
+        error.isHidden = error.text == nil
+        retry.isHidden = selection && model.storageError == nil
+        retry.isEnabled = model.status != .connecting
+        retry.alpha = retry.isEnabled ? 1 : 0.55
+        cancel.isHidden = !model.canCancel
+
+        recentsScroll.isHidden = !selection || model.recents.isEmpty
+        if previous?.recents != model.recents || previous?.names != model.names {
+            rebuildRecents()
+        }
+        updateSpacings()
+        updateFocusRing()
         if previous?.status != model.status || previous?.error != model.error || previous?.storageError != model.storageError {
             if previous?.status != model.status {
                 scroll.setContentOffset(.zero, animated: false)
-            } else if model.status == .selection && !error.isHidden {
+            } else if selection && !error.isHidden {
                 view.setNeedsLayout()
                 view.layoutIfNeeded()
                 scroll.layoutIfNeeded()
                 let target = error.convert(error.bounds, to: scroll)
                 scroll.scrollRectToVisible(target, animated: false)
             }
-            if let announcement = error.text ?? heading.text {
+            if let announcement = error.text ?? heading.text, previous != nil {
                 UIAccessibility.post(notification: .announcement, argument: announcement)
             }
         }
     }
 
+    private func updateSpacings() {
+        let short = lastShortMode ?? (view.bounds.height <= 500)
+        fields.setCustomSpacing(24, after: recentsScroll)
+        fields.setCustomSpacing(20, after: add)
+        fields.setCustomSpacing(8, after: urlLabel)
+        fields.setCustomSpacing(model.warnHTTP ? 8 : 16, after: url)
+        fields.setCustomSpacing(16, after: warning)
+        fields.setCustomSpacing(8, after: nameLabel)
+        fields.setCustomSpacing(short ? 8 : 20, after: name)
+
+        let firstIsRecents = !recentsScroll.isHidden
+        let headerGap: CGFloat = short ? (firstIsRecents ? 16 : 8) : 36
+        stack.setCustomSpacing(headerGap, after: header)
+        stack.setCustomSpacing(18, after: heading)
+        stack.setCustomSpacing(16, after: serverName)
+        stack.setCustomSpacing(16, after: address)
+        stack.setCustomSpacing(error.isHidden ? 28 : 12, after: detail)
+        stack.setCustomSpacing(12, after: fields)
+        stack.setCustomSpacing(12, after: error)
+        stack.setCustomSpacing(12, after: retry)
+    }
+
+    private func updateFocusRing() {
+        guard isViewLoaded else { return }
+        let active: UITextField? = url.isFirstResponder ? url : (name.isFirstResponder ? name : nil)
+        let show = active != nil && model.status == .selection
+        focusRing.isHidden = !show
+        if let active, show {
+            focusRing.frame = fields.convert(active.frame, to: scroll).insetBy(dx: -6, dy: -6)
+        }
+    }
+
     private func rebuildRecents() {
         for row in recents.arrangedSubviews { row.removeFromSuperview() }
+        let nameFont = scaledFont(16, .semibold)
+        let addressFont = scaledFont(13, .regular, .footnote)
+        let textColor = ChooserTheme.text
+        let fieldColor = ChooserTheme.field
+        let border = ChooserTheme.border.resolvedColor(with: traitCollection).cgColor
         for server in model.recents {
+            let named = model.names[server]
             let select = UIButton(type: .system)
-            let remove = UIButton(type: .system)
             var configuration = UIButton.Configuration.plain()
-            configuration.title = model.names[server] ?? server
-            configuration.subtitle = model.names[server] == nil ? nil : server
+            configuration.title = named ?? server
+            configuration.subtitle = named == nil ? nil : server
+            configuration.baseForegroundColor = textColor
+            configuration.background = .clear()
+            configuration.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 17, bottom: 11, trailing: 17)
             configuration.titleAlignment = .leading
+            configuration.titlePadding = 0
             configuration.titleLineBreakMode = .byCharWrapping
             configuration.subtitleLineBreakMode = .byCharWrapping
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = nameFont
+                outgoing.foregroundColor = textColor
+                return outgoing
+            }
+            configuration.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = addressFont
+                outgoing.foregroundColor = textColor
+                return outgoing
+            }
             select.configuration = configuration
             select.contentHorizontalAlignment = .leading
+            select.titleLabel?.numberOfLines = 0
+            select.subtitleLabel?.numberOfLines = 0
+            select.backgroundColor = fieldColor
+            select.layer.cornerRadius = 6
+            select.layer.borderWidth = 1
+            select.layer.borderColor = border
+            select.accessibilityIdentifier = "server.recent"
             select.addAction(UIAction { [weak self] _ in self?.model.enterURL(server) }, for: .touchUpInside)
-            remove.setImage(UIImage(systemName: "trash"), for: .normal)
+            let selectHeight = select.heightAnchor.constraint(greaterThanOrEqualToConstant: metric(48))
+            selectHeight.priority = UILayoutPriority(999)
+            selectHeight.isActive = true
+
+            let remove = UIButton(type: .system)
+            styleButton(remove, title: "-", font: nameFont, foreground: ChooserTheme.text, background: ChooserTheme.field,
+                        bordered: true, insets: NSDirectionalEdgeInsets(top: 11, leading: 4, bottom: 11, trailing: 4))
             remove.accessibilityLabel = "Remove \(server) from recents"
-            remove.tintColor = ChooserTheme.danger
+            remove.accessibilityIdentifier = "server.recent.remove"
+            remove.widthAnchor.constraint(equalToConstant: metric(48)).isActive = true
             remove.addAction(UIAction { [weak self] _ in self?.performAction?(.remove(server)) }, for: .touchUpInside)
-            remove.widthAnchor.constraint(equalToConstant: 48).isActive = true
+
             let row = UIStackView(arrangedSubviews: [select, remove])
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+            row.axis = .horizontal
+            row.spacing = 8
+            row.alignment = .fill
             recents.addArrangedSubview(row)
         }
     }
@@ -240,6 +521,14 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             ancestor = current.superview
         }
         return true
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        updateFocusRing()
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        updateFocusRing()
     }
 
     @objc private func blur() { view.endEditing(true) }

@@ -236,3 +236,27 @@ test('the iOS asset catalog ships three opaque RGB icons', () => {
     validateIcon(image, variant);
   }
 });
+
+test('the iOS asset catalog ships the rounded Jade logo for the chooser header', () => {
+  const logoSet = resolve(root, 'Resources/Assets.xcassets/Logo.imageset');
+  const catalog = JSON.parse(readFileSync(resolve(logoSet, 'Contents.json'), 'utf8'));
+  expect(catalog.images.map(image => [image.filename, image.scale])).toEqual([
+    ['Logo.png', '1x'], ['Logo@2x.png', '2x'], ['Logo@3x.png', '3x'],
+  ]);
+  for (const [size, entry] of [48, 96, 144].entries()) {
+    const image = PNG.sync.read(readFileSync(resolve(logoSet, catalog.images[size].filename)));
+    expect([image.width, image.height]).toEqual([entry, entry]);
+    const alpha = (x, y) => image.data[(y * image.width + x) * 4 + 3];
+    const rgb = (x, y) => [...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 3)];
+    expect(alpha(0, 0)).toBe(0);
+    expect(rgb(Math.round(entry * 0.02), Math.round(entry * 0.5))).toEqual([255, 255, 255]);
+    let jade = 0;
+    for (let y = Math.round(entry * 0.3); y < entry * 0.7; y++) {
+      for (let x = Math.round(entry * 0.1); x < entry * 0.9; x++) {
+        const [r, g] = rgb(x, y);
+        if (g > r + 15) jade++;
+      }
+    }
+    expect(jade).toBeGreaterThan(entry * entry * 0.05);
+  }
+});

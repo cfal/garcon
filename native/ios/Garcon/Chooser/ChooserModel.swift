@@ -11,7 +11,6 @@ struct ChooserModel: Sendable {
     var name = ""
     var error: String?
     var storageError: String?
-    var openedFrom: String?
     var canDismiss = false
     var status = Status.selection
     private(set) var recents: [String] = []

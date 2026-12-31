@@ -89,7 +89,6 @@ final class SceneController: UIViewController {
         edit(&model)
         model.storageError = app.storageError
         model.canDismiss = live != nil || app.registry.hasOtherApplicationScene(excluding: id)
-        model.openedFrom = live?.deployment.url.text ?? originSceneId.flatMap { app.registry.deploymentURL(for: $0) }
         if let store = app.store {
             model.update(lastURL: store.lastURL, recents: store.recents, names: store.names)
         }

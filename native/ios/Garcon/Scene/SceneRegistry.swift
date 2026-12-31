@@ -23,10 +23,6 @@ final class SceneRegistry {
         for controller in controllers { controller.refreshChooser() }
     }
 
-    func deploymentURL(for id: String) -> String? {
-        entries.object(forKey: id as NSString)?.live?.deployment.url.text
-    }
-
     private func others(_ id: String) -> [SceneController] {
         controllers.filter { $0.id != id && !$0.closing && $0.scene?.session.role == .windowApplication }
     }
