@@ -23,7 +23,7 @@ struct ChooserModel: Sendable {
 
     mutating func update(lastURL: String?, recents: [String], names: [String: String]) {
         self.recents = recents
-        self.names = names
+        self.names = names.filter { !$0.value.isEmpty }
         if !edited {
             url = lastURL ?? ""
             name = names[url] ?? ""
@@ -36,6 +36,7 @@ struct ChooserModel: Sendable {
     }
 
     mutating func enterURL(_ text: String) {
+        guard text != url else { return }
         edited = true
         url = text
         name = names[(try? Deployment.parse(text))?.url.text ?? text] ?? ""
@@ -43,6 +44,7 @@ struct ChooserModel: Sendable {
     }
 
     mutating func enterName(_ text: String) {
+        guard text != name else { return }
         edited = true
         name = text
         error = nil

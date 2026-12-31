@@ -38,24 +38,6 @@ async function render(temp, svg, sizes) {
   return Promise.all(sizes.map(size => readFile(resolve(temp, size + 'x' + size + '.png'))));
 }
 
-function logoTile(master) {
-  const artwork = master.replace(/width="[^"]+" height="[^"]+"/, 'x="6" width="88" height="100"');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">\n<rect width="100" height="100" rx="20" fill="#ffffff"/>\n${artwork.trim()}\n</svg>\n`;
-}
-
-async function logoImageset(assets, master, temp) {
-  const directory = resolve(assets, 'Logo.imageset');
-  const info = { author: 'xcode', version: 1 };
-  const files = [['Logo.png', '1x'], ['Logo@2x.png', '2x'], ['Logo@3x.png', '3x']];
-  const rendered = await render(temp, logoTile(master), [48, 96, 144]);
-  const images = [];
-  for (const [index, [filename, scale]] of files.entries()) {
-    await save(resolve(directory, filename), rendered[index]);
-    images.push({ filename, idiom: 'universal', scale });
-  }
-  await save(resolve(directory, 'Contents.json'), JSON.stringify({ images, info }, null, 2) + '\n');
-}
-
 async function iosIcons(output, master, temp) {
   const assets = resolve(output, 'ios/Garcon/Resources/Assets.xcassets');
   const directory = resolve(assets, 'AppIcon.appiconset');
@@ -72,7 +54,6 @@ async function iosIcons(output, master, temp) {
   }
   await save(resolve(assets, 'Contents.json'), JSON.stringify({ info }, null, 2) + '\n');
   await save(resolve(directory, 'Contents.json'), JSON.stringify({ images, info }, null, 2) + '\n');
-  await logoImageset(assets, master, temp);
 }
 
 async function androidIcons(output, master, temp) {
