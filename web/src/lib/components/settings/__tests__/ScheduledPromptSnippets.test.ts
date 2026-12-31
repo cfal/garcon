@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExpandSnippetResponse, Snippet } from '$shared/snippets';
@@ -45,8 +46,9 @@ function renderEditor(items: Snippet[] = [snippet]) {
 }
 
 async function openArguments(shortName = 'review') {
-	const prompt = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
-	prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+	const prompt = await screen.findByRole('textbox', { name: 'Prompt' });
+	const view = EditorView.findFromDOM(prompt)!;
+	view.dispatch({ selection: { anchor: view.state.doc.length } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Snippets' }));
 	await fireEvent.click(await screen.findByRole('option', { name: new RegExp(`^${shortName}`) }));
 	return screen.findByRole('dialog', { name: `Arguments for /snippet ${shortName}` });
@@ -120,21 +122,27 @@ describe('scheduled prompt snippet interactions', () => {
 		expect(screen.getByTestId('prompt-draft').textContent).toBe('Before ');
 	});
 
-	it('updates and resizes composing input without opening the snippet picker', async () => {
-		renderEditor();
-		const prompt = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
-		Object.defineProperty(prompt, 'scrollHeight', { configurable: true, value: 96 });
-		prompt.value = 'Before ;;';
-		prompt.setSelectionRange(prompt.value.length, prompt.value.length);
-		await fireEvent(prompt, new InputEvent('input', { bubbles: true, isComposing: true }));
-
-		expect(screen.getByTestId('prompt-draft').textContent).toBe('Before ;;');
-		expect(prompt.style.height).toBe('96px');
-		expect(screen.queryByRole('dialog')).toBeNull();
-
-		await fireEvent(prompt, new InputEvent('input', { bubbles: true, isComposing: false }));
-		expect(await screen.findByRole('dialog', { name: 'Insert Snippet' })).toBeTruthy();
-	});
+	it.each(['input.paste', 'input.type.compose'])(
+		'ignores %s when detecting snippet triggers',
+		async (userEvent) => {
+			renderEditor();
+			const prompt = await screen.findByRole('textbox', { name: 'Prompt' });
+			const view = EditorView.findFromDOM(prompt)!;
+			view.dispatch({
+				changes: { from: 7, insert: ';;' },
+				selection: { anchor: 9 },
+				userEvent,
+			});
+			await waitFor(() => expect(screen.getByTestId('prompt-draft').textContent).toBe('Before ;;'));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			view.dispatch({
+				changes: { from: 8, to: 9, insert: ';' },
+				selection: { anchor: 9 },
+				userEvent: 'input.type',
+			});
+			expect(await screen.findByRole('dialog', { name: 'Insert Snippet' })).toBeTruthy();
+		},
+	);
 
 	it('cancels stale arguments locally when the loaded catalog changed or deleted the snippet', async () => {
 		const { snippets } = renderEditor([localSnippet]);
@@ -160,4 +168,28 @@ describe('scheduled prompt snippet interactions', () => {
 		expect(screen.getByTestId('prompt-draft').textContent).toBe('Before ');
 		expect(expand).not.toHaveBeenCalled();
 	});
+});
+
+it('inserts a CRLF snippet at the end of the prompt', async () => {
+	renderEditor([{ ...localSnippet, template: 'One\r\nTwo{{arguments}}' }]);
+	await openArguments('local-only');
+	await fireEvent.click(screen.getByRole('button', { name: 'Insert snippet' }));
+	await waitFor(() =>
+		expect(screen.getByTestId('prompt-draft').textContent).toBe('Before One\nTwochecks'),
+	);
+});
+
+it('replaces a typed trigger even when the expansion is empty', async () => {
+	renderEditor([{ ...localSnippet, template: '{{arguments}}', defaultArguments: '' }]);
+	const prompt = await screen.findByRole('textbox', { name: 'Prompt' });
+	const view = EditorView.findFromDOM(prompt)!;
+	view.dispatch({
+		changes: { from: 7, insert: ';;' },
+		selection: { anchor: 9 },
+		userEvent: 'input.type',
+	});
+	await fireEvent.click(await screen.findByRole('option', { name: /^local-only/ }));
+	await screen.findByRole('dialog', { name: 'Arguments for /snippet local-only' });
+	await fireEvent.click(screen.getByRole('button', { name: 'Insert snippet' }));
+	await waitFor(() => expect(screen.getByTestId('prompt-draft').textContent).toBe('Before '));
 });

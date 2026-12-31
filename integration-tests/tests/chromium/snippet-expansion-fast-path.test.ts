@@ -219,19 +219,21 @@ test('expands eligible snippets/preambles locally, skips project preflight on fa
     expandCalls = 0;
     await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^date_review\b/ }).click();
-    await browserExpect(scheduledPrompt).toHaveValue('Summary on {{current_date}}');
+    await browserExpect(scheduledPrompt).toHaveText('Summary on {{current_date}}');
     expect(expandCalls).toBe(0);
 
-    await scheduledPrompt.fill('');
+    await scheduledPrompt.press('Control+a');
+    await scheduledPrompt.press('Backspace');
     await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^manual_ctx\b/ }).click();
-    await browserExpect(scheduledPrompt).toHaveValue('Context for {{chat_id}} on {{current_date}}');
+    await browserExpect(scheduledPrompt).toHaveText('Context for {{chat_id}} on {{current_date}}');
     expect(expandCalls).toBe(0);
 
-    await scheduledPrompt.fill('');
+    await scheduledPrompt.press('Control+a');
+    await scheduledPrompt.press('Backspace');
     await scheduledEditor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('option', { name: /^path_review\b/ }).click();
-    await browserExpect(scheduledPrompt).toHaveValue(`Review in ${integration.executionDirs.project}`);
+    await browserExpect(scheduledPrompt).toHaveText(`Review in ${integration.executionDirs.project}`);
     expect(expandCalls).toBe(1);
 
     await scheduledEditor.getByRole('button', { name: 'Close', exact: true }).click();

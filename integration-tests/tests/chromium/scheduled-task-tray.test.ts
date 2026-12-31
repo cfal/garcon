@@ -180,7 +180,8 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       expect(reads).toEqual(['/api/v1/scheduled-prompts/summary', '/api/v1/scheduled-prompts/details']);
       await page.getByRole('button', { name: 'Create new task' }).click();
       const create = page.getByRole('dialog', { name: 'Add Scheduled Prompt' });
-      await create.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Synthetic reminder');
+      await create.getByRole('textbox', { name: 'Prompt', exact: true }).press('Control+a');
+      await create.getByRole('textbox', { name: 'Prompt', exact: true }).pressSequentially('Synthetic reminder');
       await create.getByRole('button', { name: 'Save' }).click();
       await expect(edit).toBeVisible();
       await edit.getByRole('button', { name: 'Close', exact: true }).click();
@@ -201,12 +202,13 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await tasks.click();
       await page.getByRole('option', { name: /Synthetic reminder/ }).click();
       const prompt = edit.getByRole('textbox', { name: 'Prompt', exact: true });
-      await prompt.fill('Changed draft');
+      await prompt.press('Control+a');
+      await prompt.pressSequentially('Changed draft');
       const toggle = edit.getByRole('switch', { name: /Scheduled prompt enabled/ });
       await toggle.click();
       await expect(toggle).not.toBeChecked();
       expect((await client.getScheduledPrompts()).prompts[0]).toMatchObject({ enabled: false, prompt: 'Synthetic reminder' });
-      await expect(prompt).toHaveValue('Changed draft');
+      await expect(prompt).toHaveText('Changed draft');
       await toggle.click();
       await expect(toggle).toBeChecked();
       await edit.getByRole('button', { name: 'Save' }).click();

@@ -17,6 +17,8 @@ Garcon sigue el idioma de tu navegador y usa inglés cuando no tiene una traducc
 
 Cambiar una preferencia de Aplicación en tu equipo portátil no configura un teléfono ni otro perfil de navegador. Borrar los datos del sitio puede eliminar estas preferencias y los borradores locales de recuperación.
 
+El engranaje de los editores de archivos, flujos de trabajo, preámbulos y prompts programados permite cambiar el tamaño de fuente y el modo Vim para todos. Los preámbulos de texto y los prompts programados comparten ajustes propios de ajuste de línea (activado) y números de línea (desactivados). Los preámbulos de Python usan los ajustes de código.
+
 ## Servidor {#server}
 
 | Sección | Controles |

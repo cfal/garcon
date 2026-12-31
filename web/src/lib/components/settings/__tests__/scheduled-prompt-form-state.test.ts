@@ -403,6 +403,17 @@ describe('ScheduledPromptFormState', () => {
 		expect(form.canSaveAt()).toBe(false);
 	});
 
+	it('normalizes mixed scheduled prompt line endings without locking the editor', async () => {
+		const form = createForm();
+		await form.initialize({
+			...existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }),
+			prompt: 'First\r\nSecond\nThird\r',
+		});
+		expect(form.prompt).toBe('First\nSecond\nThird\n');
+		expect(form.hasChanges).toBe(false);
+		expect(form.buffer.readOnly).toBe(false);
+	});
+
 	it('preserves literal scheduled source including slash prefixes and template-looking text', async () => {
 		const form = createForm(undefined, undefined, { executionPolicy: 'literal' });
 		await form.initialize(existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }));
@@ -1020,4 +1031,40 @@ it('compares automatic startup values after a first save', async () => {
 	expect(form.hasChanges).toBe(true);
 	form.startup.setPermissionMode('default');
 	expect(form.hasChanges).toBe(false);
+});
+
+it('preserves an untouched literal command when renaming its schedule', async () => {
+	const form = createForm(undefined, undefined, { executionPolicy: 'literal' });
+	const source = "printf 'one\rtwo'\r\n";
+	await form.initialize({
+		...existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }),
+		prompt: source,
+	});
+	expect(form.hasChanges).toBe(false);
+	form.taskName = 'new name';
+	expect(form.buildDefinition()?.prompt).toBe(source);
+	form.prompt = 'edited';
+	expect(form.buildDefinition()?.prompt).toBe('edited');
+	form.prompt = source;
+	expect(form.buildDefinition()?.prompt).toBe(source);
+});
+
+it('clears changes after one save when switching a literal prompt to a conversation', async () => {
+	const catalog: CatalogOverrides = { executionPolicy: 'literal' };
+	const form = createForm(new Set(['123', '456']), undefined, catalog);
+	const saved = existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' });
+	await form.initialize({ ...saved, prompt: 'echo hello\n' });
+	expect(form.buildDefinition()?.prompt).toBe('echo hello\n');
+
+	form.existingChatId = '456';
+	catalog.executionPolicy = 'conversation';
+	expect(form.hasChanges).toBe(true);
+	const submitted = form.buildDefinition();
+	form.captureSave()({
+		...saved,
+		target: { type: 'existing-chat', chatId: '456', busyBehavior: 'queue' },
+		prompt: 'echo hello',
+	});
+	expect(form.hasChanges).toBe(false);
+	expect(submitted?.prompt).toBe('echo hello');
 });

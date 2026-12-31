@@ -1,3 +1,5 @@
+import { WorkflowSourceBuffer } from '$lib/workflows/source/workflow-source-buffer.svelte.js';
+import { canonicalLfText } from '$lib/workflows/source/workflow-source-offsets.js';
 import { stableJsonStringify } from '$shared/json';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
@@ -64,7 +66,15 @@ export class ScheduledPromptFormState {
 	targetType = $state<'new-chat' | 'existing-chat'>('new-chat');
 	existingChatId = $state<string | null>(null);
 	busyBehavior = $state<'queue' | 'skip'>('queue');
-	prompt = $state('');
+	readonly buffer = new WorkflowSourceBuffer('prompt.md', '');
+	#savedPrompt = $state('');
+	#savedText = $derived(canonicalLfText(this.#savedPrompt));
+	get prompt(): string {
+		return this.buffer.content;
+	}
+	set prompt(text: string) {
+		this.buffer.replaceContent(canonicalLfText(text));
+	}
 	taskName = $state('');
 	customTitleEnabled = $state(false);
 	customTitleTemplate = $state('');
@@ -187,7 +197,8 @@ export class ScheduledPromptFormState {
 	}
 
 	private get normalizedPrompt(): string {
-		return this.executionPolicy === 'conversation' ? this.prompt.trim() : this.prompt;
+		const text = this.prompt === this.#savedText ? this.#savedPrompt : this.prompt;
+		return this.executionPolicy === 'conversation' ? text.trim() : text;
 	}
 
 	scheduleIssue(now = new Date()): ScheduleIssue | null {
@@ -273,6 +284,7 @@ export class ScheduledPromptFormState {
 
 	#fill(scheduledPrompt: ScheduledPrompt): void {
 		if (scheduledPrompt.target.type === 'published-workflow') return;
+		this.#savedPrompt = scheduledPrompt.prompt;
 		this.prompt = scheduledPrompt.prompt;
 		this.taskName = scheduledPrompt.name ?? '';
 		this.scheduleType = scheduledPrompt.schedule.type;
@@ -317,6 +329,7 @@ export class ScheduledPromptFormState {
 		const fields = this.#fields;
 		const startup = this.#startupFields(true);
 		return (saved: ScheduledPrompt) => {
+			this.#savedPrompt = saved.prompt;
 			this.#savedNewChat = saved.target.type === 'new-chat';
 			this.#savedStartup = startup;
 			this.followSchedule(saved, fields);

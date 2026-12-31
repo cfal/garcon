@@ -10,14 +10,12 @@
 		view,
 		host,
 		settings,
-		wrapNarrow = false,
 	}: {
 		view: WorkflowSourceView;
 		host: CompositeRendererProvider;
 		settings: LocalSettingsStore;
-		wrapNarrow?: boolean;
 	} = $props();
 	setLocalSettings(untrack(() => settings));
 </script>
 
-<WorkflowSourceEditor {view} {host} label="Synthetic source" primary {wrapNarrow} />
+<WorkflowSourceEditor {view} {host} label="Synthetic source" primary />

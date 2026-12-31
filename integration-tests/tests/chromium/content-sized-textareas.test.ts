@@ -123,13 +123,15 @@ test('New Chat grows from one line and a scheduled prompt fills its panel', asyn
     await page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true }).getByRole('button', { name: 'Edit Synthetic restored prompt', exact: true }).first().click();
     const editor = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true });
     const prompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
-    await browserExpect(prompt).toHaveValue('Synthetic restored prompt');
+    await browserExpect(prompt).toHaveText('Synthetic restored prompt');
+    const scroller = editor.locator('.cm-scroller');
     for (const width of [1440, 390]) {
       await setViewportAndFit(page, editor, { width, height: 900 });
-      const gaps = () => prompt.evaluate(element => {
-        const panel = element.parentElement!.parentElement!.getBoundingClientRect();
-        const toolbar = element.previousElementSibling!.getBoundingClientRect();
-        const field = element.getBoundingClientRect();
+      const gaps = () => scroller.evaluate(element => {
+        const tools = element.closest('[role="tabpanel"]')!.querySelector('[data-prompt-tools]')!;
+        const panel = tools.parentElement!.parentElement!.getBoundingClientRect();
+        const toolbar = tools.getBoundingClientRect();
+        const field = element.closest('.cm-editor')!.getBoundingClientRect();
         return {
           left: Math.round(field.left - panel.left),
           right: Math.round(panel.right - field.right),
@@ -139,16 +141,18 @@ test('New Chat grows from one line and a scheduled prompt fills its panel', asyn
         };
       });
       await browserExpect.poll(gaps).toEqual({ left: 1, right: 1, top: 1, bottom: 0, panelBottom: 1 });
-      const height = await prompt.evaluate(element => element.clientHeight);
-      await prompt.fill(Array.from({ length: 60 }, () => 'Synthetic scheduled line').join('\n'));
-      await browserExpect.poll(() => prompt.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
-      expect(await prompt.evaluate(element => element.clientHeight)).toBe(height);
-      await prompt.evaluate(element => { element.scrollTop = 0; });
-      await prompt.hover();
+      const height = await scroller.evaluate(element => element.clientHeight);
+      await prompt.press('Control+a');
+      await page.keyboard.insertText(Array.from({ length: 60 }, () => 'Synthetic scheduled line').join('\n'));
+      await browserExpect.poll(() => scroller.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+      expect(await scroller.evaluate(element => element.clientHeight)).toBe(height);
+      await scroller.evaluate(element => { element.scrollTop = 0; });
+      await scroller.hover();
       await page.mouse.wheel(0, 200);
-      await browserExpect.poll(() => prompt.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
-      await prompt.fill('Synthetic restored prompt');
-      expect(await prompt.evaluate(element => element.scrollHeight)).toBe(height);
+      await browserExpect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+      await prompt.press('Control+a');
+      await page.keyboard.insertText('Synthetic restored prompt');
+      await browserExpect.poll(() => scroller.evaluate(element => element.scrollHeight)).toBe(height);
     }
     assertNoBrowserErrors();
   });

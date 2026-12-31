@@ -17,6 +17,8 @@ Garcon follows your browser's language and uses English when it has no translati
 
 Changing an App preference on your laptop does not configure a phone or another browser profile. Clearing site data can remove these preferences and local recovery drafts.
 
+Use the gear in a file, workflow, preamble or scheduled prompt editor to change font size and Vim mode across editors. Text preambles and scheduled prompts share separate word wrap and line number settings. By default, text wraps and line numbers are hidden. Python preambles use the code settings.
+
 ## Server
 
 | Section | Controls |

@@ -19,15 +19,7 @@ export async function newMarkdownPreamble(
   await app.waitForMenuItemEnabled('Markdown');
   await app.clickMenuItem('Markdown');
   await app.fill('#preamble-title', title);
-  await fixture.page.waitForSelector('[role="dialog"] .cm-content');
-  await fixture.page.$eval('[role="dialog"] .cm-content', (element, text) => {
-    (element as HTMLElement).focus();
-    const paste = new Event('paste', { bubbles: true, cancelable: true });
-    Object.defineProperty(paste, 'clipboardData', {
-      value: { files: [], getData: (type: string) => type === 'text/plain' ? text : '' },
-    });
-    element.dispatchEvent(paste);
-  }, content);
+  await pasteEditorText(fixture, '[role="dialog"] .cm-content', content);
   await app.waitForButtonEnabled('Save');
 }
 
@@ -45,4 +37,16 @@ export async function savePreamble(app: SpaDriver): Promise<void> {
   await app.clickButton('Save');
   await app.waitForText('Saved');
   await app.clickButton('Back to preambles');
+}
+
+export async function pasteEditorText(fixture: E2eFixture, selector: string, content: string): Promise<void> {
+  await fixture.page.waitForSelector(selector);
+  await fixture.page.$eval(selector, (element, text) => {
+    (element as HTMLElement).focus();
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', {
+      value: { files: [], getData: (type: string) => type === 'text/plain' ? text : '' },
+    });
+    element.dispatchEvent(paste);
+  }, content);
 }

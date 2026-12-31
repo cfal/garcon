@@ -1,5 +1,34 @@
+<script module lang="ts">
+	import type { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
+	export function captureInput(input: HTMLInputElement | HTMLTextAreaElement | null) {
+		if (!input) return;
+		const { value, selectionStart, selectionEnd } = input;
+		return (token: string) => {
+			if (!input.isConnected) return;
+			if (input.value === value) {
+				input.setRangeText(
+					token,
+					selectionStart ?? value.length,
+					selectionEnd ?? value.length,
+					'end',
+				);
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+			}
+			input.focus({ preventScroll: true });
+		};
+	}
+	export function captureEditor(editor: CodeEditorController | null) {
+		if (!editor) return;
+		const source = editor.currentContent();
+		const range = editor.selection;
+		return (token: string) => {
+			if (editor.currentContent() === source) editor.insertAtSelection(token, range);
+			else editor.focus();
+		};
+	}
+</script>
+
 <script lang="ts">
-	import { tick } from 'svelte';
 	import Braces from '@lucide/svelte/icons/braces';
 	import { buttonVariants } from '$lib/components/ui/button';
 	import {
@@ -10,55 +39,29 @@
 	} from '$lib/components/ui/dropdown-menu';
 	import * as m from '$lib/paraglide/messages.js';
 
-	type TextInput = HTMLInputElement | HTMLTextAreaElement;
-	interface Props {
+	let {
+		variables,
+		captureInsert,
+		disabled = false,
+	}: {
 		variables: readonly string[];
-		getInput: () => TextInput | null;
-		onInsert: (value: string) => void;
+		captureInsert: () => ((token: string) => void) | undefined;
 		disabled?: boolean;
-	}
-	let { variables, getInput, onInsert, disabled = false }: Props = $props();
-	let selection: { input: TextInput; text: string; start: number; end: number } | null = null;
-	let pendingInsertion: { input: TextInput; text: string; caret: number } | null = null;
-
-	function captureSelection(open: boolean): void {
+	} = $props();
+	let insert: ReturnType<typeof captureInsert>;
+	let token: string | undefined;
+	function captureSelection(open: boolean) {
 		if (!open) return;
-		pendingInsertion = null;
-		const input = getInput();
-		if (!input) {
-			selection = null;
-			return;
-		}
-		selection = {
-			input,
-			text: input.value,
-			start: input.selectionStart ?? input.value.length,
-			end: input.selectionEnd ?? input.value.length,
-		};
+		insert = captureInsert();
+		token = undefined;
 	}
-
-	function insertVariable(variable: string): void {
-		if (disabled || !selection) return;
-		const { input, text, start, end } = selection;
-		if (input !== getInput() || input.value !== text) return;
-		const token = `{{${variable}}}`;
-		const nextText = text.slice(0, start) + token + text.slice(end);
-		pendingInsertion = { input, text: nextText, caret: start + token.length };
-		input.value = nextText;
-		onInsert(nextText);
-	}
-
-	async function restoreInputFocus(event: Event): Promise<void> {
-		if (!pendingInsertion) return;
-		const { input, text, caret } = pendingInsertion;
+	function restoreInputFocus(event: Event) {
+		const apply = insert;
+		insert = undefined;
+		if (!apply || !token || disabled) return;
 		event.preventDefault();
-		pendingInsertion = null;
-		await tick();
-		if (input !== getInput() || !input.isConnected || input.value !== text) return;
-		input.focus({ preventScroll: true });
-		input.setSelectionRange(caret, caret);
+		apply(token);
 	}
-
 	function variableLabel(variable: string): string {
 		switch (variable) {
 			case 'chat_id':
@@ -86,9 +89,9 @@
 	>
 		<Braces class="size-4" />
 	</DropdownMenuTrigger>
-	<DropdownMenuContent align="end" onCloseAutoFocus={(event) => void restoreInputFocus(event)}>
+	<DropdownMenuContent align="end" onCloseAutoFocus={restoreInputFocus}>
 		{#each variables as variable (variable)}
-			<DropdownMenuItem onSelect={() => insertVariable(variable)}>
+			<DropdownMenuItem onSelect={() => (token = `{{${variable}}}`)}>
 				<span class="flex min-w-0 flex-col gap-0.5">
 					<span>{variableLabel(variable)}</span>
 					<code class="text-xs text-muted-foreground">{`{{${variable}}}`}</code>

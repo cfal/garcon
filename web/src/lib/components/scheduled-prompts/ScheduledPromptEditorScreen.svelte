@@ -1,6 +1,6 @@
 <script lang="ts">
 	import ScheduledPromptTabs from './ScheduledPromptTabs.svelte';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { nonDirectAgentIds } from '$lib/agents/direct-agents.js';
 	import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
 	import {
@@ -65,7 +65,6 @@
 	let form = $state.raw(createForm());
 	let toggling = $state(false);
 	let pickerOpen = $state(false);
-	let textarea = $state<HTMLTextAreaElement | null>(null);
 
 	const current = $derived(saved && prompts.prompts.find((entry) => entry.id === saved?.id));
 	const unverified = $derived(!prompts.hasLoaded || prompts.detailsStale);
@@ -110,9 +109,6 @@
 			next.error = error instanceof Error ? error.message : m.scheduled_prompts_load_form_error();
 		});
 	}
-	onMount(() => {
-		if (!saved && !appShell.isMobile) textarea?.focus();
-	});
 	onDestroy(() => form.dispose());
 
 	function selectableAgentsForExecutor(executorId: string) {
@@ -317,14 +313,14 @@
 	{onOpenChat}
 >
 	{#snippet text()}
-		<ScheduledPromptText
-			bind:ref={textarea}
-			{form}
-			snippetContext={form.snippetContext}
-			snippetContextKey={form.snippetContextKey}
-			snippetTrigger={form.executionPolicy === 'conversation' ? localSettings.snippetTrigger : ''}
-			onKeydown={handleKeydown}
-		/>
+		{#key form}<ScheduledPromptText
+				{form}
+				autofocus={!saved && !appShell.isMobile}
+				snippetContext={form.snippetContext}
+				snippetContextKey={form.snippetContextKey}
+				snippetTrigger={form.executionPolicy === 'conversation' ? localSettings.snippetTrigger : ''}
+				onSave={() => void save()}
+			/>{/key}
 	{/snippet}
 	{#snippet when()}
 		<ScheduledPromptWhen

@@ -8,6 +8,8 @@ function parseMarkdownViewerFontSize(value: unknown): string {
 
 export const EDITOR_PREFERENCE_DEFINITIONS = [
 	booleanPreference('codeEditorWordWrap', false),
+	booleanPreference('textEditorWordWrap', true),
+	booleanPreference('textEditorLineNumbers', false),
 	booleanPreference('codeEditorVimMode', false),
 	booleanPreference('codeEditorLineNumbers', true),
 	{

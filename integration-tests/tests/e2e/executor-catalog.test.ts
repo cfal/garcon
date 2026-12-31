@@ -1,3 +1,4 @@
+import { pasteEditorText } from '../../support/lightpanda-preambles.js';
 import { clickOnNextFrame } from '../../support/lightpanda-action.js';
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
@@ -294,7 +295,8 @@ test('new and scheduled chats retain input and require Retry after cached remote
       const prompt = `Synthetic ${kind} prompt held across catalog failure`;
       await app.fill(pathSelector, dirs.project);
       if (kind === 'scheduled') await app.clickButton('Prompt');
-      await app.fill(promptSelector, prompt);
+      if (kind === 'scheduled') await pasteEditorText(fixture, promptSelector, prompt);
+      else await app.fill(promptSelector, prompt);
       await app.waitForDialogButtonEnabled(submitLabel);
 
       await fixture.page.evaluate(() => { document.documentElement.dataset.rejectRemoteCatalog = 'true'; });
@@ -304,7 +306,7 @@ test('new and scheduled chats retain input and require Retry after cached remote
       expect(await fixture.page.evaluate((label) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => (button.getAttribute('aria-label') || button.textContent)?.trim() === label)?.disabled, submitLabel)).toBe(true);
       if (kind === 'scheduled') await app.clickButton('Prompt');
       expect(await fixture.page.$eval(promptSelector, (element, scheduled) => element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: scheduled, bubbles: true, cancelable: true })), kind === 'scheduled')).toBe(false);
-      expect(await fixture.page.$eval(promptSelector, (element) => (element as HTMLTextAreaElement).value)).toBe(prompt);
+      expect(await fixture.page.$eval(promptSelector, (element) => element instanceof HTMLTextAreaElement ? element.value : element.textContent)).toBe(prompt);
       expect((await client.listChats()).sessions).toHaveLength(kind === 'new' ? 0 : 1);
       expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
 

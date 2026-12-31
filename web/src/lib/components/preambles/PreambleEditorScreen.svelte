@@ -32,13 +32,15 @@
 		getModelCatalog,
 		getSidebarSearch,
 		getThemeRuntime,
-		getOptionalWorkspaceShortcuts,
 	} from '$lib/context';
 	import { RUNTIME_TEMPLATE_VARIABLES } from '$shared/template-tokens';
 	import type { Preamble, PreambleDefinitionInput } from '$shared/preambles';
 	import { canonicalLfText } from '$lib/workflows/source/workflow-source-offsets.js';
+	import EditorSettingsMenu from '$lib/components/files/EditorSettingsMenu.svelte';
 	import LibraryEditorHeader from '../shared/LibraryEditorHeader.svelte';
-	import Braces from '@lucide/svelte/icons/braces';
+	import TemplateVariableMenu, {
+		captureEditor,
+	} from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Download from '@lucide/svelte/icons/download';
@@ -89,7 +91,6 @@
 	const catalog = getModelCatalog();
 	const search = getSidebarSearch();
 	const theme = getThemeRuntime();
-	const shortcuts = getOptionalWorkspaceShortcuts();
 	const form = untrack(() => new PreambleFormState(preamble, python));
 	const { buffer, isScript } = form;
 	let storage = $state<ReturnType<typeof PreambleStoragePanel>>();
@@ -109,10 +110,7 @@
 			editorThemeId: rendererThemeIdFor(theme.profile),
 		}),
 		onSave: () => void save(),
-	});
-	$effect(() => {
-		void theme.profile;
-		untrack(() => view.editor?.reconfigure());
+		text: isScript ? undefined : {},
 	});
 	onDestroy(() => view.dispose());
 
@@ -152,18 +150,6 @@
 			form.error = m.preambles_file_error();
 		} finally {
 			form.readingFile = false;
-		}
-	}
-	function editorShortcut(event: KeyboardEvent) {
-		if (event.defaultPrevented || event.isComposing) return;
-		const editor = view.editor;
-		if (!editor) return;
-		if (shortcuts?.matchesGlobalShortcut('editor-find', event)) {
-			event.preventDefault();
-			editor.run('find');
-		} else if (shortcuts?.matchesGlobalShortcut('editor-replace', event)) {
-			event.preventDefault();
-			editor.run('replace');
 		}
 	}
 	async function find() {
@@ -297,22 +283,13 @@
 				if (selected) void readFile(selected);
 			}}
 		/>
-		<div class="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+		<div class="flex shrink-0 items-center gap-0 sm:gap-2 text-xs text-muted-foreground">
 			{#if !isScript && tab === 'source'}
-				<DropdownMenu>
-					<DropdownMenuTrigger
-						disabled={form.readingFile}
-						class="p-1"
-						aria-label={m.template_variable_insert()}><Braces class="size-4" /></DropdownMenuTrigger
-					>
-					<DropdownMenuContent align="end">
-						{#each RUNTIME_TEMPLATE_VARIABLES as variable (variable)}
-							<DropdownMenuItem onSelect={() => view.editor?.insertAtSelection(`{{${variable}}}`)}
-								><code>{`{{${variable}}}`}</code></DropdownMenuItem
-							>
-						{/each}
-					</DropdownMenuContent>
-				</DropdownMenu>
+				<TemplateVariableMenu
+					variables={RUNTIME_TEMPLATE_VARIABLES}
+					captureInsert={() => captureEditor(view.editor)}
+					disabled={form.readingFile || !view.editor}
+				/>
 			{/if}
 
 			<div class="hidden items-center gap-3 sm:flex">
@@ -340,20 +317,15 @@
 						>{/if}
 				</DropdownMenuContent></DropdownMenu
 			>
+			{#if tab === 'source'}<EditorSettingsMenu text={!isScript} />{/if}
 		</div>
 	</div>
-	<Tabs.Content
-		value="source"
-		onkeydown={editorShortcut}
-		class="min-h-0 flex-1"
-		inert={form.readingFile}
-	>
+	<Tabs.Content value="source" class="min-h-0 flex-1" inert={form.readingFile}>
 		<WorkflowSourceEditor
 			{view}
 			{host}
 			primary
 			describedBy={isScript ? undefined : helpId}
-			wrapNarrow
 			label={isScript ? m.preambles_script_python() : m.preambles_content_label()}
 		/>
 	</Tabs.Content>

@@ -32,7 +32,7 @@ export class WorkflowSourceBuffer implements CodeEditorDocument, CodeEditorViewS
 	constructor(
 		readonly relativePath: string,
 		content: string,
-		readonly readOnly = false,
+		public readOnly = false,
 	) {
 		this.#content = content;
 		this.baseline = content;

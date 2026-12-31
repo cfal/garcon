@@ -95,6 +95,7 @@ export interface CodeEditorViewState {
 export interface EditorPresentationSettings {
 	readonly editorThemeId: EditorThemeId;
 	readonly wordWrap: boolean;
+	readonly text?: boolean;
 	readonly showLineNumbers: boolean;
 	readonly fontSize: number;
 	readonly vimMode?: boolean;
@@ -231,8 +232,10 @@ export class CodeEditorController {
 	readonly #handleScroll = (): void => {
 		const view = this.#view;
 		if (!view?.scrollDOM.isConnected) return;
-		if (this.session.textScrollTop !== view.scrollDOM.scrollTop ||
-			this.session.textScrollLeft !== view.scrollDOM.scrollLeft) {
+		if (
+			this.session.textScrollTop !== view.scrollDOM.scrollTop ||
+			this.session.textScrollLeft !== view.scrollDOM.scrollLeft
+		) {
 			this.#captureScroll(view);
 		}
 	};
@@ -429,13 +432,24 @@ export class CodeEditorController {
 		this.#view?.focus();
 	}
 
-	insertAtSelection(text: string): boolean {
+	get selection(): { from: number; to: number } {
+		const { from, to } = (this.#view?.state ?? this.session.editorState)?.selection.main ?? {
+			from: 0,
+			to: 0,
+		};
+		return { from, to };
+	}
+
+	insertAtSelection(text: string, range = this.selection): boolean {
 		const view = this.#view;
-		if (!view || this.#readOnly || !text) return false;
-		const { from, to } = view.state.selection.main;
+		if (!view || this.#readOnly) return false;
+		const insert = view.state.toText(text);
+		const from = Math.max(0, Math.min(range.from, view.state.doc.length));
+		const to = Math.max(from, Math.min(range.to, view.state.doc.length));
+		if (!insert.length && from === to) return false;
 		view.dispatch({
-			changes: { from, to, insert: text },
-			selection: { anchor: from + text.length },
+			changes: { from, to, insert },
+			selection: { anchor: from + insert.length },
 			annotations: isolateHistory.of('full'),
 			userEvent: 'input',
 			scrollIntoView: true,
@@ -553,7 +567,7 @@ export class CodeEditorController {
 	private createState(content: Text, selection?: EditorSelection): EditorState {
 		const editorState = EditorState.create({
 			doc: content,
-			selection,
+			selection: selection ?? (this.settings.text ? { anchor: content.length } : undefined),
 			extensions: [
 				this.vim.compartment.of([]),
 				EditorState.allowMultipleSelections.of(true),
@@ -576,7 +590,6 @@ export class CodeEditorController {
 				syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
 				bracketMatching(),
 				highlightActiveLine(),
-				foldGutter(),
 				fileSearchScope,
 				search({ top: true, createPanel: createFileSearchPanel }),
 				Prec.high(
@@ -599,7 +612,7 @@ export class CodeEditorController {
 					...retainedDefaultKeymap,
 					...retainedSearchKeymap,
 					...foldKeymap,
-					{ key: 'Tab', run: indentMore, shift: indentLess },
+					...(this.settings.text ? [] : [{ key: 'Tab', run: indentMore, shift: indentLess }]),
 				]),
 				this.#languageCompartment.of([]),
 				editorFont(SYSTEM_EDITOR_FONT),
@@ -630,6 +643,7 @@ export class CodeEditorController {
 			editorThemeExtension(editorThemeId),
 		];
 		if (showLineNumbers) extensions.push(lineNumbers());
+		if (showLineNumbers || !this.settings.text) extensions.push(foldGutter());
 		if (wordWrap) extensions.push(EditorView.lineWrapping);
 		if (readOnly) extensions.push(EditorState.readOnly.of(true));
 		this.#presentation = {

@@ -1,5 +1,12 @@
-import { StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
-import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
+import {
+	Prec,
+	StateEffect,
+	StateField,
+	type Extension,
+	type Range,
+	type Text,
+} from '@codemirror/state';
+import { Decoration, EditorView, keymap, placeholder, type DecorationSet } from '@codemirror/view';
 import {
 	CodeEditorController,
 	type CodeEditorViewState,
@@ -89,12 +96,67 @@ function ownerExtensions(onSave: () => void): Extension {
 	];
 }
 
+export interface TextEditorOptions {
+	readonly placeholder?: string;
+	onInput?(doc: Text, caret: number): void;
+}
+
+function textExtensions(options: TextEditorOptions, onSave: () => void): Extension {
+	return [
+		EditorView.contentAttributes.of({
+			spellcheck: 'true',
+			autocorrect: 'on',
+			autocapitalize: 'sentences',
+		}),
+		options.placeholder
+			? [
+					placeholder(options.placeholder),
+					EditorView.theme({
+						'&': { backgroundColor: 'transparent' },
+						'.cm-activeLine': { backgroundColor: 'transparent' },
+						'.cm-content': { paddingBlock: '1rem' },
+						'.cm-line': { paddingInline: '1rem' },
+						'@media (min-width: 640px)': { '.cm-line': { paddingInline: '1.25rem' } },
+					}),
+				]
+			: [],
+		Prec.highest(
+			EditorView.domEventHandlers({
+				keydown(event) {
+					if (
+						event.key !== 'Enter' ||
+						(!event.ctrlKey && !event.metaKey) ||
+						event.isComposing ||
+						event.keyCode === 229
+					)
+						return false;
+					onSave();
+					return true;
+				},
+			}),
+		),
+		EditorView.updateListener.of((update) => {
+			if (update.view.composing) return;
+			if (
+				update.transactions.some(
+					(tr) => tr.isUserEvent('input.type') && !tr.isUserEvent('input.type.compose'),
+				)
+			)
+				options.onInput?.(update.state.doc, update.state.selection.main.head);
+		}),
+	];
+}
+
 export function createWorkflowEditor(
 	view: CodeEditorViewState,
 	settings: EditorPresentationSettings,
 	onSave: () => void,
+	text?: TextEditorOptions,
 ): CodeEditorController {
-	return new CodeEditorController(view, settings, onSave, ownerExtensions(onSave));
+	return new CodeEditorController(view, settings, onSave, [
+		text ? textExtensions(text, onSave) : [],
+		ownerExtensions(onSave),
+	]);
 }
 
 export function setWorkflowEditorMarkers(
