@@ -152,14 +152,11 @@ private final class SessionFixture {
     func waitForDocument(_ count: Int = 1) async throws {
         try await eventually { self.session.document == count && !self.session.webView.isLoading }
     }
+}
 
-    func script(_ expression: String) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            session.webView.evaluateJavaScript(expression) { result, error in
-                if let error { continuation.resume(throwing: error) }
-                else { continuation.resume(returning: result as? String ?? "") }
-            }
-        }
+private extension BrowserSession {
+    func runScript(_ script: String) async throws {
+        _ = try await webView.evaluateJavaScript(script + "\n;true")
     }
 }
 
@@ -173,11 +170,11 @@ final class BrowserSessionTests: XCTestCase {
         let session = fixture.session
         defer { session.retire() }
         try await fixture.waitForDocument()
-        let shape = try await fixture.script("""
+        let shape = try await session.webView.evaluateJavaScript("""
         [window.__GARCON_NATIVE__.version, typeof window.__GARCON_NATIVE__.keyboard,
          typeof window.__GARCON_NATIVE__.lifecycle.requestReload, typeof window.ipc,
          typeof window.__TAURI_INTERNALS__, window.frameHost].join(',')
-        """)
+        """) as? String
         XCTAssertEqual(shape, "1,object,function,undefined,undefined,undefined")
         XCTAssertTrue(server.requests.contains("/allowed/frame"))
         XCTAssertFalse(server.requests.contains("/escape"))
@@ -189,9 +186,9 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertEqual(red * 255, 18, accuracy: 0.01)
         XCTAssertEqual(green * 255, 52, accuracy: 0.01)
         XCTAssertEqual(blue * 255, 86, accuracy: 0.01)
-        _ = try await fixture.script("history.pushState(null, '', '/allowed/chat#message')")
+        try await fixture.session.runScript("history.pushState(null, '', '/allowed/chat#message')")
         try await eventually { session.lastCommitted?.text == server.base + "chat#message" }
-        _ = try await fixture.script("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
+        try await fixture.session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
         try await eventually { session.steerActive }
         session.setLive(false)
         XCTAssertFalse(session.steerActive)
@@ -251,14 +248,83 @@ final class BrowserSessionTests: XCTestCase {
             let preferences = fixture.session.webView.configuration.preferences
             XCTAssertFalse(preferences.javaScriptCanOpenWindowsAutomatically)
             preferences.javaScriptCanOpenWindowsAutomatically = true
-            _ = try await fixture.script(useLink ? "document.getElementById('outside').click()" :
+            try await fixture.session.runScript(useLink ? "document.getElementById('outside').click()" :
                 "void window.open('https://docs.example.test/guide')")
             try await eventually { !fixture.external.isEmpty }
-            _ = try await fixture.script(useLink ? "document.getElementById('inside').click()" :
+            try await fixture.session.runScript(useLink ? "document.getElementById('inside').click()" :
                 "void window.open('/allowed/next')")
             try await fixture.waitForDocument(2)
             XCTAssertEqual(fixture.external, ["https://docs.example.test/guide"])
             XCTAssertEqual(fixture.session.lastCommitted?.text, server.base + "next")
+        }
+    }
+
+    @MainActor
+    func testBridgeCanInterruptLiveReload() async throws {
+        let cases: [(String, [String])] = [
+            ("window.__GARCON_NATIVE__.lifecycle.requestReload()", ["reload"]),
+            ("window.__GARCON_NATIVE__.requestServerChooser()", ["chooser"]),
+            ("window.__GARCON_NATIVE__.lifecycle.reportReady()", []),
+            ("document.getElementById('outside').target = '_self'; document.getElementById('outside').click()", [])
+        ]
+        for (script, expected) in cases {
+            let server = try LoopbackServer()
+            defer { server.stop() }
+            try await server.start()
+            let fixture = try SessionFixture(server, timeout: .seconds(1))
+            let session = fixture.session
+            defer { session.retire() }
+            try await fixture.waitForDocument()
+            try await session.runScript("history.replaceState(null, '', '/allowed/hung')")
+            try await eventually { session.lastCommitted?.text == server.base + "hung" }
+            session.reload()
+            try await eventually { server.requests.contains("/allowed/hung") }
+            try await session.runScript(script)
+            try await eventually { session.canInteract && fixture.actions == expected }
+            try await Task.sleep(for: .milliseconds(1100))
+            XCTAssertNil(fixture.failure, script)
+            XCTAssertTrue(session.canInteract, script)
+            XCTAssertEqual(fixture.actions, expected, script)
+        }
+    }
+
+    @MainActor
+    func testReloadRedirectOutsideMountFailsBeforeDeadline() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        let fixture = try SessionFixture(server)
+        let session = fixture.session
+        defer { session.retire() }
+        try await fixture.waitForDocument()
+        try await session.runScript("history.replaceState(null, '', '/allowed/302')")
+        try await eventually { session.lastCommitted?.text == server.base + "302" }
+        session.reload()
+        try await eventually { fixture.failure != nil }
+        XCTAssertEqual(fixture.failure, "Server redirected outside its mount.")
+        XCTAssertTrue(server.requests.contains("/allowed/302"))
+        XCTAssertFalse(server.requests.contains("/escape"))
+        XCTAssertEqual(session.document, 1)
+    }
+
+    @MainActor
+    func testUnexplainedPolicyInterruptionFailsImmediately() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        for connecting in [true, false] {
+            let fixture = try SessionFixture(server, path: connecting ? "hung" : "")
+            let session = fixture.session
+            defer { session.retire() }
+            if !connecting {
+                try await fixture.waitForDocument()
+                session.reload()
+            }
+            let pending = try XCTUnwrap(session.pendingNavigation)
+            session.webView(session.webView, didFailProvisionalNavigation: pending,
+                            withError: NSError(domain: "WebKitErrorDomain", code: 102))
+            XCTAssertEqual(fixture.failure, "Unable to load the server.")
+            XCTAssertFalse(session.isLoading)
         }
     }
 
@@ -272,19 +338,12 @@ final class BrowserSessionTests: XCTestCase {
             let session = fixture.session
             defer { session.retire() }
             try await fixture.waitForDocument()
-            _ = try await fixture.script("history.replaceState(null, '', '/allowed/hung')")
+            try await fixture.session.runScript("history.replaceState(null, '', '/allowed/hung')")
             try await eventually { session.lastCommitted?.text == server.base + "hung" }
             session.reload()
             try await eventually { server.requests.contains("/allowed/hung") }
-            for action in ["lifecycle.requestReload()", "lifecycle.reportReady()", "requestServerChooser()"] {
-                _ = try await fixture.script("window.__GARCON_NATIVE__." + action)
-            }
-            _ = try await fixture.script("document.getElementById('outside').target = '_self'; document.getElementById('outside').click()")
-            XCTAssertTrue(session.isLoading)
-            XCTAssertTrue(fixture.actions.isEmpty)
-            XCTAssertTrue(fixture.external.isEmpty)
             server.hang = false
-            _ = try await fixture.script(replacement)
+            try await fixture.session.runScript(replacement)
             try await fixture.waitForDocument(2)
             XCTAssertNil(fixture.failure)
             XCTAssertTrue(session.canInteract)
@@ -302,19 +361,19 @@ final class BrowserSessionTests: XCTestCase {
         defer { session.retire() }
         try await fixture.waitForDocument()
         session.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        _ = try await fixture.script("document.getElementById('fragment').click()")
+        try await fixture.session.runScript("document.getElementById('fragment').click()")
         try await eventually { session.lastCommitted?.text == server.base + "#details" }
         XCTAssertEqual(session.document, 1)
         XCTAssertTrue(session.canInteract)
-        _ = try await fixture.script("document.getElementById('query').click()")
+        try await fixture.session.runScript("document.getElementById('query').click()")
         try await eventually { !fixture.external.isEmpty }
         XCTAssertEqual(fixture.external.first?.removingPercentEncoding, "https://docs.example.test/guide?filter[status]=open&title=A|B&x=^GSPC")
-        _ = try await fixture.script("window.__GARCON_NATIVE__.requestServerChooser()")
+        try await fixture.session.runScript("window.__GARCON_NATIVE__.requestServerChooser()")
         try await eventually { fixture.actions == ["chooser"] }
-        _ = try await fixture.script("window.__GARCON_NATIVE__.lifecycle.requestReload()")
+        try await fixture.session.runScript("window.__GARCON_NATIVE__.lifecycle.requestReload()")
         try await eventually { fixture.actions == ["chooser", "reload"] }
         if UIApplication.shared.supportsMultipleScenes {
-            _ = try await fixture.script("window.__GARCON_NATIVE__.closeWindow()")
+            try await fixture.session.runScript("window.__GARCON_NATIVE__.closeWindow()")
             try await eventually { fixture.actions == ["chooser", "reload", "close"] }
         }
     }
@@ -360,14 +419,14 @@ final class BrowserSessionTests: XCTestCase {
         let session = try XCTUnwrap(controller.live)
         let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
         try await eventually { !session.webView.isLoading }
-        session.webView.evaluateJavaScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)", completionHandler: nil)
+        try await session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
         try await eventually { session.steerActive }
         controller.chooseInPlace()
-        session.webView.evaluateJavaScript("""
+        try await session.runScript("""
         window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(false)
         window.__GARCON_NATIVE__.keyboard.setPointerPolicy([{x:0,y:0,width:20,height:20}])
         window.__GARCON_NATIVE__.appearance.setBackgroundColor('#00ff00')
-        """, completionHandler: nil)
+        """)
         try await eventually { session.background.isEqual(UIColor(red: 0, green: 1, blue: 0, alpha: 1)) }
         XCTAssertFalse(session.secondary(at: CGPoint(x: 40, y: 40), flags: []))
         XCTAssertTrue(controller.chooserVisible)
@@ -392,11 +451,11 @@ final class BrowserSessionTests: XCTestCase {
         try await eventually { session.document == 2 }
         XCTAssertTrue(controller.live === session)
         try await eventually { !session.webView.isLoading }
-        session.webView.evaluateJavaScript("history.replaceState(null, '', '/allowed/hung')", completionHandler: nil)
+        try await session.runScript("history.replaceState(null, '', '/allowed/hung')")
         try await eventually { session.lastCommitted?.text == server.base + "hung" }
         session.reload()
         try await eventually { server.requests.contains("/allowed/hung") }
-        session.webView.evaluateJavaScript("window.__GARCON_NATIVE__.appearance.setBackgroundColor('#000000')", completionHandler: nil)
+        try await session.runScript("window.__GARCON_NATIVE__.appearance.setBackgroundColor('#000000')")
         try await eventually { session.background.isEqual(UIColor(red: 0, green: 0, blue: 0, alpha: 1)) }
         let pending = try XCTUnwrap(session.pendingNavigation)
         session.webView(session.webView, didFailProvisionalNavigation: pending,
@@ -465,7 +524,7 @@ final class BrowserSessionTests: XCTestCase {
         chooser.performAction?(.submit)
         try await eventually { controller.live?.webView.isLoading == false }
         let live = try XCTUnwrap(controller.live)
-        live.webView.evaluateJavaScript("history.replaceState(null, '', '/allowed/hung')", completionHandler: nil)
+        try await live.runScript("history.replaceState(null, '', '/allowed/hung')")
         try await eventually { live.lastCommitted?.text == server.base + "hung" }
         live.reload()
         try await eventually { server.requests.contains("/allowed/hung") }
