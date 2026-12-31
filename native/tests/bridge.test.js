@@ -19,7 +19,6 @@ function fixture({ childFrame = false, origin = 'https://selected.test/mount/', 
     garconWindow: { postMessage: value => windowMessages.push(value) },
     garconKeyboard: { postMessage: value => messages.push(value) },
     garconPointerPolicy: { postMessage: value => policies.push(JSON.parse(value)) },
-    garconAppearance: { postMessage: value => colors.push(value) },
   } };
   window.location = {
     assign: url => destinations.push(url),
@@ -28,7 +27,8 @@ function fixture({ childFrame = false, origin = 'https://selected.test/mount/', 
     hostname: location.hostname,
     port: location.port,
   };
-  window.garconAppearance = { postMessage: value => colors.push(value) };
+  if (platform === 'ios') window.webkit.messageHandlers.garconAppearance = { postMessage: value => colors.push(value) };
+  if (platform === 'android') window.garconAppearance = { postMessage: value => colors.push(value) };
   runInNewContext(`${bridge}(${JSON.stringify({ platform, canCloseWindow, ...options })});`, { window });
   return {
     window, destinations, windowMessages, messages, policies, colors,
@@ -49,6 +49,11 @@ test('bridge exposes exactly the supported platform capabilities', () => {
     expect(Object.keys(window.__GARCON_NATIVE__).sort()).toEqual([...base, ...members].sort());
   }
   expect(() => fixture({ platform: 'unknown' })).toThrow('Unsupported native bridge platform');
+});
+
+test('Android ignores the iOS launcher origin', () => {
+  const { window } = fixture({ platform: 'android', origin: 'https://example.test/', launcherOrigin: 'https://example.test' });
+  expect(window.__GARCON_NATIVE__.version).toBe(1);
 });
 
 test('Android captures the appearance handler before page scripts replace it', () => {

@@ -112,6 +112,7 @@ pub(crate) fn single_webview_navigation(
     }
 }
 
+#[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) fn is_reserved_launcher_origin(url: &Url, dev_url: Option<&Url>) -> bool {
     let local = matches!(url.scheme(), "tauri" | "ipc")
         || matches!(

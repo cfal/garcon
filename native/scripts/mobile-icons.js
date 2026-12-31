@@ -52,6 +52,7 @@ async function iosIcons(output, master, temp) {
     await save(resolve(directory, variant.filename), rgb);
     images.push({ filename: variant.filename, idiom: 'universal', platform: 'ios', size: '1024x1024', appearances: variant.appearances });
   }
+  await save(resolve(assets, 'Contents.json'), JSON.stringify({ info }, null, 2) + '\n');
   await save(resolve(directory, 'Contents.json'), JSON.stringify({ images, info }, null, 2) + '\n');
 }
 
