@@ -108,7 +108,6 @@
 						};
 					}
 				} catch {
-					// Falls back when persisted settings are unavailable.
 				}
 
 				const systemScheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -123,7 +122,6 @@
 				const profile = profiles[themeId];
 				const href = JSON.parse(document.getElementById('garcon-theme-stylesheets').textContent)[themeId];
 				if (href) {
-					// A parser-inserted stylesheet blocks rendering even on browsers without blocking="render".
 					document.write(`<link rel="stylesheet" data-garcon-theme="${themeId}" href="${href}">`);
 				}
 				const root = document.documentElement;
@@ -204,12 +202,14 @@
 					.querySelector('meta[name="theme-color"]')
 					?.setAttribute('content', profile.themeColor);
 				const host = typeof window !== 'undefined' && window.__GARCON_NATIVE__;
-				if (host?.version === 1 && host.keyboard) {
-					root.dataset.nativeIos = 'true';
-					const viewport = document.querySelector('meta[name="viewport"]');
-					if (typeof viewport?.getAttribute === 'function') {
-						const content = viewport.getAttribute('content');
-						if (content) viewport.setAttribute('content', content.replace('viewport-fit=auto', 'viewport-fit=cover'));
+				if (host?.version === 1) {
+					if (host.keyboard) {
+						root.dataset.nativeIos = 'true';
+						const viewport = document.querySelector('meta[name="viewport"]');
+						if (typeof viewport?.getAttribute === 'function') {
+							const content = viewport.getAttribute('content');
+							if (content) viewport.setAttribute('content', content.replace('viewport-fit=auto', 'viewport-fit=cover'));
+						}
 					}
 					host.appearance?.setBackgroundColor?.(profile.themeColor);
 				}

@@ -608,6 +608,7 @@ const LAUNCHER_TESTS = [
   'platform::tests::accepts_only_the_local_launcher_routes',
   'platform::tests::configured_dev_origin_follows_tauri_mode_not_rust_profile',
   'platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined',
+  'platform::tests::reserved_launcher_hosts_rejected_on_any_port',
 ];
 
 const GOOD_LAUNCHER_LINES = [
@@ -647,7 +648,7 @@ function checkerProblemsForRun(lines: string[], start: number, end: number, runL
   const got = [...args.slice(1)].sort();
   const expected = [...LAUNCHER_TESTS].sort();
   if (got.length !== expected.length || got.some((name, i) => name !== expected[i])) {
-    problems.push(`${runLabel} checker does not require all six platform tests`);
+    problems.push(`${runLabel} checker does not require all ${LAUNCHER_TESTS.length} platform tests`);
   }
   return problems;
 }
@@ -690,7 +691,7 @@ function workflowWithLauncherStep(step: Step): ParsedWorkflow {
   return native;
 }
 
-test('native-app requires all six launcher navigation tests by name in both runs and triggers on the checker', () => {
+test('native-app requires all launcher navigation tests by name in both runs and triggers on the checker', () => {
   expect(nativeLauncherWorkflowProblems(workflows['native-app']!)).toEqual([]);
   expect(launcherStepProblems(goodLauncherStep())).toEqual([]);
   expect(cargoTestProblems(workflowWithLauncherStep(goodLauncherStep()), 'native-app')).toEqual([]);
@@ -716,12 +717,16 @@ test('checker names and pipefail guard works on multiline launcher run blocks', 
 test.each<[string, (lines: string[], step: Step) => void]>([
   ['drop a name from run 1', lines => {
     const idx = lines.findIndex(line => line.startsWith(CHECKER));
-    lines[idx] = lines[idx]!.replace(` ${LAUNCHER_TESTS[5]!}`, '');
+    const before = lines[idx]!;
+    lines[idx] = before.replace(` ${LAUNCHER_TESTS.at(-1)!}`, '');
+    expect(lines[idx]).not.toBe(before);
   }],
   ['drop a name from run 2', lines => {
     const indexes = lines.map((line, i) => (line.startsWith(CHECKER) ? i : -1)).filter(i => i >= 0);
     const idx = indexes[1]!;
-    lines[idx] = lines[idx]!.replace(` ${LAUNCHER_TESTS[5]!}`, '');
+    const before = lines[idx]!;
+    lines[idx] = before.replace(` ${LAUNCHER_TESTS.at(-1)!}`, '');
+    expect(lines[idx]).not.toBe(before);
   }],
   ['rename a name in run 1', lines => {
     const idx = lines.findIndex(line => line.startsWith(CHECKER));

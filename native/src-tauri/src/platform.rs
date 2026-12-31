@@ -113,12 +113,13 @@ pub(crate) fn single_webview_navigation(
 }
 
 pub(crate) fn is_reserved_launcher_origin(url: &Url, dev_url: Option<&Url>) -> bool {
-    let local = matches!(
-        (url.scheme(), url.host_str()),
-        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
-    ) && url.port().is_none();
+    let local = matches!(url.scheme(), "tauri" | "ipc")
+        || matches!(
+            (url.scheme(), url.host_str()),
+            ("http" | "https", Some("tauri.localhost" | "ipc.localhost"))
+        );
     let dev = tauri::is_dev() && dev_url.is_some_and(|dev| dev.origin() == url.origin());
-    (local || dev) && url.username().is_empty() && url.password().is_none()
+    local || dev
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -127,17 +128,67 @@ pub(crate) fn is_local_launcher_url(url: &Url, dev_url: Option<&Url>) -> bool {
 }
 
 fn launcher_url_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
-    is_reserved_launcher_origin(url, dev_url) && matches!(url.path(), "" | "/" | "/index.html")
+    let local = matches!(
+        (url.scheme(), url.host_str()),
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+    ) && url.port().is_none();
+    let dev = tauri::is_dev() && dev_url.is_some_and(|dev| dev.origin() == url.origin());
+    (local || dev)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "" | "/" | "/index.html")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn reserved_launcher_hosts_rejected_on_any_port() {
+        for raw in ["tauri://other:900/", "ipc://other:901/"] {
+            let url = Url::parse(raw).unwrap();
+            assert!(is_reserved_launcher_origin(&url, None));
+            assert!(!launcher_url_allowed(&url, None));
+        }
+        for scheme in ["http", "https"] {
+            for host in ["tauri.localhost", "ipc.localhost"] {
+                for port in ["", ":8080"] {
+                    let url = Url::parse(&format!("{scheme}://{host}{port}/")).unwrap();
+                    assert!(is_reserved_launcher_origin(&url, None));
+                    assert_eq!(
+                        launcher_url_allowed(&url, None),
+                        host == "tauri.localhost" && port.is_empty()
+                    );
+                }
+            }
+        }
+        let dev = Url::parse("http://localhost:5173/").unwrap();
+        assert_eq!(
+            is_reserved_launcher_origin(&dev.join("assets").unwrap(), Some(&dev)),
+            tauri::is_dev()
+        );
+        for raw in [
+            "https://tauri.app/",
+            "https://ipc.example/",
+            "http://localhost:5174/",
+        ] {
+            assert!(!is_reserved_launcher_origin(
+                &Url::parse(raw).unwrap(),
+                Some(&dev)
+            ));
+        }
+    }
+
     fn bridge(hardware: bool) -> String {
         format!(
-            "{}(false, true, null, true, {hardware});",
-            include_str!("../bridge.js")
+            "{}({});",
+            include_str!("../../shared/bridge/bridge.js"),
+            serde_json::json!({
+                "platform": "ios",
+                "canCloseWindow": true,
+                "hardwareKeyboardConnected": hardware,
+                "launcherOrigin": null
+            })
         )
     }
 

@@ -2,12 +2,11 @@ import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { runInNewContext } from 'node:vm';
 
-const bridge = await Bun.file(new URL('../src-tauri/bridge.js', import.meta.url)).text();
+const bridge = await Bun.file(new URL('../shared/bridge/bridge.js', import.meta.url)).text();
 const iosHost = await Bun.file(new URL('../src-tauri/src/ios_webview/mod.rs', import.meta.url)).text();
 const platform = await Bun.file(new URL('../src-tauri/src/platform.rs', import.meta.url)).text();
 
-function fixture(hidden = false, childFrame = false, options = {}) {
-  const { singleWebview = false, origin = 'https://selected.test/mount/', devOrigin = null } = options;
+function fixture({ childFrame = false, origin = 'https://selected.test/mount/', platform = 'desktop', canCloseWindow = platform === 'desktop', ...options } = {}) {
   const windowMessages = [];
   const destinations = [];
   const messages = [];
@@ -29,12 +28,36 @@ function fixture(hidden = false, childFrame = false, options = {}) {
     hostname: location.hostname,
     port: location.port,
   };
-  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview}, ${JSON.stringify(options.hardwareKeyboardConnected)});`, { window });
+  window.garconAppearance = { postMessage: value => colors.push(value) };
+  runInNewContext(`${bridge}(${JSON.stringify({ platform, canCloseWindow, ...options })});`, { window });
   return {
     window, destinations, windowMessages, messages, policies, colors,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
   };
 }
+
+test('bridge exposes exactly the supported platform capabilities', () => {
+  const base = ['version', 'requestServerChooser', 'lifecycle'];
+  for (const [platform, canCloseWindow, members] of [
+    ['desktop', true, ['closeWindow', 'titlebar']],
+    ['desktop', false, ['titlebar']],
+    ['ios', true, ['closeWindow', 'appearance', 'keyboard']],
+    ['ios', false, ['appearance', 'keyboard']],
+    ['android', true, ['appearance']],
+  ]) {
+    const { window } = fixture({ platform, canCloseWindow });
+    expect(Object.keys(window.__GARCON_NATIVE__).sort()).toEqual([...base, ...members].sort());
+  }
+  expect(() => fixture({ platform: 'unknown' })).toThrow('Unsupported native bridge platform');
+});
+
+test('Android captures the appearance handler before page scripts replace it', () => {
+  const { window, colors } = fixture({ platform: 'android' });
+  window.garconAppearance = null;
+  delete window.webkit;
+  window.__GARCON_NATIVE__.appearance.setBackgroundColor('#ABCDEF');
+  expect(colors).toEqual(['#abcdef']);
+});
 
 test('desktop bridge exposes only fixed chooser and titlebar requests on the top frame', () => {
   const { window, destinations } = fixture();
@@ -51,11 +74,11 @@ test('desktop bridge exposes only fixed chooser and titlebar requests on the top
   host.lifecycle.reportReady();
   expect(destinations).toEqual(['garcon-host://switch-server/', 'garcon-host://hide-titlebar/', 'garcon-host://show-titlebar/', 'garcon-host://reload-server/', 'garcon-host://page-ready/']);
   expect(() => host.titlebar.requestHidden('yes')).toThrow('Expected titlebar visibility');
-  expect(fixture(false, true).window.__GARCON_NATIVE__).toBeUndefined();
+  expect(fixture({ childFrame: true }).window.__GARCON_NATIVE__).toBeUndefined();
 });
 
 test('iOS bridge exposes chooser and lifecycle without desktop titlebar controls', () => {
-  const { window, destinations } = fixture(false, false, { singleWebview: true });
+  const { window, destinations } = fixture({ platform: 'ios' });
   const host = window.__GARCON_NATIVE__;
   expect(Object.isFrozen(host)).toBe(true);
   expect(Object.isFrozen(host.lifecycle)).toBe(true);
@@ -67,11 +90,11 @@ test('iOS bridge exposes chooser and lifecycle without desktop titlebar controls
   expect(destinations).toEqual([
     'garcon-host://switch-server/', 'garcon-host://reload-server/', 'garcon-host://page-ready/',
   ]);
-  expect(fixture(false, true, { singleWebview: true }).window.__GARCON_NATIVE__).toBeUndefined();
+  expect(fixture({ childFrame: true, platform: 'ios' }).window.__GARCON_NATIVE__).toBeUndefined();
 });
 
 test('iOS keyboard bridge deduplicates activation transitions and validates input', () => {
-  const { window, destinations, messages } = fixture(false, false, { singleWebview: true });
+  const { window, destinations, messages } = fixture({ platform: 'ios' });
   const keyboard = window.__GARCON_NATIVE__.keyboard;
   expect(Object.isFrozen(keyboard)).toBe(true);
   keyboard.setSteerShortcutActive(false);
@@ -106,7 +129,7 @@ test('bridge handler name and navigation sentinels match the Rust host constants
 
 test('Rust steering event matches the live web receiver and unsubscribe behavior', async () => {
   const { subscribeNativeKeyboard } = await import('../../web/src/lib/native/native-keyboard.ts');
-  const { window } = fixture(false, false, { singleWebview: true });
+  const { window } = fixture({ platform: 'ios' });
   const eventSource = iosHost.match(/const STEER_EVENT: &str = "([^"]+)";/)?.[1];
   expect(eventSource).toBeDefined();
   let deliveries = 0;
@@ -123,13 +146,13 @@ test('iOS bridge never activates on bundled or exact development launcher origin
     'tauri://localhost/', 'tauri://localhost/index.html',
     'http://tauri.localhost/', 'https://tauri.localhost/index.html',
   ]) {
-    const page = fixture(false, false, { singleWebview: true, origin });
+    const page = fixture({ platform: 'ios', origin });
     expect(page.window.__GARCON_NATIVE__, origin).toBeUndefined();
   }
-  const development = fixture(false, false, {
-    singleWebview: true,
+  const development = fixture({
+    platform: 'ios',
     origin: 'http://127.0.0.1:1430/',
-    devOrigin: 'http://127.0.0.1:1430',
+    launcherOrigin: 'http://127.0.0.1:1430',
   });
   expect(development.window.__GARCON_NATIVE__).toBeUndefined();
 });
@@ -139,8 +162,8 @@ test('iOS launcher origin checks do not suppress remote deployments or lookalike
     'https://tauri.localhost.evil.test/', 'tauri://localhost.evil.test/',
     'http://127.0.0.1:1431/', 'https://127.0.0.1:1430/', 'http://localhost:1430/',
   ]) {
-    const page = fixture(false, false, {
-      singleWebview: true, origin, devOrigin: 'http://127.0.0.1:1430',
+    const page = fixture({
+      platform: 'ios', origin, launcherOrigin: 'http://127.0.0.1:1430',
     });
     expect(page.window.__GARCON_NATIVE__, origin).toBeDefined();
     expect(page.window.__GARCON_NATIVE__.titlebar).toBeUndefined();
@@ -148,7 +171,7 @@ test('iOS launcher origin checks do not suppress remote deployments or lookalike
 });
 
 test('titlebar subscriptions report host state, failures and cleanup without optimistic changes', () => {
-  const page = fixture(true);
+  const page = fixture({ titlebarHidden: true });
   const snapshots = [];
   const titlebar = page.window.__GARCON_NATIVE__.titlebar;
   const unsubscribe = titlebar.subscribe(value => snapshots.push(value));
@@ -175,7 +198,7 @@ test.each([
   [false, 0],
   [false, 280],
 ])('iOS seeds hardwareConnected=%s before a live change with softwareHeight=%i', (connected, softwareHeight) => {
-  const { window, messages } = fixture(false, false, { singleWebview: true, hardwareKeyboardConnected: connected });
+  const { window, messages } = fixture({ platform: 'ios', hardwareKeyboardConnected: connected });
   const { keyboard } = window.__GARCON_NATIVE__;
   const initial = keyboard.environment();
   expect(initial).toEqual({ hardwareConnected: connected, softwareHeight: 0 });
@@ -192,7 +215,7 @@ test.each([
 });
 
 test('iOS keyboard environment publishes frozen validated snapshots until unsubscribed', () => {
-  const { window } = fixture(false, false, { singleWebview: true });
+  const { window } = fixture({ platform: 'ios' });
   const { keyboard } = window.__GARCON_NATIVE__;
   const emit = detail => window.dispatchEvent(Object.assign(new Event('garcon-native-keyboard-env'), { detail }));
   const seen = [];
@@ -214,7 +237,7 @@ test('iOS keyboard environment publishes frozen validated snapshots until unsubs
 });
 
 test('iOS pointer policy filters and caps rectangles and bounds menu suppression', () => {
-  const { window, policies } = fixture(false, false, { singleWebview: true });
+  const { window, policies } = fixture({ platform: 'ios' });
   const { keyboard } = window.__GARCON_NATIVE__;
   const rect = { x: -1, y: 2, width: 3, height: 4 };
   keyboard.setPointerPolicy(undefined);
@@ -231,7 +254,7 @@ test('iOS pointer policy filters and caps rectangles and bounds menu suppression
 });
 
 test('iOS pointer policy resets once and allows the previous regions to be published again', () => {
-  const { window, policies } = fixture(false, false, { singleWebview: true });
+  const { window, policies } = fixture({ platform: 'ios' });
   const { keyboard } = window.__GARCON_NATIVE__;
   const regions = [{ x: 1, y: 2, width: 3, height: 4 }];
   keyboard.setPointerPolicy(regions);
@@ -246,7 +269,7 @@ test('iOS pointer policy resets once and allows the previous regions to be publi
 });
 
 test('iOS appearance accepts only six hex digits and deduplicates normalized colors', () => {
-  const { window, colors } = fixture(false, false, { singleWebview: true });
+  const { window, colors } = fixture({ platform: 'ios' });
   const { appearance } = window.__GARCON_NATIVE__;
   expect(Object.isFrozen(appearance)).toBe(true);
   for (const value of [null, 123, '#fff', '#001122ff', 'abcdef', '#ggff00', '#ABCdef', '#abcdef', '#000000']) {
@@ -264,7 +287,7 @@ test('native secondary clicks dispatch a DOM context menu at the hit target with
     document.elementFromPoint = (x, y) => x === 12 && y === 34 ? target : null;
     const events = [];
     document.addEventListener('contextmenu', event => events.push(event));
-    runInNewContext(`${bridge}(false, true, null);`, { window, document, MouseEvent });
+    runInNewContext(`${bridge}({ platform: 'ios' });`, { window, document, MouseEvent });
     const click = detail => window.dispatchEvent(new window.CustomEvent('garcon-native-contextmenu', { detail }));
     click({ x: NaN, y: 34 });
     click({ x: 12, y: Infinity });
@@ -285,20 +308,20 @@ test('native secondary clicks dispatch a DOM context menu at the hit target with
 });
 
 test('close window is available to desktop and iPad remote pages only', () => {
-  for (const options of [{}, { singleWebview: true, canCloseWindow: true }]) {
-    const { window, destinations, windowMessages } = fixture(false, false, options);
+  for (const options of [{}, { platform: 'ios', canCloseWindow: true }]) {
+    const { window, destinations, windowMessages } = fixture(options);
     expect(window.__GARCON_NATIVE__.version).toBe(1);
     window.__GARCON_NATIVE__.closeWindow();
-    expect(destinations).toEqual(options.singleWebview ? [] : ['garcon-host://close-window/']);
-    expect(windowMessages).toEqual(options.singleWebview ? ['close'] : []);
-    expect(fixture(false, true, options).window.__GARCON_NATIVE__).toBeUndefined();
+    expect(destinations).toEqual(options.platform === 'ios' ? [] : ['garcon-host://close-window/']);
+    expect(windowMessages).toEqual(options.platform === 'ios' ? ['close'] : []);
+    expect(fixture({ ...options, childFrame: true }).window.__GARCON_NATIVE__).toBeUndefined();
   }
-  expect(fixture(false, false, { singleWebview: true }).window.__GARCON_NATIVE__.closeWindow).toBeUndefined();
-  expect(fixture(false, false, { singleWebview: true, canCloseWindow: true, origin: 'tauri://localhost/' }).window.__GARCON_NATIVE__).toBeUndefined();
+  expect(fixture({ platform: 'ios' }).window.__GARCON_NATIVE__.closeWindow).toBeUndefined();
+  expect(fixture({ platform: 'ios', canCloseWindow: true, origin: 'tauri://localhost/' }).window.__GARCON_NATIVE__).toBeUndefined();
 });
 
 test('an unavailable iPad close handler can be retried', () => {
-  const { window, windowMessages } = fixture(false, false, { singleWebview: true, canCloseWindow: true });
+  const { window, windowMessages } = fixture({ platform: 'ios', canCloseWindow: true });
   const handlers = window.webkit.messageHandlers;
   const handler = handlers.garconWindow;
   delete handlers.garconWindow;

@@ -136,6 +136,21 @@ pub(crate) fn cancel_chooser(
         Ok(())
     }
 }
+
+#[cfg(any(desktop, test))]
+fn begin_desktop(
+    host: &Host,
+    generation: u64,
+    deployment: Deployment,
+    name: Option<String>,
+    dev_url: Option<&url::Url>,
+) -> Result<u64, String> {
+    if crate::platform::is_reserved_launcher_origin(deployment.url(), dev_url) {
+        return Err("The selected URL is reserved for the Garcon launcher.".into());
+    }
+    locked(host)?.begin(generation, deployment, name)
+}
+
 #[tauri::command]
 pub(crate) async fn connect_server(
     url: String,
@@ -179,7 +194,13 @@ pub(crate) async fn connect_server(
     }
     #[cfg(desktop)]
     {
-        let id = locked(app.state::<Host>().inner())?.begin(generation, deployment, name)?;
+        let id = begin_desktop(
+            app.state::<Host>().inner(),
+            generation,
+            deployment,
+            name,
+            app.config().build.dev_url.as_ref(),
+        )?;
         crate::loading::refresh(&app);
         crate::loading::start(&app, id);
         Ok(())
@@ -341,9 +362,13 @@ pub(crate) fn open_remote(app: &tauri::AppHandle, id: u64) -> Result<(), String>
     .decorations(!server.titlebar_hidden)
     .disable_drag_drop_handler()
     .initialization_script(format!(
-        "{}({}, false, null, true);",
-        include_str!("../bridge.js"),
-        server.titlebar_hidden
+        "{}({});",
+        include_str!("../../shared/bridge/bridge.js"),
+        serde_json::json!({
+            "platform": "desktop",
+            "titlebarHidden": server.titlebar_hidden,
+            "canCloseWindow": true
+        })
     ))
     .on_navigation(move |destination| {
         if destination.as_str() == CLOSE_WINDOW_REQUEST {
@@ -676,6 +701,29 @@ mod tests {
             assert!(presented);
         }
         dispatch_chooser_request(&host, 99, |_, _| panic!("unknown page"));
+    }
+
+    #[test]
+    fn desktop_reserved_origin_preserves_selection_and_generation() {
+        let directory =
+            std::env::temp_dir().join(format!("garcon-desktop-reserved-{}", std::process::id()));
+        let path = directory.join("servers.json");
+        let mut selection = crate::selection::ServerSelection::load(path.clone()).unwrap();
+        selection
+            .select_named(&Deployment::parse("https://saved.test/").unwrap(), None)
+            .unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        let host = Mutex::new(Switcher::new(Ok(selection)));
+        let generation = locked(&host).unwrap().generation;
+        let reserved = Deployment::parse("https://ipc.localhost:8080/").unwrap();
+        assert_eq!(
+            begin_desktop(&host, generation, reserved, None, None).unwrap_err(),
+            "The selected URL is reserved for the Garcon launcher."
+        );
+        assert_eq!(locked(&host).unwrap().generation, generation);
+        assert_eq!(std::fs::read(path).unwrap(), saved);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

@@ -82,29 +82,43 @@ server connections remain disabled.
 
 Run these commands inside `native/`. Rust builds should set `CARGO_BUILD_JOBS=1`.
 
-```sh
-# Desktop, on the corresponding operating system.
-bun run tauri build --ci --no-sign -- --locked
+### Desktop
 
-# Android, with platforms;android-37.0, build-tools;37.0.0, NDK 29.0.13846066, JDK 25.
+On the corresponding operating system, run the following command.
+
+```sh
+bun run tauri build --ci --no-sign -- --locked
+```
+
+### Android
+
+Use `platforms;android-37.0`, Build Tools 37.0.0, NDK 29.0.13846066 and JDK 25.
+The debug APK stays in CI and is excluded from GitHub Releases.
+
+```sh
 export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
 rustup target add aarch64-linux-android x86_64-linux-android
 bun run build
 bun run tauri android init --ci --skip-targets-install
 bun run tauri android build --ci --debug --apk --target aarch64 --target x86_64
-
-# iOS simulator, on an Apple Silicon macOS host with full Xcode.
-rustup target add aarch64-apple-ios-sim
-bun run build
-bun run tauri ios init --ci --skip-targets-install
-bun run tauri ios build --ci --debug --target aarch64-sim --no-sign
-bun scripts/archive-ios.js
 ```
 
 The Android APK is in
 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/`. It includes arm64
 and x86_64 code. Debug keys generated on ephemeral runners are not stable release
 keys; a later APK may require uninstalling the earlier one, losing app-local data.
+
+### iOS
+
+Use an Apple Silicon macOS host with full Xcode.
+
+```sh
+rustup target add aarch64-apple-ios-sim
+bun run build
+bun run tauri ios init --ci --skip-targets-install
+bun run tauri ios build --ci --debug --target aarch64-sim --no-sign
+bun scripts/archive-ios.js
+```
 
 The unsigned preview at `artifacts/Garcon-simulator.app.zip` runs on the simulator.
 CI checks launch, relaunch, rotation, server switching and timeout recovery with
@@ -125,6 +139,12 @@ not survive a fresh build. If native platform customizations become necessary,
 move them into supported configuration/templates or deliberately start tracking
 the generated project. Re-running `init` is not a full refresh of existing files.
 
+### Mobile icon regeneration
+
+From `native/`, run `bun scripts/mobile-icons.js ios` or `bun scripts/mobile-icons.js android`
+to regenerate the corresponding standalone project assets from Jade. Omit the
+argument to generate both. The current Tauri builds still use `scripts/build.js`.
+
 ## CI
 
 `.github/workflows/native-app.yml` runs on relevant pull requests/main changes,
@@ -137,7 +157,7 @@ It does not publish releases or use signing secrets. Its artifacts are:
 - Android: build-only debug APK for arm64 and x86_64; connections disabled.
 - iOS: unsigned simulator `.app` zip matching the runner architecture.
 
-The [release workflow](../docs/releases.md) attaches all six targets as separate
+The [release workflow](../docs/releases.md) attaches five previews (four desktop targets and the iOS simulator) as separate
 `garcon-native-preview-*` ZIPs, each containing its original package(s), blocker
 manifest, and license. Hosting these previews does not change their qualification
 or enable `distribution release`. Extract before installing; AppImages need

@@ -8,6 +8,8 @@ mod ios_webview;
 #[cfg(desktop)]
 mod loading;
 mod platform;
+#[cfg(test)]
+mod policy_vectors;
 mod selection;
 mod switcher;
 

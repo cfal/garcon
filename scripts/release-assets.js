@@ -12,7 +12,6 @@ const nativePlatforms = {
   'x86_64-pc-windows-msvc': 'windows-x64',
   'aarch64-apple-darwin': 'macos-arm64',
   'x86_64-apple-darwin': 'macos-x64',
-  android: 'android-build-only-universal-debug',
   'ios-simulator': 'ios-simulator',
 };
 
@@ -29,7 +28,7 @@ export function releaseInputs(version) {
       ];
     }),
     ...Object.entries(nativePlatforms).map(([target, platform]) => ({
-      artifact: target === 'android' ? 'garcon-native-android-build-only-debug' : `garcon-native-${target}`,
+      artifact: `garcon-native-${target}`,
       archive: `garcon-native-preview-${tag}-${platform}.zip`, kind: 'native-preview', target,
     })),
   ];
@@ -131,7 +130,7 @@ async function nativeFiles(input, files, version) {
   if (manifests.length !== 1) throw new Error(`Expected one ${manifestName}`);
   const manifest = JSON.parse(await readFile(manifests[0], 'utf8'));
   const target = targets[input.target];
-  const expectedSigning = input.target === 'android' ? 'ephemeral-debug-key-not-stable' : 'unsigned-not-distribution-verified';
+  const expectedSigning = 'unsigned-not-distribution-verified';
   if (manifest.schemaVersion !== 1 || manifest.target !== input.target || manifest.version !== version
     || manifest.distribution !== 'preview-only' || manifest.releaseAllowed !== false
     || manifest.runtimeResult !== 'not-attested-by-artifact-validation'
@@ -153,9 +152,6 @@ async function nativeFiles(input, files, version) {
     const actual = await inspectArtifact(matches[0], artifact.format);
     if (actual.bytes !== artifact.bytes || actual.sha256 !== artifact.sha256) {
       throw new Error(`Native artifact hash/size mismatch: ${artifact.file}`);
-    }
-    if (input.target === 'android' && !/^[a-f0-9]{64}$/.test(artifact.signerCertificateSha256 ?? '')) {
-      throw new Error('Missing verified Android signer certificate');
     }
     selected.push(matches[0]);
   }

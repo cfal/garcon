@@ -77,17 +77,16 @@ async function fixture(run) {
           bytes.set([0x7f, 0x45, 0x4c, 0x46]);
           bytes.set([0x41, 0x49, 2], 8);
         }
-        if (['apk', 'simulator'].includes(format)) bytes.set([0x50, 0x4b, 3, 4]);
+        if (format === 'simulator') bytes.set([0x50, 0x4b, 3, 4]);
         const path = join(folder, `synthetic.${format}`);
         await writeFile(path, bytes);
         const artifact = await inspectArtifact(path, format);
-        if (format === 'apk') artifact.signerCertificateSha256 = 'ab'.repeat(32);
         artifacts.push(artifact);
       }
       await writeFile(join(folder, `distribution-${entry.target}.json`), JSON.stringify({
         schemaVersion: 1, version: '0.4.0', target: entry.target,
         distribution: 'preview-only', releaseAllowed: false,
-        signing: entry.target === 'android' ? 'ephemeral-debug-key-not-stable' : 'unsigned-not-distribution-verified',
+        signing: 'unsigned-not-distribution-verified',
         runtimeGate: target.runtime, runtimeResult: 'not-attested-by-artifact-validation',
         releaseBlockers: target.blockers, artifacts,
       }));
@@ -99,17 +98,18 @@ async function fixture(run) {
 test('assembles exact archives, preserves preview manifests, and checksums final bytes', () => fixture(async options => {
   const manifest = await assembleRelease(options);
   expect(manifest.sourceCommit).toBe(options.sourceCommit);
-  expect(manifest.artifacts).toHaveLength(13);
-  expect(await readdir(options.output)).toHaveLength(15);
+  expect(manifest.artifacts).toHaveLength(12);
+  expect(await readdir(options.output)).toHaveLength(14);
   expect(await verifyRelease(options.output, options)).toEqual(manifest);
   command(['sha256sum', '--check', '--strict', 'SHA256SUMS'], options.output);
   const checksumFiles = (await readFile(join(options.output, 'SHA256SUMS'), 'utf8'))
     .trimEnd().split('\n').map(line => line.split('  ')[1]);
   expect(checksumFiles).toEqual([...checksumFiles].sort((a, b) => a.localeCompare(b)));
-  const native = releaseInputs('0.4.0').find(entry => entry.target === 'android');
+  expect(releaseInputs('0.4.0').some(entry => entry.target === 'android')).toBe(false);
+  const native = releaseInputs('0.4.0').find(entry => entry.target === 'ios-simulator');
   expect(command(['unzip', '-Z1', join(options.output, native.archive)], options.directory).split('\n'))
-    .toEqual(['distribution-android.json', 'synthetic.apk', 'LICENSE']);
-  const archived = command(['unzip', '-p', join(options.output, native.archive), 'distribution-android.json'], options.directory);
+    .toEqual(['distribution-ios-simulator.json', 'synthetic.simulator', 'LICENSE']);
+  const archived = command(['unzip', '-p', join(options.output, native.archive), 'distribution-ios-simulator.json'], options.directory);
   expect(JSON.parse(archived).releaseAllowed).toBe(false);
   const source = command(['tar', '-tzf', join(options.output, 'garcon-v0.4.0-source.tar.gz')], options.directory);
   expect(source).toContain('garcon-v0.4.0/package.json');
@@ -265,26 +265,25 @@ test.each([
 }));
 
 test.each([
-  ['missing payload', 'Expected one native file', async ({ folder }) => rm(join(folder, 'synthetic.apk'))],
+  ['missing payload', 'Expected one native file', async ({ folder }) => rm(join(folder, 'synthetic.simulator'))],
   ['extra payload', 'Unexpected or duplicate native files', async ({ folder }) => writeFile(join(folder, 'unexpected'), 'extra')],
   ['symlink', 'Non-regular release input', async ({ folder, directory }) => {
-    await rm(join(folder, 'synthetic.apk'));
-    await symlink(join(directory, 'LICENSE'), join(folder, 'synthetic.apk'));
+    await rm(join(folder, 'synthetic.simulator'));
+    await symlink(join(directory, 'LICENSE'), join(folder, 'synthetic.simulator'));
   }],
   ['duplicate payload', 'Expected one native file', async ({ folder }) => {
     await mkdir(join(folder, 'duplicate'));
-    await writeFile(join(folder, 'duplicate', 'synthetic.apk'), 'duplicate');
+    await writeFile(join(folder, 'duplicate', 'synthetic.simulator'), 'duplicate');
   }],
   ['hash mismatch', 'hash/size mismatch', ({ manifest }) => { manifest.artifacts[0].sha256 = '00'.repeat(32); }],
   ['version mismatch', 'Invalid preview manifest', ({ manifest }) => { manifest.version = '0.3.4'; }],
   ['production status', 'Invalid preview manifest', ({ manifest }) => { manifest.releaseAllowed = true; }],
   ['wrong format', 'Invalid preview manifest', ({ manifest }) => { manifest.artifacts[0].format = 'deb'; }],
-  ['unsafe filename', 'Unsafe native artifact filename', ({ manifest }) => { manifest.artifacts[0].file = '../synthetic.apk'; }],
+  ['unsafe filename', 'Unsafe native artifact filename', ({ manifest }) => { manifest.artifacts[0].file = '../synthetic.simulator'; }],
   ['padded filename', 'Unsafe native artifact filename', ({ manifest }) => { manifest.artifacts[0].file += '\n'; }],
-  ['missing signer', 'Missing verified Android signer', ({ manifest }) => { delete manifest.artifacts[0].signerCertificateSha256; }],
 ])('rejects native %s', (_name, message, mutate) => fixture(async options => {
-  const folder = join(options.input, 'garcon-native-android-build-only-debug', 'nested');
-  const path = join(folder, 'distribution-android.json');
+  const folder = join(options.input, 'garcon-native-ios-simulator', 'nested');
+  const path = join(folder, 'distribution-ios-simulator.json');
   const manifest = JSON.parse(await readFile(path, 'utf8'));
   await mutate({ folder, directory: options.directory, manifest });
   await writeFile(path, JSON.stringify(manifest));
