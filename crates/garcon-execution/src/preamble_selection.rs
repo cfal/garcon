@@ -84,3 +84,16 @@ impl InputPreambleSelection for StoredPreambleSelection {
         Ok(assert_preamble_selection_composition(chat_id, eligible)?)
     }
 }
+
+pub(crate) fn next_preamble_revision(revision: u64) -> ExecutionOperationResult<u64> {
+    if revision == 9_007_199_254_740_991 {
+        return Err(garcon_interface::domain_error::DomainError::new(
+            garcon_contract::error_codes::ErrorCode::PREAMBLE_REVISION_EXHAUSTED,
+            "Preamble selection revision limit reached",
+            409,
+            false,
+        )
+        .into());
+    }
+    Ok(revision + 1)
+}

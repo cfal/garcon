@@ -662,6 +662,7 @@ impl StartedChatSurface {
             &self.execution,
             self.fork_handoff.handoff.clone(),
             ChatControlServices {
+                selection: &self.preamble_selection,
                 ownership: &self.ownership,
                 settings: &self.settings,
                 feeds: &self.feeds,

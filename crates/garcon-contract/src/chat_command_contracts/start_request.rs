@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{
     ClientChatStartOrigin, CommandRoutingOverrides, StartChatCommandRequest, ValidationError,
-    optional_images, optional_ordered_preamble_ids,
+    optional_images, optional_preamble_ids,
     request_fields::{
         normalized_permission_mode, normalized_thinking_mode, require_command_or_images,
     },
@@ -206,11 +206,8 @@ impl TryFrom<StartChatBody> for StartChatCommandRequest {
                 .as_ref()
                 .map(RequestJson::as_value),
         )?;
-        let ordered_preamble_ids = optional_ordered_preamble_ids(
-            body.ordered_preamble_ids
-                .as_ref()
-                .map(RequestJson::as_value),
-        )?;
+        let ordered_preamble_ids =
+            optional_preamble_ids("orderedPreambleIds", body.ordered_preamble_ids)?;
         if agent_settings.owner_id != agent_id {
             return Err(ValidationError::new(
                 "agentSettings must be owned by agentId",

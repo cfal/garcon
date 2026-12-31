@@ -13,6 +13,7 @@ export interface PromptComposerProps {
 	onModelChange?: (selection: ModelSelectorChange) => void;
 	onExecutorChange?: (executorId: string) => void;
 	onPermissionModeChange?: (mode: PermissionMode) => void;
+	transcriptViewId?: string;
 	scriptPermission?: ComposerScriptPermissionSelection;
 	onThinkingModeChange?: (mode: ThinkingMode) => void;
 	onAgentSettingChange?: (descriptor: AgentSettingDescriptor, value: JsonValue) => void;

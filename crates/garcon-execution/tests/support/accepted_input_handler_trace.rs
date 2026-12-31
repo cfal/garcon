@@ -541,6 +541,7 @@ fn steer_input<EntryId>(
         },
         settlement: fake.clone(),
         user_message_presentation: presentation(fake.spec.get("presentation")),
+        script_profile: Default::default(),
     }
 }
 
@@ -635,6 +636,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
                     content: "new work".into(),
                     client_message_id: "message".into(),
                     transcript_view_id: "view".into(),
+                    script_profile: Default::default(),
                     settlement: fake.clone(),
                 })
                 .await,

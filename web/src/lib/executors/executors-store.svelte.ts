@@ -80,6 +80,10 @@ export class ExecutorsStore {
 		return this.hasRemoteExecutors || effectiveExecutorId(selectedId) !== 'local';
 	}
 
+	supportsScripts(id: string): boolean {
+		return id === 'local' || this.get(id)?.executorServices.scriptEvaluation === true;
+	}
+
 	get(id?: string | null): ExecutorSnapshot | undefined {
 		return this.executors.find((executor) => executor.id === effectiveExecutorId(id));
 	}

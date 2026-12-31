@@ -198,6 +198,7 @@ export interface AgentRunCommandRequest {
   permissionFallbackPolicy?: "require-explicit-bypass";
   handoff?: AgentHandoffRequest;
   userMessagePresentation?: UserMessagePresentation;
+  addPreambleIds?: readonly PreambleId[];
 }
 
 export interface AgentHandoffTarget {
@@ -300,6 +301,7 @@ export interface QueueEntryCreateCommandRequest {
   expectedAgentId?: string;
   expectedAgentOwnershipEpoch?: string;
   handoff?: AgentHandoffRequest;
+  addPreambleIds?: readonly PreambleId[];
 }
 
 export interface QueueEntryReplaceCommandRequest {
@@ -352,6 +354,7 @@ export interface SteerCommandRequest {
   content: string;
   userMessagePresentation?: UserMessagePresentation;
   whenTurnUnavailable?: SteerUnavailableTurnPolicy;
+  addPreambleIds?: readonly PreambleId[];
 }
 
 export type SteerAcknowledgement = "submitted" | "confirmed";

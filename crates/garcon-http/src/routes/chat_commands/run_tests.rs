@@ -68,3 +68,30 @@ async fn forwarded_cli_run_preserves_omitted_and_explicit_permission_fallback_po
         ]
     );
 }
+
+#[tokio::test]
+async fn cli_and_gateway_cannot_add_preambles_to_a_run() {
+    let routes = chat_run_routes(async |_, _, _| panic!("unexpected run"));
+    let route = &routes["/api/v1/chats/run"][&Method::POST];
+    let mut body = run_body(None);
+    body["addPreambleIds"] = json!(["3502b645-222b-49d2-ac39-1c91f9fb1174"]);
+    for context in [
+        HttpRouteContext::private_cli(None),
+        HttpRouteContext::delegated("synthetic-executor".into(), || Ok(())),
+    ] {
+        let reply = route
+            .handle_forwarded(
+                ForwardedCall {
+                    path: "/api/v1/chats/run".into(),
+                    query: Vec::new(),
+                    body: Opaque::from_value(body.clone()),
+                    signal: CancellationToken::new(),
+                },
+                context,
+            )
+            .unwrap()
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+    }
+}

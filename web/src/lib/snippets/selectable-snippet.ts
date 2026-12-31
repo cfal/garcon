@@ -4,27 +4,54 @@ import {
 	type ExpandSnippetResponse,
 	type Snippet,
 } from '$shared/snippets';
+import { candidateUnavailableReason } from '$lib/preambles/selection-projection.js';
 import { snippetPreview } from '$lib/snippets/snippet-presentation.js';
 
-export type SelectableSnippet =
-	| {
-			source: 'snippet';
-			key: string;
-			id: string;
-			updatedAt: string;
-			shortName: string;
-			body: string;
-			snippet: Snippet;
-	  }
-	| {
-			source: 'preamble';
-			key: string;
-			id: string;
-			updatedAt: string;
-			shortName: string;
-			body: string;
-			preamble: Preamble;
-	  };
+interface PaletteEntry {
+	key: string;
+	id: string;
+	shortName: string;
+	body: string;
+}
+
+export type SelectableSnippet = PaletteEntry & { updatedAt: string } & (
+	| {source: 'snippet'; snippet: Snippet}
+	| {source: 'preamble'; preamble: Preamble}
+);
+
+export interface SelectableScript extends PaletteEntry {
+	source: 'script';
+}
+
+export type PaletteItem = SelectableSnippet | SelectableScript;
+
+export function scriptName(title: string): string {
+	return title.replace(/^script:\s*/i, '');
+}
+
+export function selectableScripts(
+	preambles: readonly Preamble[],
+	projectPath: string,
+	executorId?: string | null,
+): SelectableScript[] {
+	return preambles
+		.filter((entry) => entry.script && !candidateUnavailableReason(entry, projectPath, executorId))
+		.map((preamble) => ({
+			source: 'script',
+			key: `script:${preamble.id}`,
+			id: preamble.id,
+			shortName: scriptName(preamble.title),
+			body: /^[ \t]*description="([^"\n]+)"/m.exec(preamble.script ?? '')?.[1] ?? preamble.title,
+		}));
+}
+
+export function findScript(scripts: readonly SelectableScript[], name: string): SelectableScript | undefined {
+	const wanted = name.toLowerCase();
+	const matches = scripts.filter(({ shortName }) =>
+		[wanted, `garcon-${wanted}`].includes(shortName.toLowerCase()),
+	);
+	return matches.length === 1 ? matches[0] : undefined;
+}
 
 export function snippetToSelectable(
 	snippet: Snippet,
@@ -71,7 +98,7 @@ export function selectableSnippets(
 	);
 }
 
-export function selectableSnippetPreview(item: SelectableSnippet): string {
+export function selectableSnippetPreview(item: PaletteItem): string {
 	return snippetPreview({ template: item.body });
 }
 

@@ -13,7 +13,9 @@ Bộ lọc tác nhân và thẻ thu hẹp các mặc định tự động. Lựa
 
 ## Chọn chỉ dẫn {#select-instructions}
 
-Cuộc trò chuyện mới tự xác định các chỉ dẫn mặc định phù hợp dựa trên trình thực thi, dự án, tác nhân và thẻ của nó. Để tự chọn, hãy mở bảng chọn chỉ dẫn mở đầu trong **Cuộc trò chuyện mới**, thêm các mục theo thứ tự bạn muốn và chọn **Áp dụng**. Với cuộc trò chuyện đã có, hãy chọn **Thao tác khác > Cấu hình chỉ dẫn mở đầu**, sửa lựa chọn theo thứ tự rồi lưu. Thay đổi áp dụng cùng tin nhắn thông thường tiếp theo. Các mục bị thiếu hoặc ngoài phạm vi vẫn hiển thị ở trạng thái không khả dụng thay vì âm thầm biến thành chỉ dẫn mở đầu khác.
+Cuộc trò chuyện mới tự xác định các chỉ dẫn mặc định phù hợp dựa trên trình thực thi, dự án, tác nhân và thẻ của nó. Để tự chọn, hãy mở bảng chọn chỉ dẫn mở đầu trong **Cuộc trò chuyện mới**, thêm các mục theo thứ tự bạn muốn và chọn **Áp dụng**. Với cuộc trò chuyện đã có, hãy chọn **Thao tác khác > Cấu hình chỉ dẫn mở đầu**, sửa lựa chọn theo thứ tự rồi lưu. Thay đổi áp dụng cho tin nhắn tiếp theo, kể cả khi gửi bằng Ctrl+Enter. Các mục bị thiếu hoặc ngoài phạm vi vẫn hiển thị ở trạng thái không khả dụng thay vì âm thầm biến thành chỉ dẫn mở đầu khác.
+
+Nhập `/s amp` để thêm **Script: garcon-amp** vào bản nháp. Thêm các tập lệnh khác theo thứ tự bạn muốn. Chúng được thêm vào cuộc trò chuyện khi bạn gửi tin nhắn, đưa vào hàng đợi hoặc điều hướng lượt đang chạy. Xóa một chỉ dẫn đang dùng trong **Cuộc trò chuyện này** để thay đổi lựa chọn ngay.
 
 Các ranh giới áp dụng gồm cuộc trò chuyện mới, fork, cuộc trò chuyện tiếp nối, chuyển tác nhân và thay đổi lựa chọn có chủ đích. Chỉ dẫn mở đầu không bị chèn mù quáng vào trước mọi tin nhắn, và việc sửa chỉ dẫn mở đầu không viết lại các dòng bản ghi hội thoại trước đó.
 

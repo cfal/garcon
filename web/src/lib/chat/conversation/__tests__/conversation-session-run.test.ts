@@ -350,6 +350,8 @@ describe('ConversationSessionController', () => {
 			const file = new File(['attachment'], 'image.png', { type: 'image/png' });
 			composer.inputText = text;
 			composer.images = [file];
+			const chips = [{ id: '00000000-0000-4000-8000-000000000001', name: 'amp' }];
+			composer.preambles = chips;
 			const reading = Promise.withResolvers<FileReader>();
 			const spy = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (this: FileReader) {
 				reading.resolve(this);
@@ -369,6 +371,7 @@ describe('ConversationSessionController', () => {
 				expect(await submission).toBe('rejected');
 				const restored = composer.draftSnapshot('chat-1');
 				expect(restored.text).toBe(change === 'untouched' ? text : '');
+				expect(restored.preambles).toEqual(change === 'untouched' ? chips : undefined);
 				expect(restored.attachments).toHaveLength(change === 'untouched' ? 1 : 0);
 				if (change === 'untouched') expect(restored.attachments[0]).toBe(file);
 				expect(composer.inputText).toBe('other draft');

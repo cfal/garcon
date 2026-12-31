@@ -13,7 +13,9 @@ Agent and tag filters narrow automatic defaults. Manual selections still respect
 
 ## Select instructions
 
-New chats resolve eligible defaults from their executor, project, agent and tags. To choose instead, open the preamble picker in **New Chat**, add entries in the order you want and choose **Apply**. For an existing chat, choose **More actions > Configure preambles**, edit the ordered selection and save. The change applies with the next regular message. Missing or out-of-scope entries remain visible as unavailable rather than silently becoming another preamble.
+New chats resolve eligible defaults from their executor, project, agent and tags. To choose instead, open the preamble picker in **New Chat**, add entries in the order you want and choose **Apply**. For an existing chat, choose **More actions > Configure preambles**, edit the ordered selection and save. The change applies to the next message, including one sent with Ctrl+Enter. Missing or out-of-scope entries remain visible as unavailable rather than silently becoming another preamble.
+
+Type `/s amp` to add **Script: garcon-amp** to your draft. Add more scripts in the order you want. Sending, queuing or steering the message adds them to the chat. Remove an active preamble under **This chat** to change the selection immediately.
 
 Application boundaries include a new chat, fork, continuation, agent switch and explicit selection change. Preambles are not blindly prepended to every message, and editing a preamble does not rewrite historical transcript rows.
 

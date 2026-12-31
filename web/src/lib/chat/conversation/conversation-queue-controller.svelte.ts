@@ -1,3 +1,4 @@
+import type { ChatDraftSnapshot } from '../composer/chat-draft-store.svelte.js';
 import {
 	deleteQueuedInput,
 	getChatExecutionControl,
@@ -31,8 +32,7 @@ import { CommandOutcomeUnknownError, submitIdempotentCommand } from './idempoten
 
 interface FailedQueueSubmission {
 	sequence: number;
-	text: string;
-	images: File[];
+	draft: ChatDraftSnapshot;
 }
 
 export interface ConversationQueueControllerOptions {
@@ -58,7 +58,7 @@ export class ConversationQueueController {
 	#controlRefreshByChatId = new Map<string, Promise<void>>();
 	#submissionSequence = 0;
 	#pendingSubmissionsByChatId = new Map<string, number>();
-	#failedSubmissionsByChatId = new Map<string, FailedQueueSubmission[]>();
+	#failedSubmissionsByChatId = new Map<string, FailedQueueSubmission>();
 	#latestClearRevisionByChatId = new Map<string, number>();
 
 	constructor(private readonly options: ConversationQueueControllerOptions) {}
@@ -75,8 +75,8 @@ export class ConversationQueueController {
 	}
 
 	recordSubmissionFailure(chatId: string, failure: FailedQueueSubmission): void {
-		const failures = this.#failedSubmissionsByChatId.get(chatId) ?? [];
-		this.#failedSubmissionsByChatId.set(chatId, [...failures, failure]);
+		const first = this.#failedSubmissionsByChatId.get(chatId);
+		if (!first || failure.sequence < first.sequence) this.#failedSubmissionsByChatId.set(chatId, failure);
 	}
 
 	recordComposerClear(chatId: string, revision: number): void {
@@ -91,26 +91,25 @@ export class ConversationQueueController {
 		}
 
 		this.#pendingSubmissionsByChatId.delete(chatId);
-		const failures = this.#failedSubmissionsByChatId.get(chatId) ?? [];
+		const first = this.#failedSubmissionsByChatId.get(chatId);
 		this.#failedSubmissionsByChatId.delete(chatId);
 		const clearedRevision = this.#latestClearRevisionByChatId.get(chatId);
 		this.#latestClearRevisionByChatId.delete(chatId);
 		if (
-			failures.length === 0 ||
+			!first ||
 			clearedRevision === undefined ||
 			!this.options.composerState.isDraftEmpty(chatId) ||
 			this.options.composerState.draftRevision(chatId) !== clearedRevision
 		)
 			return;
 
-		const earliestFailure = failures.reduce((earliest, failure) =>
-			failure.sequence < earliest.sequence ? failure : earliest,
-		);
+		const { draft } = first;
 		this.options.composerState.restoreDraftIfRevision(
 			chatId,
 			clearedRevision,
-			earliestFailure.text,
-			earliestFailure.images,
+			draft.text,
+			draft.attachments,
+			draft.preambles,
 		);
 	}
 

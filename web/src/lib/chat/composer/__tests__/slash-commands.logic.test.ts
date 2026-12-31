@@ -264,18 +264,11 @@ describe('parseSnippetCommand', () => {
 		});
 	});
 
-	it('rejects missing and invalid short names without normalizing them', () => {
-		expect(parseSnippetCommand('/s')).toEqual({
-			kind: 'invalid',
-			error: 'short-name-required',
-		});
-		expect(parseSnippetCommand('/snippet Review')).toEqual({
-			kind: 'invalid',
-			error: 'invalid-short-name',
-		});
-		expect(parseSnippetCommand('/snippet review.name')).toEqual({
-			kind: 'invalid',
-			error: 'invalid-short-name',
+	it('rejects a missing name and accepts a script title', () => {
+		expect(parseSnippetCommand('/s')).toEqual({ kind: 'invalid' });
+		expect(parseSnippetCommand('/s Script: Garcon-Amp')).toMatchObject({
+			kind: 'valid',
+			shortName: 'Garcon-Amp',
 		});
 	});
 

@@ -76,6 +76,7 @@ pub(crate) async fn resume_chat_async(
         handoff: None,
         user_message_presentation: input.user_message_presentation,
         question_reply: None,
+        add_preamble_ids: None,
     };
     let mut route = RunOrSteerRoute::Run;
     let mut last_state_flip = None;
@@ -98,6 +99,7 @@ pub(crate) async fn resume_chat_async(
                     transcript_view_id: run.transcript_view_id.clone(),
                     content: input.content.to_owned(),
                     question_reply: None,
+                    add_preamble_ids: None,
                     expected_agent_id: None,
                     expected_agent_ownership_epoch: None,
                     user_message_presentation: run.user_message_presentation.clone(),

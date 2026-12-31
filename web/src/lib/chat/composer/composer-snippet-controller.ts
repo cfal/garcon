@@ -12,7 +12,12 @@ import {
 	type PreambleCatalogLookup,
 	type SnippetCatalogLookup,
 } from '$lib/snippets/local-snippet-expansion.js';
-import type { SelectableSnippet } from '$lib/snippets/selectable-snippet.js';
+import {
+	findScript,
+	scriptName,
+	type SelectableScript,
+	type SelectableSnippet,
+} from '$lib/snippets/selectable-snippet.js';
 import {
 	SnippetExpansionController,
 	snippetErrorDetail,
@@ -20,6 +25,7 @@ import {
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import {
+	SNIPPET_SHORT_NAME_PATTERN,
 	snippetTemplateUsesArguments,
 	type ExpandSnippetResponse,
 	type SnippetArgumentsInput,
@@ -27,7 +33,17 @@ import {
 } from '$shared/snippets';
 
 interface RefreshableCatalog {
+	loadInBackground(): Promise<void>;
 	refreshIfLoaded(): Promise<void>;
+}
+
+export type SnippetCommand = Extract<SnippetCommandParseResult, { kind: 'valid' }>;
+
+export interface ScriptCommandContext {
+	readonly palette: SnippetPaletteTriggerState;
+	readonly prepare?: (current: () => boolean) => Promise<boolean>;
+	readonly scripts: () => readonly SelectableScript[];
+	readonly add: (script: SelectableScript) => void;
 }
 
 interface ComposerSnippetServerContext<Prepared> {
@@ -111,15 +127,77 @@ export class ComposerSnippetController<Prepared> {
 		return result;
 	}
 
-	async expandInvocation(
-		command: Extract<SnippetCommandParseResult, { kind: 'valid' }>,
-	): Promise<void> {
+	cancelRequest(): void {
+		if (this.#expansion.pendingShortName) this.cancel();
+	}
+
+	removeTrigger(palette: Pick<SnippetPaletteTriggerState, 'trigger' | 'complete'>): boolean {
+		if (!palette.trigger) return false;
+		const { text, caret } = applySnippetTriggerReplacement(
+			this.options.getText(),
+			palette.trigger,
+			'',
+		);
+		palette.complete();
+		void this.options.onExpanded(text, caret);
+		return true;
+	}
+
+	async expandInvocation(command: SnippetCommand, scripts?: ScriptCommandContext): Promise<void> {
 		if (!this.options.isConversationInput() || this.options.isTransformPending()) return;
+		if (scripts) {
+			const current = this.#expansion.beginLookup();
+			try {
+				if ((await this.#runScript(command, scripts, current)) || !current()) return;
+			} finally {
+				if (current()) this.cancel();
+			}
+		}
+		if (!SNIPPET_SHORT_NAME_PATTERN.test(command.shortName)) {
+			this.options.notifications.error(m.snippets_command_name_invalid());
+			return;
+		}
 		await this.#execute({
 			kind: 'slash',
 			shortName: command.shortName,
 			argumentsInput: command.arguments,
 		});
+	}
+
+	async #runScript(
+		{ shortName, arguments: rest }: SnippetCommand,
+		{ palette, prepare, scripts, add }: ScriptCommandContext,
+		current: () => boolean,
+	): Promise<boolean> {
+		const { snippets, preambles, getText, onExpanded } = this.options;
+		const text = getText();
+		const stale = () => !current() || getText() !== text;
+		const query = shortName.toLowerCase();
+		const matches = (name: string) => name.toLowerCase().includes(query);
+		await preambles.loadInBackground();
+		if (stale()) return true;
+		if (!preambles.preambles.some((item) => item.script && matches(scriptName(item.title)))) return false;
+		if (SNIPPET_SHORT_NAME_PATTERN.test(shortName)) {
+			await snippets.loadInBackground();
+			if (stale()) return true;
+			if (!snippets.hasLoaded || findLoadedSelectableSnippetByShortName(shortName, this.options)) return false;
+		}
+		if ((prepare && !(await prepare(current))) || stale()) return true;
+		const items = scripts();
+		if (!items.some((item) => matches(item.shortName))) return false;
+		const words = rest.type === 'value' ? rest.value : '';
+		const fullTitle = words && findScript(items, `${shortName} ${words}`);
+		const script = fullTitle || findScript(items, shortName);
+		if (script) {
+			add(script);
+			const remaining = fullTitle ? '' : words;
+			void onExpanded(remaining, remaining.length);
+			return true;
+		}
+		const end = /^\/\S+\s+(?:script:\s*)?\S+/i.exec(text)?.[0].length ?? text.length;
+		palette.reset();
+		palette.updateDetectedTrigger({ start: 0, end, query: shortName }, text);
+		return true;
 	}
 
 	async #execute(invocation: SnippetInvocation): Promise<SnippetInsertionResult> {

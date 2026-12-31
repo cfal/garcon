@@ -322,14 +322,16 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
             if mode == "local-seed" {
                 let scope = peer.scope()?;
                 assert_eq!(cleanup.scope, scope);
-                let read = || {
-                    service.read_history(ForkNativeHistoryInput {
-                        target_chat_id: &target,
-                        source_session: &row,
-                        fork: &cleanup,
-                        signal: TranscriptReadSignal::new(&signal),
-                        preamble_evidence: &[],
-                    })
+                let read = async || {
+                    service
+                        .read_history(ForkNativeHistoryInput {
+                            target_chat_id: &target,
+                            source_session: &row,
+                            fork: &cleanup,
+                            signal: TranscriptReadSignal::new(&signal),
+                            preamble_evidence: &mut Vec::new(),
+                        })
+                        .await
                 };
                 assert!(read().await?.unwrap().is_empty());
                 service.discard_forked_agent_session(&cleanup).await?;

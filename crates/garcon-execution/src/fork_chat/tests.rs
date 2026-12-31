@@ -1427,51 +1427,97 @@ async fn checkpoint_before_compaction_keeps_the_deferred_plan() {
         .await;
 }
 
+async fn materialized_prompted_fork(
+    service: &ForkChatService,
+    sessions: &Sessions,
+    source: &NewChatRegistryEntry,
+    row: LedgerRowDraft,
+) -> (ForkedChat, Vec<LedgerRow>) {
+    service
+        .ledger
+        .with_pin_for_test(SOURCE, |pinned| {
+            pinned.append(SOURCE, &transcript_view_id("source-view").unwrap(), &[row])
+        })
+        .await
+        .unwrap();
+    let forked = service
+        .create_checked(
+            ForkChatInput {
+                source: &source.entry,
+                source_chat_id: &source.id,
+                target_chat_id: &parse_chat_id(&json!(TARGET)).unwrap(),
+                signal: TranscriptReadSignal::new(&CancellationToken::new()),
+                up_to_ordinal: None,
+                fidelity: ForkFidelity::Ordinary {
+                    allow_handoff_fork: false,
+                },
+            },
+            None,
+            None,
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(forked.deferred_native_fork.is_none());
+    assert_eq!(forked.agent_session_id.as_deref(), Some("forked-session"));
+    assert_eq!(sessions.calls.borrow()[0]["prompted"], false);
+    assert_eq!(sessions.calls.borrow()[1]["readHistory"], "forked-session");
+    let rows = service
+        .ledger
+        .with_pin_for_test(TARGET, |pinned| pinned.current_rows(TARGET))
+        .await
+        .unwrap();
+    (forked, rows)
+}
+
+#[tokio::test]
+async fn prompted_fork_materializes_retained_steer_receipts() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, sessions, source) = fixture(root.path(), ForkMode::Compacted, true).await;
+            sessions.native_user_prompts.set(Some(vec![]));
+            let prefix = create_preamble_prefix(&["Synthetic steer"]).unwrap().unwrap();
+            let metadata = json!({"garconPreambleHistory": [{
+                "receipt": prefix.receipt,
+                "boundary": PendingPreambleBoundary::NewChat { ownership_epoch: "source-epoch".into() },
+                "preambles": [{"id": "3502b645-222b-49d2-ac39-1c91f9fb1174", "title": "Synthetic rules"}],
+                "requiresNativeOccurrence": false
+            }]});
+            let session = LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: Some(metadata.into()),
+                data: LedgerRowData::Session { detail: AgentEstablishedSession {
+                    agent_session_id: "source-session".into(),
+                    native_session: None,
+                    native_seed_receipt: None,
+                }},
+            };
+            let (forked, rows) = materialized_prompted_fork(&service, &sessions, &source, session).await;
+            let mut evidence = PreambleHistoryCollector::default();
+            for row in &rows {
+                if matches!(&row.data, LedgerRowData::Session { detail } if detail.agent_session_id == "forked-session") {
+                    evidence.add_row(row).unwrap();
+                }
+            }
+            let retained = evidence.finish().unwrap();
+            assert_eq!(retained.len(), 1);
+            assert_eq!(retained[0].receipt, prefix.receipt);
+            assert!(!retained[0].requires_native_occurrence);
+            forked.rollback().await.unwrap();
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn active_compaction_uses_the_materialized_fork_and_preserves_nested_history() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let (service, sessions, source) = fixture(root.path(), ForkMode::Compacted, true).await;
-            service
-                .ledger
-                .with_pin_for_test(SOURCE, |pinned| {
-                    pinned.append(
-                        SOURCE,
-                        &transcript_view_id("source-view").unwrap(),
-                        &[compaction()],
-                    )
-                })
-                .await
-                .unwrap();
-            let forked = service
-                .create_checked(
-                    ForkChatInput {
-                        source: &source.entry,
-                        source_chat_id: &source.id,
-                        target_chat_id: &parse_chat_id(&json!(TARGET)).unwrap(),
-                        signal: TranscriptReadSignal::new(&CancellationToken::new()),
-                        up_to_ordinal: None,
-                        fidelity: ForkFidelity::Ordinary {
-                            allow_handoff_fork: false,
-                        },
-                    },
-                    None,
-                    None,
-                    None,
-                    true,
-                )
-                .await
-                .unwrap();
-            assert!(forked.deferred_native_fork.is_none());
-            assert_eq!(forked.agent_session_id.as_deref(), Some("forked-session"));
-            assert_eq!(sessions.calls.borrow()[0]["prompted"], false);
-            assert_eq!(sessions.calls.borrow()[1]["readHistory"], "forked-session");
-            let rows = service
-                .ledger
-                .with_pin_for_test(TARGET, |pinned| pinned.current_rows(TARGET))
-                .await
-                .unwrap();
+            let (forked, rows) =
+                materialized_prompted_fork(&service, &sessions, &source, compaction()).await;
             assert!(rows.iter().any(|row| matches!(
                 &row.data,
                 LedgerRowData::ProviderRow {

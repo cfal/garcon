@@ -11,6 +11,7 @@ use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
     queue_state::AutomaticQueuePauseKind,
+    script_permissions::ScriptTurnProfile,
     user_message_presentation::UserMessagePresentation,
 };
 use garcon_interface::{domain_error::DomainError, execution::AgentExecutionAdmission};
@@ -63,6 +64,7 @@ pub struct AcceptedSteerDelivery<'a> {
     pub target: &'a CapturedSteerTarget,
     pub after_pending_registered: AfterPendingRegistered<'a>,
     pub user_message_presentation: Option<UserMessagePresentation>,
+    pub script_profile: ScriptTurnProfile,
 }
 
 #[async_trait(?Send)]

@@ -46,7 +46,7 @@ impl AcceptedInputHandler {
                         client_message_id: input.client_message_id,
                         transcript_view_id: input.transcript_view_id,
                         excluded_resend_ordinals: None,
-                        script_profile: Default::default(),
+                        script_profile: input.script_profile,
                     },
                 )
                 .await?;
@@ -231,6 +231,7 @@ impl AcceptedInputHandler {
                     })
                 }),
                 user_message_presentation,
+                script_profile: input.script_profile,
             })
             .await
     }

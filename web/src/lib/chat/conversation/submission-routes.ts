@@ -1,3 +1,4 @@
+import type { ChatDraftSnapshot } from '../composer/chat-draft-store.svelte.js';
 import type { ChatImage } from '$shared/chat-types';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/chat-session-types';
@@ -11,10 +12,6 @@ import { settleSubmissionFailure } from './submission-settlement.js';
 import { refreshStaleChatOwnership } from './stale-chat-ownership.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import { steerFailureNotice } from './steer-failure-notice.js';
-import {
-	steerShortcutRejectionNotice,
-	steerSubmissionRejection,
-} from './steer-submission-policy.js';
 import * as m from '$lib/paraglide/messages.js';
 import { ApiError } from '$lib/api/client.js';
 import type { ProjectTarget } from '$shared/project-resolution';
@@ -52,8 +49,7 @@ export interface SubmissionContext {
 
 	handoff?: AgentHandoffRequest;
 	images: ChatImage[];
-	previousText: string;
-	previousImages: File[];
+	draft: ChatDraftSnapshot;
 	ownsComposer: boolean;
 	composerRevisionAfterClear: number | null;
 }
@@ -104,6 +100,16 @@ export function rejectUnavailableDraftStart(
 	return 'rejected';
 }
 
+function afterSend(context: SubmissionContext): SubmissionContext {
+	const { draft } = context;
+	const preambles = draft.preambles?.map(item => ({ ...item, sent: true as const }));
+	return { ...context, draft: { ...draft, preambles } };
+}
+
+function preambleFields({ draft: { preambles } }: SubmissionContext) {
+	return preambles ? { addPreambleIds: preambles.map(({ id }) => id) } : {};
+}
+
 export async function submitQueueRoute(
 	deps: RouteDeps,
 	acceptedInputs: AcceptedInputSubmissionService,
@@ -118,6 +124,7 @@ export async function submitQueueRoute(
 	const clearedRevision = clearOwnedComposer(deps, context);
 	if (clearedRevision !== null) queue.recordComposerClear(context.chatId, clearedRevision);
 	const submission = acceptedInputs.enqueue({
+		...preambleFields(context),
 		chatId: context.chatId,
 		transcriptViewId,
 		content: context.content,
@@ -141,14 +148,10 @@ export async function submitQueueRoute(
 			rejectedNotice: (failure) =>
 				m.chat_notice_failed_queue_message({
 					detail: errorDetail(failure),
-					content: context.ownsComposer ? context.previousText : context.text,
+					content: context.ownsComposer ? context.draft.text : context.text,
 				}),
 			restoreRejected: () =>
-				queue.recordSubmissionFailure(context.chatId, {
-					sequence,
-					text: context.previousText,
-					images: context.previousImages,
-				}),
+				queue.recordSubmissionFailure(context.chatId, { sequence, draft: afterSend(context).draft }),
 			refreshControl: () => queue.startControlRefresh(context.chatId),
 			onRejected: (failure) => {
 				refreshStaleChatOwnership(deps.sessions, failure);
@@ -174,6 +177,7 @@ export async function submitSteerRoute(
 	const chatId = context.chatId;
 	const response = conversationUi.captureExecutionResponse();
 	const submission = acceptedInputs.steer({
+		...preambleFields(context),
 		chatId: context.chatId,
 		transcriptViewId,
 		content: context.content,
@@ -203,7 +207,7 @@ export async function submitSteerRoute(
 		const outcomeUnknown = error instanceof CommandOutcomeUnknownError;
 		if (!outcomeUnknown) {
 			deps.chatState.clearOptimisticUserInput(context.chatId, submission.clientMessageId);
-			restoreSubmissionComposer(deps, context, clearedComposerRevision);
+			restoreSubmissionComposer(deps, afterSend(context), clearedComposerRevision);
 		} else {
 			deps.chatState.anchorUnconfirmedSteer(context.chatId, submission.clientMessageId);
 		}
@@ -215,52 +219,6 @@ export async function submitSteerRoute(
 		);
 		return outcomeUnknown ? 'unknown' : 'rejected';
 	}
-}
-
-export function submitSteerPreferenceRoute(
-	deps: RouteDeps,
-	acceptedInputs: AcceptedInputSubmissionService,
-	input: {
-		transcript: SubmissionTranscript;
-		chatId: string;
-		chat: ChatSessionRecord;
-		text: string;
-		previousText: string;
-		previousImages: File[];
-		supportsSteering: boolean;
-		contentMode: 'literal' | undefined;
-		contentFormat?: 'plain' | 'markdown';
-	},
-): Promise<ConversationSubmissionOutcome> {
-	const rejection = steerSubmissionRejection({
-		prompt: input.text,
-		supportsSteering: input.supportsSteering,
-		attachmentCount: input.previousImages.length,
-	});
-	if (rejection) {
-		deps.chatState.appendLocalNoticeForChat(
-			input.chatId,
-			'error',
-			steerShortcutRejectionNotice(rejection),
-		);
-		return Promise.resolve('rejected');
-	}
-
-	return submitSteerRoute(deps, acceptedInputs, {
-		chatId: input.chatId,
-		transcript: input.transcript,
-		chat: input.chat,
-		startup: deps.sessions.startupByChatId[input.chatId],
-		text: input.text,
-		content: input.text,
-		contentMode: input.contentMode,
-		contentFormat: input.contentFormat,
-		images: [],
-		previousText: input.previousText,
-		previousImages: input.previousImages,
-		ownsComposer: true,
-		composerRevisionAfterClear: null,
-	});
 }
 
 export async function submitDraftRoute(
@@ -327,6 +285,7 @@ export async function submitRunRoute(
 	const transcriptViewId = submissionViewId(deps, context);
 	if (!transcriptViewId) return rejectUnloadedTranscript(deps, context);
 	const submission = acceptedInputs.run({
+		...preambleFields(context),
 		chatId: context.chatId,
 		transcriptViewId,
 		command: context.text,
@@ -358,7 +317,7 @@ export async function submitRunRoute(
 			deps.chatState.clearOptimisticUserInput(context.chatId, submission.clientMessageId);
 			return submitQueueRoute(deps, acceptedInputs, queue, { ...context, refusedViewId: transcriptViewId });
 		}
-		return settleSubmissionFailure(deps, context, error, {
+		return settleSubmissionFailure(deps, afterSend(context), error, {
 			clientMessageId: submission.clientMessageId,
 			composerRevisionAfterClear,
 			unknownNotice: m.chat_notice_delivery_outcome_unconfirmed(),
@@ -434,7 +393,7 @@ function beginOptimisticInput(
 export function clearOwnedComposer(deps: RouteDeps, context: SubmissionContext): number | null {
 	if (!context.ownsComposer) return null;
 	if (context.composerRevisionAfterClear !== null) return context.composerRevisionAfterClear;
-	return deps.composerState.clearAfterSubmit(context.chatId);
+	return deps.composerState.clearAfterSubmit(context.chatId, true);
 }
 
 export function restoreSubmissionComposer(
@@ -446,7 +405,8 @@ export function restoreSubmissionComposer(
 	deps.composerState.restoreDraftIfRevision(
 		context.chatId,
 		clearedComposerRevision,
-		context.previousText,
-		context.previousImages,
+		context.draft.text,
+		context.draft.attachments,
+		context.draft.preambles,
 	);
 }

@@ -1,5 +1,13 @@
 # Garcon Transcript Ledger V5: Core-Owned Append-Only Authority
 
+Browser run, queue and steer requests save missing `addPreambleIds` under the
+selection lock before dispatch. A refusal leaves the selection in place.
+Only queue creation writes `Preambles updated`. The next input that consumes
+the boundary records `Preambles applied`, including a browser steer.
+Failed prefixed steers restore a pending boundary at a new revision.
+Submitted steers count as delivered. Reload and fork accept missing native
+steer occurrences. Reload retains unmatched receipts for later imports.
+
 Legacy adoption amendment (2026-12-09): genesis adoption no longer imports
 history. A registered chat without a ledger is seeded with its registry session
 fact and one `history-not-imported` notice, or with nothing when it records no

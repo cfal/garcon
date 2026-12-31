@@ -6,14 +6,16 @@
 	import { cn } from '$lib/utils/cn';
 	import { preambleScriptKind } from './preamble-kind.js';
 
-	let { id, class: className }: { id: string; class?: string } = $props();
+	let { id, script, class: className }: { id: string; script?: boolean; class?: string } = $props();
 	const catalog = hasPreambles() ? getPreambles() : null;
-	const script = $derived(catalog?.snapshot ? preambleScriptKind(catalog.snapshot.preambles, id) : null);
-	const Icon = $derived(script ? Code : FileText);
+	const kind = $derived(
+		script ?? (catalog?.snapshot ? preambleScriptKind(catalog.snapshot.preambles, id) : null),
+	);
+	const Icon = $derived(kind ? Code : FileText);
 
 	onMount(() => {
-		if (catalog?.status === 'idle') void catalog.loadInBackground();
+		if (script === undefined && catalog?.status === 'idle') void catalog.loadInBackground();
 	});
 </script>
 
-{#if script !== null}<Icon class={cn('size-3 shrink-0', className)} aria-hidden="true" />{/if}
+{#if kind !== null}<Icon class={cn('size-3 shrink-0', className)} aria-hidden="true" />{/if}

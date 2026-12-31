@@ -809,6 +809,7 @@
 					modelValue: agentState.model,
 				})}
 			onPermissionModeChange={(m) => controller.handlePermissionModeChange(m)}
+			transcriptViewId={chatState.transcriptViewId}
 			{scriptPermission}
 			onThinkingModeChange={(m) => controller.handleThinkingModeChange(m)}
 			onAgentSettingChange={(descriptor, value) =>

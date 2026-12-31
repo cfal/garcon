@@ -222,6 +222,9 @@ impl AgentTurnRunnerPort for SteerFake {
                 message: "send failed".into(),
             });
         }
+        if self.spec["submitted"] == true {
+            return Ok(AgentSteerResult::Submitted);
+        }
         Ok(AgentSteerResult::Accepted)
     }
 
@@ -255,6 +258,22 @@ impl SteerInputDeliveryHost for SteerFake {
             serialized(&options.question_reply),
         ]));
         Ok(self.spec["inserted"] != false)
+    }
+
+    async fn restore_preamble_boundary(
+        &self,
+        chat: &str,
+        client_message_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        if self.spec["restore"] == true {
+            self.effects
+                .borrow_mut()
+                .push(json!(["restore-preamble", chat, client_message_id]));
+        }
+        if self.spec["restoreError"] == true {
+            return Err(std::io::Error::other("synthetic restore failure").into());
+        }
+        Ok(())
     }
 
     fn discard_prepared_input(
@@ -330,6 +349,7 @@ async fn steer_trace(spec: &Value) -> Value {
                         })
                     }),
                     user_message_presentation: None,
+                    script_profile: Default::default(),
                 })
                 .await,
         ),
@@ -510,6 +530,28 @@ async fn admits_the_input_before_delivering_it_to_a_steerable_turn() {
         ]
     );
     assert_eq!(trace["effects"][3][6], 122.5);
+}
+
+#[tokio::test]
+async fn restores_the_preamble_boundary_only_after_a_failed_steer() {
+    for (spec, restored) in [
+        (json!({"restore":true}), false),
+        (json!({"restore":true,"submitted":true}), false),
+        (json!({"restore":true,"rejection":"turn-changed"}), true),
+    ] {
+        let trace = steer_trace(&spec).await;
+        assert_eq!(effect_names(&trace).contains(&"restore-preamble"), restored);
+    }
+
+    let restore_failed = steer_trace(&json!({
+        "restore":true,"restoreError":true,"rejection":"turn-changed"
+    }))
+    .await;
+    assert_eq!(
+        restore_failed["result"]["error"]["code"],
+        "STEER_TURN_CHANGED"
+    );
+    assert!(effect_names(&restore_failed).contains(&"discard"));
 }
 
 #[tokio::test]

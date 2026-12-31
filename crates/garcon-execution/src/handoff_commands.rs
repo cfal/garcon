@@ -14,6 +14,7 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
+    queue_state::QueueEntryKind,
     script_permissions::ScriptTurnProfile,
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -760,6 +761,7 @@ impl PromptlessHandoffDecision {
             .filter(|entry| &entry.id == id)
             .ok_or(QueuedHandoffSuperseded)?;
         check_queue_selection(
+            entry.kind,
             entry
                 .owner
                 .as_ref()
@@ -775,12 +777,13 @@ impl PromptlessHandoffDecision {
 }
 
 fn check_queue_selection(
+    kind: QueueEntryKind,
     stored: Option<&QueueSelection>,
     dispatch: Option<&SelectionSnapshot>,
     request: Option<&str>,
 ) -> ExecutionOperationResult<()> {
     match (stored, dispatch) {
-        (None, None) if request.is_none() => return Ok(()),
+        (None, None) if request.is_none() || kind == QueueEntryKind::Steer => return Ok(()),
         (Some(pin), Some(actual)) if pin.committed_epoch.borrow().is_none() => {
             let mut expected = pin.snapshot.clone();
             if !pin.durable_source {
@@ -858,6 +861,7 @@ mod tests {
 
     use super::*;
     use crate::selection_snapshot::SelectionDestination;
+    use QueueEntryKind::{Steer, Turn};
 
     fn saved_chat() -> ChatRegistryEntry {
         NewChatRegistryEntry::new(
@@ -892,13 +896,14 @@ mod tests {
             committed_epoch: Default::default(),
         };
         let check = |pin: &QueueSelection, value: &SelectionSnapshot| {
-            check_queue_selection(Some(pin), Some(value), Some("message"))
+            check_queue_selection(Turn, Some(pin), Some(value), Some("message"))
         };
-        assert!(check_queue_selection(None, None, None).is_ok());
-        assert!(check_queue_selection(None, None, Some("message")).is_err());
+        assert!(check_queue_selection(Steer, None, None, Some("message")).is_ok());
+        assert!(check_queue_selection(Turn, None, None, None).is_ok());
+        assert!(check_queue_selection(Turn, None, None, Some("message")).is_err());
         assert!(check(&pin, &actual).is_ok());
-        assert!(check_queue_selection(Some(&pin), None, Some("message")).is_err());
-        assert!(check_queue_selection(Some(&pin), Some(&actual), Some("other")).is_err());
+        assert!(check_queue_selection(Turn, Some(&pin), None, Some("message")).is_err());
+        assert!(check_queue_selection(Turn, Some(&pin), Some(&actual), Some("other")).is_err());
         actual.agent_ownership_epoch = "second".into();
         assert!(check(&pin, &actual).is_err());
         pin.durable_source = false;
@@ -942,10 +947,14 @@ mod tests {
                 durable_source: true,
                 committed_epoch: Default::default(),
             };
-            assert!(check_queue_selection(Some(&pin), Some(&actual), Some("message")).is_ok());
+            assert!(
+                check_queue_selection(Turn, Some(&pin), Some(&actual), Some("message")).is_ok()
+            );
             let mut rerouted = actual.clone();
             rerouted.target.model_endpoint_id = Some("endpoint".into());
-            assert!(check_queue_selection(Some(&pin), Some(&rerouted), Some("message")).is_err());
+            assert!(
+                check_queue_selection(Turn, Some(&pin), Some(&rerouted), Some("message")).is_err()
+            );
         }
     }
 

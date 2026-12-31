@@ -17,7 +17,7 @@ import type {
 } from '../../../contract/preambles.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
-import { claudeText } from '../../support/fake-claude-model.js';
+import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
@@ -281,6 +281,137 @@ describe('scripted provider preamble boundaries', () => {
       },
       prepareWorkspace: codex.prepareWorkspace,
     });
+  }, 180_000);
+
+  test('adds preambles to human steers and preserves them through reload and fork', async () => {
+    if (!claudeEnvironment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = claudeEnvironment;
+    await withIntegrationFixture('insert-preambles-scripted-steers', async (fixture) => {
+      const firstTitle = 'First inserted preamble';
+      const secondTitle = 'Second inserted preamble';
+      const firstBody = 'SYNTHETIC_FIRST_INSERTED_PREAMBLE';
+      const secondBody = 'SYNTHETIC_SECOND_INSERTED_PREAMBLE';
+      const thirdTitle = 'Queued inserted preamble';
+      const thirdBody = 'SYNTHETIC_QUEUED_INSERTED_PREAMBLE';
+      const firstId = await createGlobalPreamble(fixture, {
+        enabled: false, title: firstTitle, content: firstBody, scope: { type: 'global' },
+      });
+      const secondId = await createGlobalPreamble(fixture, {
+        enabled: false, title: secondTitle, content: secondBody, scope: { type: 'global' },
+      });
+      const thirdId = await createGlobalPreamble(fixture, {
+        enabled: false, title: thirdTitle, content: thirdBody, scope: { type: 'global' },
+      });
+      const chatId = fixture.newChatId();
+      const initialPrompt = 'Initial prompt before inserted preambles';
+      const firstSteer = 'First human steer with inserted preamble';
+      const secondSteer = 'Second human steer with inserted preamble';
+      const reply = 'Reply after inserted preamble steers';
+      const held = model.scriptHeldTurn([claudeText('Initial reply')]);
+      model.scriptTurn([claudeText(reply)]);
+      const requestCursor = model.markRequests();
+      const eventCursor = fixture.client.markEvents();
+      const started = await fixture.client.startChat({
+        ...liveClaudeStartRequest({
+          chatId,
+          projectPath: fixture.dirs.project,
+          command: initialPrompt,
+          permissionMode: 'bypassPermissions',
+        }),
+        orderedPreambleIds: [],
+      });
+      if (!started.turnId) throw new Error('Missing active turn for inserted preamble steers.');
+      await held.requested;
+      const request = (content: string, id: string) => ({
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+        chatId,
+        content,
+        addPreambleIds: [id],
+      });
+      const firstRequest = request(firstSteer, firstId);
+      const secondRequest = request(secondSteer, secondId);
+      const first = await fixture.client.steer(firstRequest);
+      const second = await fixture.client.steer(secondRequest);
+      expect(first).toMatchObject({ status: 'accepted', turnId: started.turnId });
+      expect(second).toMatchObject({ status: 'accepted', turnId: started.turnId });
+      expect(await fixture.client.steer(firstRequest)).toMatchObject({
+        status: 'duplicate', turnId: started.turnId,
+      });
+      expect(await rejectionOf(fixture.client.steer(request('Steer with an unknown preamble', '3502b645-222b-49d2-ac39-1c91f9fb1176')))).toMatchObject({ status: 422, body: { errorCode: 'PREAMBLE_SELECTION_COMPOSITION_INVALID' } });
+      expect(await rejectionOf(fixture.client.steer(request('/help', thirdId)))).toMatchObject({ status: 422, body: { errorCode: 'PREAMBLE_SLASH_COMMAND_BLOCKED' } });
+      const target = await fixture.client.get<ChatPreambleSelectionTargetResponse>(
+        `/api/v1/chats/preambles?chatId=${chatId}`,
+      );
+      expect(target.selection.orderedPreambleIds).toEqual([firstId, secondId, thirdId]);
+      const admitted = await fixture.client.getMessages(chatId);
+      expect(userContents(admitted.messages)).toEqual([initialPrompt, firstSteer, secondSteer]);
+      expectApplicationImmediatelyBefore(admitted, firstSteer, [firstTitle]);
+      expectApplicationImmediatelyBefore(admitted, secondSteer, [firstTitle, secondTitle]);
+      expect(JSON.stringify(admitted.messages)).not.toContain(firstBody);
+      expect(JSON.stringify(admitted.messages)).not.toContain(secondBody);
+
+      held.release();
+      const terminal = await fixture.client.waitForTurnTerminal(chatId, started.turnId, {
+        afterIndex: eventCursor,
+      });
+      expect(terminal.type).toBe('agent-run-finished');
+      const requests = model.requestsSince(requestCursor);
+      const steeredText = claudeModelInputText(requests.at(-1)!);
+      expect(steeredText).toContain(firstBody);
+      expect(steeredText).toContain(secondBody);
+      expect(steeredText.indexOf(firstBody)).toBeLessThan(steeredText.indexOf(firstSteer));
+      expect(steeredText.indexOf(secondBody)).toBeLessThan(steeredText.indexOf(secondSteer));
+
+      const nextPrompt = 'Queued input after the refused steer';
+      const nextReply = 'Queued reply with the refused steer preamble';
+      const nextCursor = fixture.client.markEvents();
+      model.scriptTurn([claudeText(nextReply)]);
+      await fixture.client.enqueue({
+        chatId,
+        content: nextPrompt,
+        clientRequestId: crypto.randomUUID(),
+        addPreambleIds: [thirdId],
+      });
+      const nextTerminal = await fixture.client.waitForTurnTerminal(chatId, undefined, {
+        afterIndex: nextCursor,
+      });
+      await waitForVisibleResponse({
+        fixture, chatId, turnId: nextTerminal.turnId, marker: nextReply, afterIndex: nextCursor,
+      });
+      const nextRequest = model.requests().at(-1);
+      if (!nextRequest) throw new Error('Missing queued model request after the refused steer.');
+      expect(nextRequest.lastUserText).toContain(thirdBody);
+      expect(nextRequest.lastUserText.indexOf(thirdBody)).toBeLessThan(
+        nextRequest.lastUserText.indexOf(nextPrompt),
+      );
+      expect((await fixture.client.get<ChatPreambleSelectionTargetResponse>(
+        `/api/v1/chats/preambles?chatId=${chatId}`,
+      )).selection).toEqual(target.selection);
+      const afterQueue = await fixture.client.getMessages(chatId);
+      expectApplicationImmediatelyBefore(afterQueue, nextPrompt, [firstTitle, secondTitle, thirdTitle]);
+      expect(userContents(afterQueue.messages)).not.toContain('/help');
+
+      await reloadUntilNativeContains(fixture, chatId, nextReply);
+      const reloaded = await fixture.client.getMessages(chatId);
+      expect(applicationTitles(reloaded)).toEqual([
+        [firstTitle], [firstTitle, secondTitle], [firstTitle, secondTitle, thirdTitle],
+      ]);
+      expectApplicationImmediatelyBefore(reloaded, nextPrompt, [firstTitle, secondTitle, thirdTitle]);
+      expect(JSON.stringify(reloaded.messages)).not.toContain(firstBody);
+      expect(JSON.stringify(reloaded.messages)).not.toContain(secondBody);
+
+      const forkChatId = fixture.newChatId();
+      await forkAfterSourceSettles(fixture, chatId, forkChatId);
+      const forked = await fixture.client.getMessages(forkChatId);
+      expect(applicationTitles(forked)).toEqual([
+        [firstTitle], [firstTitle, secondTitle], [firstTitle, secondTitle, thirdTitle],
+      ]);
+      expect(userContents(forked.messages)).toContain(nextPrompt);
+      expect(JSON.stringify(forked.messages)).not.toContain(firstBody);
+      expect(JSON.stringify(forked.messages)).not.toContain(secondBody);
+      model.assertSettled();
+    }, { serverEnvironment });
   }, 180_000);
 });
 

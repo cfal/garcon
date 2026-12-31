@@ -110,6 +110,7 @@ pub(crate) async fn call_every_client_method(
         handoff: None,
         user_message_presentation: None,
         question_reply: None,
+        add_preamble_ids: None,
     }) => ["POST /api/v1/chats/run"]);
     call!(steer_chat(&SteerCommandRequest {
         client_request_id: "steer".into(),
@@ -118,6 +119,7 @@ pub(crate) async fn call_every_client_method(
         transcript_view_id: "view".into(),
         content: "synthetic".into(),
         question_reply: None,
+        add_preamble_ids: None,
         expected_agent_id: None,
         expected_agent_ownership_epoch: None,
         user_message_presentation: None,

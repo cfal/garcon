@@ -1,6 +1,9 @@
 import { tick } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
-import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
+import {
+	ComposerSnippetController,
+	type SnippetCommand,
+} from '$lib/chat/composer/composer-snippet-controller.js';
 import { findSnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
 import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
 import type { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte.js';
@@ -9,9 +12,11 @@ import {
 	promptEditorSelectionFromTextarea,
 	restorePromptEditorSelection,
 } from '$lib/prompt-editor/prompt-editor-selection.js';
+import { selectableScripts, type SelectableScript } from '$lib/snippets/selectable-snippet.js';
 import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
 import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 import * as m from '$lib/paraglide/messages.js';
+import { preambleCatalogId, type PreambleId } from '$shared/preambles';
 import { NewChatComposerEditorState } from './new-chat-composer-editor-state.svelte.js';
 import { NewChatMarkdownState } from './new-chat-markdown-state.svelte.js';
 import type { NewChatFormControllerOptions } from './new-chat-form-controller.svelte.js';
@@ -25,6 +30,7 @@ export class NewChatComposerState {
 	readonly editor = new NewChatComposerEditorState();
 	readonly refinement: ReturnType<typeof createNewChatPromptRefinementController>;
 	readonly #markdownState: NewChatMarkdownState;
+	#previewLoaded?: () => void;
 	#interactionGeneration = $state(0);
 
 	constructor(
@@ -142,6 +148,9 @@ export class NewChatComposerState {
 				this.markdown.reset();
 			},
 		});
+		$effect(() => {
+			if (!this.expansion.pending || !form.preambles.summaryLoading) this.#previewLoaded?.();
+		});
 		const executionKey = $derived(this.#executionKey);
 		$effect(() => {
 			void executionKey;
@@ -227,6 +236,51 @@ export class NewChatComposerState {
 		const caret = this.palette.trigger?.end;
 		this.palette.dismiss();
 		void this.#settleAfterSnippet(caret);
+	}
+
+	get scripts(): SelectableScript[] {
+		const { preambles, executorId } = this.form;
+		if (!this.conversationInput || !preambles.configurable) return [];
+		if (!this.options.executors.supportsScripts(executorId)) return [];
+		return selectableScripts(this.options.preambles.preambles, preambles.projectPath, executorId);
+	}
+
+	get #preambleIds(): readonly PreambleId[] {
+		const { choice, preview } = this.form.preambles;
+		if (choice.mode === 'explicit') return choice.orderedPreambleIds;
+		return preview?.eligiblePreambles.map((entry) => entry.id) ?? [];
+	}
+
+	hasPreamble = (id: string): boolean =>
+		this.#preambleIds.some((entry) => preambleCatalogId(entry) === id);
+
+	#addScript = ({ id }: SelectableScript): void => {
+		if (!this.hasPreamble(id)) this.form.preambles.setExplicit([...this.#preambleIds, id]);
+	};
+
+	pickScript = (script: SelectableScript): boolean => {
+		this.#addScript(script);
+		return !this.expansion.removeTrigger(this.palette);
+	};
+
+	async #waitForPreview(current: () => boolean): Promise<boolean> {
+		const { preambles } = this.form;
+		if (preambles.summaryLoading) {
+			await new Promise<void>((resolve) => (this.#previewLoaded = resolve));
+		}
+		if (!current() || this.form.validationStatus !== 'valid') return false;
+		if (!preambles.previewError) return true;
+		this.options.notifications.error(preambles.previewError);
+		return false;
+	}
+
+	expandCommand(command: SnippetCommand): Promise<void> {
+		return this.expansion.expandInvocation(command, {
+			palette: this.palette,
+			prepare: (current) => this.#waitForPreview(current),
+			scripts: () => this.scripts,
+			add: this.#addScript,
+		});
 	}
 
 	openExpandedEditor(): void {

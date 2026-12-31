@@ -64,8 +64,7 @@ describe('settleSubmissionFailure', () => {
 					deps,
 					{
 						chatId: 'chat-1',
-						previousText: 'previous',
-						previousImages: [],
+						draft: { text: 'previous', attachments: [], revision: 0 },
 						ownsComposer,
 					},
 					failure.error(),
@@ -105,8 +104,7 @@ describe('settleSubmissionFailure', () => {
 			deps,
 			{
 				chatId: 'chat-1',
-				previousText: 'queued text',
-				previousImages: [],
+				draft: { text: 'queued text', attachments: [], revision: 0 },
 				ownsComposer: true,
 			},
 			new Error('queue failed'),
@@ -129,8 +127,7 @@ describe('settleSubmissionFailure', () => {
 			deps,
 			{
 				chatId: 'chat-1',
-				previousText: 'submitted text',
-				previousImages: [],
+				draft: { text: 'submitted text', attachments: [], revision: 0 },
 				ownsComposer: true,
 			},
 			new Error('request rejected'),
@@ -146,6 +143,7 @@ describe('settleSubmissionFailure', () => {
 			1,
 			'submitted text',
 			[],
+			undefined,
 		);
 		expect(deps.composerState.restoreDraftIfRevision).toHaveReturnedWith(false);
 	});

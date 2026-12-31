@@ -142,7 +142,7 @@ pub trait RuntimeRouterLedger {
         &self,
         chat_id: &str,
         client_message_id: &str,
-    ) -> ExecutionOperationResult<()>;
+    ) -> ExecutionOperationResult<String>;
 }
 
 pub struct AgentRuntimeRouterOptions {
@@ -194,7 +194,8 @@ impl AgentRuntimeRouter {
             .steering(&entry.agent_id, config.executor_id.as_deref())?
             .ok_or_else(steering_unsupported_error)?;
         prepare_delivery().await?;
-        self.options
+        let prefix = self
+            .options
             .ledger
             .take_prepared_input(chat_id, &options.client_message_id)?;
         steering
@@ -205,7 +206,7 @@ impl AgentRuntimeRouter {
                     agent_session_id: session,
                     native_session: entry.native_session,
                     target: target.cloned(),
-                    input: input.into(),
+                    input: format!("{prefix}{input}"),
                     client_message_id: options.client_message_id.clone(),
                     question_reply: options.question_reply.clone(),
                 },

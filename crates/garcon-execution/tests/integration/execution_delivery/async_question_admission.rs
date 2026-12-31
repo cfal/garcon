@@ -162,6 +162,7 @@ async fn check() {
             })
         }),
         user_message_presentation: None,
+        script_profile: Default::default(),
     });
     let read_during_admission = async {
         confirm_admitted.await.unwrap();

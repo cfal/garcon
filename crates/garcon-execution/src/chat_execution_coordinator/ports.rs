@@ -118,6 +118,18 @@ impl SteerInputDeliveryHost for CoordinatorPorts {
         self.owner()?.admit_user_input(chat, content, options).await
     }
 
+    async fn restore_preamble_boundary(
+        &self,
+        chat: &str,
+        client_message_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        self.owner()?
+            .input_transcript
+            .transcript
+            .restore_preamble_boundary(chat, client_message_id)
+            .await
+    }
+
     fn discard_prepared_input(
         &self,
         chat: &str,

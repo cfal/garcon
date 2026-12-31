@@ -1,3 +1,5 @@
+import { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
+import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fixtures.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
@@ -1696,7 +1698,7 @@ describe('NewChatForm', () => {
 		expect(screen.queryByText('Recent models')).toBeNull();
 	});
 
-	it('expands /snippet for review before starting a new chat', async () => {
+	it('expands /s review without waiting for the preamble preview', async () => {
 		stubMatchMedia(false);
 		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
 			success: true,
@@ -1709,14 +1711,17 @@ describe('NewChatForm', () => {
 			expandedText: 'Review the API in /workspace/project',
 		});
 		const onStartChat = vi.fn();
+		const pending = Promise.withResolvers<PreambleSelectionPreviewResponse>();
+		vi.mocked(preamblesApi.preambleSelectionPreview).mockReturnValueOnce(pending.promise);
 		const messageInput = await renderSubmittableForm(onStartChat);
-		await fireEvent.input(messageInput, { target: { value: '/snippet review the API' } });
+		await fireEvent.input(messageInput, { target: { value: '/s review the API' } });
 
 		const start = screen.getByRole('button', { name: 'Start session' });
 		start.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 		expect(document.activeElement).toBe(messageInput);
 
 		await waitFor(() => expect(messageInput.value).toBe('Review the API in /workspace/project'));
+		pending.reject(new Error('Preview failed'));
 		expect(onStartChat).not.toHaveBeenCalled();
 		expect(snippetsApi.expandSnippet).toHaveBeenCalledWith(
 			{
@@ -1736,6 +1741,166 @@ describe('NewChatForm', () => {
 		expect(onStartChat).toHaveBeenCalledTimes(1);
 		expect(onStartChat).toHaveBeenCalledWith(
 			expect.objectContaining({ firstMessage: 'Review the API in /workspace/project' }),
+			PROSPECTIVE_CHAT_ID,
+		);
+	});
+
+	async function submitScriptDuringPreview() {
+		const onStartChat = vi.fn();
+		stubMatchMedia(false);
+		const pending = Promise.withResolvers<ReturnType<typeof previewResponse>>();
+		vi.mocked(preamblesApi.preambleSelectionPreview).mockReturnValueOnce(pending.promise);
+		const id = '00000000-0000-4000-8000-000000000001';
+		const input = await renderSubmittableForm(onStartChat, {
+			preambleSnapshot: {
+				revision: 1,
+				preambles: [{ ...globalPreamble(id, 'Script: garcon-amp', ''), script: 'example' }],
+			},
+		});
+		await waitFor(() => expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalled());
+		await fireEvent.input(input, { target: { value: '/s amp' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(input.closest('[data-composer][aria-busy="true"]')).toBeTruthy();
+		return { input, pending, id, onStartChat };
+	}
+
+	it.each(['same', 'changed', 'undone', 'failed', 'cleared'])('waits for the preview and respects a project change: %s', async path => {
+		const changed = path === 'changed' || path === 'undone';
+		const { input, pending, id } = await submitScriptDuringPreview();
+		if (path === 'failed') {
+			pending.reject(new Error('Could not load project preambles'));
+			expect((await screen.findByTestId('notification')).textContent).toContain('Could not load project preambles');
+			expect(input.value).toBe('/s amp');
+			await waitFor(() => expect(input.closest('[aria-busy="true"]')).toBeNull());
+			return;
+		}
+		if (changed) await fireEvent.keyDown(input, { key: 'Enter' });
+		const project = screen.getByRole('textbox', { name: 'Project Path' });
+		if (path === 'cleared') {
+			await fireEvent.input(project, { target: { value: '' } });
+			await waitFor(() => expect(input.closest('[aria-busy="true"]')).toBeNull());
+			expect(input.value).toBe('/s amp');
+			return;
+		}
+		if (changed) await fireEvent.input(project, { target: { value: '/workspace/other' } });
+		if (path === 'undone') await fireEvent.input(project, { target: { value: '/workspace/project' } });
+		if (changed) await waitFor(() => expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalledTimes(3));
+		pending.resolve(previewResponse(1, '00000000-0000-4000-8000-000000000002', 'Team'));
+		await waitFor(() => expect(input.value).toBe(''));
+		expect(preamblesApi.preambleSelectionPreview).toHaveBeenLastCalledWith(
+			expect.objectContaining({ orderedPreambleIds: expect.arrayContaining([id]) }),
+		);
+		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+	});
+
+	it('uses a newer preview when loading the script catalog changes its revision', async () => {
+		stubMatchMedia(false);
+		const id = '00000000-0000-4000-8000-000000000001';
+		const other = '00000000-0000-4000-8000-000000000002';
+		const pending = Promise.withResolvers<PreambleSelectionPreviewResponse>();
+		vi.mocked(preamblesApi.preambleSelectionPreview)
+			.mockResolvedValueOnce(previewResponse(1, other, 'Team'))
+			.mockReturnValueOnce(pending.promise);
+		await renderLoadedForm({
+			preambleSnapshot: null,
+			loadPreambles: async () => ({
+				revision: 2,
+				preambles: [{ ...globalPreamble(id, 'Script: garcon-amp', ''), script: 'example' }],
+			}),
+		});
+		await screen.findByText('Team');
+		const input = screen.getByPlaceholderText('How can I help you today?') as HTMLTextAreaElement;
+		await fireEvent.input(input, { target: { value: '/s amp' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalledTimes(2));
+		pending.resolve(previewResponse(2, other, 'Team'));
+		await waitFor(() => expect(input.value).toBe(''));
+		expect(preamblesApi.preambleSelectionPreview).toHaveBeenLastCalledWith(
+			expect.objectContaining({ orderedPreambleIds: [other, id] }),
+		);
+	});
+
+	it('ignores a cancelled script preview failure during another snippet expansion', async () => {
+		const load = vi.spyOn(SnippetsStore.prototype, 'loadInBackground');
+		const { input, pending } = await submitScriptDuringPreview();
+		await load.mock.results[0].value;
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		const review = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(review.promise);
+		await fireEvent.input(input, { target: { value: '/s review' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => expect(snippetsApi.expandSnippet).toHaveBeenCalledOnce());
+		pending.reject(new Error('Preview failed'));
+		await screen.findByRole('button', { name: 'Refresh' });
+		await tick();
+		expect(screen.queryByTestId('notification')).toBeNull();
+	});
+
+	it.each(['Escape', 'typing'])('stops waiting for the preview on %s', async how => {
+		const { input, onStartChat } = await submitScriptDuringPreview();
+		if (how === 'Escape') {
+			await fireEvent.keyDown(input, { key: 'Escape' });
+			expect(input.isConnected).toBe(true);
+			expect(input.closest('[data-composer]')?.getAttribute('aria-busy')).toBe('false');
+		}
+		await fireEvent.input(input, { target: { value: 'Ordinary message' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onStartChat).toHaveBeenCalledOnce();
+		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+	});
+
+	it.each([true, false])('keeps the new chat selection after picking a script, project changed: %s', async changed => {
+		stubMatchMedia(false);
+		const onStartChat = vi.fn();
+		const id = '00000000-0000-4000-8000-000000000001';
+		const before = '00000000-0000-4000-8000-000000000002';
+		const initial = previewResponse(1, before, 'Team');
+		vi.mocked(preamblesApi.preambleSelectionPreview).mockResolvedValueOnce(initial)
+			.mockResolvedValueOnce({
+				...initial,
+				orderedPreambleIds: [before, id],
+				projection: {
+					...initial.projection,
+					eligiblePreambles: [...initial.projection.eligiblePreambles, { id, title: 'Script: garcon-amp' }],
+				},
+			});
+		const input = await renderSubmittableForm(onStartChat, {
+			preambleSnapshot: {
+				revision: 1,
+				preambles: [
+					globalPreamble(before, 'Team', 'Team conventions'),
+					{
+						...globalPreamble(id, 'Script: garcon-amp', ''),
+						scope: { type: 'project-paths', rules: [{ projectPath: '/workspace/project', includeNested: true }] },
+						script: 'example',
+					},
+				],
+			},
+		});
+		await screen.findByText('Team');
+		await inputAtCaret(input, 'Review ;;amp', 'Review ;;amp'.length);
+		await fireEvent.click(await screen.findByRole('option', { name: /garcon-amp/ }));
+		await waitFor(() => expect(input.value).toBe('Review '));
+		expect(onStartChat).not.toHaveBeenCalled();
+		if (changed) {
+			vi.mocked(preamblesApi.preambleSelectionPreview).mockResolvedValueOnce({
+				...initial,
+				canonicalProjectPath: '/workspace/other',
+				orderedPreambleIds: [before, id],
+				projection: { ...initial.projection, unavailable: [{ id, reason: 'out-of-scope' }] },
+			});
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Project Path' }), {
+				target: { value: '/workspace/other' },
+			});
+			await screen.findByLabelText('1 selected but unavailable');
+			expect(preamblesApi.preambleSelectionPreview).toHaveBeenLastCalledWith(
+				expect.objectContaining({ projectPath: '/workspace/other', orderedPreambleIds: [before, id] }),
+			);
+			return;
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+		expect(onStartChat).toHaveBeenCalledWith(
+			expect.objectContaining({ orderedPreambleIds: [before, id] }),
 			PROSPECTIVE_CHAT_ID,
 		);
 	});

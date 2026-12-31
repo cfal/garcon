@@ -20,6 +20,7 @@
 		setModelCatalog,
 		setNotifications,
 		setPreambles,
+		setChatPreambleSelectionInvalidationHub,
 		setProjectResolution,
 		setRemoteSettings,
 		setSnippets,
@@ -47,6 +48,7 @@
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 	import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
+	import { createChatPreambleSelectionInvalidationHub } from '$lib/preambles/chat-selection-invalidation-hub.js';
 	import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
 	import type { PreamblesSnapshot } from '$shared/preambles';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
@@ -114,7 +116,7 @@
 		snippetTrigger?: string;
 		snippetTemplate?: string;
 		snippetDefaultArguments?: string;
-		preambleSnapshot?: PreamblesSnapshot;
+		preambleSnapshot?: PreamblesSnapshot | null;
 		showProjectTargets?: boolean;
 		subagents?: readonly SubagentManagementEntry[];
 		gitRefreshing?: boolean;
@@ -122,6 +124,7 @@
 		directAdmissionPending?: boolean;
 		requiresQueuedSubmission?: boolean;
 		fetchProjectResolution?: ConstructorParameters<typeof ProjectResolutionStore>[0];
+		scriptPermission?: import('../composer-toolbar-types.js').ComposerScriptPermissionSelection;
 		onsubmit?: () => void;
 		onSteerPreferredSubmit?: () => void;
 		onAbort?: () => void;
@@ -181,6 +184,7 @@
 		directAdmissionPending = false,
 		requiresQueuedSubmission: requiresQueuedSubmissionOverride,
 		fetchProjectResolution,
+		scriptPermission,
 		onsubmit = () => {},
 		onSteerPreferredSubmit = () => {},
 		onAbort = () => {},
@@ -524,8 +528,10 @@
 		}),
 	);
 	const preambles = createPreamblesStore();
-	preambles.applySnapshot(untrack(() => preambleSnapshot));
+	const snapshot = untrack(() => preambleSnapshot);
+	if (snapshot) preambles.applySnapshot(snapshot);
 	setPreambles(preambles);
+	setChatPreambleSelectionInvalidationHub(createChatPreambleSelectionInvalidationHub());
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	setTransientLayers(transientLayers);
 	export function getFocusServices() {
@@ -621,6 +627,8 @@
 	{/snippet}
 </ComposerStatusBar>
 <PromptComposer
+	{scriptPermission}
+	transcriptViewId="synthetic-view"
 	{recallPrompts}
 	recallIdentity={`${selectedChatId}:synthetic-view`}
 	{onsubmit}

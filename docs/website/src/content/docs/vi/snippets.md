@@ -9,6 +9,8 @@ description: "Lưu prompt dùng lại được, mở rộng đối số và bi�
 
 Mở **Đoạn mẫu** từ menu Thao tác khác. Chọn tên viết tắt, mẫu và đối số mặc định tùy chọn. Chèn bằng bảng chọn, tiền tố gọi nội dòng (mặc định `;;`), hoặc `/snippet <short-name> [arguments]` (`/s <short-name> [arguments]` là tên viết tắt). Tên viết tắt là bắt buộc. Các chỉ dẫn mở đầu có tên viết tắt cũng xuất hiện trong bảng chọn chung.
 
+Trong cuộc trò chuyện, nhập `/s amp` hoặc chọn tập lệnh bằng `;;` để thêm vào bản nháp. Dùng nút đoạn mẫu để chọn nhiều tập lệnh mà không đóng danh sách. Đoạn mẫu và chỉ dẫn mở đầu dạng văn bản vẫn chèn văn bản có thể chỉnh sửa. Lời nhắc đã lên lịch và Shell không cho chọn tập lệnh.
+
 Ví dụ, hãy lưu một mẫu xem lại:
 
 ```text

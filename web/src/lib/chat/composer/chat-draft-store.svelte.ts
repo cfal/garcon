@@ -1,3 +1,4 @@
+import { isPreambleId } from '$shared/preambles';
 import { SvelteMap } from 'svelte/reactivity';
 import type { ChatDraftAppendOptions, ChatDraftAppendResult } from './chat-draft-append.js';
 import {
@@ -11,17 +12,20 @@ const DEFAULT_DRAFT_SAVE_DELAY_MS = 250;
 const MAX_EMPTY_DRAFTS = 100;
 const EMPTY_ATTACHMENTS: readonly File[] = Object.freeze([]);
 
+export interface NamedPreamble {
+	readonly id: string;
+	readonly name: string;
+	readonly sent?: true;
+}
+
 export interface ChatDraftView {
+	readonly preambles?: readonly NamedPreamble[];
 	readonly text: string;
 	readonly attachments: readonly File[];
 	readonly revision: number;
 }
 
-export interface ChatDraftSnapshot {
-	readonly text: string;
-	readonly attachments: readonly File[];
-	readonly revision: number;
-}
+export type ChatDraftSnapshot = ChatDraftView;
 
 const EMPTY_DRAFT: ChatDraftView = Object.freeze({
 	text: '',
@@ -29,17 +33,35 @@ const EMPTY_DRAFT: ChatDraftView = Object.freeze({
 	revision: 0,
 });
 
-function persistedText(chatId: string): string {
-	return getLocalStorageItem(chatDraftStorageKey(chatId)) ?? '';
+const DRAFT_PREFIX = '\0garcon-draft:';
+
+function loadDraft(chatId: string): ChatDraftEntry {
+	const raw = getLocalStorageItem(chatDraftStorageKey(chatId)) ?? '';
+	if (!raw.startsWith(DRAFT_PREFIX)) return new ChatDraftEntry(raw);
+	try {
+		const { text, preambles } = JSON.parse(raw.slice(DRAFT_PREFIX.length));
+		if (typeof text !== 'string') return new ChatDraftEntry(raw);
+		const draft = new ChatDraftEntry(text);
+		if (Array.isArray(preambles) && preambles.length &&
+			preambles.every(item => isPreambleId(item?.id) && typeof item.name === 'string')) {
+			draft.preambles = preambles;
+		}
+		return draft;
+	} catch {
+		return new ChatDraftEntry(raw);
+	}
 }
 
-function persistText(chatId: string, text: string): void {
+function persistDraft(chatId: string, { text, preambles }: ChatDraftView): void {
 	const key = chatDraftStorageKey(chatId);
-	if (text.trim()) setLocalStorageItem(key, text);
+	if (preambles || text.startsWith(DRAFT_PREFIX)) {
+		setLocalStorageItem(key, DRAFT_PREFIX + JSON.stringify({ text, preambles }));
+	} else if (text.trim()) setLocalStorageItem(key, text);
 	else removeLocalStorageItem(key);
 }
 
 class ChatDraftEntry implements ChatDraftView {
+	preambles = $state.raw<readonly NamedPreamble[]>();
 	text = $state('');
 	attachments = $state.raw<readonly File[]>(EMPTY_ATTACHMENTS);
 	revision = $state(0);
@@ -66,10 +88,9 @@ export class ChatDraftStore {
 			if (this.#emptyUnedited.delete(chatId)) this.#emptyUnedited.add(chatId);
 			return existing;
 		}
-		const text = persistedText(chatId);
-		const entry = new ChatDraftEntry(text);
+		const entry = loadDraft(chatId);
 		this.#entries.set(chatId, entry);
-		if (text) return entry;
+		if (entry.text || entry.preambles) return entry;
 		this.#emptyUnedited.add(chatId);
 		if (this.#emptyUnedited.size > MAX_EMPTY_DRAFTS) {
 			const oldest = this.#emptyUnedited.values().next().value;
@@ -97,10 +118,18 @@ export class ChatDraftStore {
 		this.load(chatId);
 		const draft = this.view(chatId);
 		return {
+			...(draft.preambles ? { preambles: draft.preambles } : {}),
 			text: draft.text,
 			attachments: [...draft.attachments],
 			revision: draft.revision,
 		};
+	}
+
+	setPreambles(chatId: string, items: readonly NamedPreamble[]): void {
+		if (!chatId) return;
+		const entry = this.#editEntry(chatId);
+		entry.preambles = items.length ? [...items] : undefined;
+		this.flushChat(chatId);
 	}
 
 	setText(chatId: string, text: string): number {
@@ -151,7 +180,7 @@ export class ChatDraftStore {
 	flushChat(chatId: string): void {
 		if (!chatId) return;
 		const draft = this.#entries.get(chatId);
-		if (draft) persistText(chatId, draft.text);
+		if (draft) persistDraft(chatId, draft);
 		this.#dirtyChatIds.delete(chatId);
 		this.#clearIdleTimer();
 	}
@@ -165,32 +194,33 @@ export class ChatDraftStore {
 		this.#dirtyChatIds.clear();
 		for (const chatId of dirtyChatIds) {
 			const draft = this.#entries.get(chatId);
-			if (draft) persistText(chatId, draft.text);
+			if (draft) persistDraft(chatId, draft);
 		}
 	}
 
-	clear(chatId: string): number {
+	clear(chatId: string, withPreambles = false): number {
 		if (!chatId) return 0;
 		const entry = this.#editEntry(chatId);
+		if (withPreambles) entry.preambles = undefined;
 		entry.text = '';
 		entry.attachments = EMPTY_ATTACHMENTS;
-		this.#dirtyChatIds.delete(chatId);
-		removeLocalStorageItem(chatDraftStorageKey(chatId));
-		this.#clearIdleTimer();
+		this.flushChat(chatId);
 		return entry.revision;
 	}
 
 	restoreIfRevision(
 		chatId: string,
 		expectedRevision: number,
-		snapshot: Pick<ChatDraftSnapshot, 'text' | 'attachments'>,
+		snapshot: Pick<ChatDraftSnapshot, 'text' | 'attachments' | 'preambles'>,
 	): boolean {
 		if (!chatId) return false;
 		const current = this.#loadEntry(chatId);
 		if (current.revision !== expectedRevision) return false;
 		const entry = this.#editEntry(chatId);
 		entry.text = snapshot.text;
-		entry.attachments = snapshot.attachments.length > 0 ? [...snapshot.attachments] : EMPTY_ATTACHMENTS;
+		entry.preambles = snapshot.preambles;
+		entry.attachments =
+			snapshot.attachments.length > 0 ? [...snapshot.attachments] : EMPTY_ATTACHMENTS;
 		this.flushChat(chatId);
 		return true;
 	}

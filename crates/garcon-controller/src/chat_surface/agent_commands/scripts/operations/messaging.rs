@@ -648,6 +648,7 @@ impl Operations {
             handoff,
             user_message_presentation: input.style.presentation(),
             question_reply: None,
+            add_preamble_ids: None,
         })
     }
 

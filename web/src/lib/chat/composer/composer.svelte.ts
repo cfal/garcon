@@ -8,6 +8,7 @@ import type {
 } from '$lib/chat/composer/chat-draft-append.js';
 import {
 	ChatDraftStore,
+	type NamedPreamble,
 	type ChatDraftSnapshot,
 } from '$lib/chat/composer/chat-draft-store.svelte.js';
 
@@ -37,6 +38,21 @@ export class ComposerState {
 
 	set inputText(value: string) {
 		this.drafts.setText(this.#activeChatId(), value);
+	}
+
+	get preambles(): readonly NamedPreamble[] {
+		return this.drafts.view(this.#activeChatId()).preambles ?? [];
+	}
+
+	set preambles(value: readonly NamedPreamble[]) {
+		this.drafts.setPreambles(this.#activeChatId(), value);
+	}
+
+	removePreamble(chatId: string, chip: NamedPreamble): void {
+		const items = this.drafts.view(chatId).preambles;
+		if (items?.includes(chip)) {
+			this.drafts.setPreambles(chatId, items.filter(item => item !== chip));
+		}
 	}
 
 	get images(): File[] {
@@ -94,10 +110,12 @@ export class ComposerState {
 		expectedRevision: number,
 		text: string,
 		images: readonly File[],
+		preambles = this.drafts.view(chatId).preambles,
 	): boolean {
 		const restored = this.drafts.restoreIfRevision(chatId, expectedRevision, {
 			text,
 			attachments: images,
+			preambles,
 		});
 		if (restored && chatId === this.options.activeChatId) this.#requestRestore(chatId);
 		return restored;
@@ -105,7 +123,7 @@ export class ComposerState {
 
 	isDraftEmpty(chatId: string): boolean {
 		const draft = this.drafts.view(chatId);
-		return draft.text.length === 0 && draft.attachments.length === 0;
+		return !draft.preambles && draft.text.length === 0 && draft.attachments.length === 0;
 	}
 
 	addImages(files: File[], support?: ChatAttachmentSupport): void {
@@ -127,8 +145,8 @@ export class ComposerState {
 		this.images = [];
 	}
 
-	clearAfterSubmit(chatId: string): number {
-		const revision = this.drafts.clear(chatId);
+	clearAfterSubmit(chatId: string, withPreambles = false): number {
+		const revision = this.drafts.clear(chatId, withPreambles);
 		if (chatId === this.options.activeChatId) this.#requestRestore(chatId);
 		return revision;
 	}
