@@ -101,6 +101,7 @@ struct ChooserView: View {
                 } footer: {
                     if state.model.warnHTTP {
                         Text("This endpoint is unencrypted. Use HTTPS, or connect only over a trusted network or VPN.")
+                            .foregroundStyle(.red)
                     }
                 }
             }
@@ -137,7 +138,7 @@ struct ChooserView: View {
     }
 
     private func removeButton(_ server: String) -> some View {
-        Button("Remove", role: .destructive) { perform(.remove(server)) }
+        Button("Remove", role: .destructive) { perform(.remove(server)) }.tint(.red)
     }
 
     private func announce(_ text: String) { UIAccessibility.post(notification: .announcement, argument: text) }
