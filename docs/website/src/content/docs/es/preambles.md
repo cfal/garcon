@@ -1,6 +1,6 @@
 ---
 title: "Preámbulos"
-description: "Aplica instrucciones reutilizables por proyecto, ejecutor, agente o etiqueta, y elige los preámbulos integrados de Script y de comandos heredados que incluye Garcon."
+description: "Aplica instrucciones reutilizables por proyecto, ejecutor, agente o etiqueta, y elige los preámbulos de Script integrados en Garcon."
 ---
 
 Los preámbulos son instrucciones reutilizables que se aplican en momentos concretos de la conversación. Úsalos para convenciones del proyecto, criterios de revisión o protocolos de comandos del controlador en lugar de pegar la misma configuración en cada tarea.
@@ -40,7 +40,7 @@ Garcon instala con el servidor preámbulos de Python centrados en tareas concret
 
 Las entradas incluidas tienen la marca **Integrado** y siguen la versión instalada de Garcon. Editar el título, el nombre de fragmento, el texto o el código fuente de Python convierte la entrada en tu propia copia bajo el mismo ID; volver a guardar el título, el nombre de fragmento y el código fuente originales la convierte de nuevo en integrada. Usa **Restaurar preámbulos integrados** al final de la lista para restaurar las entradas eliminadas o reemplazar el título, el nombre de fragmento y el código fuente editados. Las entradas eliminadas vuelven desactivadas con su ámbito original. Las entradas editadas conservan sus demás ajustes. Restaurar nunca cambia la selección guardada de un chat, por lo que un ID eliminado vuelve a ser utilizable al restaurarse.
 
-Prefiere estos preámbulos para las solicitudes nuevas de los asistentes. Los preámbulos de texto `Garcon:` más antiguos para identidad, mensajes, agentes delegados, programaciones, tickets y Captain siguen disponibles para las integraciones XML existentes. Los comandos XML y las llamadas de Python usan las mismas [reglas de Script](/es/permissions/#script-rules).
+Los comandos XML y las llamadas de Python usan las mismas [reglas de Script](/es/permissions/#script-rules).
 
 Para compartir tus funciones, elige **Nuevo > Importar .py**. Garcon comprueba el script mientras lo editas. Revisa el código y abre **Vista previa de grupos** para ver las instrucciones y funciones de cada rol antes de guardar. Selecciona el grupo previsto para cada chat. Un grupo no concede ningún permiso. Consulta la [guía de preámbulos de Python](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
 

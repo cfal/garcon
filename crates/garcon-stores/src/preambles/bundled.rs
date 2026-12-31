@@ -4,12 +4,10 @@ use garcon_contract::preambles::{
     Preamble, PreambleDefinition, PreambleScope, PreambleTagFilter, PreambleTagMatchMode,
     RestorablePreamble, ScriptSource,
 };
-use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub(super) struct BundledPreambleDefinition {
     pub id: String,
-    #[serde(flatten)]
     pub definition: PreambleDefinition,
 }
 
@@ -61,20 +59,17 @@ const PYTHON: [(&str, &str, &str); 9] = [
     ),
 ];
 
-static BUNDLED: LazyLock<Result<Vec<BundledPreambleDefinition>, String>> =
-    LazyLock::new(|| {
-        let mut definitions: Vec<BundledPreambleDefinition> =
-            garcon_js::json::from_str(include_str!("bundled.json"))
-                .map_err(|error| error.to_string())?;
-        definitions.extend(PYTHON.map(|(id, title, source)| {
+static BUNDLED: LazyLock<Vec<BundledPreambleDefinition>> = LazyLock::new(|| {
+    let mut definitions =
+        Vec::from(PYTHON.map(|(id, title, source)| {
             definition(id, &format!("Script: {title}"), "", Some(source))
         }));
-        definitions.push(script_definition());
-        Ok(definitions)
-    });
+    definitions.push(script_definition());
+    definitions
+});
 
-pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, String> {
-    BUNDLED.clone()
+pub(super) fn definitions() -> &'static [BundledPreambleDefinition] {
+    &BUNDLED
 }
 
 fn definition(
@@ -104,16 +99,15 @@ fn definition(
 
 pub(super) fn restorable(entries: &[Preamble], retired: &[String]) -> Vec<RestorablePreamble> {
     BUNDLED
-        .as_ref()
-        .ok()
-        .into_iter()
-        .flatten()
+        .iter()
         .filter_map(|bundle| {
             let deleted = retired.contains(&bundle.id);
-            let edited = entries
-                .iter()
-                .any(|entry| entry.id == bundle.id && !entry.built_in);
-            (deleted || edited).then_some(RestorablePreamble {
+            let edited = || {
+                entries
+                    .iter()
+                    .any(|entry| entry.id == bundle.id && !entry.built_in)
+            };
+            (deleted || edited()).then(|| RestorablePreamble {
                 id: bundle.id.clone(),
                 title: bundle.definition.title.clone(),
                 deleted,
@@ -123,14 +117,11 @@ pub(super) fn restorable(entries: &[Preamble], retired: &[String]) -> Vec<Restor
 }
 
 pub(super) fn shipped_definition(id: &str) -> Option<&'static BundledPreambleDefinition> {
-    BUNDLED.as_ref().ok()?.iter().find(|entry| entry.id == id)
+    BUNDLED.iter().find(|entry| entry.id == id)
 }
 
 pub(super) fn needs_builtin_upgrade(entry: &Preamble) -> bool {
-    !entry.built_in
-        && !entry.definition.unavailable()
-        && (is_legacy_script_marker(entry)
-            || matches_shipped_definition(&entry.id, &entry.definition))
+    !entry.built_in && !entry.definition.unavailable() && is_legacy_script_marker(entry)
 }
 
 pub(super) fn matches_shipped_definition(id: &str, definition: &PreambleDefinition) -> bool {

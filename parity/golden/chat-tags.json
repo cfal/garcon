@@ -616,7 +616,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Chat identity",
+                  "title": "Script: garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -633,7 +633,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Inter-chat messages",
+                  "title": "Script: garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -650,7 +650,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Delegated agents",
+                  "title": "Script: garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -667,7 +667,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Scheduled prompts",
+                  "title": "Script: garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -684,7 +684,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Tickets",
+                  "title": "Script: garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -701,7 +701,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Captain",
+                  "title": "Script: garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -718,7 +718,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "Script: garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -735,7 +735,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "Script: garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -752,108 +752,6 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid10}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-message",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid11}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-schedule",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid12}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-ticket",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid13}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-amp",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid14}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-manager",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid15}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
                   "title": "Script: garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
@@ -861,7 +759,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid16}}",
+                  "id": "{{uuid10}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -1049,7 +947,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid11}}",
                   0
                 ]
               ],
@@ -1234,7 +1132,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid18}}",
+                  "{{uuid12}}",
                   0,
                   0
                 ]
@@ -15633,7 +15531,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Chat identity",
+                  "title": "Script: garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15650,7 +15548,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Inter-chat messages",
+                  "title": "Script: garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15667,7 +15565,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Delegated agents",
+                  "title": "Script: garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15684,7 +15582,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Scheduled prompts",
+                  "title": "Script: garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15701,7 +15599,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Tickets",
+                  "title": "Script: garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15718,7 +15616,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Garcon: Captain",
+                  "title": "Script: garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15735,7 +15633,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "Script: garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15752,7 +15650,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "Script: garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15769,108 +15667,6 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid10}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-message",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid11}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-schedule",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid12}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-ticket",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid13}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-amp",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid14}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Script: garcon-manager",
-                  "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{uuid15}}",
-                  "kind": "built-in",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
                   "title": "Script: garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
@@ -15878,7 +15674,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid16}}",
+                  "id": "{{uuid10}}",
                   "kind": "built-in",
                   "scope": {
                     "type": "global"
@@ -16066,7 +15862,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid11}}",
                   0
                 ]
               ],
@@ -16251,7 +16047,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid18}}",
+                  "{{uuid12}}",
                   0,
                   0
                 ]

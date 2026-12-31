@@ -137,15 +137,6 @@ fn code(error: impl Into<Box<dyn Error>>) -> PreambleErrorCode {
     error.downcast_ref::<PreambleDomainError>().unwrap().code
 }
 
-#[test]
-fn reads_the_expected_bundled_definitions() {
-    use sha2::{Digest, Sha256};
-    assert_eq!(
-        format!("{:x}", Sha256::digest(include_bytes!("../bundled.json"))),
-        "f99979a7d8dab67c6453028e9307b983d6d1510dc53d894414f3d4d1ba562369"
-    );
-}
-
 #[tokio::test]
 async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_unchanged_on_restart() {
     run_local(async {
@@ -157,7 +148,7 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
             .await
             .unwrap();
         let first = store.snapshot();
-        let bundles = bundled::definitions().unwrap();
+        let bundles = bundled::definitions();
         assert_eq!(first.revision, 1);
         assert_eq!(first.preambles.len(), bundles.len());
         for (entry, bundle) in first.preambles.iter().zip(bundles) {
@@ -173,7 +164,7 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
             .unwrap();
         assert_eq!(reopened.snapshot(), first);
         assert_eq!(fs::read(&path).await.unwrap(), bytes);
-        let deleted = &first.preambles[6];
+        let deleted = &first.preambles[0];
         reopened
             .remove(deleted.id.clone(), 1, no_references())
             .await
@@ -204,13 +195,13 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         let store = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
-        let bundles = bundled::definitions().unwrap();
+        let bundles = bundled::definitions();
         let snapshot = serde_json::to_value(store.snapshot()).unwrap();
         for (entry, bundle) in snapshot["preambles"]
             .as_array()
             .unwrap()
             .iter()
-            .zip(&bundles)
+            .zip(bundles)
         {
             assert_eq!(entry["builtIn"], true);
             assert_eq!(entry["title"], bundle.definition.title.as_str());
@@ -231,15 +222,15 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         assert!(!root.path().join("preambles").exists());
         assert!(
             store
-                .preamble_values(&bundles[6].id)
+                .preamble_values(&bundles[0].id)
                 .await
                 .unwrap()
                 .is_empty()
         );
         assert!(!root.path().join("preambles").exists());
 
-        let deleted = &bundles[6];
-        let edited = &bundles[7];
+        let deleted = &bundles[0];
+        let edited = &bundles[1];
         let initial = write_example(None, "initial");
         store
             .preamble_data(deleted.id.clone(), initial)
@@ -412,7 +403,7 @@ async fn restore_refuses_an_unconfirmed_delete_before_touching_its_folder() {
         initialize_preamble_store(root.0.path(), &clock, None)
             .await
             .unwrap();
-        let deleted = bundled::definitions().unwrap().remove(6);
+        let deleted = bundled::definitions()[0].clone();
         let data = root
             .0
             .path()
@@ -449,7 +440,7 @@ async fn restore_refuses_a_retired_folder_that_cannot_be_removed() {
         let store = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
-        let deleted = &bundled::definitions().unwrap()[6];
+        let deleted = &bundled::definitions()[0];
         store
             .remove(deleted.id.clone(), 1, no_references())
             .await
@@ -488,6 +479,7 @@ async fn renamed_script_marker_stays_custom_with_its_composition_error() {
         let first = store.snapshot().preambles[0].clone();
         let mut first_definition = first.definition;
         first_definition.enabled = true;
+        first_definition.script = None;
         first_definition.content = "x".repeat(32_000);
         update(&store, &first.id, first_definition, 1, no_references())
             .await
@@ -618,9 +610,9 @@ async fn defers_bundled_entries_in_source_order_when_the_active_catalog_is_full(
         let store = PreambleStore::open(root.path().to_str().unwrap())
             .await
             .unwrap();
-        let bundles = bundled::definitions().unwrap();
+        let bundles = bundled::definitions();
         let now = date_parse(EPOCH).unwrap();
-        let install = store.install_bundled(&bundles, now, None).await.unwrap();
+        let install = store.install_bundled(bundles, now, None).await.unwrap();
         assert_eq!(install, bundles.len() - 1);
         assert_eq!(store.snapshot().revision, 10);
         assert_eq!(store.snapshot().preambles.last().unwrap().id, bundles[0].id);
@@ -628,7 +620,7 @@ async fn defers_bundled_entries_in_source_order_when_the_active_catalog_is_full(
             &store.snapshot().preambles[..entries.len()],
             entries.as_slice()
         );
-        let full = store.install_bundled(&bundles, now, None).await.unwrap();
+        let full = store.install_bundled(bundles, now, None).await.unwrap();
         assert_eq!(full, bundles.len() - 1);
         assert_eq!(
             code(
@@ -682,25 +674,19 @@ async fn composition_rejection_leaves_the_snapshot_and_disk_unchanged() {
 async fn bun_and_rust_read_each_others_catalog_writes() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        use sha2::{Digest, Sha256};
         let path = root.path().join("preambles.json");
-        fs::write(
-            &path,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/preamble-catalog-v2.json"
-            )),
-        )
-        .await
-        .unwrap();
+        let fixture = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/preamble-catalog-v2.json"
+        ));
+        fs::write(&path, fixture).await.unwrap();
         let store = PreambleStore::open(root.path().to_str().unwrap())
             .await
             .unwrap();
         let before = store.snapshot();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(serde_json::to_vec(&before).unwrap())),
-            "81bb5417a09c570c3b1f27f0433ec318938f19250c24248e1bda49e06f09d96d"
-        );
+        let catalog: Value = json::from_str(fixture).unwrap();
+        let mut expected = json!({"revision":catalog["revision"],"preambles":catalog["preambles"]});
+        assert_eq!(json!(before), expected);
         assert_eq!(store.lifetime_id_count(), 7);
         assert_eq!(
             store.get_by_snippet_short_name("interop").unwrap().id,
@@ -722,13 +708,11 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
         let reopened = PreambleStore::open(root.path().to_str().unwrap())
             .await
             .unwrap();
-        assert_eq!(
-            format!(
-                "{:x}",
-                Sha256::digest(serde_json::to_vec(&reopened.snapshot()).unwrap())
-            ),
-            "93bbcb650386fc8be65aac962232a670bd808d199ff41dd39e0e852a970989b7"
-        );
+        let rows = expected["preambles"].as_array_mut().unwrap();
+        rows.retain(|row| row["id"] != LOCAL);
+        rows.push(json!(preamble(REMOTE)));
+        expected["revision"] = json!(before.revision + 2);
+        assert_eq!(json!(reopened.snapshot()), expected);
         assert_eq!(reopened.lifetime_id_count(), 8);
         let disk = fs::read_to_string(&path).await.unwrap();
         assert!(disk.ends_with("}\n"));
@@ -746,6 +730,12 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        let installed = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
+            .await
+            .unwrap()
+            .snapshot();
+        let rows = expected["preambles"].as_array().unwrap();
+        assert_eq!(json!(installed.preambles[..rows.len()]), json!(rows));
     })
     .await;
 }
@@ -755,7 +745,7 @@ async fn migrates_version_one_and_never_reinstalls_a_retired_bundle() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("preambles.json");
-        let bundle = bundled::definitions().unwrap().remove(0);
+        let bundle = bundled::definitions()[0].clone();
         let mut original = preamble(&bundle.id);
         original.definition.title = "User-edited title".into();
         fs::write(
@@ -786,10 +776,7 @@ async fn migrates_version_one_and_never_reinstalls_a_retired_bundle() {
             .await
             .unwrap();
         assert_eq!(restart.snapshot().revision, 44);
-        assert_eq!(
-            restart.lifetime_id_count(),
-            bundled::definitions().unwrap().len()
-        );
+        assert_eq!(restart.lifetime_id_count(), bundled::definitions().len());
         assert!(
             !restart
                 .snapshot()

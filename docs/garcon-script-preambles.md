@@ -22,10 +22,7 @@ Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
 argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
 `get_turn(turn, offset=0, limit_bytes=4096)`.
 
-Prefer these entries for new assistant requests. The older `Garcon:` text
-preambles for identity, messages, delegated agents, schedules, tickets and
-Captain remain available for existing XML integrations. XML commands and
-Python calls use the same [Script rules](script-permissions.md).
+XML commands and Python calls use the same [Script rules](script-permissions.md).
 
 At the next applicable preamble boundary, `Script: all calls` generates its
 text from the executor's current Script rules, the chat's launch restriction

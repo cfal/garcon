@@ -26,12 +26,6 @@ import {
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const BUNDLED_PREAMBLES = [
-  { id: '5c3a9b1c-f675-4bca-9a8f-239cd4c38b87', title: 'Garcon: Chat identity' },
-  { id: '36edcbed-0d64-4d8e-b3df-3f1b1f8602b9', title: 'Garcon: Inter-chat messages' },
-  { id: '3462ad70-c497-4009-b11a-79474dfb292a', title: 'Garcon: Delegated agents' },
-  { id: 'd5597052-6f66-4564-b9fa-bd8660725c47', title: 'Garcon: Scheduled prompts' },
-  { id: '9b0a6bc3-92fc-4472-9cb9-8481590111f3', title: 'Garcon: Tickets' },
-  { id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66', title: 'Garcon: Captain' },
   { id: 'cd0161e4-f5ab-4f2e-ab25-1db7347d742b', title: 'Script: garcon-captain' },
   { id: 'f12a27a5-3ae9-455e-acfe-058123a61a5c', title: 'Script: garcon-agent' },
   { id: 'e553cc77-d8e1-4694-be4a-79b9eacb688e', title: 'Script: garcon-task' },
@@ -166,38 +160,25 @@ describe('preambles', () => {
       await fixture.client.waitForTurnTerminal(automaticChatId, automatic.turnId);
       expect(applicationTitles(await fixture.client.getMessages(automaticChatId))).toEqual([]);
 
-      const identity = preambleByTitle(catalog, 'Garcon: Chat identity');
-      await fixture.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
-        expectedRevision: catalog.revision,
-        id: identity.id,
-        preamble: {
-          enabled: true,
-          title: identity.title,
-          content: identity.content,
-          scope: identity.scope,
-          agentIds: identity.agentIds,
-          tagFilter: identity.tagFilter,
-        },
-      });
-
+      const messages = preambleByTitle(catalog, 'Script: garcon-message');
       const explicitChatId = fixture.newChatId();
       const explicitHeld = fixture.fakeProviders.openAi.holdNext({
         model: fixture.directAgents.openAi.provider.model,
       });
       const explicit = await fixture.client.startDirectChat({
         chatId: explicitChatId,
-        content: 'ordinary prompt with identity instructions',
+        content: 'ordinary prompt with messaging instructions',
         projectPath: fixture.dirs.project,
         agent: fixture.directAgents.openAi,
-        orderedPreambleIds: [identity.id],
+        orderedPreambleIds: [messages.id],
       });
       const explicitRequest = await explicitHeld.received;
-      expect(explicitRequest.lastUserText).toContain(identity.content);
-      expect(explicitRequest.lastUserText).toEndWith('ordinary prompt with identity instructions');
+      expect(explicitRequest.lastUserText).toContain('# Garcon Message');
+      expect(explicitRequest.lastUserText).toEndWith('ordinary prompt with messaging instructions');
       expect(explicitHeld.releaseText('instructed response')).toBeTrue();
       await fixture.client.waitForTurnTerminal(explicitChatId, explicit.turnId);
       expect(applicationTitles(await fixture.client.getMessages(explicitChatId)))
-        .toEqual([['Garcon: Chat identity']]);
+        .toEqual([['Script: garcon-message']]);
     });
   });
 
@@ -260,7 +241,7 @@ describe('preambles', () => {
       agentIds: [],
       tagFilter: { mode: 'any', tags: [] },
       enabled: true,
-      title: 'Customized chat identity instructions',
+      title: 'Customized Captain instructions',
       content: 'SYNTHETIC_CUSTOMIZED_BUNDLE_BODY',
       createdAt: '2026-09-03T00:00:00.000Z',
       updatedAt: '2026-09-04T00:00:00.000Z',

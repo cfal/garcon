@@ -199,36 +199,6 @@
               {
                 "deleted": true,
                 "id": "{{uuid2}}",
-                "title": "Garcon: Chat identity"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid3}}",
-                "title": "Garcon: Inter-chat messages"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid4}}",
-                "title": "Garcon: Delegated agents"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid5}}",
-                "title": "Garcon: Scheduled prompts"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid6}}",
-                "title": "Garcon: Tickets"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid7}}",
-                "title": "Garcon: Captain"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid8}}",
                 "title": "Script: all calls"
               }
             ],
@@ -407,36 +377,6 @@
               {
                 "deleted": true,
                 "id": "{{uuid2}}",
-                "title": "Garcon: Chat identity"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid3}}",
-                "title": "Garcon: Inter-chat messages"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid4}}",
-                "title": "Garcon: Delegated agents"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid5}}",
-                "title": "Garcon: Scheduled prompts"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid6}}",
-                "title": "Garcon: Tickets"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid7}}",
-                "title": "Garcon: Captain"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid8}}",
                 "title": "Script: all calls"
               }
             ],
@@ -2327,7 +2267,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "994",
+          "content-length": "435",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2387,36 +2327,6 @@
               {
                 "deleted": true,
                 "id": "{{uuid2}}",
-                "title": "Garcon: Chat identity"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid3}}",
-                "title": "Garcon: Inter-chat messages"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid4}}",
-                "title": "Garcon: Delegated agents"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid5}}",
-                "title": "Garcon: Scheduled prompts"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid6}}",
-                "title": "Garcon: Tickets"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid7}}",
-                "title": "Garcon: Captain"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid8}}",
                 "title": "Script: all calls"
               }
             ],
@@ -2505,36 +2415,6 @@
               {
                 "deleted": true,
                 "id": "{{uuid2}}",
-                "title": "Garcon: Chat identity"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid3}}",
-                "title": "Garcon: Inter-chat messages"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid4}}",
-                "title": "Garcon: Delegated agents"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid5}}",
-                "title": "Garcon: Scheduled prompts"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid6}}",
-                "title": "Garcon: Tickets"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid7}}",
-                "title": "Garcon: Captain"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid8}}",
                 "title": "Script: all calls"
               }
             ],
@@ -3134,7 +3014,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "994",
+          "content-length": "435",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3194,36 +3074,6 @@
               {
                 "deleted": true,
                 "id": "{{uuid2}}",
-                "title": "Garcon: Chat identity"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid3}}",
-                "title": "Garcon: Inter-chat messages"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid4}}",
-                "title": "Garcon: Delegated agents"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid5}}",
-                "title": "Garcon: Scheduled prompts"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid6}}",
-                "title": "Garcon: Tickets"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid7}}",
-                "title": "Garcon: Captain"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid8}}",
                 "title": "Script: all calls"
               }
             ],
@@ -3312,36 +3162,6 @@
               {
                 "deleted": true,
                 "id": "{{uuid2}}",
-                "title": "Garcon: Chat identity"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid3}}",
-                "title": "Garcon: Inter-chat messages"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid4}}",
-                "title": "Garcon: Delegated agents"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid5}}",
-                "title": "Garcon: Scheduled prompts"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid6}}",
-                "title": "Garcon: Tickets"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid7}}",
-                "title": "Garcon: Captain"
-              },
-              {
-                "deleted": true,
-                "id": "{{uuid8}}",
                 "title": "Script: all calls"
               }
             ],

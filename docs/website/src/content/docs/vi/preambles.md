@@ -1,6 +1,6 @@
 ---
 title: "Chỉ dẫn mở đầu"
-description: "Áp dụng chỉ dẫn dùng lại được theo dự án, trình thực thi, tác nhân hoặc thẻ, và chọn các chỉ dẫn mở đầu Script và lệnh cũ kèm theo của Garcon."
+description: "Áp dụng chỉ dẫn dùng lại được theo dự án, trình thực thi, tác nhân hoặc thẻ, và chọn các chỉ dẫn mở đầu Script có sẵn của Garcon."
 ---
 
 Chỉ dẫn mở đầu là các chỉ dẫn dùng lại được, áp dụng ở các ranh giới hội thoại. Hãy dùng chúng cho quy ước dự án, tiêu chí đánh giá hoặc giao thức lệnh của bộ điều khiển thay vì dán cùng phần thiết lập vào mọi tác vụ.
@@ -40,7 +40,7 @@ Garcon cài các chỉ dẫn mở đầu Python chuyên biệt cùng máy chủ.
 
 Các mục kèm theo có dấu **Tích hợp sẵn** và theo phiên bản Garcon đã cài. Sửa tiêu đề, tên đoạn mẫu, nội dung hoặc mã nguồn Python biến mục đó thành bản sao của riêng bạn dưới cùng ID; lưu lại đúng tiêu đề, tên đoạn mẫu và mã nguồn kèm theo sẽ biến nó trở lại thành tích hợp sẵn. Dùng **Khôi phục chỉ dẫn mở đầu tích hợp sẵn** ở cuối danh sách để khôi phục các mục đã xóa hoặc thay lại tiêu đề, tên đoạn mẫu và mã nguồn đã bị sửa. Các mục đã xóa trở lại ở trạng thái tắt với phạm vi kèm theo. Các mục đã sửa giữ nguyên các cài đặt khác. Việc khôi phục không bao giờ thay đổi lựa chọn đã lưu của cuộc trò chuyện, nên ID đã xóa sẽ dùng lại được khi được khôi phục.
 
-Hãy ưu tiên những chỉ dẫn này cho yêu cầu mới của trợ lý. Các chỉ dẫn mở đầu dạng văn bản `Garcon:` cũ hơn cho danh tính, tin nhắn, tác nhân được ủy quyền, lịch chạy, ticket và Captain vẫn có sẵn cho các tích hợp XML hiện có. Lệnh XML và lệnh gọi Python dùng chung [quy tắc Script](/vi/permissions/#script-rules).
+Lệnh XML và lệnh gọi Python dùng chung [quy tắc Script](/vi/permissions/#script-rules).
 
 Để chia sẻ hàm của bạn, chọn **Tạo mới > Nhập tệp .py**. Garcon kiểm tra tập lệnh khi bạn chỉnh sửa. Kiểm tra mã nguồn và mở **Xem trước các nhóm** để xem chỉ dẫn và các hàm có thể gọi của từng vai trò trước khi lưu. Hãy chọn đúng nhóm cho từng cuộc trò chuyện. Một nhóm không cấp bất kỳ quyền nào. Xem [hướng dẫn chỉ dẫn mở đầu Python](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
 

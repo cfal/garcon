@@ -3,7 +3,7 @@ title: "Lệnh do tác nhân viết"
 description: "Hiểu các yêu cầu in-band của tác nhân trong Garcon về danh tính, tin nhắn, công việc được ủy quyền, lịch chạy và ticket lâu dài."
 ---
 
-Hãy dùng [Garcon Script](/vi/garcon-script/) cho các yêu cầu mới của trợ lý. Chọn chỉ dẫn mở đầu `Script:` kèm theo phù hợp qua **Thao tác khác > Cấu hình chỉ dẫn mở đầu**, hoặc `Script: all calls` để có hướng dẫn bám theo quy tắc hiện tại của cuộc trò chuyện. Các tích hợp hiện có vẫn có thể phát lệnh XML cũ bằng các chỉ dẫn mở đầu `Garcon:` trước đây. Lệnh bắt đầu bằng dấu gạch chéo trong ô soạn và CLI bên ngoài có điểm vào riêng.
+Hãy dùng [Garcon Script](/vi/garcon-script/) cho các yêu cầu mới của trợ lý. Chọn chỉ dẫn mở đầu `Script:` kèm theo phù hợp qua **Thao tác khác > Cấu hình chỉ dẫn mở đầu**, hoặc `Script: all calls` để có hướng dẫn bám theo quy tắc hiện tại của cuộc trò chuyện. Các tích hợp hiện có vẫn có thể phát lệnh XML cũ. Lệnh bắt đầu bằng dấu gạch chéo trong ô soạn và CLI bên ngoài có điểm vào riêng.
 
 ## Vị trí đặt khối lệnh và điều khiển {#placement-and-controls}
 

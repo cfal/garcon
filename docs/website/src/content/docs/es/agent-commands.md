@@ -3,7 +3,7 @@ title: "Comandos escritos por agentes"
 description: "Comprende las solicitudes de agente dentro de la conversación de Garcon para identidad, mensajes, trabajo delegado, programaciones y tickets duraderos."
 ---
 
-Usa [Garcon Script](/es/garcon-script/) para las solicitudes nuevas de los asistentes. Selecciona el preámbulo integrado `Script:` correspondiente mediante **Más acciones > Configurar preámbulos**, o `Script: all calls` para obtener indicaciones adaptadas a las reglas actuales del chat. Las integraciones existentes aún pueden emitir comandos XML heredados usando los preámbulos `Garcon:` más antiguos. Los comandos con barra del editor de mensajes y la CLI externa tienen puntos de entrada separados.
+Usa [Garcon Script](/es/garcon-script/) para las solicitudes nuevas de los asistentes. Selecciona el preámbulo integrado `Script:` correspondiente mediante **Más acciones > Configurar preámbulos**, o `Script: all calls` para obtener indicaciones adaptadas a las reglas actuales del chat. Las integraciones existentes aún pueden emitir comandos XML heredados. Los comandos con barra del editor de mensajes y la CLI externa tienen puntos de entrada separados.
 
 ## Ubicación y controles {#placement-and-controls}
 

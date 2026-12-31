@@ -24,15 +24,9 @@ pub async fn initialize_preamble_store(
     if store.read_only_reason().is_some() {
         return Ok(store);
     }
-    let bundles = match bundled::definitions() {
-        Ok(bundles) => bundles,
-        Err(error) => {
-            create_logger("preambles").warn(&error.to_string());
-            return Ok(store);
-        }
-    };
+    let bundles = bundled::definitions();
     let now = clock.now_ms();
-    let deferred = match store.install_bundled(&bundles, now, retain).await {
+    let deferred = match store.install_bundled(bundles, now, retain).await {
         Ok(result) => result,
         Err(error) => {
             create_logger("preambles")
