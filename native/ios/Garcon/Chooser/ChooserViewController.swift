@@ -23,6 +23,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
     private let heading = UILabel()
     private let serverName = UILabel()
     private let address = UILabel()
+    private let statusContainer = UIView()
     private let detail = UILabel()
     private let urlLabel = UILabel()
     private let nameLabel = UILabel()
@@ -97,7 +98,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         fields.accessibilityIdentifier = "chooser.fields"
         configureFields()
 
-        for item in [heading, serverName, address, detail] {
+        for item in [heading, serverName, address] {
             configureLabel(item)
             item.isHidden = true
             stack.addArrangedSubview(item)
@@ -105,8 +106,23 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         heading.accessibilityIdentifier = "chooser.heading"
         serverName.accessibilityIdentifier = "chooser.serverName"
         address.accessibilityIdentifier = "chooser.connectionURL"
-        detail.accessibilityIdentifier = "chooser.status"
         heading.accessibilityTraits.insert(.header)
+        statusContainer.isHidden = true
+        statusContainer.accessibilityIdentifier = "chooser.statusBox"
+        stack.addArrangedSubview(statusContainer)
+        configureLabel(detail)
+        detail.accessibilityIdentifier = "chooser.status"
+        detail.setContentHuggingPriority(.required, for: .vertical)
+        detail.translatesAutoresizingMaskIntoConstraints = false
+        statusContainer.addSubview(detail)
+        let statusFit = statusContainer.bottomAnchor.constraint(equalTo: detail.bottomAnchor)
+        statusFit.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            detail.leadingAnchor.constraint(equalTo: statusContainer.leadingAnchor),
+            detail.trailingAnchor.constraint(equalTo: statusContainer.trailingAnchor),
+            detail.topAnchor.constraint(equalTo: statusContainer.topAnchor),
+            statusFit,
+        ])
 
         configureLabel(error)
         error.textColor = ChooserTheme.danger
@@ -330,7 +346,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         recentsMaxHeight.constant = min(metric(200), 320)
         for constraint in fieldHeights + buttonHeights { constraint.constant = metric(48) }
         if statusMinHeight == nil {
-            statusMinHeight = detail.heightAnchor.constraint(greaterThanOrEqualToConstant: metric(48))
+            statusMinHeight = statusContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: metric(48))
             statusMinHeight.priority = UILayoutPriority(999)
             statusMinHeight.isActive = true
         } else {
@@ -385,7 +401,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         heading.isHidden = selection
         serverName.isHidden = selection
         address.isHidden = selection
-        detail.isHidden = selection
+        statusContainer.isHidden = selection
 
         let parsed = try? Deployment.parse(model.url)
         switch model.status {
@@ -452,7 +468,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         stack.setCustomSpacing(18, after: heading)
         stack.setCustomSpacing(16, after: serverName)
         stack.setCustomSpacing(16, after: address)
-        stack.setCustomSpacing(error.isHidden ? 28 : 12, after: detail)
+        stack.setCustomSpacing(error.isHidden ? 28 : 12, after: statusContainer)
         stack.setCustomSpacing(12, after: fields)
         stack.setCustomSpacing(12, after: error)
         stack.setCustomSpacing(12, after: retry)
@@ -465,6 +481,10 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         focusRing.isHidden = active == nil || model.status != .selection
         guard let active, !focusRing.isHidden else { return }
         NSLayoutConstraint.activate(active === url ? urlRingConstraints : nameRingConstraints)
+        guard view.window != nil else { return }
+        UIView.performWithoutAnimation {
+            fields.layoutIfNeeded()
+        }
     }
 
     private func rebuildRecents() {
@@ -508,7 +528,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             select.layer.borderWidth = 1
             select.layer.borderColor = border
             select.accessibilityIdentifier = "server.recent"
-            select.addAction(UIAction { [weak self] _ in self?.model.enterURL(server) }, for: .touchUpInside)
+            select.addAction(UIAction { [weak self] _ in self?.selectSavedServer(server) }, for: .touchUpInside)
             let selectHeight = select.heightAnchor.constraint(greaterThanOrEqualToConstant: metric(48))
             selectHeight.priority = UILayoutPriority(999)
             selectHeight.isActive = true
@@ -531,6 +551,19 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
 
     @objc private func edit(_ field: UITextField) {
         if field === url { model.enterURL(field.text ?? "") } else { model.enterName(field.text ?? "") }
+    }
+
+    private func selectSavedServer(_ server: String) {
+        guard model.status == .selection else { return }
+        view.endEditing(true)
+        model.enterURL(server)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        scroll.layoutIfNeeded()
+        let target = url.convert(url.bounds, to: scroll)
+        if !scroll.bounds.contains(target) {
+            scroll.scrollRectToVisible(target.insetBy(dx: 0, dy: -8), animated: false)
+        }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
