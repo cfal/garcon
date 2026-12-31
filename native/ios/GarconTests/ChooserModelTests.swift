@@ -2,71 +2,43 @@ import XCTest
 @testable import Garcon
 
 final class ChooserModelTests: XCTestCase {
-    func testDraftAndNameLookup() {
-        var model = ChooserModel()
-        let url = "http://example.test/work/"
-        model.update(lastURL: url, recents: [url], names: [url: "Work"])
-        XCTAssertEqual(model.name, "Work")
-        XCTAssertTrue(model.warnHTTP)
-        XCTAssertTrue(model.canSubmit)
-        model.enterURL("https://other.test")
-        XCTAssertFalse(model.warnHTTP)
-        XCTAssertEqual(model.name, "")
-        model.enterURL("http://EXAMPLE.test/work")
-        XCTAssertEqual(model.name, "Work")
-        model.enterName("Draft")
-        model.update(lastURL: nil, recents: [], names: [:])
-        XCTAssertEqual(model.url, "http://EXAMPLE.test/work")
-        XCTAssertEqual(model.name, "Draft")
-        XCTAssertTrue(model.recents.isEmpty)
+    func testServerPresentation() {
+        let named = ChooserServer(url: "http://EXAMPLE.test/work", name: "Work")
+        XCTAssertEqual(named.displayName, "Work")
+        XCTAssertTrue(named.insecure)
+        let unnamed = ChooserServer(url: "https://example.test/work/", name: "")
+        XCTAssertEqual(unnamed.displayName, "example.test")
+        XCTAssertFalse(unnamed.insecure)
     }
 
-    func testSubmittedPrefillSurvivesSiblingSelection() {
+    func testRowsFollowStoreAndKeepActiveServer() {
+        let first = ChooserServer(url: "https://first.test/", name: "First")
+        let second = ChooserServer(url: "https://second.test/", name: "Second")
         var model = ChooserModel()
-        let first = "https://first.test/"
-        let second = "https://second.test/"
-        model.update(lastURL: first, recents: [first], names: [first: "First"])
-        model.markSubmitted()
-        for status in [ChooserModel.Status.connecting, .failed("Unavailable"), .selection] {
-            model.status = status
-            model.update(lastURL: second, recents: [second, first], names: [second: "Second"])
-            XCTAssertEqual(model.url, first)
-            XCTAssertEqual(model.name, "First")
-            XCTAssertEqual(model.recents, [second, first])
-        }
-    }
-
-    func testAttemptAndSettingsGates() {
-        var model = ChooserModel()
+        model.openURL = first.url
+        model.update(recents: [first.url, second.url], names: [first.url: first.name, second.url: second.name])
+        XCTAssertEqual(model.servers, [first, second])
+        XCTAssertEqual(model.openURL, first.url)
+        model.status = .connecting(second)
+        model.update(recents: [first.url], names: [first.url: first.name])
+        XCTAssertEqual(model.servers, [second, first])
+        XCTAssertTrue(model.canCancel)
+        model.status = .failed(second, "Network")
+        model.update(recents: [], names: [:])
+        XCTAssertEqual(model.servers, [second])
         XCTAssertFalse(model.canCancel)
-        model.enterURL("https://example.test/")
-        for status in [ChooserModel.Status.connecting, .failed("Network")] {
-            model.status = status
-            XCTAssertFalse(model.canSubmit)
-            XCTAssertTrue(model.canCancel)
-        }
-        model.status = .selection
-        XCTAssertEqual(model.url, "https://example.test/")
-        XCTAssertTrue(model.canSubmit)
-        model.storageError = "Corrupt"
-        XCTAssertFalse(model.canSubmit)
         model.canDismiss = true
         XCTAssertTrue(model.canCancel)
+        model.status = .selection
+        model.update(recents: [], names: [:])
+        XCTAssertTrue(model.servers.isEmpty)
     }
 
-    func testPickingThePrefilledServerKeepsItAndRestoresItsName() {
+    func testSavedNameReplacesAttemptNameWhenServerReturnsToStore() {
+        let url = "https://example.test/"
         var model = ChooserModel()
-        let first = "https://first.test/"
-        let second = "https://second.test/"
-        model.update(lastURL: first, recents: [first], names: [first: "First"])
-        model.enterName("Draft")
-        model.enterURL(first)
-        XCTAssertEqual(model.name, "First")
-        model = ChooserModel()
-        model.update(lastURL: first, recents: [first], names: [first: "First"])
-        model.enterURL(first)
-        model.update(lastURL: second, recents: [second, first], names: [first: "First", second: "Second"])
-        XCTAssertEqual(model.url, first)
-        XCTAssertEqual(model.name, "First")
+        model.status = .connecting(ChooserServer(url: url, name: "Attempt"))
+        model.update(recents: [url], names: [url: "Saved"])
+        XCTAssertEqual(model.servers.first?.name, "Saved")
     }
 }
