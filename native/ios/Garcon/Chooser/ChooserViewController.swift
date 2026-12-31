@@ -73,7 +73,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         let maxViewportWidth = stack.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
         maxViewportWidth.priority = UILayoutPriority(999)
         let stackWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
-        stackWidth.priority = .defaultHigh
+        stackWidth.priority = UILayoutPriority(998)
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: safe.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
@@ -288,12 +288,20 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
     private func configureAction(_ button: UIButton, _ title: String, _ id: String, _ selector: Selector) {
         button.accessibilityLabel = title
         button.accessibilityIdentifier = id
-        button.layer.cornerRadius = 6
         let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         buttonHeights.append(height)
         button.addTarget(self, action: selector, for: .touchUpInside)
+    }
+
+    private func buttonBackground(_ color: UIColor, bordered: Bool) -> UIBackgroundConfiguration {
+        var background = UIBackgroundConfiguration.clear()
+        background.backgroundColor = color
+        background.cornerRadius = 6
+        background.strokeColor = ChooserTheme.border
+        background.strokeWidth = bordered ? 1 : 0
+        return background
     }
 
     private func styleButton(_ button: UIButton, title: String, font: UIFont, foreground: UIColor,
@@ -302,7 +310,8 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         var configuration = UIButton.Configuration.plain()
         configuration.title = title
         configuration.baseForegroundColor = foreground
-        configuration.background = .clear()
+        configuration.background = buttonBackground(background, bordered: bordered)
+        configuration.cornerStyle = .fixed
         configuration.contentInsets = insets
         configuration.titleLineBreakMode = .byWordWrapping
         configuration.titleAlignment = .center
@@ -315,10 +324,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         button.configuration = configuration
         button.titleLabel?.numberOfLines = 0
         button.tintColor = foreground
-        button.backgroundColor = background
-        button.layer.cornerRadius = 6
-        button.layer.borderWidth = bordered ? 1 : 0
-        button.layer.borderColor = bordered ? ChooserTheme.border.resolvedColor(with: traitCollection).cgColor : nil
     }
 
     private func applyTheme() {
@@ -364,8 +369,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         let border = ChooserTheme.border.resolvedColor(with: traitCollection).cgColor
         url.layer.borderColor = border
         name.layer.borderColor = border
-        add.layer.borderColor = border
-        cancel.layer.borderColor = border
         focusRing.layer.borderColor = ChooserTheme.accent.resolvedColor(with: traitCollection).cgColor
     }
 
@@ -492,8 +495,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         let nameFont = scaledFont(16, .semibold)
         let addressFont = scaledFont(13, .regular, .footnote)
         let textColor = ChooserTheme.text
-        let fieldColor = ChooserTheme.field
-        let border = ChooserTheme.border.resolvedColor(with: traitCollection).cgColor
         for server in model.recents {
             let named = model.names[server]
             let select = UIButton(type: .system)
@@ -501,7 +502,8 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             configuration.title = named ?? server
             configuration.subtitle = named == nil ? nil : server
             configuration.baseForegroundColor = textColor
-            configuration.background = .clear()
+            configuration.background = buttonBackground(ChooserTheme.field, bordered: true)
+            configuration.cornerStyle = .fixed
             configuration.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 17, bottom: 11, trailing: 17)
             configuration.titleAlignment = .leading
             configuration.titlePadding = 0
@@ -523,10 +525,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             select.contentHorizontalAlignment = .leading
             select.titleLabel?.numberOfLines = 0
             select.subtitleLabel?.numberOfLines = 0
-            select.backgroundColor = fieldColor
-            select.layer.cornerRadius = 6
-            select.layer.borderWidth = 1
-            select.layer.borderColor = border
             select.accessibilityIdentifier = "server.recent"
             select.addAction(UIAction { [weak self] _ in self?.selectSavedServer(server) }, for: .touchUpInside)
             let selectHeight = select.heightAnchor.constraint(greaterThanOrEqualToConstant: metric(48))

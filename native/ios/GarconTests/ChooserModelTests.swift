@@ -182,6 +182,59 @@ final class ChooserModelTests: XCTestCase {
     }
 
     @MainActor
+    private func assertButton(_ button: UIButton, color: UIColor, bordered: Bool, _ traits: UITraitCollection,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        guard let configuration = button.configuration else {
+            XCTFail("Expected a button configuration", file: file, line: line)
+            return
+        }
+        let background = configuration.background
+        XCTAssertEqual(configuration.cornerStyle, .fixed, file: file, line: line)
+        XCTAssertEqual(background.cornerRadius, 6, file: file, line: line)
+        XCTAssertEqual(background.strokeWidth, bordered ? 1 : 0, file: file, line: line)
+        assertColor(background.backgroundColor, color, traits, file: file, line: line)
+        if bordered { assertColor(background.strokeColor, ChooserTheme.border, traits, file: file, line: line) }
+    }
+
+    @MainActor
+    private func pixel(_ point: CGPoint, of button: UIButton, in root: UIView) throws -> UIColor {
+        let position = button.convert(point, to: root)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in
+            root.drawHierarchy(in: CGRect(origin: CGPoint(x: -position.x, y: -position.y), size: root.bounds.size),
+                               afterScreenUpdates: true)
+        }
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let source = try XCTUnwrap(image.cgImage)
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: 4, space: space,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(source, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return UIColor(red: CGFloat(bytes[0]) / 255, green: CGFloat(bytes[1]) / 255,
+                       blue: CGFloat(bytes[2]) / 255, alpha: CGFloat(bytes[3]) / 255)
+    }
+
+    @MainActor
+    private func assertPixel(_ point: CGPoint, of button: UIButton, in root: UIView, _ expected: UIColor,
+                             settlingFor timeout: TimeInterval = 0,
+                             file: StaticString = #filePath, line: UInt = #line) throws {
+        let traits = root.traitCollection
+        let target = components(expected, traits)
+        let deadline = Date().addingTimeInterval(timeout)
+        var actual = try pixel(point, of: button, in: root)
+        while Date() < deadline, zip(components(actual, traits), target).contains(where: { abs($0 - $1) > 0.01 }) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            actual = try pixel(point, of: button, in: root)
+        }
+        assertColor(actual, expected, traits, file: file, line: line)
+    }
+
+    @MainActor
     private func labelFont(_ label: UILabel) -> UIFont {
         if let text = label.attributedText, text.length > 0, let font = text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont {
             return font
@@ -280,18 +333,13 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertFalse(retry.isHidden)
         XCTAssertFalse(retry.isEnabled)
         XCTAssertEqual(retry.alpha, 0.55, accuracy: 0.001)
-        assertColor(retry.backgroundColor, rgb(0x096b4b), traits)
-        assertColor(retry.backgroundColor, ChooserTheme.accent, traits)
-        XCTAssertEqual(retry.layer.cornerRadius, 6)
+        assertButton(retry, color: rgb(0x096b4b), bordered: false, traits)
         XCTAssertGreaterThanOrEqual(retry.frame.height, 48)
         XCTAssertEqual(retry.accessibilityLabel, "Retry")
 
         XCTAssertFalse(cancel.isHidden)
         XCTAssertTrue(cancel.isEnabled)
-        XCTAssertEqual(cancel.layer.borderWidth, 1)
-        assertBorder(cancel, ChooserTheme.border, traits)
-        assertColor(cancel.backgroundColor, ChooserTheme.field, traits)
-        XCTAssertEqual(cancel.layer.cornerRadius, 6)
+        assertButton(cancel, color: rgb(0xffffff), bordered: true, traits)
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 48)
         XCTAssertEqual(cancel.frame.minY - retry.frame.maxY, 12, accuracy: 1)
 
@@ -349,11 +397,14 @@ final class ChooserModelTests: XCTestCase {
         guard selects.count == 2, removes.count == 2 else { return }
 
         let named = selects[0], plain = selects[1]
-        XCTAssertEqual(named.layer.borderWidth, 1)
-        XCTAssertEqual(named.layer.cornerRadius, 6)
-        assertBorder(named, ChooserTheme.border, traits)
-        assertColor(named.backgroundColor, ChooserTheme.field, traits)
-        assertBorder(plain, ChooserTheme.border, traits)
+        for select in selects {
+            assertButton(select, color: rgb(0xffffff), bordered: true, traits)
+            XCTAssertEqual(select.frame.width, 298, accuracy: 1)
+        }
+        for button in [named, plain, removes[0]] {
+            try assertPixel(.zero, of: button, in: view, ChooserTheme.background)
+            try assertPixel(CGPoint(x: 4, y: 24), of: button, in: view, ChooserTheme.field)
+        }
         let namedTitle = try XCTUnwrap(named.titleLabel)
         XCTAssertEqual(namedTitle.text, "Office")
         XCTAssertEqual(labelFont(namedTitle).fontName, expectedFont(16, .semibold, traits).fontName)
@@ -367,10 +418,7 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertEqual(removes[0].accessibilityLabel, "Remove http://127.0.0.1:19323/ from recents")
         XCTAssertEqual(removes[1].accessibilityLabel, "Remove http://127.0.0.1:19322/ from recents")
         for remove in removes {
-            XCTAssertEqual(remove.layer.borderWidth, 1)
-            XCTAssertEqual(remove.layer.cornerRadius, 6)
-            assertBorder(remove, ChooserTheme.border, traits)
-            assertColor(remove.backgroundColor, ChooserTheme.field, traits)
+            assertButton(remove, color: rgb(0xffffff), bordered: true, traits)
             XCTAssertEqual(remove.frame.width, 48, accuracy: 0.5)
             XCTAssertGreaterThanOrEqual(remove.frame.height, 48)
             let removeTitle = try XCTUnwrap(remove.titleLabel)
@@ -382,21 +430,17 @@ final class ChooserModelTests: XCTestCase {
         let add = try XCTUnwrap(viewByID(UIButton.self, "server.add", in: view))
         let cancel = try XCTUnwrap(viewByID(UIButton.self, "server.cancel", in: view))
         for button in [add, cancel] {
-            XCTAssertEqual(button.layer.borderWidth, 1)
-            XCTAssertEqual(button.layer.cornerRadius, 6)
-            assertBorder(button, ChooserTheme.border, traits)
-            assertColor(button.backgroundColor, ChooserTheme.field, traits)
+            assertButton(button, color: rgb(0xffffff), bordered: true, traits)
+            try assertPixel(.zero, of: button, in: view, ChooserTheme.background)
             XCTAssertGreaterThanOrEqual(button.frame.height, 48)
             let buttonTitle = try XCTUnwrap(button.titleLabel)
             XCTAssertEqual(labelFont(buttonTitle).fontName, expectedFont(16, .semibold, traits).fontName)
             assertColor(labelColor(buttonTitle), ChooserTheme.text, traits)
         }
         let submit = try XCTUnwrap(viewByID(UIButton.self, "server.open", in: view))
-        assertColor(submit.backgroundColor, ChooserTheme.accent, traits)
+        assertButton(submit, color: rgb(0x096b4b), bordered: false, traits)
         assertColor(labelColor(try XCTUnwrap(submit.titleLabel)), ChooserTheme.accentText, traits)
         assertColor(labelColor(try XCTUnwrap(submit.titleLabel)), rgb(0xffffff), traits)
-        XCTAssertEqual(submit.layer.cornerRadius, 6)
-        XCTAssertEqual(submit.layer.borderWidth, 0)
         XCTAssertGreaterThanOrEqual(submit.frame.height, 48)
         XCTAssertFalse(cancel.isHidden)
 
@@ -820,6 +864,8 @@ final class ChooserModelTests: XCTestCase {
 
         nameField.becomeFirstResponder()
         view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        scroll.setContentOffset(.zero, animated: false)
         XCTAssertTrue(nameField.isFirstResponder)
         XCTAssertFalse(ring.isHidden)
         XCTAssertFalse(scroll.bounds.contains(urlField.convert(urlField.bounds, to: scroll)),
@@ -921,10 +967,10 @@ final class ChooserModelTests: XCTestCase {
         let lightURLBorder = components(UIColor(cgColor: try XCTUnwrap(urlField.layer.borderColor)), lightTraits)
         let lightRingBorder = components(UIColor(cgColor: try XCTUnwrap(ring.layer.borderColor)), lightTraits)
         let initialSelect = try XCTUnwrap(viewsByID(UIButton.self, "server.recent", in: view).first)
-        let lightRowBorder = components(UIColor(cgColor: try XCTUnwrap(initialSelect.layer.borderColor)), lightTraits)
         assertBorder(urlField, rgb(0xc5cbd2), lightTraits)
         assertBorder(ring, rgb(0x096b4b), lightTraits)
-        assertBorder(initialSelect, rgb(0xc5cbd2), lightTraits)
+        assertButton(initialSelect, color: rgb(0xffffff), bordered: true, lightTraits)
+        try assertPixel(CGPoint(x: 4, y: 24), of: initialSelect, in: view, rgb(0xffffff))
 
         chooser.overrideUserInterfaceStyle = .dark
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
@@ -944,15 +990,15 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertNotEqual(darkURLBorder, lightURLBorder)
         XCTAssertNotEqual(darkRingBorder, lightRingBorder)
         let darkAdd = try XCTUnwrap(viewByID(UIButton.self, "server.add", in: view))
-        assertBorder(darkAdd, rgb(0x50585e), darkTraits)
+        assertButton(darkAdd, color: rgb(0x20262a), bordered: true, darkTraits)
+        try assertPixel(CGPoint(x: 4, y: 24), of: darkAdd, in: view, rgb(0x20262a), settlingFor: 2)
         let darkSelects = viewsByID(UIButton.self, "server.recent", in: view)
         let darkRemoves = viewsByID(UIButton.self, "server.recent.remove", in: view)
         XCTAssertEqual(darkSelects.count, 2)
         XCTAssertEqual(darkRemoves.count, 2)
         for rowButton in darkSelects + darkRemoves {
-            assertBorder(rowButton, rgb(0x50585e), darkTraits)
-            let darkRowBorder = components(UIColor(cgColor: try XCTUnwrap(rowButton.layer.borderColor)), darkTraits)
-            XCTAssertNotEqual(darkRowBorder, lightRowBorder)
+            assertButton(rowButton, color: rgb(0x20262a), bordered: true, darkTraits)
+            try assertPixel(CGPoint(x: 4, y: 24), of: rowButton, in: view, rgb(0x20262a), settlingFor: 2)
         }
 
         let dark = try mountChooser(width: 402, height: 700, style: .dark)
@@ -967,8 +1013,7 @@ final class ChooserModelTests: XCTestCase {
         assertBorder(darkURL, ChooserTheme.border, freshDarkTraits)
         assertBorder(darkURL, rgb(0x50585e), freshDarkTraits)
         let darkSubmit = try XCTUnwrap(viewByID(UIButton.self, "server.open", in: darkView))
-        assertColor(darkSubmit.backgroundColor, ChooserTheme.accent, freshDarkTraits)
-        assertColor(darkSubmit.backgroundColor, rgb(0x82d8b0), freshDarkTraits)
+        assertButton(darkSubmit, color: rgb(0x82d8b0), bordered: false, freshDarkTraits)
         assertColor(labelColor(try XCTUnwrap(darkSubmit.titleLabel)), ChooserTheme.accentText, freshDarkTraits)
         assertColor(labelColor(try XCTUnwrap(darkSubmit.titleLabel)), rgb(0x10271e), freshDarkTraits)
     }
