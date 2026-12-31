@@ -334,7 +334,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
             label.font = body
             label.textColor = ChooserTheme.text
         }
-        heading.font = scaledFont(20, .semibold)
+        heading.font = scaledFont(20, .bold)
         heading.textColor = ChooserTheme.text
         serverName.font = scaledFont(16, .semibold)
         serverName.textColor = ChooserTheme.text
