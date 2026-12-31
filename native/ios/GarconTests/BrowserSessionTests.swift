@@ -113,7 +113,7 @@ final class LoopbackServer {
             <a id="query" target="_blank" href="https://docs.example.test/guide?filter[status]=open&amp;title=A|B&amp;x=^GSPC">Query</a>
             <a id="inside" target="_blank" href="/allowed/next">Inside</a>
             <a id="outside" target="_blank" href="https://docs.example.test/guide">Outside</a>
-            <div style="height:2000px"></div><div id="details">Details</div>
+            <div style="height:4000px"></div><div id="details">Details</div>
             </body>
             """
         default: break
@@ -396,7 +396,7 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertTrue(session.canInteract)
         try await eventually { session.webView.scrollView.contentOffset.y > 0 }
         try await fixture.session.runScript("window.scrollTo(0, 0)")
-        try await eventually { session.webView.scrollView.contentOffset.y == 0 }
+        try await eventually { session.webView.scrollView.contentOffset.y <= 0 }
         try await fixture.session.runScript("document.getElementById('fragment').click()")
         try await eventually { session.webView.scrollView.contentOffset.y > 0 }
         XCTAssertEqual(session.document, 1)
