@@ -15,6 +15,7 @@ final class SceneController: UIViewController {
 
     let id: String
     private let app: AppDelegate
+    private let sessionTimeout: Duration
     private let chooser = ChooserViewController()
     private let cover = UIView()
     private var candidate: Attempt?
@@ -34,7 +35,8 @@ final class SceneController: UIViewController {
         return live
     }
 
-    init(app: AppDelegate, id: String) {
+    init(app: AppDelegate, id: String, sessionTimeout: Duration = .seconds(10)) {
+        self.sessionTimeout = sessionTimeout
         self.app = app
         self.id = id
         super.init(nibName: nil, bundle: nil)
@@ -203,7 +205,7 @@ final class SceneController: UIViewController {
         retryTarget = target
         presentChooser(.connecting)
         do {
-            let session = try BrowserSession(deployment: target.deployment)
+            let session = try BrowserSession(deployment: target.deployment, timeout: sessionTimeout)
             candidate = Attempt(session: session, target: target)
             session.onEvent = { [weak self] sender, event in self?.receive(event, from: sender) }
             let page = session.webView

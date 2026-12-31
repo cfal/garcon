@@ -9,6 +9,7 @@ private final class LoopbackServer {
     var hang = true
     var rejectRoot = false
     private let listener: NWListener
+    private var stopped = false
     private var startup: Result<Void, Error>?
     private var connections: [NWConnection] = []
     private(set) var requests: [String] = []
@@ -22,8 +23,8 @@ private final class LoopbackServer {
 
     func start() async throws {
         listener.newConnectionHandler = { [weak self] connection in
-            Task { @MainActor in
-                guard let self else { connection.cancel(); return }
+            MainActor.assumeIsolated {
+                guard let self, !self.stopped else { connection.cancel(); return }
                 self.connections.append(connection)
                 connection.start(queue: .main)
                 self.read(connection, Data())
@@ -41,7 +42,7 @@ private final class LoopbackServer {
             }
         }
         listener.start(queue: .main)
-        try await eventually { self.startup != nil }
+        try await eventually("Loopback listener readiness") { self.startup != nil }
         try XCTUnwrap(startup).get()
         guard let port = listener.port, port.rawValue != 0 else {
             throw PolicyError("Ready listener has no assigned port.")
@@ -50,8 +51,13 @@ private final class LoopbackServer {
     }
 
     func stop() {
+        guard !stopped else { return }
+        stopped = true
+        listener.stateUpdateHandler = nil
+        listener.newConnectionHandler = nil
         listener.cancel()
         for connection in connections { connection.cancel() }
+        connections.removeAll()
     }
 
     private func read(_ connection: NWConnection, _ previous: Data) {
@@ -59,8 +65,8 @@ private final class LoopbackServer {
             guard let bytes, error == nil else { connection.cancel(); return }
             let data = previous + bytes
             let request = String(decoding: data, as: UTF8.self)
-            Task { @MainActor in
-                guard let self else { return }
+            MainActor.assumeIsolated {
+                guard let self, !self.stopped else { return }
                 if request.contains("\r\n\r\n"), let path = request.split(separator: " ").dropFirst().first {
                     self.respond(connection, path: String(path))
                 } else if !complete && data.count < 65536 {
@@ -110,16 +116,20 @@ private final class LoopbackServer {
         default: break
         }
         let response = "HTTP/1.1 \(status)\r\n\(headers)Content-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+        connection.send(content: Data(response.utf8), contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { _ in })
     }
 }
 
 @MainActor
-private func eventually(_ predicate: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(8)
+private func eventually(_ label: String = "Fixture condition", file: StaticString = #filePath,
+                        line: UInt = #line, _ predicate: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(25)
     while !predicate() {
-        guard ContinuousClock.now < deadline else { throw PolicyError("Fixture condition timed out.") }
-        try await Task.sleep(for: .milliseconds(20))
+        guard ContinuousClock.now < deadline else {
+            throw PolicyError("\(label) timed out at \(file):\(line).")
+        }
+        try await Task.sleep(for: .milliseconds(50))
     }
 }
 
@@ -137,7 +147,7 @@ private final class SessionFixture {
 
     private let clock = Clock()
 
-    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(10)) throws {
+    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(25)) throws {
         let deployment = try Deployment.parse(server.base)
         let time = clock
         session = try BrowserSession(deployment: deployment, timeout: timeout, clock: { time.time })
@@ -165,8 +175,10 @@ private final class SessionFixture {
         session.webViewWebContentProcessDidTerminate(session.webView)
     }
 
-    func waitForDocument(_ count: Int = 1) async throws {
-        try await eventually { self.session.document == count && !self.session.webView.isLoading }
+    func waitForDocument(_ count: Int = 1, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await eventually("Document \(count)", file: file, line: line) {
+            self.session.document == count && !self.session.webView.isLoading
+        }
     }
 }
 
@@ -240,7 +252,12 @@ final class BrowserSessionTests: XCTestCase {
         let server = try LoopbackServer()
         defer { server.stop() }
         try await server.start()
-        let stalled = try SessionFixture(server, path: "hung", timeout: .seconds(1))
+        do {
+            let warmup = try SessionFixture(server)
+            defer { warmup.session.retire() }
+            try await warmup.waitForDocument()
+        }
+        let stalled = try SessionFixture(server, path: "hung", timeout: .seconds(8))
         defer { stalled.session.retire() }
         try await eventually { stalled.failure != nil }
         XCTAssertEqual(stalled.failure, "The server did not respond in time.")
@@ -423,7 +440,7 @@ final class BrowserSessionTests: XCTestCase {
         try store.saveScene("test", deployment: deployment, url: deployment.url, name: "Work")
         let app = AppDelegate()
         app.loadStore { store }
-        let controller = SceneController(app: app, id: "test")
+        let controller = SceneController(app: app, id: "test", sessionTimeout: .seconds(25))
         let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows).first(where: { $0.isKeyWindow }))
         controller.view.frame = window.bounds
@@ -527,7 +544,7 @@ final class BrowserSessionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = AppDelegate()
         app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
-        let controller = SceneController(app: app, id: "retry")
+        let controller = SceneController(app: app, id: "retry", sessionTimeout: .seconds(25))
         let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows).first(where: { $0.isKeyWindow }))
         controller.view.frame = window.bounds

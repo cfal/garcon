@@ -30,6 +30,8 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.keyboardLayoutGuide.followsUndockedKeyboard = false
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
         view.backgroundColor = ChooserTheme.background
         view.tintColor = ChooserTheme.accent
         view.accessibilityViewIsModal = true
