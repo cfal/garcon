@@ -22,7 +22,7 @@ struct ChooserView: View {
                     }
                     if state.model.status == .selection {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("Open") { submit() }
+                            Button("Open") { perform(.submit) }
                                 .fontWeight(.semibold)
                                 .disabled(!state.model.canSubmit)
                                 .accessibilityLabel("Open server")
@@ -36,7 +36,11 @@ struct ChooserView: View {
         }
         .tint(Color(uiColor: ChooserTheme.accent))
         .onChange(of: state.model.status) { _, status in
-            UIAccessibility.post(notification: .screenChanged, argument: announcement(status))
+            switch status {
+            case .selection: break
+            case .connecting: announce("Connecting")
+            case .failed(let reason): announce("Connection not ready. \(reason)")
+            }
         }
     }
 
@@ -76,7 +80,6 @@ struct ChooserView: View {
                             state.model.enterURL("")
                             focused = .url
                         }
-                        .disabled(state.model.storageError != nil)
                     }
                 }
                 Section {
@@ -102,7 +105,7 @@ struct ChooserView: View {
                 }
             }
             .submitLabel(.go)
-            .onSubmit { submit() }
+            .onSubmit { perform(.submit) }
         case .connecting:
             statusView {
                 VStack {
@@ -137,13 +140,7 @@ struct ChooserView: View {
         Button("Remove", role: .destructive) { perform(.remove(server)) }
     }
 
-    private func announcement(_ status: ChooserModel.Status) -> String? {
-        switch status {
-        case .selection: nil
-        case .connecting: "Connecting"
-        case .failed(let reason): "Connection not ready. \(reason)"
-        }
-    }
+    private func announce(_ text: String) { UIAccessibility.post(notification: .announcement, argument: text) }
 
     private var url: Binding<String> {
         Binding(get: { state.model.url }, set: { if $0 != state.model.url { state.model.enterURL($0) } })
@@ -154,12 +151,6 @@ struct ChooserView: View {
     private var deployment: Deployment? { try? Deployment.parse(state.model.url) }
     private var serverName: String { state.model.name.isEmpty ? (deployment?.url.hostText ?? state.model.url) : state.model.name }
     private var serverURL: String { deployment?.url.text ?? state.model.url }
-    private func submit() {
-        guard state.model.canSubmit else { return }
-        focused = nil
-        perform(.submit)
-    }
-
     private func perform(_ action: ChooserViewController.Action) { state.performAction?(action) }
 }
 
@@ -176,9 +167,4 @@ struct ChooserView: View {
 
     init() { super.init(rootView: ChooserView(state: ChooserState())) }
     required init?(coder: NSCoder) { return nil }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.accessibilityViewIsModal = true
-    }
 }
