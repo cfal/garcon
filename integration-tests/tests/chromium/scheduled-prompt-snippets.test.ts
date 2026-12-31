@@ -53,8 +53,11 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await capture('desktop-options');
     await editor.getByRole('tab', { name: 'Prompt' }).click();
     const prompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
-    await prompt.fill('Before selected after');
-    await prompt.evaluate(element => (element as HTMLTextAreaElement).setSelectionRange(7, 15));
+    await prompt.press('Control+a');
+    await prompt.pressSequentially('Before selected after');
+    await prompt.press('Control+Home');
+    for (let i = 0; i < 7; i++) await prompt.press('ArrowRight');
+    for (let i = 0; i < 8; i++) await prompt.press('Shift+ArrowRight');
     await editor.getByRole('button', { name: 'Snippets', exact: true }).click();
     let palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
     await palette.waitFor();
@@ -63,17 +66,22 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     const args = page.getByRole('dialog', { name: 'Arguments for /snippet daily-review', exact: true });
     await browserExpect(args.getByRole('textbox', { name: 'Arguments', exact: true })).toHaveValue('open pull requests');
     await args.getByRole('button', { name: 'Insert snippet', exact: true }).click();
-    await browserExpect(prompt).toHaveValue(/Before Review open pull requests in .* for \{\{chat_id\}\}\. Keep \\\{\{chat_id\}\} literal\. after/);
+    await browserExpect(prompt).toHaveText(/Before Review open pull requests in .* for \{\{chat_id\}\}\. Keep \\\{\{chat_id\}\} literal\. after/);
     await browserExpect(prompt).toBeFocused();
-    const newChatText = await prompt.inputValue();
-    expect(await prompt.evaluate(element => (element as HTMLTextAreaElement).selectionStart)).toBe(newChatText.length - ' after'.length);
+    const newChatText = await prompt.innerText();
+    await page.keyboard.type('!');
+    await browserExpect(prompt).toHaveText(newChatText.replace(/ after$/, '! after'));
+    await prompt.press('Control+z');
+    await prompt.press('Control+z');
+    await browserExpect(prompt).toHaveText('Before selected after');
+    await prompt.press('Control+y');
     expect((await client.listChats()).sessions.length).toBe(1);
     phase('checking catalog editing preserves the scheduled draft');
     await editor.getByRole('button', { name: 'Snippets', exact: true }).click();
     await palette.getByRole('button', { name: 'Edit snippets', exact: true }).click();
     const catalog = page.getByRole('dialog', { name: 'Snippets', exact: true });
     await catalog.getByRole('button', { name: 'Close', exact: true }).click();
-    await browserExpect(prompt).toHaveValue(newChatText);
+    await browserExpect(prompt).toHaveText(newChatText);
     await browserExpect(prompt).toBeFocused();
 
     phase('checking existing-chat inline insertion and save');
@@ -84,7 +92,8 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await picker.getByText('Daily code review', { exact: true }).click();
     await editor.getByRole('tab', { name: 'Prompt' }).click();
     const existingPrompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
-    await existingPrompt.fill(';;');
+    await existingPrompt.press('Control+a');
+    await existingPrompt.pressSequentially(';;');
     palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
     await palette.getByRole('combobox').fill('daily-review');
     await palette.getByRole('combobox').press('Enter');
@@ -100,14 +109,14 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     try {
       await expansionEntered.promise;
       await browserExpect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-      const submitted = await existingPrompt.inputValue();
-    await existingPrompt.press('Control+End');
-    await existingPrompt.press('Control+Enter');
+      await browserExpect(existingPrompt).toHaveAttribute('aria-readonly', 'true');
+      await existingPrompt.press('Control+End');
+      await existingPrompt.press('Control+Enter');
       expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
     } finally {
       releaseExpansion.resolve(undefined);
     }
-    await browserExpect(existingPrompt).toHaveValue(`Review recent changes in ${integration.executionDirs.project} for {{chat_id}}. Keep \\{{chat_id}} literal.`);
+    await browserExpect(existingPrompt).toHaveText(`Review recent changes in ${integration.executionDirs.project} for {{chat_id}}. Keep \\{{chat_id}} literal.`);
     await page.unroute('**/api/v1/snippets/expand');
     await editor.getByRole('tab', { name: 'Destination' }).click();
     await editor.getByText('Skip', { exact: true }).click();
@@ -152,13 +161,13 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
       }
       await route.continue();
     });
-    const submitted = await existingPrompt.inputValue();
+    const submitted = await existingPrompt.innerText();
     await existingPrompt.press('Control+End');
     await existingPrompt.press('Control+Enter');
     try {
       await saveEntered.promise;
       await page.keyboard.type(' later');
-      await browserExpect(existingPrompt).toHaveValue(submitted + ' later');
+      await browserExpect(existingPrompt).toHaveText(submitted + ' later');
       await page.keyboard.press('Escape');
       await browserExpect(editor).toBeVisible();
     } finally {
@@ -166,8 +175,9 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     }
     const edited = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true });
     await browserExpect(edited.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
-    await browserExpect(edited.locator('#scheduled-prompt-text')).toHaveValue(submitted + ' later');
-    await edited.locator('#scheduled-prompt-text').fill(submitted);
+    await browserExpect(edited.locator('#scheduled-prompt-text')).toHaveText(submitted + ' later');
+    await edited.locator('#scheduled-prompt-text').press('Control+a');
+    await edited.locator('#scheduled-prompt-text').pressSequentially(submitted);
     await browserExpect(edited.getByText('Saved', { exact: true })).toBeAttached();
     await page.getByRole('button', { name: 'Back to scheduled prompts' }).click();
     await list.waitFor();
@@ -178,7 +188,7 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     expect(saved.schedule.type).toBe('recurring');
     await page.getByRole('button', { name: /^Edit / }).click();
     const reopened = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true });
-    await browserExpect(reopened.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(saved.prompt);
+    await browserExpect(reopened.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveText(saved.prompt);
     await reopened.getByRole('tab', { name: 'Destination' }).click();
     await reopened.getByText('New chat', { exact: true }).click();
     await reopened.locator('#scheduled-project-path').fill('.');
@@ -186,9 +196,16 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     const directoryPicker = page.getByRole('dialog', { name: 'Select Directory', exact: true });
     if (await directoryPicker.isVisible()) await directoryPicker.getByRole('button', { name: 'Cancel', exact: true }).click();
     await reopened.getByRole('tab', { name: 'Prompt' }).click();
-    await reopened.getByRole('textbox', { name: 'Prompt', exact: true }).fill(newChatText);
+    await reopened.getByRole('textbox', { name: 'Prompt', exact: true }).press('Control+a');
+    await reopened.getByRole('textbox', { name: 'Prompt', exact: true }).pressSequentially(newChatText);
     await browserExpect(reopened.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
-    await reopened.getByRole('button', { name: 'Save', exact: true }).click();
+    await reopened.getByRole('button', { name: 'Editor settings' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Vim mode' }).click();
+    await page.keyboard.press('Escape');
+    await reopened.locator('.cm-vim-panel').waitFor();
+    await reopened.locator('.cm-content').focus();
+    await page.keyboard.type(':w');
+    await page.keyboard.press('Enter');
     await browserExpect(reopened.getByText('Saved', { exact: true })).toBeAttached();
     await reopened.getByRole('button', { name: 'Back to scheduled prompts' }).click();
     const resaved = (await client.getScheduledPrompts()).prompts[0];

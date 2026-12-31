@@ -27,6 +27,7 @@ export async function waitForDialogAnimations(dialog: Locator): Promise<void> {
     await Promise.all(
       element
         .getAnimations({ subtree: true })
+        .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
         .map((animation) => animation.finished.catch(() => undefined)),
     );
   });

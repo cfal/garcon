@@ -1,3 +1,4 @@
+import { pasteEditorText } from '../../support/lightpanda-preambles.js';
 import { describe, expect, test } from 'bun:test';
 import type { Page } from 'puppeteer-core';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
@@ -104,7 +105,7 @@ describe('Lightpanda minute scheduling', () => {
       });
       await tab(fixture.page, 'Prompt');
       await fixture.page.waitForSelector('#scheduled-prompt-text');
-      await app.fill('#scheduled-prompt-text', 'Synthetic five-minute follow-up.');
+      await pasteEditorText(fixture, '#scheduled-prompt-text', 'Synthetic five-minute follow-up.');
       await app.waitForButtonEnabled('Save');
       await fixture.page.$eval('#scheduled-prompt-text', (element) => {
         element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
@@ -185,8 +186,7 @@ describe('Lightpanda minute scheduling', () => {
         'Scheduled beta rules',
       ]);
       await tab(fixture.page, 'Prompt');
-      await app.fill(
-        '#scheduled-prompt-text',
+      await pasteEditorText(fixture, '#scheduled-prompt-text',
         'Synthetic scheduled preamble task.',
       );
 

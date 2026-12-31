@@ -111,6 +111,8 @@ const SAMPLES = {
 	},
 	sidebarSortMode: { default: 'recent', valid: 'manual', invalid: 'chronological' },
 	sidebarSearchResultSort: { default: 'relevance', valid: 'activity', invalid: 'oldest' },
+	textEditorWordWrap: { default: true, valid: false, invalid: 'true' },
+	textEditorLineNumbers: { default: false, valid: true, invalid: 'true' },
 	codeEditorWordWrap: { default: false, valid: true, invalid: 'true' },
 	codeEditorVimMode: { default: false, valid: true, invalid: 'true' },
 	codeEditorLineNumbers: { default: true, valid: false, invalid: 'true' },

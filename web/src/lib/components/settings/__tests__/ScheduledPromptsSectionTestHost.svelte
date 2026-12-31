@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { getThemeProfile } from '$lib/theme/themes.js';
+	import { setThemeRuntime } from '$lib/context';
+	setThemeRuntime({ profile: getThemeProfile('phosphor-light') });
 	import { onDestroy } from 'svelte';
 	import { setMinuteClock } from '$lib/context';
 	import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';

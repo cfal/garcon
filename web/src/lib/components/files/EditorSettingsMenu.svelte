@@ -18,7 +18,10 @@
 	import { TYPOGRAPHY_SIZE_OPTIONS, parseFontSizePreference } from '$lib/theme/typography.js';
 	import * as m from '$lib/paraglide/messages.js';
 
+	let { text = false }: { text?: boolean } = $props();
 	const localSettings = getLocalSettings();
+	const wordWrap = $derived(text ? 'textEditorWordWrap' : 'codeEditorWordWrap');
+	const lineNumbers = $derived(text ? 'textEditorLineNumbers' : 'codeEditorLineNumbers');
 	const narrow = new MediaQuery('(max-width: 640px)');
 	let trigger = $state<HTMLElement | null>(null);
 </script>
@@ -62,14 +65,14 @@
 		</DropdownMenuSub>
 		<DropdownMenuSeparator />
 		<DropdownMenuCheckboxItem
-			checked={localSettings.codeEditorWordWrap}
-			onCheckedChange={(value) => localSettings.set('codeEditorWordWrap', value)}
+			checked={localSettings[wordWrap]}
+			onCheckedChange={(value) => localSettings.set(wordWrap, value)}
 			closeOnSelect={false}
 			>{m.settings_appearance_settings_code_editor_word_wrap_label()}</DropdownMenuCheckboxItem
 		>
 		<DropdownMenuCheckboxItem
-			checked={localSettings.codeEditorLineNumbers}
-			onCheckedChange={(value) => localSettings.set('codeEditorLineNumbers', value)}
+			checked={localSettings[lineNumbers]}
+			onCheckedChange={(value) => localSettings.set(lineNumbers, value)}
 			closeOnSelect={false}
 			>{m.settings_appearance_settings_code_editor_line_numbers_label()}</DropdownMenuCheckboxItem
 		>

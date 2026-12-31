@@ -15,6 +15,16 @@ function loadVim(): Promise<VimModule> {
 	}));
 }
 
+function hasPendingCommand(input: import('@replit/codemirror-vim').InputStateInterface) {
+	return Boolean(
+		input.operator ||
+		input.keyBuffer.length ||
+		input.prefixRepeat.length ||
+		input.motionRepeat.length ||
+		input.registerName,
+	);
+}
+
 export class FileVimMode {
 	static #latestClipboardRequestId = 0;
 	readonly compartment = new Compartment();
@@ -63,7 +73,9 @@ export class FileVimMode {
 			})
 			.catch((error: unknown) => {
 				if (generation === this.#generation && view === this.host.getView()) {
-					this.error = m.editor_vim_load_failed_detail({ detail: error instanceof Error ? error.message : String(error) });
+					this.error = m.editor_vim_load_failed_detail({
+						detail: error instanceof Error ? error.message : String(error),
+					});
 				}
 			});
 	}
@@ -86,14 +98,27 @@ export class FileVimMode {
 			});
 	}
 
-	ownsKey(event: KeyboardEvent): boolean {
+	ownsKey(event: KeyboardEvent, closeFromNormal = false): boolean {
 		const view = this.host.getView();
 		if (!view) return false;
 		const adapter = this.#module?.getCM(view);
 		if (!adapter || !(event.target instanceof HTMLElement)) return false;
 		if (!view.contentDOM.contains(event.target) && !event.target.closest('.cm-vim-panel'))
 			return false;
-		if (event.key === 'Escape') return true;
+		if (event.key === 'Escape') {
+			const vim = adapter.state.vim;
+			return (
+				!closeFromNormal ||
+				Boolean(
+					event.target.closest('.cm-vim-panel') ||
+					(vim &&
+						(vim.insertMode ||
+							vim.visualMode ||
+							vim.searchState_?.getOverlay() ||
+							hasPendingCommand(vim.inputState))),
+				)
+			);
+		}
 		if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return false;
 
 		const key = event.key.toLowerCase();

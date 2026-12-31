@@ -17,6 +17,8 @@ Garcon theo ngôn ngữ của trình duyệt và dùng tiếng Anh khi chưa có
 
 Việc đổi một tùy chọn Ứng dụng trên laptop của bạn không cấu hình cho điện thoại hay hồ sơ trình duyệt khác. Xóa dữ liệu trang web có thể xóa luôn những tùy chọn này cùng các bản nháp khôi phục cục bộ.
 
+Dùng biểu tượng bánh răng trong trình sửa tệp, quy trình, lời dẫn hoặc lời nhắc đã lên lịch để đổi cỡ chữ và chế độ Vim cho tất cả trình sửa. Lời dẫn văn bản và lời nhắc đã lên lịch dùng chung cài đặt riêng cho ngắt dòng (mặc định bật) và số dòng (mặc định tắt). Lời dẫn Python dùng cài đặt mã.
+
 ## Máy chủ {#server}
 
 | Mục | Các điều khiển |

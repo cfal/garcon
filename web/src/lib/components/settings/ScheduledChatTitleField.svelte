@@ -1,5 +1,7 @@
 <script lang="ts">
-	import TemplateVariableMenu from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
+	import TemplateVariableMenu, {
+		captureInput,
+	} from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
 	import { RUNTIME_TEMPLATE_VARIABLES } from '$shared/template-tokens';
 	import type { ScheduledPromptFormState } from './scheduled-prompt-form-state.svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -32,8 +34,7 @@
 			/>
 			<TemplateVariableMenu
 				variables={RUNTIME_TEMPLATE_VARIABLES}
-				getInput={() => input}
-				onInsert={(value) => (form.customTitleTemplate = value)}
+				captureInsert={() => captureInput(input)}
 			/>
 		</div>
 		{#if visibleError}

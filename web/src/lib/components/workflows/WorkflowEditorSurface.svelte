@@ -52,13 +52,7 @@
 					draft.showSource({ bundleDigest: '', relativeFile: path, line: 1 }, presentation)}
 			/>
 		{:else}
-			<WorkflowSourceEditor
-				view={draft.view}
-				{host}
-				primary
-				wrapNarrow
-				label={m.workflow_source_label()}
-			/>
+			<WorkflowSourceEditor view={draft.view} {host} primary label={m.workflow_source_label()} />
 		{/if}
 	</div>
 	<WorkflowEditorStatusBar session={draft} onNavigate={showSourceRef} />

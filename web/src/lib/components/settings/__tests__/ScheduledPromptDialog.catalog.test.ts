@@ -1,3 +1,6 @@
+import { tick } from 'svelte';
+import { getThemeProfile } from '$lib/theme/themes.js';
+import { EditorView } from '@codemirror/view';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -52,6 +55,7 @@ vi.mock('$lib/context', async (original) => ({
 	getLocalSettings: () => settings,
 	getChatSessions: () => sessions,
 	getAppShell: () => shell,
+	getThemeRuntime: () => ({ profile: getThemeProfile('phosphor-light') }),
 	getSnippets: () => snippets,
 	getPreambles: () => preambles,
 }));
@@ -150,9 +154,7 @@ it('allows cold existing remote schedules without waiting for inventory and reta
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true),
 	);
 	expect(screen.getByRole('button', { name: 'Insert variable' })).toBeTruthy();
-	expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' }).value).toBe(
-		prompt.prompt,
-	);
+	expect(promptText(await screen.findByRole('textbox', { name: 'Prompt' }))).toBe(prompt.prompt);
 });
 
 it('cancels pending scheduled snippets when the same target changes execution policy', async () => {
@@ -181,16 +183,16 @@ it('cancels pending scheduled snippets when the same target changes execution po
 		expandedText: 'Must not replace the command draft',
 	});
 	await pending.promise;
-	const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
-	expect(input.value).toBe(prompt.prompt);
-	expect(input.readOnly).toBe(false);
+	const input = await screen.findByRole('textbox', { name: 'Prompt' });
+	expect(promptText(input)).toBe(prompt.prompt);
+	expect(EditorView.findFromDOM(input)!.state.readOnly).toBe(false);
 });
 
 it('ignores composing save shortcuts while the schedule is valid', async () => {
 	const { onSave } = await renderExistingSchedule();
 	const save = await screen.findByRole<HTMLButtonElement>('button', { name: 'Save' });
 	await waitFor(() => expect(save.disabled).toBe(false));
-	const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	const input = await screen.findByRole('textbox', { name: 'Prompt' });
 	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, isComposing: true });
 	await fireEvent.keyDown(input, { key: 'Enter', metaKey: true, keyCode: 229 });
 	expect(onSave).not.toHaveBeenCalled();
@@ -214,7 +216,7 @@ it('retains fields but blocks click and keyboard retries after unknown creation'
 		onClose: vi.fn(),
 	});
 	const draft = await screen.findByRole('textbox', { name: 'Prompt' });
-	await fireEvent.input(draft, { target: { value: prompt.prompt } });
+	await replacePrompt(draft, prompt.prompt);
 	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
 	await fireEvent.input(screen.getByLabelText('Date'), { target: { value: '2099-01-02' } });
 	await fireEvent.click(screen.getByRole('tab', { name: 'Prompt' }));
@@ -226,8 +228,8 @@ it('retains fields but blocks click and keyboard retries after unknown creation'
 	await fireEvent.click(save);
 	await screen.findByText('Check Scheduled prompts before creating another.');
 	expect(save.disabled).toBe(true);
-	const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
-	expect(input.value).toBe(prompt.prompt);
+	const input = await screen.findByRole('textbox', { name: 'Prompt' });
+	expect(promptText(input)).toBe(prompt.prompt);
 	await fireEvent.click(save);
 	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
 	await fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
@@ -242,7 +244,7 @@ function renderEditor(prompt: ScheduledPrompt, mutations: ScheduledPromptsStoreD
 		request: { kind: 'edit', initialPrompt: prompt },
 		onClose: vi.fn(),
 	});
-	return screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	return screen.findByRole('textbox', { name: 'Prompt' });
 }
 
 it('preserves the draft on pause and blocks stale edits after another client changes the task', async () => {
@@ -254,12 +256,12 @@ it('preserves the draft on pause and blocks stale edits after another client cha
 	}));
 	const update = vi.fn();
 	const input = await renderEditor(prompt, { setEnabled, update });
-	await fireEvent.input(input, { target: { value: 'Unsaved text' } });
+	await replacePrompt(input, 'Unsaved text');
 	const toggle = screen.getByRole('switch');
 	await fireEvent.click(toggle);
 	await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
 	expect(setEnabled).toHaveBeenCalledWith({ expectedRevision: 1, id: prompt.id, enabled: false });
-	expect(input.value).toBe('Unsaved text');
+	expect(promptText(input)).toBe('Unsaved text');
 	const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
 	prompts.applySnapshot({ revision: 3, prompts: [{ ...paused }], runLog: [] });
 	await waitFor(() => expect(save.disabled).toBe(false));
@@ -269,11 +271,13 @@ it('preserves the draft on pause and blocks stale edits after another client cha
 		runLog: [],
 	});
 	await waitFor(() => expect(save.disabled).toBe(true));
-	expect(input.value).toBe('Unsaved text');
+	expect(promptText(input)).toBe('Unsaved text');
 	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
 	expect(update).not.toHaveBeenCalled();
 	await fireEvent.click(screen.getByRole('button', { name: 'Discard edits and reload' }));
-	await waitFor(() => expect(input.value).toBe('External edit'));
+	await waitFor(() =>
+		expect(screen.getByRole('textbox', { name: 'Prompt' }).textContent).toBe('External edit'),
+	);
 	prompts.applySnapshot({ revision: 5, prompts: [], runLog: [] });
 	expect(await screen.findByText(/has been removed or has already run/)).toBeTruthy();
 	expect(save.disabled).toBe(true);
@@ -286,7 +290,7 @@ it('does not accept an external edit that overtakes the pause response', async (
 	const setEnabled = vi.fn(() => pending.promise);
 	const update = vi.fn();
 	const input = await renderEditor(prompt, { setEnabled, update });
-	await fireEvent.input(input, { target: { value: 'Unsaved text' } });
+	await replacePrompt(input, 'Unsaved text');
 	const toggle = screen.getByRole<HTMLButtonElement>('switch');
 	await fireEvent.click(toggle);
 	expect(toggle.disabled).toBe(true);
@@ -302,7 +306,7 @@ it('does not accept an external edit that overtakes the pause response', async (
 	});
 	pending.resolve({ success: true, snapshot: { revision: 2, prompts: [paused], runLog: [] } });
 	expect(await screen.findByRole('button', { name: 'Discard edits and reload' })).toBeTruthy();
-	expect(input.value).toBe('Unsaved text');
+	expect(promptText(input)).toBe('Unsaved text');
 	expect(prompts.prompts[0].prompt).toBe('Other edit');
 });
 
@@ -311,18 +315,18 @@ it('preserves draft fields on a refused resume and guards removal confirmation a
 	const remove = vi.fn();
 	const setEnabled = vi.fn().mockRejectedValue(new Error('Cannot resume this task'));
 	const input = await renderEditor(prompt, { remove, setEnabled });
-	await fireEvent.input(input, { target: { value: '' } });
+	await replacePrompt(input, '');
 	await fireEvent.click(screen.getByRole('switch'));
 	expect(await screen.findByText('Cannot resume this task')).toBeTruthy();
 	expect(screen.getByRole('button', { name: /Still needed: a prompt/ })).toBeTruthy();
-	await fireEvent.input(input, { target: { value: 'Restored' } });
+	await replacePrompt(input, 'Restored');
 	expect(screen.queryByText('Cannot resume this task')).toBeNull();
-	await fireEvent.input(input, { target: { value: '' } });
+	await replacePrompt(input, '');
 	const removeButton = screen.getByRole('button', { name: 'Remove prompt' });
 	await fireEvent.click(removeButton);
 	const dialog = () => screen.findByRole('dialog', { name: 'Remove Scheduled Prompt' });
 	await fireEvent.click(within(await dialog()).getByRole('button', { name: 'Cancel' }));
-	expect(input.value).toBe('');
+	expect(promptText(input)).toBe('');
 	await fireEvent.click(removeButton);
 	const confirm = within(await dialog()).getByRole<HTMLButtonElement>('button', {
 		name: 'Remove prompt',
@@ -439,12 +443,10 @@ it.each(['edit', 'workflow-prompt'] as const)(
 it('keeps a direct draft across all tabs and asks before returning to the list', async () => {
 	const prompt = existingSchedule();
 	const input = await renderEditor(prompt, {});
-	await fireEvent.input(input, { target: { value: 'Pending draft' } });
+	await replacePrompt(input, 'Pending draft');
 	for (const name of ['Schedule', 'Destination', 'Runs', 'Prompt'])
 		await fireEvent.click(screen.getByRole('tab', { name }));
-	expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' }).value).toBe(
-		'Pending draft',
-	);
+	expect(promptText(await screen.findByRole('textbox', { name: 'Prompt' }))).toBe('Pending draft');
 	await fireEvent.click(screen.getByRole('button', { name: 'Back to scheduled prompts' }));
 	await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
 	expect(await screen.findByRole('button', { name: 'New' })).toBeTruthy();
@@ -498,9 +500,9 @@ it('takes the writer to missing fields and preserves input when close is cancell
 	await tab('Destination');
 	await fireEvent.click(screen.getByRole('radio', { name: 'Existing chat' }));
 	await fireEvent.click(screen.getByRole('button', { name: /Still needed: a prompt/ }));
-	const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	const draft = await screen.findByRole('textbox', { name: 'Prompt' });
 	expect(document.activeElement).toBe(draft);
-	await fireEvent.input(draft, { target: { value: 'Keep this' } });
+	await replacePrompt(draft, 'Keep this');
 	await fireEvent.click(screen.getByRole('button', { name: /Still needed: a chat/ }));
 	expect(screen.getByRole('tab', { name: 'Destination' }).getAttribute('aria-selected')).toBe(
 		'true',
@@ -508,9 +510,7 @@ it('takes the writer to missing fields and preserves input when close is cancell
 	await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 	await fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
 	await tab('Prompt');
-	expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' }).value).toBe(
-		'Keep this',
-	);
+	expect(promptText(await screen.findByRole('textbox', { name: 'Prompt' }))).toBe('Keep this');
 	expect(close).not.toHaveBeenCalled();
 });
 
@@ -519,7 +519,7 @@ it('retains the submitted draft when another writer overtakes the save response'
 	const pending = Promise.withResolvers<ScheduledPromptsMutationResponse>();
 	const update = vi.fn(() => pending.promise);
 	const input = await renderEditor(prompt, { update });
-	await fireEvent.input(input, { target: { value: 'My edit' } });
+	await replacePrompt(input, 'My edit');
 	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 	await waitFor(() => expect(update).toHaveBeenCalledOnce());
 	prompts.applySnapshot({
@@ -532,14 +532,14 @@ it('retains the submitted draft when another writer overtakes the save response'
 		snapshot: { revision: 2, prompts: [{ ...prompt, prompt: 'My edit' }], runLog: [] },
 	});
 	expect(await screen.findByRole('button', { name: 'Discard edits and reload' })).toBeTruthy();
-	expect(input.value).toBe('My edit');
+	expect(promptText(input)).toBe('My edit');
 	expect(prompts.prompts[0].prompt).toBe('Other edit');
 });
 
 it.each(['tray', 'link'])('guards a second request from the %s', async (source) => {
 	const prompt = existingSchedule();
 	const input = await renderEditor(prompt, {});
-	await fireEvent.input(input, { target: { value: 'My draft' } });
+	await replacePrompt(input, 'My draft');
 	const next = () =>
 		source === 'tray'
 			? shell.openScheduledPromptEditor({ kind: 'create', initialExistingChatId: null }, vi.fn())
@@ -548,13 +548,11 @@ it.each(['tray', 'link'])('guards a second request from the %s', async (source) 
 	expect(shell.scheduledPromptEditor).toBeNull();
 	expect(shell.scheduledPromptFocusId).toBeNull();
 	await fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
-	expect(input.isConnected && input.value).toBe('My draft');
+	expect(input.isConnected && promptText(input)).toBe('My draft');
 	next();
 	await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
 	if (source === 'tray')
-		expect(
-			(await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' })).value,
-		).toBe('');
+		expect(promptText(await screen.findByRole('textbox', { name: 'Prompt' }))).toBe('');
 	else expect(await screen.findByRole('button', { name: 'New' })).toBeTruthy();
 });
 
@@ -563,10 +561,10 @@ it('keeps changes during save and follows the returned next run', async () => {
 	const pending = Promise.withResolvers<ScheduledPromptsMutationResponse>();
 	const update = vi.fn(() => pending.promise);
 	const input = await renderEditor(prompt, { update });
-	await fireEvent.input(input, { target: { value: 'Sent' } });
+	await replacePrompt(input, 'Sent');
 	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 	await waitFor(() => expect(update).toHaveBeenCalledOnce());
-	await fireEvent.input(input, { target: { value: 'Later' } });
+	await replacePrompt(input, 'Later');
 	pending.resolve({
 		success: true,
 		snapshot: {
@@ -582,7 +580,7 @@ it('keeps changes during save and follows the returned next run', async () => {
 		},
 	});
 	await waitFor(() => expect(prompts.prompts[0].prompt).toBe('Sent'));
-	expect(input.value).toBe('Later');
+	expect(promptText(input)).toBe('Later');
 	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
 	expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2099-01-04');
 	await fireEvent.click(screen.getByRole('button', { name: 'Back to scheduled prompts' }));
@@ -652,7 +650,7 @@ it.each([false, true])('adopts a run while editing with a changed time of %s', a
 		snapshot: { revision: 3, prompts: [{ ...advanced, prompt: 'Edited' }], runLog: [] },
 	});
 	const input = await renderEditor(prompt, { update });
-	await fireEvent.input(input, { target: { value: 'Edited' } });
+	await replacePrompt(input, 'Edited');
 	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
 	const time = document.querySelector<HTMLInputElement>('input[type=time]')!;
 	if (edited) await fireEvent.input(time, { target: { value: '11:00' } });
@@ -694,10 +692,10 @@ it('replaces a save error with a link to the missing prompt', async () => {
 	const input = await renderEditor(existingSchedule(), {
 		update: vi.fn().mockRejectedValue(new Error('Offline')),
 	});
-	await fireEvent.input(input, { target: { value: 'Change' } });
+	await replacePrompt(input, 'Change');
 	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 	await screen.findByText('Offline');
-	await fireEvent.input(input, { target: { value: '' } });
+	await replacePrompt(input, '');
 	expect(screen.queryByText('Offline')).toBeNull();
 	await fireEvent.click(screen.getByRole('button', { name: /Still needed: a prompt/ }));
 	expect(document.activeElement).toBe(input);
@@ -759,13 +757,13 @@ it('keeps a refused save visible when a run advances until the next user edit', 
 		throw new Error('Refused');
 	});
 	const input = await renderEditor(prompt, { update });
-	await fireEvent.input(input, { target: { value: 'Changed' } });
+	await replacePrompt(input, 'Changed');
 	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 	await waitFor(() =>
 		expect(document.querySelector<HTMLInputElement>('input[type=time]')?.value).toBe('10:00'),
 	);
 	expect(screen.getByText('Refused')).toBeTruthy();
-	await fireEvent.input(input, { target: { value: 'Changed again' } });
+	await replacePrompt(input, 'Changed again');
 	expect(screen.queryByText('Refused')).toBeNull();
 });
 
@@ -776,12 +774,10 @@ it('follows the next run returned when an overdue repeating prompt resumes', asy
 		enabled: true,
 		schedule: { ...prompt.schedule, nextRunAt: new Date(2099, 0, 5, 11).toISOString() },
 	};
-	const setEnabled = vi
-		.fn()
-		.mockResolvedValue({
-			success: true,
-			snapshot: { revision: 2, prompts: [resumed], runLog: [] },
-		});
+	const setEnabled = vi.fn().mockResolvedValue({
+		success: true,
+		snapshot: { revision: 2, prompts: [resumed], runLog: [] },
+	});
 	await renderEditor(prompt, { setEnabled });
 	await fireEvent.click(screen.getByRole('switch'));
 	await fireEvent.click(screen.getByRole('tab', { name: 'Schedule' }));
@@ -792,4 +788,24 @@ it('follows the next run returned when an overdue repeating prompt resumes', asy
 	);
 	expect(document.querySelector<HTMLInputElement>('#scheduled-prompt-time')?.value).toBe('11:00');
 	expect(screen.getByText('Saved')).toBeTruthy();
+});
+
+async function replacePrompt(input: HTMLElement, insert: string) {
+	const view = EditorView.findFromDOM(input)!;
+	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert } });
+	await tick();
+}
+
+function promptText(input: HTMLElement) {
+	return EditorView.findFromDOM(input)!.state.doc.toString();
+}
+
+it('updates aria-invalid after entering and clearing a slash command', async () => {
+	const field = await renderEditor(existingSchedule(), {});
+	expect(field.getAttribute('aria-invalid')).toBe('false');
+	await replacePrompt(field, '/reject');
+	expect(document.body.textContent).toContain('slash command');
+	expect(field.getAttribute('aria-invalid')).toBe('true');
+	await replacePrompt(field, 'hello');
+	expect(field.getAttribute('aria-invalid')).toBe('false');
 });

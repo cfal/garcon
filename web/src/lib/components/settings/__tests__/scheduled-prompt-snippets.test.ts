@@ -48,7 +48,7 @@ const response = {
 
 function fixture(catalogs: SnippetCatalogLookups = {}) {
 	const input = { prompt: 'Before selected after', key: 'new-chat:/repo' };
-	const onInsert = vi.fn(async (_text: string, _caret: number) => {});
+	const onInsert = vi.fn((_text: string, _range: { start: number; end: number }) => true);
 	const onPendingChange = vi.fn();
 	const onSourceChanged = vi.fn();
 	const controller = new ScheduledPromptSnippets({
@@ -82,13 +82,20 @@ describe('scheduled prompt snippets', () => {
 		const { controller, onInsert, onPendingChange } = fixture();
 		controller.open(7, 15);
 		expect(await controller.insert(localItem, 'API')).toBe('inserted');
-		expect(onInsert).toHaveBeenCalledWith(
-			'Before Review API on {{current_date}} for {{chat_id}} after',
-			'Before Review API on {{current_date}} for {{chat_id}}'.length,
-		);
+		expect(onInsert).toHaveBeenCalledWith('Review API on {{current_date}} for {{chat_id}}', {
+			start: 7,
+			end: 15,
+		});
 		expect(await controller.insert(localPreamble, '')).toBe('inserted');
 		expect(expand).not.toHaveBeenCalled();
 		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it('cancels an expansion when the editor detached', async () => {
+		const { controller, onInsert } = fixture();
+		controller.open(7, 15);
+		onInsert.mockReturnValue(false);
+		expect(await controller.insert(localItem, 'API')).toBe('cancelled');
 	});
 
 	it('surfaces local scheduled boundary errors without calling expandSnippet', async () => {
@@ -109,7 +116,7 @@ describe('scheduled prompt snippets', () => {
 		expect(onInsert).not.toHaveBeenCalled();
 	});
 
-	it('replaces the selection and supplies the caret while blocking save during server expansion', async () => {
+	it('supplies the replacement range while blocking save during server expansion', async () => {
 		const { controller, onInsert, onPendingChange } = fixture();
 		controller.open(7, 15);
 		expect(await controller.insert(serverItem, 'API')).toBe('inserted');
@@ -118,10 +125,7 @@ describe('scheduled prompt snippets', () => {
 			arguments: { type: 'value', value: 'API' },
 			context: { type: 'scheduled-prompt', target: { type: 'new-chat', projectPath: '/repo' } },
 		});
-		expect(onInsert).toHaveBeenCalledWith(
-			'Before Review API in /repo {{chat_id}} after',
-			'Before Review API in /repo {{chat_id}}'.length,
-		);
+		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { start: 7, end: 15 });
 		expect(onPendingChange.mock.calls).toEqual([[true], [false]]);
 	});
 
@@ -132,7 +136,7 @@ describe('scheduled prompt snippets', () => {
 		expect(controller.palette.isOpen).toBe(true);
 		expect(controller.palette.initialQuery).toBe('review');
 		expect(await controller.insert(serverItem, '')).toBe('inserted');
-		expect(onInsert.mock.calls[0][0]).toBe('Before Review API in /repo {{chat_id}} after');
+		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { start: 7, end: 15 });
 	});
 
 	it('detects input before its parent prompt prop updates', async () => {
@@ -143,7 +147,7 @@ describe('scheduled prompt snippets', () => {
 		expect(controller.palette.initialQuery).toBe('');
 		input.prompt = 'Before ;; after';
 		expect(await controller.insert(serverItem, '')).toBe('inserted');
-		expect(onInsert.mock.calls[0][0]).toBe('Before Review API in /repo {{chat_id}} after');
+		expect(onInsert).toHaveBeenCalledWith('Review API in /repo {{chat_id}}', { start: 7, end: 9 });
 	});
 
 	it.each(['edit', 'target', 'close'])('discards a delayed response after %s', async (change) => {
@@ -272,10 +276,7 @@ describe('scheduled prompt snippets', () => {
 			preambles: { hasLoaded: true, preambles: [conflictingPreamble] },
 		});
 
-		for (const candidate of [
-			localItem,
-			preambleToSelectable(conflictingPreamble)!,
-		]) {
+		for (const candidate of [localItem, preambleToSelectable(conflictingPreamble)!]) {
 			onSourceChanged.mockClear();
 			controller.open(7, 15);
 			expect(await controller.insert(candidate, 'API')).toBe('cancelled');
@@ -330,15 +331,15 @@ describe('scheduled prompt snippets', () => {
 		expect(onSourceChanged).toHaveBeenCalledWith('preamble');
 	});
 
-	it.each([
-		{ contextProjectPath: '/other' },
-		{ contextExecutorId: 'remote-1' },
-	])('cancels a server fallback when the response context mismatches: %j', async (mismatch) => {
-		const { controller, onInsert } = fixture();
-		expand.mockResolvedValueOnce({ ...response, ...mismatch });
-		controller.open(7, 15);
+	it.each([{ contextProjectPath: '/other' }, { contextExecutorId: 'remote-1' }])(
+		'cancels a server fallback when the response context mismatches: %j',
+		async (mismatch) => {
+			const { controller, onInsert } = fixture();
+			expand.mockResolvedValueOnce({ ...response, ...mismatch });
+			controller.open(7, 15);
 
-		expect(await controller.insert(serverItem, 'API')).toBe('cancelled');
-		expect(onInsert).not.toHaveBeenCalled();
-	});
+			expect(await controller.insert(serverItem, 'API')).toBe('cancelled');
+			expect(onInsert).not.toHaveBeenCalled();
+		},
+	);
 });

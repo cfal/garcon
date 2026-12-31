@@ -4,9 +4,11 @@ import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 import * as runtime from '$lib/workflows/source/workflow-editor-runtime.js';
 import { WorkflowSourceBuffer } from '$lib/workflows/source/workflow-source-buffer.svelte.js';
-import { WorkflowSourceView } from '$lib/workflows/source/workflow-source-view.svelte.js';
+import {
+	sourceEditorSettings,
+	WorkflowSourceView,
+} from '$lib/workflows/source/workflow-source-view.svelte.js';
 import WorkflowSourceEditorTestHost from './WorkflowSourceEditorTestHost.svelte';
-import { stubNarrowLayout } from './workflow-narrow-layout-stub.js';
 
 afterEach(() => {
 	cleanup();
@@ -16,6 +18,31 @@ afterEach(() => {
 it('keeps captured text assets in their own file mode', () => {
 	expect(new WorkflowSourceBuffer('helper.py', '').language).toBe('python');
 	expect(new WorkflowSourceBuffer('prompt.md', '').language).toBeUndefined();
+});
+
+it('keeps wrapping and numbers independent while sharing font size and Vim', () => {
+	const settings = createLocalSettingsStore();
+	try {
+		settings.set('textEditorWordWrap', false);
+		settings.set('textEditorLineNumbers', true);
+		settings.set('codeEditorWordWrap', true);
+		settings.set('codeEditorLineNumbers', false);
+		settings.set('codeEditorVimMode', true);
+		settings.set('codeEditorFontSize', '16');
+		const shared = { vimMode: true, fontSize: 16 };
+		expect(sourceEditorSettings(settings)).toMatchObject({
+			...shared,
+			wordWrap: true,
+			showLineNumbers: false,
+		});
+		expect(sourceEditorSettings(settings, true)).toMatchObject({
+			...shared,
+			wordWrap: false,
+			showLineNumbers: true,
+		});
+	} finally {
+		settings.destroy();
+	}
 });
 
 const SOURCE =
@@ -45,6 +72,24 @@ function createView(
 }
 
 describe('WorkflowSourceEditor', () => {
+	it('bounds replacements and places the caret after normalized text', async () => {
+		const { buffer, view } = createView();
+		await view.ensureEditor();
+		const editor = view.editor!;
+		const lease = editor.attach(document.createElement('div'));
+		try {
+			expect(editor.insertAtSelection('', { from: -1, to: 0 })).toBe(false);
+			expect(editor.insertAtSelection('one\rtwo\r\n', { from: -1, to: SOURCE.length + 10 })).toBe(
+				true,
+			);
+			expect(buffer.content).toBe('one\ntwo\n');
+			expect(editor.selection).toEqual({ from: 8, to: 8 });
+		} finally {
+			editor.detach(lease);
+			view.dispose();
+		}
+	});
+
 	it(
 		'attaches a neutral CodeMirror editor through the composite host with Python support',
 		{ timeout: 20_000 },
@@ -60,7 +105,9 @@ describe('WorkflowSourceEditor', () => {
 				await host.attach();
 				await waitFor(() => expect(view.editor?.isAttached).toBe(true));
 				await waitFor(() => expect(view.editor?.status.syntax).toBe('python'), { timeout: 8_000 });
-				expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('start_chat_blocking');
+				expect(rendered.container.querySelector('.cm-content')?.textContent).toContain(
+					'start_chat_blocking',
+				);
 				host.detach();
 				expect(view.editor?.isAttached).toBe(false);
 				expect(buffer.editorState).not.toBeNull();
@@ -200,80 +247,5 @@ describe('WorkflowSourceEditor attach fencing', () => {
 			rendered.unmount();
 			view.dispose();
 		}
-	});
-});
-
-describe('WorkflowSourceEditor narrow layout wrapping', () => {
-	async function attachEditor(wrapNarrow: boolean, wordWrap = false) {
-		const { view } = createView(false, [], wordWrap);
-		const host = new CompositeRendererProvider();
-		const rendered = render(WorkflowSourceEditorTestHost, {
-			view,
-			host,
-			settings: createLocalSettingsStore(),
-			wrapNarrow,
-		});
-		await host.attach();
-		await waitFor(() => expect(view.editor?.isAttached).toBe(true));
-		const wraps = () =>
-			Boolean(
-				rendered.container.querySelector('.cm-content')?.classList.contains('cm-lineWrapping'),
-			);
-		return {
-			view,
-			wraps,
-			close: () => {
-				rendered.unmount();
-				view.dispose();
-			},
-		};
-	}
-
-	it('wraps lines on a narrow layout only when the editor opts in', async () => {
-		stubNarrowLayout(true);
-		const authoring = await attachEditor(true);
-		try {
-			expect(authoring.wraps()).toBe(true);
-		} finally {
-			authoring.close();
-		}
-		const pinned = await attachEditor(false);
-		try {
-			expect(pinned.wraps()).toBe(false);
-		} finally {
-			pinned.close();
-		}
-	});
-
-	it('does not wrap on a wide layout unless wrapping is configured', async () => {
-		stubNarrowLayout(false);
-		const authoring = await attachEditor(true);
-		try {
-			expect(authoring.wraps()).toBe(false);
-		} finally {
-			authoring.close();
-		}
-		const configured = await attachEditor(true, true);
-		try {
-			expect(configured.wraps()).toBe(true);
-		} finally {
-			configured.close();
-		}
-	});
-
-	it('follows layout changes while attached and stops listening when unmounted', async () => {
-		const layout = stubNarrowLayout(false);
-		const authoring = await attachEditor(true);
-		try {
-			expect(authoring.wraps()).toBe(false);
-			expect(layout.listeners()).toBe(1);
-			layout.set(true);
-			await waitFor(() => expect(authoring.wraps()).toBe(true));
-			layout.set(false);
-			await waitFor(() => expect(authoring.wraps()).toBe(false));
-		} finally {
-			authoring.close();
-		}
-		expect(layout.listeners()).toBe(0);
 	});
 });

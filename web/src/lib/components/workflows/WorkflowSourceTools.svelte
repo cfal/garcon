@@ -7,6 +7,7 @@
 		DropdownMenuSeparator,
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
+	import EditorSettingsMenu from '$lib/components/files/EditorSettingsMenu.svelte';
 	import Braces from '@lucide/svelte/icons/braces';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Download from '@lucide/svelte/icons/download';
@@ -140,6 +141,7 @@
 						{/if}
 					</DropdownMenuContent>
 				</DropdownMenu>
+				<EditorSettingsMenu />
 			{/if}
 		</div>
 	</div>

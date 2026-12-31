@@ -916,14 +916,14 @@ describe('WorkflowEditorSurface authoring layout', () => {
 		}
 	});
 
-	it('wraps authoring source lines on a narrow layout', async () => {
+	it('respects disabled wrapping on a narrow layout', async () => {
 		stubNarrowLayout(true);
 		const workflows = workspace();
 		const draft = workflows.createDraft();
 		const rendered = await openEditor(workflows, draft, { presentation: 'mobile' });
 		expect(
 			rendered.container.querySelector('.cm-content')?.classList.contains('cm-lineWrapping'),
-		).toBe(true);
+		).toBe(false);
 		workflows.destroy();
 	});
 

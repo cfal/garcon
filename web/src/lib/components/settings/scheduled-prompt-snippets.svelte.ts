@@ -7,10 +7,7 @@ import {
 	type SnippetCatalogLookups,
 } from '$lib/snippets/local-snippet-expansion.js';
 import { SnippetPaletteTriggerState } from '$lib/chat/composer/snippet-palette-trigger-state.svelte.js';
-import {
-	applySnippetTriggerReplacement,
-	findSnippetTrigger,
-} from '$lib/chat/composer/snippet-trigger.js';
+import { findSnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
 import type { SnippetInsertionResult } from '$lib/chat/composer/snippet-insertion.js';
 import * as m from '$lib/paraglide/messages.js';
 
@@ -18,7 +15,7 @@ interface Options extends SnippetCatalogLookups {
 	get prompt(): string;
 	get context(): ScheduledSnippetExpansionContext | null;
 	get interactionKey(): string;
-	onInsert(text: string, caret: number): Promise<void>;
+	onInsert(text: string, range: { start: number; end: number }): boolean;
 	onPendingChange(pending: boolean): void;
 	onSourceChanged(source: SelectableSnippet['source']): void;
 }
@@ -57,10 +54,10 @@ export class ScheduledPromptSnippets {
 		const source = this.options.prompt;
 		const range = this.palette.trigger ?? this.#selection;
 		const argumentsInput = { type: 'value', value: argumentsText } as const;
-		const insertExpanded = async (expandedText: string): Promise<'inserted'> => {
-			const replacement = applySnippetTriggerReplacement(source, range, expandedText);
+		const insertExpanded = (expandedText: string): SnippetInsertionResult => {
+			if (!this.options.onInsert(expandedText, { start: range.start, end: range.end }))
+				return 'cancelled';
 			this.palette.complete();
-			await this.options.onInsert(replacement.text, replacement.caret);
 			return 'inserted';
 		};
 		this.error = null;
@@ -71,7 +68,7 @@ export class ScheduledPromptSnippets {
 			const local = tryExpandSelectableSnippetLocally(snippet, argumentsInput, {
 				kind: 'scheduled',
 			});
-			if (local.kind === 'expanded') return await insertExpanded(local.expandedText);
+			if (local.kind === 'expanded') return insertExpanded(local.expandedText);
 			if (local.kind === 'error') {
 				this.error = local.message;
 				return 'failed';
@@ -100,7 +97,9 @@ export class ScheduledPromptSnippets {
 			) {
 				return 'cancelled';
 			}
-			return await insertExpanded(result.response.expandedText);
+			pendingNotified = false;
+			this.options.onPendingChange(false);
+			return insertExpanded(result.response.expandedText);
 		} catch (error) {
 			if (key !== this.options.interactionKey) return 'cancelled';
 			this.error = error instanceof Error ? error.message : String(error);

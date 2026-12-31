@@ -4,21 +4,30 @@ import type {
 	EditorPresentationSettings,
 } from '$lib/files/editor/code-editor-controller.svelte.js';
 import type {
+	TextEditorOptions,
 	WorkflowEditorMarker,
 	WorkflowEditorRuntimeModule,
 } from './workflow-editor-runtime.js';
 import type { WorkflowSourceBuffer } from './workflow-source-buffer.svelte.js';
 
-export type SourceEditorSettings = Pick<LocalSettingsStore,
-	'codeEditorVimMode' | 'codeEditorWordWrap' | 'codeEditorLineNumbers' | 'codeEditorFontSize'>;
+export type SourceEditorSettings = Pick<
+	LocalSettingsStore,
+	| 'codeEditorVimMode'
+	| 'codeEditorWordWrap'
+	| 'codeEditorLineNumbers'
+	| 'codeEditorFontSize'
+	| 'textEditorWordWrap'
+	| 'textEditorLineNumbers'
+>;
 
 export function sourceEditorSettings(
 	settings: SourceEditorSettings,
-	forceWrap = false,
+	text = false,
 ): Omit<EditorPresentationSettings, 'editorThemeId'> {
 	return {
-		wordWrap: forceWrap || settings.codeEditorWordWrap,
-		showLineNumbers: settings.codeEditorLineNumbers,
+		text,
+		wordWrap: text ? settings.textEditorWordWrap : settings.codeEditorWordWrap,
+		showLineNumbers: text ? settings.textEditorLineNumbers : settings.codeEditorLineNumbers,
 		fontSize: Number.parseInt(settings.codeEditorFontSize, 10) || 12,
 		vimMode: settings.codeEditorVimMode,
 	};
@@ -28,19 +37,20 @@ export interface WorkflowSourceViewDeps {
 	loadEditorRuntime(): Promise<WorkflowEditorRuntimeModule>;
 	editorSettings(): EditorPresentationSettings;
 	onSave?(): void;
+	text?: TextEditorOptions;
 	markers?(): readonly WorkflowEditorMarker[];
 }
 
-function presentationSettings(
-	read: () => EditorPresentationSettings,
-	narrowLayout: () => boolean,
-): EditorPresentationSettings {
+function presentationSettings(read: () => EditorPresentationSettings): EditorPresentationSettings {
 	return {
 		get editorThemeId() {
 			return read().editorThemeId;
 		},
+		get text() {
+			return read().text;
+		},
 		get wordWrap() {
-			return read().wordWrap || narrowLayout();
+			return read().wordWrap;
 		},
 		get showLineNumbers() {
 			return read().showLineNumbers;
@@ -61,23 +71,17 @@ export class WorkflowSourceView {
 	#runtime: WorkflowEditorRuntimeModule | null = null;
 	#load: Promise<void> | null = null;
 	#disposed = false;
-	#narrowLayout = false;
-	readonly #settings = presentationSettings(
-		() => this.deps.editorSettings(),
-		() => this.#narrowLayout,
-	);
+
+	readonly #settings = presentationSettings(() => this.deps.editorSettings());
 
 	constructor(
 		readonly buffer: WorkflowSourceBuffer,
 		private readonly deps: WorkflowSourceViewDeps,
 	) {}
 
-	setNarrowLayout(narrow: boolean): void {
-		if (this.#narrowLayout === narrow) return;
-		this.#narrowLayout = narrow;
-		this.editor?.reconfigure();
+	trackSettings(): void {
+		this.deps.editorSettings();
 	}
-
 	ensureEditor(): Promise<void> {
 		if (this.editor || this.#disposed) return Promise.resolve();
 		this.#load ??= this.deps
@@ -85,8 +89,11 @@ export class WorkflowSourceView {
 			.then((runtime) => {
 				if (this.#disposed || this.editor) return;
 				this.#runtime = runtime;
-				this.editor = runtime.createWorkflowEditor(this.buffer, this.#settings, () =>
-					this.deps.onSave?.(),
+				this.editor = runtime.createWorkflowEditor(
+					this.buffer,
+					this.#settings,
+					() => this.deps.onSave?.(),
+					this.deps.text,
 				);
 				this.loadError = null;
 				this.syncMarkers();

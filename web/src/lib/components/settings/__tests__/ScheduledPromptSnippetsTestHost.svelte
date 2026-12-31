@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { WorkflowSourceBuffer } from '$lib/workflows/source/workflow-source-buffer.svelte.js';
+	import { getThemeProfile } from '$lib/theme/themes.js';
+	import { setThemeRuntime } from '$lib/context';
+	setThemeRuntime({ profile: getThemeProfile('phosphor-light') });
 	import { onDestroy, untrack } from 'svelte';
 	import {
 		setAppShell,
@@ -16,8 +20,12 @@
 	import ScheduledPromptField from '../../scheduled-prompts/ScheduledPromptText.svelte';
 
 	let { snippets, preambles }: { snippets: SnippetsStore; preambles: PreamblesStore } = $props();
+	const buffer = new WorkflowSourceBuffer('prompt.md', 'Before ');
 	let form = $state({
-		prompt: 'Before ',
+		buffer,
+		get prompt() {
+			return buffer.content;
+		},
 		promptError: null,
 		promptTransformPending: false,
 		targetType: 'new-chat' as const,
@@ -38,7 +46,8 @@
 		{form}
 		snippetTrigger=";;"
 		snippetContextKey="test"
-		onKeydown={() => {}}
+		autofocus={false}
+		onSave={() => {}}
 		snippetContext={{
 			type: 'scheduled-prompt',
 			target: { type: 'new-chat', projectPath: '/repo' },

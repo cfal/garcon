@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { getLocalSettings, getOptionalWorkspaceShortcuts } from '$lib/context';
+	import { getOptionalWorkspaceShortcuts } from '$lib/context';
 	import type { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 	import { registerNativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 	import type { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
 	import type { WorkflowSourceView } from '$lib/workflows/source/workflow-source-view.svelte.js';
+	import VimNotices from '$lib/components/files/VimNotices.svelte';
 	import * as m from '$lib/paraglide/messages.js';
-
-	const NARROW_LAYOUT_QUERY = '(width < 40rem)';
 
 	let {
 		view,
@@ -15,16 +14,18 @@
 		label,
 		describedBy,
 		primary = false,
-		wrapNarrow = false,
+		id,
+		textbox = $bindable(null),
 	}: {
 		view: WorkflowSourceView;
 		host: CompositeRendererProvider;
 		label: string;
 		describedBy?: string;
 		primary?: boolean;
-		wrapNarrow?: boolean;
+		id?: string;
+		textbox?: HTMLElement | null;
 	} = $props();
-	const localSettings = getLocalSettings();
+	let vimEscape: KeyboardEvent | undefined;
 	const shortcuts = getOptionalWorkspaceShortcuts();
 	let container = $state<HTMLDivElement | null>(null);
 
@@ -42,6 +43,7 @@
 			unregisterScroll = null;
 			if (attached) attached.controller.detach(attached.lease);
 			attached = null;
+			textbox = null;
 		};
 		const detach = () =>
 			untrack(() => {
@@ -68,8 +70,9 @@
 					const controller = sourceView.editor;
 					if (!controller) return;
 					attached = { controller, lease: controller.attach(element) };
-					const textbox = controller.contentElement;
+					textbox = controller.contentElement;
 					textbox?.setAttribute('aria-label', label);
+					if (id && textbox) textbox.id = id;
 					if (describedBy) textbox?.setAttribute('aria-describedby', describedBy);
 					const scrollElement = controller.scrollElement;
 					if (scrollElement) {
@@ -93,36 +96,42 @@
 		return shortcuts.registerLocalShortcutOwner(element, (event) => {
 			if (event.isComposing) return false;
 			const editor = view.editor;
-			if (event.key !== 'Escape') return editor?.vim.ownsKey(event) ?? false;
-			if (editor?.closeDialog() || editor?.closeSearch()) {
+			const owns = editor?.vim.ownsKey(event, primary) ?? false;
+			if (event.key !== 'Escape') return owns;
+			const panel = event.target instanceof Element && event.target.closest('.cm-vim-panel');
+			if (!(panel && owns) && (editor?.closeDialog() || editor?.closeSearch())) {
 				event.preventDefault();
-				event.stopPropagation();
+				event.stopImmediatePropagation();
 				return true;
 			}
-			return editor?.vim.ownsKey(event) ?? false;
+			if (owns) vimEscape = event;
+			return owns;
 		});
 	});
 
 	$effect(() => {
-		localSettings.codeEditorWordWrap;
-		localSettings.codeEditorLineNumbers;
-		localSettings.codeEditorFontSize;
-		localSettings.codeEditorVimMode;
+		view.trackSettings();
 		const controller = view.editor;
 		untrack(() => controller?.reconfigure());
 	});
 
-	$effect(() => {
-		if (!wrapNarrow || typeof window.matchMedia !== 'function') return;
-		const query = window.matchMedia(NARROW_LAYOUT_QUERY);
-		const apply = () => view.setNarrowLayout(query.matches);
-		apply();
-		query.addEventListener('change', apply);
-		return () => {
-			query.removeEventListener('change', apply);
-			view.setNarrowLayout(false);
-		};
-	});
+	function editorShortcut(event: KeyboardEvent) {
+		if (event === vimEscape) {
+			event.stopImmediatePropagation();
+			return;
+		}
+		if (event.defaultPrevented || event.isComposing) return;
+		const editor = view.editor;
+		if (!primary || !editor) return;
+
+		if (shortcuts?.matchesGlobalShortcut('editor-find', event)) {
+			event.preventDefault();
+			editor.run('find');
+		} else if (shortcuts?.matchesGlobalShortcut('editor-replace', event)) {
+			event.preventDefault();
+			editor.run('replace');
+		}
+	}
 </script>
 
 <section class="flex h-full min-h-0 flex-col overflow-hidden" aria-label={label}>
@@ -131,7 +140,10 @@
 			{m.workflow_editor_load_failed({ detail: view.loadError })}
 		</p>
 	{/if}
+	{#if primary}<VimNotices editor={view.editor} />{/if}
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
+		onkeydown={editorShortcut}
 		bind:this={container}
 		data-workflow-source-editor
 		class="min-h-0 flex-1 [&_.cm-editor]:h-full [&_.cm-scroller]:overflow-auto"
