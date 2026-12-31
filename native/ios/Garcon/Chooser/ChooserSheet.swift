@@ -135,9 +135,7 @@ struct ChooserSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(mode.server == nil ? "Connect" : "Save") { submit() }
-                        .buttonStyle(.borderedProminent)
                         .fontWeight(.semibold)
-                        .foregroundStyle(address.isEmpty ? Color.secondary : Color(uiColor: ChooserTheme.accentText))
                         .disabled(address.isEmpty)
                 }
             }
