@@ -32,18 +32,13 @@ struct PointerPolicy: Sendable {
         }
     }
 
-    private let clock: @Sendable () -> TimeInterval
     private var rectangles: [CGRect]?
-    private var deadline: TimeInterval?
-
-    init(clock: @escaping @Sendable () -> TimeInterval = { MonotonicClock.seconds() }) {
-        self.clock = clock
-    }
+    private var deadline: ContinuousClock.Instant?
 
     mutating func apply(_ update: Update) {
         switch update {
         case .rectangles(let rects): rectangles = rects
-        case .suppress(let milliseconds): deadline = clock() + Double(milliseconds) / 1000
+        case .suppress(let milliseconds): deadline = ContinuousClock.now + .milliseconds(milliseconds)
         }
     }
 
@@ -56,6 +51,6 @@ struct PointerPolicy: Sendable {
 
     mutating func consumeSuppression() -> Bool {
         defer { clearSuppression() }
-        return deadline.map { clock() <= $0 } ?? false
+        return deadline.map { ContinuousClock.now <= $0 } ?? false
     }
 }

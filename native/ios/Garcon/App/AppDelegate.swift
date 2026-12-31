@@ -6,7 +6,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     let registry = SceneRegistry()
     private(set) var store: SelectionStore?
     private(set) var storageError: String?
-    private var discarded: Set<String> = []
 
     func application(_ application: UIApplication,
                      willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -17,11 +16,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func loadStore(make: @MainActor () throws -> SelectionStore = { try SelectionStore() }) {
         guard store == nil else { return }
         do {
-            let selection = try make()
-            store = selection
+            store = try make()
             storageError = nil
-            for id in discarded { try? selection.removeScene(id) }
-            discarded.removeAll()
         } catch {
             storageError = error.localizedDescription
         }
@@ -44,8 +40,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func discard(_ ids: [String]) {
-        for id in ids {
-            if let store { try? store.removeScene(id) } else { discarded.insert(id) }
-        }
+        guard let store else { return }
+        for id in ids { try? store.removeScene(id) }
     }
 }

@@ -13,7 +13,7 @@ struct PolicyError: LocalizedError, Equatable {
     static let mount = Self("Use an unescaped server mount path without repeated slashes.")
 }
 
-struct Deployment: Sendable {
+struct Deployment: Equatable, Sendable {
     let url: CanonicalURL
     var origin: String { url.origin }
     var mount: String { url.path }

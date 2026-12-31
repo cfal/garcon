@@ -1,47 +1,19 @@
 import Foundation
 
 struct CanonicalURL: Sendable, Equatable {
-    enum Host: Sendable, Equatable {
-        case dns(String)
-        case ipv4([UInt8])
-        case ipv6([UInt16])
-
-        var text: String {
-            switch self {
-            case .dns(let name): return name
-            case .ipv4(let bytes): return bytes.map(String.init).joined(separator: ".")
-            case .ipv6(let words):
-                var best = 0..<0
-                var start = 0
-                for i in words.indices {
-                    if words[i] != 0 {
-                        start = i + 1
-                    } else if i + 1 - start > max(1, best.count) {
-                        best = start..<(i + 1)
-                    }
-                }
-                let parts = words.map { String($0, radix: 16) }
-                if best.isEmpty { return "[" + parts.joined(separator: ":") + "]" }
-                return "[" + parts[..<best.lowerBound].joined(separator: ":") + "::"
-                    + parts[best.upperBound...].joined(separator: ":") + "]"
-            }
-        }
-    }
-
     static let maxBytes = 8192
     let text: String
     let scheme: String
-    let host: Host
+    let hostText: String
     let port: UInt16?
     let path: String
     let query: String?
     let fragment: String?
-    var hostText: String { host.text }
-    var origin: String { Self.origin(scheme: scheme, host: host, port: port) }
+    var origin: String { Self.origin(scheme: scheme, host: hostText, port: port) }
     var hasUnescapedPath: Bool { !path.contains("%") && !path.contains("//") }
 
-    static func origin(scheme: String, host: Host, port: UInt16?) -> String {
-        scheme + "://" + host.text + (port.map { ":" + String($0) } ?? "")
+    static func origin(scheme: String, host: String, port: UInt16?) -> String {
+        scheme + "://" + host + (port.map { ":" + String($0) } ?? "")
     }
 
     private static func ipv4(_ raw: String) -> [UInt8]? {
@@ -81,16 +53,32 @@ struct CanonicalURL: Sendable, Equatable {
         return left + Array(repeating: UInt16(0), count: 8 - left.count - right.count) + right
     }
 
-    static func authority(_ raw: String, scheme: String) throws -> (Host, UInt16?) {
+    private static func ipv6Text(_ words: [UInt16]) -> String {
+        var best = 0..<0
+        var start = 0
+        for i in words.indices {
+            if words[i] != 0 {
+                start = i + 1
+            } else if i + 1 - start > max(1, best.count) {
+                best = start..<(i + 1)
+            }
+        }
+        let parts = words.map { String($0, radix: 16) }
+        if best.isEmpty { return "[" + parts.joined(separator: ":") + "]" }
+        return "[" + parts[..<best.lowerBound].joined(separator: ":") + "::"
+            + parts[best.upperBound...].joined(separator: ":") + "]"
+    }
+
+    static func authority(_ raw: String, scheme: String) throws -> (String, UInt16?) {
         guard !raw.contains("@") else { throw PolicyError.extras }
-        let host: Host
+        let host: String
         let suffix: Substring
         if raw.hasPrefix("[") {
             guard let end = raw.firstIndex(of: "]"),
                   let words = ipv6(String(raw[raw.index(after: raw.startIndex)..<end])) else {
                 throw PolicyError.incomplete
             }
-            host = .ipv6(words)
+            host = ipv6Text(words)
             suffix = raw[raw.index(after: end)...]
         } else {
             let name = String(raw.prefix { $0 != ":" })
@@ -99,11 +87,9 @@ struct CanonicalURL: Sendable, Equatable {
                 throw PolicyError.invalid
             }
             if last.hasPrefix("0x") || last.allSatisfy({ $0.isNumber }) {
-                guard let bytes = ipv4(name) else { throw PolicyError.invalid }
-                host = .ipv4(bytes)
-            } else {
-                host = .dns(name)
+                guard ipv4(name) != nil else { throw PolicyError.invalid }
             }
+            host = name
             suffix = raw.dropFirst(name.count)
         }
         if suffix.isEmpty { return (host, nil) }
@@ -132,7 +118,7 @@ struct CanonicalURL: Sendable, Equatable {
                   let part = $0.lowercased().replacingOccurrences(of: "%2e", with: ".")
                   return part == "." || part == ".."
               }) else { return nil }
-        let parsed = Self(text: text, scheme: scheme, host: host, port: port, path: path,
+        let parsed = Self(text: text, scheme: scheme, hostText: host, port: port, path: path,
                           query: query, fragment: segments.count == 2 ? String(segments[1]) : nil)
         return parsed.origin == text[..<slash] ? parsed : nil
     }

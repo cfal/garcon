@@ -25,7 +25,7 @@ final class KeyboardMonitor: NSObject {
         for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification,
                      UIResponder.keyboardDidChangeFrameNotification, UIResponder.keyboardWillHideNotification,
                      UIResponder.keyboardDidHideNotification, UIScene.didActivateNotification,
-                     UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+                     UIApplication.didBecomeActiveNotification] {
             center.addObserver(self, selector: #selector(changed(_:)), name: name, object: nil)
         }
         for name in [Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect] {
@@ -45,9 +45,6 @@ final class KeyboardMonitor: NSObject {
     @objc private func changed(_ notification: Notification) {
         guard let session, let parent = session.webView.superview else { return }
         switch notification.name {
-        case UIApplication.willResignActiveNotification:
-            session.resetInput()
-            return
         case UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification:
             height = 0
         case UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification:

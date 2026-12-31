@@ -7,6 +7,7 @@ final class SceneRegistryTests: XCTestCase {
     func testRolesAndOpener() async {
         let config = AppDelegate.configuration(for: .windowApplication)
         XCTAssertTrue(config.delegateClass === SceneDelegate.self)
+        XCTAssertEqual(NSStringFromClass(SceneDelegate.self), "TaoSceneDelegate")
         XCTAssertNil(AppDelegate.configuration(for: .windowExternalDisplayNonInteractive).delegateClass)
         let activity = NSUserActivity(activityType: LaunchIntent.openServer)
         activity.userInfo = ["originSceneId": "B"]
@@ -19,9 +20,7 @@ final class SceneRegistryTests: XCTestCase {
 
     @MainActor
     func testDiscardAndClosingRollback() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let store = try SelectionStore(file: temporaryStoreFile())
         let app = AppDelegate()
         app.loadStore { store }
         let controller = SceneController(app: app, id: "a")
@@ -33,7 +32,7 @@ final class SceneRegistryTests: XCTestCase {
         XCTAssertFalse(controller.closing)
         let deployment = try Deployment.parse("https://example.test/")
         for id in ["a", "b"] {
-            try store.saveScene(id, deployment: deployment, url: deployment.url, name: nil)
+            try store.saveScene(id, deployment: deployment, url: deployment.url)
         }
         app.discard(["a"])
         XCTAssertNil(store.scene("a"))

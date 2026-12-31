@@ -1,5 +1,4 @@
 import UIKit
-import WebKit
 import XCTest
 @testable import Garcon
 
@@ -16,12 +15,42 @@ func temporaryDirectory() throws -> URL {
 }
 
 @MainActor
-func mountScene(_ app: AppDelegate, id: String, frame: CGRect? = nil) throws -> SceneController {
-    let window = try keyWindow()
-    let controller = SceneController(app: app, id: id, sessionTimeout: .seconds(120))
-    controller.view.frame = frame ?? window.bounds
-    window.addSubview(controller.view)
-    return controller
+final class SceneFixture {
+    let app: AppDelegate
+    let controller: SceneController
+    let chooser: ChooserState
+
+    init(store: SelectionStore, id: String) throws {
+        let app = AppDelegate()
+        self.app = app
+        app.loadStore { store }
+        let window = try keyWindow()
+        let controller = SceneController(app: app, id: id, sessionTimeout: .seconds(120))
+        controller.view.frame = window.bounds
+        window.addSubview(controller.view)
+        self.controller = controller
+        chooser = controller.chooser
+    }
+
+    func stop() {
+        controller.disconnect()
+        controller.view.removeFromSuperview()
+    }
+}
+
+extension XCTestCase {
+    func temporaryStoreFile() throws -> URL {
+        let directory = try temporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory.appendingPathComponent("servers.json")
+    }
+
+    @MainActor
+    func sceneFixture(store: SelectionStore, id: String) throws -> SceneFixture {
+        let fixture = try SceneFixture(store: store, id: id)
+        addTeardownBlock { await MainActor.run { fixture.stop() } }
+        return fixture
+    }
 }
 
 @MainActor

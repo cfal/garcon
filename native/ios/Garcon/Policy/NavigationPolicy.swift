@@ -6,37 +6,25 @@ struct NavigationPolicy: Sendable {
     static let pointerRects = 64
     static let suppressMenuMs = 1000
 
-    enum Destination: Sendable {
-        case page(CanonicalURL)
-        case chooser, reload, ready, denied
+    private static let destinations = [
+        "garcon-host://switch-server/": Action.chooser,
+        "garcon-host://reload-server/": Action.reload,
+        "garcon-host://page-ready/": Action.ready,
+        "garcon-host://close-window/": Action.deny
+    ]
 
-        init(_ text: String) {
-            switch text {
-            case "garcon-host://switch-server/": self = .chooser
-            case "garcon-host://reload-server/": self = .reload
-            case "garcon-host://page-ready/": self = .ready
-            case "garcon-host://close-window/": self = .denied
-            default: self = CanonicalURL.parse(text).map(Self.page) ?? .denied
-            }
-        }
-    }
-
-    static func decide(_ target: Destination, deployment: Deployment?, mainFrame: Bool = true,
+    static func decide(_ text: String, deployment: Deployment?, mainFrame: Bool = true,
                        method: String = "GET", redirect: Bool = false, gesture: Bool = true) -> Action {
         guard let deployment, !mainFrame || method == "GET" else { return .deny }
-        if case .page(let url) = target {
-            if deployment.allows(url) { return .allow }
-            guard mainFrame, !redirect, gesture,
-                  ExternalLinkPolicy.allows(url, from: deployment.url, deployment: deployment) else { return .deny }
-            return .prompt
+        if let action = destinations[text] {
+            guard mainFrame, !redirect else { return .deny }
+            return action
         }
-        guard mainFrame, !redirect else { return .deny }
-        switch target {
-        case .chooser: return .chooser
-        case .reload: return .reload
-        case .ready: return .ready
-        case .denied, .page: return .deny
-        }
+        guard let url = CanonicalURL.parse(text) else { return .deny }
+        if deployment.allows(url) { return .allow }
+        guard mainFrame, !redirect, gesture,
+              ExternalLinkPolicy.allows(url, from: deployment.url, deployment: deployment) else { return .deny }
+        return .prompt
     }
 
     static func parseBackgroundColor(_ text: String) -> [UInt8]? {

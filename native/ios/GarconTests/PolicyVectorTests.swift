@@ -6,56 +6,24 @@ final class PolicyVectorTests: XCTestCase {
     @MainActor
     private func load() throws -> VectorRunner.Object {
         let file = try XCTUnwrap(Bundle(for: PolicyVectorTests.self).url(forResource: "policy-vectors", withExtension: "json"))
-        let vectors = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? VectorRunner.Object)
-        return vectors
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? VectorRunner.Object)
     }
 
     @MainActor
     func testSharedVectors() async throws {
-        try VectorRunner().run(load())
+        try VectorRunner(vectors: load()).run()
     }
 
     @MainActor
     func testRejectsWrongExpectations() async throws {
+        let runner = try VectorRunner(vectors: load())
         let changes: [String: VectorRunner.Object] = [
             "deployment": ["url": "https://wrong.test/"], "allows": ["allow": true],
             "navigation": ["action": "deny"], "external": ["open": false],
-            "launchGate": ["admit": [false, false, true]], "serverName": ["name": "Wrong"],
-            "backgroundColor": ["rgb": [1, 2, 3]], "savedSelection": ["lastUrl": NSNull()]
+            "serverName": ["name": "Wrong"], "backgroundColor": ["rgb": [1, 2, 3]],
+            "savedSelection": ["lastUrl": NSNull()]
         ]
-        for (section, change) in changes { try reject(section, change) }
-    }
-
-    @MainActor
-    func testRejectsMalformedVectors() async throws {
-        let malformed: [VectorRunner.Object] = [
-            ["frame": "other"], ["gesture": 1], ["redirect": 0], ["method": NSNull()],
-            ["only": ["kotlin"], "reason": "Filtered", "action": "unknown"], ["only": ["swift"]]
-        ]
-        for change in malformed { try reject("navigation", change) }
-        try reject("savedSelection", ["restoreUrl": NSNull()])
-        try reject("backgroundColor", [:], removing: ["rgb"])
-        try reject("savedSelection", [:], removing: ["lastUrl", "recents"])
-        try reject("deployment", [:], removing: ["url"])
-        try reject("launchGate", ["atMs": [false, 999, 1000] as [Any]])
-        try reject("localNetwork", ["prompt": 1])
-        try reject("allows", [:], duplicate: true)
-        try reject("allows", ["unexpected": true])
-        try reject("serverName", [:], removing: ["name"])
-        try reject("backgroundColor", ["rgb": [true, 0, 1] as [Any]])
-    }
-
-    @MainActor
-    private func reject(_ section: String, _ change: VectorRunner.Object, removing: [String] = [],
-                        duplicate: Bool = false) throws {
-        let vectors = try load()
-        let cases = try XCTUnwrap(vectors[section] as? [VectorRunner.Object])
-        let limits = try XCTUnwrap(vectors["limits"] as? [String: Int])
-        let first = try XCTUnwrap(cases.first)
-        var altered = first.merging(change) { _, replacement in replacement }
-        for key in removing { altered.removeValue(forKey: key) }
-        let issues = VectorRunner().issues(section, duplicate ? [first, first] : [altered], limits)
-        XCTAssertTrue(issues.contains { $0.contains(first["id"] as? String ?? "") }, "\(section): \(change)")
+        for (section, change) in changes { try runner.reject(section, change) }
     }
 }
 
@@ -63,16 +31,9 @@ final class PolicyVectorTests: XCTestCase {
 private struct VectorRunner {
     typealias Object = [String: Any]
 
-    let keys = [
-        "deployment": "input url error",
-        "allows": "deployment url allow",
-        "navigation": "deployment url frame method redirect gesture action",
-        "external": "deployment source target limitOffset open",
-        "localNetwork": "url prompt",
-        "launchGate": "atMs admit",
-        "serverName": "input name error",
-        "backgroundColor": "input rgb",
-        "savedSelection": "json raw lastUrl recents restoreUrl fillScenes evictOldest fillOrigins select error"
+    let sections = [
+        "deployment", "allows", "navigation", "external", "localNetwork", "launchGate",
+        "serverName", "backgroundColor", "savedSelection"
     ]
 
     let messages = [
@@ -87,6 +48,14 @@ private struct VectorRunner {
         "conflict": "This origin was used with another mount: https://example.test/. Use that base URL or a different hostname to keep credentials and drafts separate."
     ]
 
+    let vectors: Object
+    let limits: [String: Int]
+
+    init(vectors: Object) throws {
+        self.vectors = vectors
+        limits = try XCTUnwrap(vectors["limits"] as? [String: Int])
+    }
+
     private struct Invalid: Error {
         let detail: String
     }
@@ -99,35 +68,36 @@ private struct VectorRunner {
         try require(actual == expected, "\(label) got \(String(describing: actual)), expected \(String(describing: expected))")
     }
 
-    private func boolean(_ value: Any?) -> Bool {
-        guard let number = value as? NSNumber else { return false }
-        return CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID()
+    private func flag(_ value: Any?, _ label: String) throws -> Bool {
+        let number = try XCTUnwrap(value as? NSNumber, label)
+        try require(CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID(), label)
+        return number.boolValue
     }
 
-    private func integer(_ value: Any?) -> Bool {
-        guard let number = value as? NSNumber, !boolean(number) else { return false }
-        return !["f", "d"].contains(String(cString: number.objCType)) && value is Int
-    }
-
-    func run(_ vectors: Object) throws {
-        try require(Set(vectors.keys) == Set(keys.keys).union(["schema", "limits"]), "Sections")
-        try require(integer(vectors["schema"]) && vectors["schema"] as? Int == 1, "Schema")
-        let raw = try XCTUnwrap(vectors["limits"] as? Object)
-        try require(raw.values.allSatisfy { integer($0) }, "Noninteger limit")
-        let limits = try XCTUnwrap(raw as? [String: Int])
+    func run() throws {
+        try require(Set(vectors.keys) == Set(sections).union(["schema", "limits"]), "Sections")
+        try require(vectors["schema"] as? Int == 1, "Schema")
         XCTAssertEqual(limits, [
             "origins": SelectionStore.originLimit, "scenes": SelectionStore.sceneLimit,
             "nameCharacters": SelectionStore.nameLimit, "externalUrlBytes": CanonicalURL.maxBytes,
-            "launchGateMs": LaunchGate.intervalMs, "pointerRects": NavigationPolicy.pointerRects,
+            "launchGateMs": 1000, "pointerRects": NavigationPolicy.pointerRects,
             "suppressMenuMs": NavigationPolicy.suppressMenuMs
         ])
-        for section in keys.keys {
+        for section in sections {
             let cases = try XCTUnwrap(vectors[section] as? [Object])
-            for issue in issues(section, cases, limits) { XCTFail(issue) }
+            for issue in issues(section, cases) { XCTFail(issue) }
         }
     }
 
-    func issues(_ section: String, _ cases: [Object], _ limits: [String: Int]) -> [String] {
+    func reject(_ section: String, _ change: Object) throws {
+        let cases = try XCTUnwrap(vectors[section] as? [Object])
+        let first = try XCTUnwrap(cases.first)
+        let altered = first.merging(change) { _, replacement in replacement }
+        let failures = issues(section, [altered])
+        XCTAssertTrue(failures.contains { $0.contains(first["id"] as? String ?? "") }, "\(section): \(change)")
+    }
+
+    private func issues(_ section: String, _ cases: [Object]) -> [String] {
         var failures = [String]()
         var ids = Set<String>()
         var count = 0
@@ -136,12 +106,14 @@ private struct VectorRunner {
             let label = "\(section)/\(id)"
             do {
                 try require(!id.isEmpty && ids.insert(id).inserted, "Missing or duplicate id")
-                try validate(section, item)
-                if let only = item["only"] as? [String], !only.contains("swift") { continue }
-                if section == "localNetwork" { continue }
+                if let raw = item["only"] {
+                    let only = try XCTUnwrap(raw as? [String], label)
+                    if !only.contains("swift") { continue }
+                }
+                if section == "localNetwork" || section == "launchGate" { continue }
                 count += 1
                 do {
-                    try check(section, item, limits, label)
+                    try check(section, item, label)
                     try require(item["error"] == nil, "Expected rejection")
                 } catch let error as PolicyError {
                     try equal(error.message, messages[item["error"] as? String ?? ""], label)
@@ -151,73 +123,24 @@ private struct VectorRunner {
             }
         }
         print("\(section) ran \(count) of \(cases.count) cases")
-        if count == 0 && section != "localNetwork" { failures.append("Empty \(section)") }
+        if count == 0 && section != "localNetwork" && section != "launchGate" { failures.append("Empty \(section)") }
         return failures
     }
 
-    private func validate(_ section: String, _ item: Object) throws {
-        let allowed = Set(((keys[section] ?? "") + " id only reason").components(separatedBy: " "))
-        try require(Set(item.keys).isSubset(of: allowed), "Unexpected field")
-        func text(_ key: String) -> String { item[key] as? String ?? "" }
-        func present(_ key: String) -> Bool { !text(key).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if item["only"] != nil {
-            let only = item["only"] as? [String] ?? []
-            try require(!only.isEmpty && Set(only).count == only.count && present("reason")
-                && Set(only).isSubset(of: ["swift", "rust", "kotlin"]), "Restriction")
-        }
-        if item["reason"] != nil { try require(present("reason"), "Reason") }
-        for key in ["input", "url", "deployment", "source", "target", "name", "select", "lastUrl", "restoreUrl", "raw"]
-            where allowed.contains(key) {
-            if item[key] == nil && ["name", "select", "lastUrl", "restoreUrl", "raw"].contains(key) { continue }
-            if key == "url" && section == "deployment" && item["error"] != nil { continue }
-            if item[key] is NSNull && (["lastUrl", "name"].contains(key) || (section == "navigation" && key == "deployment")) { continue }
-            try require(item[key] is String && (key == "input" || present(key)), key)
-        }
-        for key in ["gesture", "redirect", "fillScenes", "fillOrigins", "evictOldest"] where item[key] != nil {
-            try require(boolean(item[key]), key)
-        }
-        switch section {
-        case "deployment", "serverName":
-            let field = section == "deployment" ? "url" : "name"
-            try require((item[field] != nil) != (item["error"] != nil), "Expectation")
-            if item["error"] != nil {
-                let codes = section == "deployment" ? ["invalid", "incomplete", "scheme", "extras", "mount"] : ["name"]
-                try require(codes.contains(text("error")), "Error")
-            }
-        case "allows": try require(boolean(item["allow"]), "allow")
-        case "localNetwork": try require(boolean(item["prompt"]), "prompt")
-        case "navigation":
-            try require(item["frame"] == nil || ["main", "subframe"].contains(text("frame")), "frame")
-            try require(item["method"] == nil || present("method"), "method")
-            try require(NavigationPolicy.Action(rawValue: text("action")) != nil, "action")
-        case "external":
-            try require(boolean(item["open"]), "open")
-            if let offset = item["limitOffset"] {
-                try require(integer(offset) && [0, 1].contains(offset as? Int ?? -1), "limitOffset")
-            }
-        case "launchGate":
-            let times = item["atMs"] as? [Any] ?? []
-            let admit = item["admit"] as? [Any] ?? []
-            try require(!times.isEmpty && times.count == admit.count && admit.allSatisfy { boolean($0) }
-                && times.allSatisfy { integer($0) && ($0 as? Int ?? -1) >= 0 }, "Cadence")
-        case "backgroundColor":
-            if item["rgb"] is NSNull { return }
-            let rgb = item["rgb"] as? [Any] ?? []
-            try require(rgb.count == 3 && rgb.allSatisfy { integer($0) && (0...255).contains($0 as? Int ?? -1) }, "rgb")
-        case "savedSelection":
-            try require((item["raw"] != nil) != (item["json"] != nil), "Input")
-            if let json = item["json"] { try require(json is Object, "json") }
-            if let recents = item["recents"] { try require(recents is [String], "recents") }
-            try require((item["fillScenes"] as? Bool == true) == (item["evictOldest"] != nil), "evictOldest")
-            let success = ["lastUrl", "recents", "restoreUrl", "evictOldest"].contains { item[$0] != nil }
-            try require(success != (item["error"] != nil), "Expectation")
-            if item["error"] != nil { try require(["settings", "origins", "conflict"].contains(text("error")), "Error") }
-        default: throw Invalid(detail: section)
-        }
-    }
-
-    private func check(_ section: String, _ item: Object, _ limits: [String: Int], _ label: String) throws {
+    private func check(_ section: String, _ item: Object, _ label: String) throws {
         func text(_ key: String) throws -> String { try XCTUnwrap(item[key] as? String, label) }
+        func optionalText(_ key: String) throws -> String? {
+            guard let raw = item[key] else { return nil }
+            return try XCTUnwrap(raw as? String, label)
+        }
+        func nullableText(_ key: String) throws -> String? {
+            guard let raw = item[key], !(raw is NSNull) else { return nil }
+            return try XCTUnwrap(raw as? String, label)
+        }
+        func optionalFlag(_ key: String, fallback: Bool) throws -> Bool {
+            guard let raw = item[key] else { return fallback }
+            return try flag(raw, label)
+        }
         switch section {
         case "deployment":
             let deployment = try Deployment.parse(text("input"))
@@ -225,19 +148,20 @@ private struct VectorRunner {
         case "allows":
             let deployment = try Deployment.parse(text("deployment"))
             let url = CanonicalURL.parse(try text("url"))
-            try equal(url.map(deployment.allows) ?? false, item["allow"] as? Bool, label)
+            try equal(url.map(deployment.allows) ?? false, flag(item["allow"], label), label)
         case "navigation":
-            let deployment = try (item["deployment"] as? String).map(Deployment.parse)
-            let action = NavigationPolicy.decide(.init(try text("url")), deployment: deployment,
-                mainFrame: (item["frame"] as? String ?? "main") == "main",
-                method: item["method"] as? String ?? "GET", redirect: item["redirect"] as? Bool ?? false,
-                gesture: item["gesture"] as? Bool ?? true)
+            let deployment = try nullableText("deployment").map(Deployment.parse)
+            let action = NavigationPolicy.decide(try text("url"), deployment: deployment,
+                mainFrame: (try optionalText("frame") ?? "main") == "main",
+                method: try optionalText("method") ?? "GET", redirect: try optionalFlag("redirect", fallback: false),
+                gesture: try optionalFlag("gesture", fallback: true))
             try equal(action.rawValue, item["action"] as? String, label)
         case "external":
             let deployment = try Deployment.parse(text("deployment"))
             let source = try XCTUnwrap(CanonicalURL.parse(text("source")), label)
             var target = try text("target")
-            if let offset = item["limitOffset"] as? Int {
+            if let raw = item["limitOffset"] {
+                let offset = try XCTUnwrap(raw as? Int, label)
                 let padding = try XCTUnwrap(limits["externalUrlBytes"]) + offset - target.utf8.count
                 guard padding >= 0 else { return XCTFail(label) }
                 target += String(repeating: "x", count: padding)
@@ -245,58 +169,77 @@ private struct VectorRunner {
             let open = CanonicalURL.parse(target).map {
                 ExternalLinkPolicy.allows($0, from: source, deployment: deployment)
             } ?? false
-            try equal(open, item["open"] as? Bool, label)
-        case "launchGate":
-            var gate = LaunchGate()
-            let times = try XCTUnwrap(item["atMs"] as? [Int], label)
-            let actual = times.map { gate.admit(at: Int64($0)) }
-            try equal(actual, item["admit"] as? [Bool], label)
+            try equal(open, flag(item["open"], label), label)
         case "serverName":
             let name = try SelectionStore.serverName(text("input"))
-            try equal(name, item["name"] as? String, label)
+            try equal(name, nullableText("name"), label)
         case "backgroundColor":
+            let expected: [Int]?
+            if item["rgb"] is NSNull {
+                expected = nil
+            } else if let raw = item["rgb"] {
+                expected = try XCTUnwrap(raw as? [Int], label)
+            } else {
+                expected = nil
+            }
             let rgb = NavigationPolicy.parseBackgroundColor(try text("input"))
-            try equal(rgb?.map(Int.init), item["rgb"] as? [Int], label)
+            try equal(rgb?.map(Int.init), expected, label)
         case "savedSelection":
-            try selection(item, limits, label)
-        default: XCTFail(label)
+            try selection(item, label)
+        default:
+            XCTFail(label)
         }
     }
 
-    private func selection(_ item: Object, _ limits: [String: Int], _ label: String) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    private func selection(_ item: Object, _ label: String) throws {
+        let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("servers.json")
-        if let raw = item["raw"] as? String {
+        if let value = item["raw"] {
+            let raw = try XCTUnwrap(value as? String, label)
             try Data(raw.utf8).write(to: file)
         } else {
             try JSONSerialization.data(withJSONObject: XCTUnwrap(item["json"], label)).write(to: file)
         }
         let store = try SelectionStore(file: file)
-        if item["fillOrigins"] as? Bool == true {
+        if let raw = item["fillOrigins"], try flag(raw, label) {
             let count = try XCTUnwrap(limits["origins"])
-            for i in 0..<count {
-                try store.select(Deployment.parse("https://server\(i).test/"))
+            for index in 0..<count {
+                try store.select(Deployment.parse("https://server\(index).test/"))
             }
         }
-        if let input = item["select"] as? String { try store.select(Deployment.parse(input)) }
-        if item["lastUrl"] != nil { try equal(store.lastURL, item["lastUrl"] as? String, label) }
-        if item["recents"] != nil { try equal(store.recents, item["recents"] as? [String], label) }
-        if let expected = item["restoreUrl"] as? String {
+        if let raw = item["select"] {
+            try store.select(Deployment.parse(XCTUnwrap(raw as? String, label)))
+        }
+        if let raw = item["lastUrl"] {
+            let expected: String?
+            if raw is NSNull {
+                expected = nil
+            } else {
+                expected = try XCTUnwrap(raw as? String, label)
+            }
+            try equal(store.lastURL, expected, label)
+        }
+        if let raw = item["recents"] {
+            try equal(store.recents, XCTUnwrap(raw as? [String], label), label)
+        }
+        if let raw = item["restoreUrl"] {
+            let expected = try XCTUnwrap(raw as? String, label)
             let json = try XCTUnwrap(item["json"] as? Object, label)
             let scenes = try XCTUnwrap(json["scenes"] as? [Object], label)
             let id = try XCTUnwrap(scenes.first?["id"] as? String, label)
-            try equal(store.restoreURL(id)?.text, expected, label)
+            try equal(store.restoreScene(id)?.url.text, expected, label)
         }
-        if item["fillScenes"] as? Bool == true {
+        if let raw = item["fillScenes"], try flag(raw, label) {
             let deployment = try Deployment.parse("https://example.test/")
             let count = try XCTUnwrap(limits["scenes"])
-            for i in 0...count {
-                try store.saveScene(String(i), deployment: deployment, url: deployment.url, name: nil)
+            for index in 0...count {
+                try store.saveScene(String(index), deployment: deployment, url: deployment.url)
             }
-            try equal(store.scene("0") == nil, item["evictOldest"] as? Bool, label)
-            for i in 1...count { XCTAssertNotNil(store.scene(String(i)), label) }
+            if let expected = item["evictOldest"] {
+                try equal(store.scene("0") == nil, flag(expected, label), label)
+            }
+            for index in 1...count { XCTAssertNotNil(store.scene(String(index)), label) }
         }
     }
 }

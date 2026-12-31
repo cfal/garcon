@@ -12,14 +12,9 @@ struct BridgeScript {
         source = try String(contentsOf: file, encoding: .utf8)
     }
 
-    func install(in controller: WKUserContentController, hardware: Bool) throws {
-        let options: [String: Any] = [
-            "platform": "ios",
-            "canCloseWindow": UIApplication.shared.supportsMultipleScenes,
-            "hardwareKeyboardConnected": hardware
-        ]
-        let data = try JSONSerialization.data(withJSONObject: options)
-        let script = WKUserScript(source: source + "(" + String(decoding: data, as: UTF8.self) + ");",
+    func install(in controller: WKUserContentController, hardware: Bool) {
+        let options = "{\"platform\":\"ios\",\"canCloseWindow\":\(UIApplication.shared.supportsMultipleScenes),\"hardwareKeyboardConnected\":\(hardware)}"
+        let script = WKUserScript(source: source + "(" + options + ");",
                                   injectionTime: .atDocumentStart, forMainFrameOnly: true)
         controller.removeAllUserScripts()
         controller.addUserScript(script)

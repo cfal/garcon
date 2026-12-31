@@ -23,8 +23,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         controller?.live?.resetInput()
     }
 
-    func sceneDidEnterBackground(_ scene: UIScene) { controller?.saveRoute() }
-
     func sceneDidDisconnect(_ scene: UIScene) {
         controller?.disconnect()
         window = nil
