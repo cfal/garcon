@@ -2,6 +2,7 @@ package com.garconcode.garcon
 
 import com.garconcode.garcon.policy.*
 import com.garconcode.garcon.store.SavedSelection
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -34,13 +35,17 @@ class PolicyVectorTest {
     private fun vectors() = JSONObject(requireNotNull(javaClass.getResourceAsStream("/policy-vectors.json"))
         .bufferedReader().use { it.readText() })
 
+    private fun JSONObject.keySetCompat(): Set<String> = keys().asSequence().toSet()
+
+    private fun JSONArray.toListCompat(): List<Any?> = List(length()) { get(it) }
+
     @Test fun sharedContract() {
         val root = vectors()
         assertEquals(1, root.get("schema"))
-        assertEquals(sections.keys + setOf("schema", "limits"), root.keySet())
+        assertEquals(sections.keys + setOf("schema", "limits"), root.keySetCompat())
         val limits = root.getJSONObject("limits")
         assertEquals(setOf("origins", "scenes", "nameCharacters", "externalUrlBytes", "launchGateMs",
-            "pointerRects", "suppressMenuMs"), limits.keySet())
+            "pointerRects", "suppressMenuMs"), limits.keySetCompat())
         assertEquals(SavedSelection.MAX_ORIGINS, limits.get("origins"))
         assertEquals(SavedSelection.MAX_NAME, limits.get("nameCharacters"))
         assertEquals(CanonicalUrl.MAX_BYTES, limits.get("externalUrlBytes"))
@@ -56,9 +61,10 @@ class PolicyVectorTest {
                 val id = row.getString("id")
                 runCatching {
                     require(id.isNotBlank() && ids.add(id)) { "Invalid or duplicate id" }
-                    require(keys.containsAll(row.keySet())) { "Unexpected fields: " + (row.keySet() - keys.toSet()) }
+                    val rowKeys = row.keySetCompat()
+                    require(keys.containsAll(rowKeys)) { "Unexpected fields: " + (rowKeys - keys.toSet()) }
                     if (row.has("only")) {
-                        val only = row.getJSONArray("only").toList()
+                        val only = row.getJSONArray("only").toListCompat()
                         require(only.isNotEmpty() && only.all { it in listOf("rust", "swift", "kotlin") })
                         require(row.getString("reason").isNotBlank())
                         if ("kotlin" !in only) return@runCatching
@@ -104,7 +110,7 @@ class PolicyVectorTest {
                 var now = 0L
                 val gate = LaunchGate { now }
                 val times = row.getJSONArray("atMs")
-                assertEquals(row.getJSONArray("admit").toList(), List(times.length()) {
+                assertEquals(row.getJSONArray("admit").toListCompat(), List(times.length()) {
                     now = times.getLong(it)
                     gate.admit()
                 })
@@ -113,7 +119,7 @@ class PolicyVectorTest {
                 val actual = SavedSelection.serverName(row.getString("input"))
                 assertEquals(row.get("name"), actual ?: JSONObject.NULL)
             }
-            "backgroundColor" -> assertEquals(row.optJSONArray("rgb")?.toList(),
+            "backgroundColor" -> assertEquals(row.optJSONArray("rgb")?.toListCompat(),
                 NavigationPolicy.parseBackgroundColor(row.getString("input")))
             "savedSelection" -> {
                 val raw = if (row.has("raw")) row.getString("raw") else row.getJSONObject("json").apply {
@@ -124,7 +130,7 @@ class PolicyVectorTest {
                 var saved = SavedSelection.decode(raw)
                 if (row.has("select")) saved = saved.select(Deployment.parse(row.getString("select")), null)
                 assertEquals(row.get("lastUrl"), saved.lastUrl ?: JSONObject.NULL)
-                assertEquals(row.getJSONArray("recents").toList(), saved.recents)
+                assertEquals(row.getJSONArray("recents").toListCompat(), saved.recents)
             }
             else -> error("Unknown section")
         }
