@@ -70,6 +70,27 @@ final class SelectionStore {
         return name
     }
 
+    func editRecent(_ original: String, deployment: Deployment, name input: String?) throws {
+        let name = try Self.serverName(input)
+        let url = deployment.url.text
+        let existing = recents
+        guard existing.contains(original) else { throw PolicyError("This server is no longer saved.") }
+        guard original == url || !existing.contains(url) else { throw PolicyError("This server is already saved.") }
+        let origin = deployment.origin
+        if let mount = saved.mounts[origin], mount != deployment.mount {
+            throw PolicyError("This origin was used with another mount: \(origin)\(mount). Use that base URL or a different hostname to keep credentials and drafts separate.")
+        } else if saved.mounts[origin] == nil && saved.mounts.count >= Self.originLimit {
+            throw PolicyError("The server-origin limit has been reached. Clear the app's data before adding another origin.")
+        }
+        var next = saved
+        next.mounts[origin] = deployment.mount
+        next.recents = existing.map { $0 == original ? url : $0 }
+        if next.lastURL == original { next.lastURL = url }
+        next.names[original] = nil
+        next.names[url] = name
+        try persist(next)
+    }
+
     func removeRecent(_ url: String) throws {
         var next = saved
         next.recents = recents.filter { $0 != url }

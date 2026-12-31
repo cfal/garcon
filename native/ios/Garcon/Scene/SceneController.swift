@@ -52,7 +52,7 @@ final class SceneController: UIViewController {
             ])
         }
         chooser.didMove(toParent: self)
-        chooser.performAction = { [weak self] action in self?.perform(action) }
+        chooser.performAction = { [weak self] action in self?.perform(action) ?? .success }
     }
 
     func connect(_ intent: LaunchIntent) {
@@ -89,13 +89,14 @@ final class SceneController: UIViewController {
         edit(&model)
         model.storageError = app.storageError
         model.canDismiss = live != nil || app.registry.hasOtherApplicationScene(excluding: id)
+        model.openURL = live?.deployment.url.text
         if let store = app.store {
-            model.update(lastURL: store.lastURL, recents: store.recents, names: store.names)
+            model.update(recents: store.recents, names: store.names)
         }
         chooser.model = model
     }
 
-    private func presentChooser(_ status: ChooserModel.Status, edit: (inout ChooserModel) -> Void = { _ in }) {
+    private func presentChooser(_ status: ChooserModel.Status) {
         reveal?.cancel()
         cover.isHidden = true
         chooserVisible = true
@@ -103,10 +104,7 @@ final class SceneController: UIViewController {
         live?.webView.isUserInteractionEnabled = false
         live?.webView.accessibilityElementsHidden = true
         live?.setLive(false)
-        updateChooser {
-            edit(&$0)
-            $0.status = status
-        }
+        updateChooser { $0.status = status }
         chooser.view.isHidden = false
         UIMenuSystem.main.setNeedsRebuild()
     }
@@ -115,7 +113,6 @@ final class SceneController: UIViewController {
         reveal?.cancel()
         cover.isHidden = true
         chooser.view.endEditing(true)
-        chooser.model.error = nil
         chooser.view.isHidden = true
         chooserVisible = false
         retryTarget = nil
@@ -131,24 +128,27 @@ final class SceneController: UIViewController {
         guard !closing, !chooserVisible, let live else { return }
         routeCleared = true
         try? app.store?.removeScene(id)
-        presentChooser(.selection) {
-            $0 = ChooserModel()
-            $0.enterURL(live.deployment.url.text)
-            $0.enterName(liveName ?? "")
-        }
+        presentChooser(.selection)
     }
 
-    private func perform(_ action: ChooserViewController.Action) {
-        guard chooserVisible, !closing else { return }
+    private func perform(_ action: ChooserViewController.Action) -> ChooserViewController.ActionResult {
+        guard chooserVisible, !closing else { return .success }
         do {
             switch action {
-            case .submit:
-                guard chooser.model.canSubmit, let store = app.store else { return }
-                let deployment = try Deployment.parse(chooser.model.url)
-                let name = try store.select(deployment, name: chooser.model.name)
-                chooser.model.markSubmitted()
+            case .connect(let url, let name):
+                if url == chooser.model.openURL {
+                    dismissChooser()
+                    return .success
+                }
+                guard let store = app.store else { return .failure(app.storageError ?? "Unable to read saved server settings.") }
+                let deployment = try Deployment.parse(url)
+                let savedName = try store.select(deployment, name: name)
                 app.registry.refreshChoosers()
-                begin(RestoredScene(deployment: deployment, url: deployment.url, name: name))
+                begin(RestoredScene(deployment: deployment, url: deployment.url, name: savedName))
+            case .edit(let original, let url, let name):
+                guard let store = app.store else { return .failure(app.storageError ?? "Unable to read saved server settings.") }
+                try store.editRecent(original, deployment: Deployment.parse(url), name: name)
+                app.registry.refreshChoosers()
             case .remove(let url):
                 try app.store?.removeRecent(url)
                 app.registry.refreshChoosers()
@@ -156,7 +156,7 @@ final class SceneController: UIViewController {
                 if app.store == nil { app.loadStore() }
                 else if let retryTarget {
                     if let live, isLiveTarget {
-                        presentChooser(.connecting)
+                        presentChooser(.connecting(retryTarget.chooserServer))
                         live.reload(target: retryTarget.url)
                     } else {
                         begin(retryTarget)
@@ -164,15 +164,16 @@ final class SceneController: UIViewController {
                 }
             case .cancel: dismissChooser()
             }
+            return .success
         } catch {
-            chooser.model.error = error.localizedDescription
+            return .failure(error.localizedDescription)
         }
     }
 
     @objc private func dismissChooser() {
         guard chooserVisible, !closing, chooser.model.canCancel else { return }
         chooser.view.endEditing(true)
-        if candidate != nil || (retryTarget != nil && !isLiveTarget) {
+        if candidate != nil {
             candidate?.retire()
             candidate = nil
             retryTarget = nil
@@ -196,12 +197,7 @@ final class SceneController: UIViewController {
         candidate?.retire()
         candidate = nil
         retryTarget = target
-        presentChooser(.connecting) {
-            if restoring {
-                $0.enterURL(target.deployment.url.text)
-                $0.enterName(target.name ?? "")
-            }
-        }
+        presentChooser(.connecting(target.chooserServer))
         do {
             let session = try BrowserSession(deployment: target.deployment, timeout: sessionTimeout)
             candidate = session
@@ -228,7 +224,7 @@ final class SceneController: UIViewController {
             }
             session.connect(to: target.url)
         } catch {
-            presentChooser(.failed(error.localizedDescription))
+            presentChooser(.failed(target.chooserServer, error.localizedDescription))
         }
     }
 
@@ -237,7 +233,7 @@ final class SceneController: UIViewController {
     }
 
     private var retryingLive: Bool {
-        chooserVisible && chooser.model.status == .connecting && isLiveTarget
+        chooserVisible && chooser.model.status.isConnecting && isLiveTarget
     }
 
     private func receive(_ event: BrowserSession.Event, from session: BrowserSession) {
@@ -252,7 +248,7 @@ final class SceneController: UIViewController {
             case .failed(let reason):
                 session.retire()
                 candidate = nil
-                presentChooser(.failed(reason))
+                if let retryTarget { presentChooser(.failed(retryTarget.chooserServer, reason)) }
             default: break
             }
             return
@@ -273,20 +269,18 @@ final class SceneController: UIViewController {
         case .failed(let reason):
             guard !chooserVisible || retryingLive else { return }
             let url = session.lastCommitted ?? session.deployment.url
-            retryTarget = RestoredScene(deployment: session.deployment, url: url, name: liveName)
-            presentChooser(.failed(reason)) {
-                $0.enterURL(session.deployment.url.text)
-                $0.enterName(liveName ?? "")
-            }
+            let target = RestoredScene(deployment: session.deployment, url: url, name: liveName)
+            retryTarget = target
+            presentChooser(.failed(target.chooserServer, reason))
         case .lost:
             let wasRetryingLive = retryingLive
             session.retire()
             live = nil
             liveName = nil
             if wasRetryingLive && candidate == nil {
-                presentChooser(.failed("Unable to load the server."))
+                if let retryTarget { presentChooser(.failed(retryTarget.chooserServer, "Unable to load the server.")) }
             } else if !chooserVisible {
-                presentChooser(.selection) { $0 = ChooserModel() }
+                presentChooser(.selection)
             } else { refreshChooser() }
         }
     }
@@ -318,14 +312,15 @@ final class SceneController: UIViewController {
         self.live = nil
         liveName = nil
         originSceneId = nil
-        presentChooser(.selection) { $0 = ChooserModel() }
+        presentChooser(.selection)
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        if chooserVisible && chooser.model.canCancel {
-            let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissChooser))
-            escape.wantsPriorityOverSystemBehavior = true
-            return [escape, UIKeyCommand(input: ".", modifierFlags: .command, action: #selector(dismissChooser))]
+        if chooserVisible && presentedViewController == nil && chooser.presentedViewController == nil && chooser.model.canCancel {
+            return [
+                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissChooser)),
+                UIKeyCommand(input: ".", modifierFlags: .command, action: #selector(dismissChooser))
+            ]
         }
         guard interactiveSession?.steerActive == true else { return nil }
         let command = UIKeyCommand(input: "\r", modifierFlags: .control, action: #selector(garconNativeSteerOrSubmit))
@@ -351,4 +346,8 @@ final class SceneController: UIViewController {
         })
         present(prompt, animated: true)
     }
+}
+
+private extension RestoredScene {
+    var chooserServer: ChooserServer { ChooserServer(url: deployment.url.text, name: name ?? "") }
 }

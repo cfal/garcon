@@ -44,4 +44,32 @@ final class SelectionStoreTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         XCTAssertNil(json["scenes"])
     }
+
+    @MainActor
+    func testEditRecentPreservesOrderAndRejectsDuplicates() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let first = try Deployment.parse("https://first.test/")
+        let second = try Deployment.parse("https://second.test/")
+        let third = try Deployment.parse("https://third.test/")
+        try store.select(first, name: "First")
+        try store.select(second, name: "Second")
+        try store.select(third, name: "Third")
+        let corrected = try Deployment.parse("https://corrected.test/work/")
+        try store.editRecent(first.url.text, deployment: corrected, name: "Corrected")
+        XCTAssertEqual(store.recents, [third.url.text, corrected.url.text, second.url.text])
+        XCTAssertEqual(store.names[corrected.url.text], "Corrected")
+        XCTAssertNil(store.names[first.url.text])
+        XCTAssertEqual(store.lastURL, third.url.text)
+        try store.editRecent(corrected.url.text, deployment: corrected, name: "Renamed")
+        XCTAssertEqual(store.recents, [third.url.text, corrected.url.text, second.url.text])
+        XCTAssertEqual(store.names[corrected.url.text], "Renamed")
+        XCTAssertThrowsError(try store.editRecent(corrected.url.text, deployment: second, name: "Duplicate"))
+        XCTAssertEqual(store.recents, [third.url.text, corrected.url.text, second.url.text])
+        XCTAssertEqual(store.names[corrected.url.text], "Renamed")
+        let reloaded = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        XCTAssertEqual(reloaded.recents, store.recents)
+        XCTAssertEqual(reloaded.names, store.names)
+    }
 }

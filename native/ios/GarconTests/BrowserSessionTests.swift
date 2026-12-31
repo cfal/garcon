@@ -459,9 +459,7 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertNil(store.scene("test"))
         controller.saveRoute()
         XCTAssertNil(store.scene("test"))
-        chooser.model.error = "Unavailable"
-        chooser.performAction?(.cancel)
-        XCTAssertNil(chooser.model.error)
+        _ = chooser.performAction?(.cancel)
         XCTAssertTrue(controller.live === session)
         XCTAssertTrue(session.canInteract)
         XCTAssertFalse(session.steerActive)
@@ -475,9 +473,11 @@ final class BrowserSessionTests: XCTestCase {
         controller.rollbackClose()
         XCTAssertEqual(store.restoreURL("test"), deployment.url)
         controller.chooseInPlace()
-        chooser.performAction?(.submit)
-        try await eventually { session.document == 2 }
+        _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
+        XCTAssertEqual(session.document, 1)
         XCTAssertTrue(controller.live === session)
+        XCTAssertTrue(session.canInteract)
+        XCTAssertFalse(controller.chooserVisible)
         try await eventually { !session.webView.isLoading }
         try await session.runScript("history.replaceState(null, '', '/allowed/hung')")
         try await eventually { session.lastCommitted?.text == server.base + "hung" }
@@ -488,14 +488,14 @@ final class BrowserSessionTests: XCTestCase {
         let pending = try XCTUnwrap(session.pendingNavigation)
         session.webView(session.webView, didFailProvisionalNavigation: pending,
                         withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
-        XCTAssertEqual(chooser.model.url, server.base)
-        XCTAssertEqual(chooser.model.status, .failed("Unable to load the server."))
-        chooser.performAction?(.retry)
+        let liveTarget = ChooserServer(url: server.base, name: "Work")
+        XCTAssertEqual(chooser.model.status, .failed(liveTarget, "Unable to load the server."))
+        _ = chooser.performAction?(.retry)
         XCTAssertTrue(controller.chooserVisible)
-        XCTAssertEqual(chooser.model.status, .connecting)
+        XCTAssertEqual(chooser.model.status, .connecting(liveTarget))
         XCTAssertTrue(chooser.model.canCancel)
         XCTAssertEqual(session.requestedURL?.text, server.base + "hung")
-        chooser.performAction?(.cancel)
+        _ = chooser.performAction?(.cancel)
         XCTAssertTrue(session.canInteract)
         XCTAssertTrue(session.background.isEqual(UIColor(red: 0, green: 0, blue: 0, alpha: 1)))
 
@@ -504,19 +504,16 @@ final class BrowserSessionTests: XCTestCase {
         try await other.start()
         other.rejectRoot = true
         controller.chooseInPlace()
-        chooser.model.enterURL(other.base)
-        chooser.performAction?(.submit)
-        try await eventually { chooser.model.status == .failed("The server returned HTTP 502.") }
-        chooser.performAction?(.cancel)
-        XCTAssertEqual(chooser.model.status, .selection)
-        chooser.performAction?(.cancel)
+        let otherTarget = ChooserServer(url: other.base, name: "")
+        _ = chooser.performAction?(.connect(url: other.base, name: ""))
+        try await eventually { chooser.model.status == .failed(otherTarget, "The server returned HTTP 502.") }
+        _ = chooser.performAction?(.cancel)
         XCTAssertTrue(controller.live === session)
         XCTAssertTrue(session.canInteract)
         XCTAssertEqual(session.document, 2)
         other.rejectRoot = false
         controller.chooseInPlace()
-        chooser.model.enterURL(other.base)
-        chooser.performAction?(.submit)
+        _ = chooser.performAction?(.connect(url: other.base, name: ""))
         try await eventually { controller.live?.deployment.url.text == other.base }
         XCTAssertTrue(session.isRetired)
         XCTAssertFalse(controller.chooserVisible)
@@ -526,6 +523,63 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertNil(store.scene("test"))
         XCTAssertTrue(session.isRetired)
         XCTAssertFalse(chooser.model.canCancel)
+    }
+
+    @MainActor
+    func testActiveRowSurvivesRemovalFromAnotherChooser() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        server.hang = true
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AppDelegate()
+        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
+        let controller = try mountScene(app, id: "active")
+        let other = SceneController(app: app, id: "other")
+        other.connect(.chooser(originSceneId: nil))
+        defer {
+            other.disconnect()
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
+        controller.connect(.chooser(originSceneId: nil))
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        let otherChooser = try XCTUnwrap(other.children.first as? ChooserViewController)
+        _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
+        XCTAssertTrue(chooser.model.status.isConnecting)
+        _ = otherChooser.performAction?(.remove(server.base))
+        XCTAssertTrue(app.store?.recents.isEmpty == true)
+        XCTAssertEqual(chooser.model.servers.map(\.url), [server.base])
+        _ = chooser.performAction?(.cancel)
+        XCTAssertEqual(chooser.model.status, .selection)
+        XCTAssertTrue(chooser.model.servers.isEmpty)
+    }
+
+    @MainActor
+    func testChooserEditPreservesRowsWithoutConnecting() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
+        let first = try Deployment.parse("https://first.test/")
+        let second = try Deployment.parse("https://second.test/")
+        try store.select(first, name: "First")
+        try store.select(second, name: "Second")
+        let app = AppDelegate()
+        app.loadStore { store }
+        let controller = try mountScene(app, id: "edit")
+        defer {
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
+        controller.connect(.chooser(originSceneId: nil))
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        _ = chooser.performAction?(.edit(original: first.url.text, url: "https://edited.test/work/", name: "Edited"))
+        XCTAssertEqual(store.recents, [second.url.text, "https://edited.test/work/"])
+        XCTAssertEqual(chooser.model.servers.map(\.url), store.recents)
+        XCTAssertEqual(chooser.model.servers.last?.name, "Edited")
+        XCTAssertEqual(chooser.model.status, .selection)
+        XCTAssertNil(controller.live)
     }
 
     @MainActor
@@ -544,8 +598,7 @@ final class BrowserSessionTests: XCTestCase {
         }
         controller.connect(.restore)
         let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
-        chooser.model.enterURL(server.base)
-        chooser.performAction?(.submit)
+        _ = chooser.performAction?(.connect(url: server.base, name: ""))
         try await eventually { controller.live?.webView.isLoading == false }
         let live = try XCTUnwrap(controller.live)
         try await live.runScript("history.replaceState(null, '', '/allowed/hung')")
@@ -555,18 +608,19 @@ final class BrowserSessionTests: XCTestCase {
         let pending = try XCTUnwrap(live.pendingNavigation)
         live.webView(live.webView, didFailProvisionalNavigation: pending,
                      withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
-        chooser.performAction?(.retry)
+        _ = chooser.performAction?(.retry)
         try await eventually { server.requests.filter { $0 == "/allowed/hung" }.count >= 2 }
-        XCTAssertEqual(chooser.model.status, .connecting)
+        let target = ChooserServer(url: server.base, name: "")
+        XCTAssertEqual(chooser.model.status, .connecting(target))
         live.webViewWebContentProcessDidTerminate(live.webView)
         XCTAssertTrue(live.isLoading)
         live.webViewWebContentProcessDidTerminate(live.webView)
         XCTAssertTrue(live.isRetired)
         XCTAssertNil(controller.live)
-        XCTAssertEqual(chooser.model.status, .failed("Unable to load the server."))
+        XCTAssertEqual(chooser.model.status, .failed(target, "Unable to load the server."))
         server.hang = false
-        chooser.performAction?(.retry)
-        XCTAssertEqual(chooser.model.status, .connecting)
+        _ = chooser.performAction?(.retry)
+        XCTAssertEqual(chooser.model.status, .connecting(target))
         try await eventually { controller.live?.canInteract == true }
         XCTAssertFalse(controller.live === live)
         XCTAssertEqual(controller.live?.lastCommitted?.text, server.base + "hung")
