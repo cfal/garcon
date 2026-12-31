@@ -244,7 +244,7 @@ test('a schedule review reloads a newer save after a failed detail refresh and u
     await expect(schedulesDialog).toBeVisible();
     const scheduledRow = schedulesDialog.getByRole('article').filter({ hasText: name });
     await expect(scheduledRow).toBeVisible();
-    await expect(scheduledRow.locator('[data-slot="scheduled-prompt-target"]')).toContainText('2 firings left');
+    await expect(scheduledRow).toContainText('2 runs left');
     await expect(scheduledRow.locator('[data-slot="workflow-schedule-status"]')).toHaveText('Uses latest save');
 
     phase('confirming the updated schedule kept its identity and remaining budget');

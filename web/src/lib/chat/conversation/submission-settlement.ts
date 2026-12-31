@@ -1,3 +1,4 @@
+import type { ChatDraftSnapshot } from '../composer/chat-draft-store.svelte.js';
 import { isExecutionControlAdmissionConflict } from './execution-control-conflict.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
@@ -13,8 +14,7 @@ export interface SubmissionSettlementDeps {
 
 export interface SubmissionFailureContext {
 	chatId: string;
-	previousText: string;
-	previousImages: File[];
+	draft: ChatDraftSnapshot;
 	ownsComposer: boolean;
 }
 
@@ -52,8 +52,9 @@ export async function settleSubmissionFailure(
 			deps.composerState.restoreDraftIfRevision(
 				context.chatId,
 				options.composerRevisionAfterClear,
-				context.previousText,
-				context.previousImages,
+				context.draft.text,
+				context.draft.attachments,
+				context.draft.preambles,
 			);
 		}
 	}

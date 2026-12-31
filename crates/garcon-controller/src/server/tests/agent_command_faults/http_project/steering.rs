@@ -321,6 +321,7 @@ impl<'a> ProjectSteering<'a> {
                 content: "Synthetic guidance".into(),
                 client_message_id: "steer-input".into(),
                 transcript_view_id: self.fixture.view.to_string(),
+                script_profile: Default::default(),
                 settlement: Rc::new(ChatCommandSettlement::new(ledger.clone())),
             })
             .await

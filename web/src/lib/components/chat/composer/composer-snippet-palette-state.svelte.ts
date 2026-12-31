@@ -3,16 +3,21 @@ import type {
 	SnippetInsertionHandler,
 	SnippetInsertionResult,
 } from '$lib/chat/composer/snippet-insertion.js';
-import type { SelectableSnippet } from '$lib/snippets/selectable-snippet.js';
+import type {
+	PaletteItem,
+	SelectableScript,
+	SelectableSnippet,
+} from '$lib/snippets/selectable-snippet.js';
 import { searchSnippets } from '$lib/snippets/search-snippets.js';
 import { snippetTemplateUsesArguments, type Snippet } from '$shared/snippets';
 
 interface ComposerSnippetPaletteStateOptions {
-	get snippets(): readonly SelectableSnippet[];
+	get snippets(): readonly PaletteItem[];
 	get interactionKey(): string;
 	get contextAvailable(): boolean;
 	onOpenChange(open: boolean): void;
 	onInsert: SnippetInsertionHandler;
+	onAttach(script: SelectableScript): boolean;
 	onCancelled?: () => void;
 	onReturnFocus(): void;
 	onEditSnippets(): void;
@@ -52,11 +57,11 @@ export class ComposerSnippetPaletteState {
 		this.#options = options;
 	}
 
-	get filteredSnippets(): readonly SelectableSnippet[] {
+	get filteredSnippets(): readonly PaletteItem[] {
 		return this.#filteredSnippets;
 	}
 
-	get highlightedSnippet(): SelectableSnippet | null {
+	get highlightedSnippet(): PaletteItem | null {
 		return this.#highlightedSnippet;
 	}
 
@@ -125,10 +130,16 @@ export class ComposerSnippetPaletteState {
 		}
 	}
 
-	selectSnippet(snippet: SelectableSnippet): void {
+	selectSnippet(snippet: PaletteItem): void {
 		if (!this.contextAvailable) return;
+		if (snippet.source === 'script' && this.#options.onAttach(snippet)) {
+			this.query = '';
+			this.#moveHighlight(this.#filteredSnippets.findIndex(({ key }) => key === snippet.key));
+			return;
+		}
 		this.#suppressCancelOnClose = true;
 		flushSync(() => this.#options.onOpenChange(false));
+		if (snippet.source === 'script') return;
 		if (snippet.source === 'snippet' && snippetTemplateUsesArguments(snippet.snippet.template)) {
 			queueMicrotask(() => {
 				this.argumentsItem = snippet;

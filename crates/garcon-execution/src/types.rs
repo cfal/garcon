@@ -606,6 +606,7 @@ pub struct AcceptedSteerInput<EntryId = Option<String>> {
     pub target: CapturedSteerTarget,
     pub settlement: Rc<dyn CommandSettlementPort>,
     pub user_message_presentation: Option<UserMessagePresentation>,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
 }
 
 pub struct AcceptedQueueEntrySteer {
@@ -633,6 +634,7 @@ pub struct AcceptedQueueSteerCreate {
     pub content: String,
     pub client_message_id: String,
     pub transcript_view_id: String,
+    pub script_profile: ScriptTurnProfile,
     pub settlement: Rc<dyn CommandSettlementPort>,
 }
 

@@ -25,7 +25,9 @@ use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId},
     errors::LedgerError,
     native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
-    preamble_history::{PreambleHistoryCollector, PreambleHistoryEvidence},
+    preamble_history::{
+        PreambleHistoryCollector, PreambleHistoryEvidence, retained_preamble_history_metadata,
+    },
     projection::FrozenConversationDrafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
@@ -250,7 +252,7 @@ impl TranscriptReloadService {
         let ReloadHistory {
             target_view_id,
             mut frozen,
-            evidence,
+            mut evidence,
         } = read_reload_history(
             store,
             chat_id,
@@ -287,6 +289,7 @@ impl TranscriptReloadService {
                     detail: established.clone(),
                 },
             });
+            let session_row = frozen.len() - 1;
             if let Some(progress) = on_progress {
                 progress(ChatReloadProgress {
                     phase: ChatReloadPhase::Reading,
@@ -316,9 +319,10 @@ impl TranscriptReloadService {
                 signal,
                 now: &now,
                 on_rows_read: Some(&reading),
-                preamble_evidence: &evidence,
+                preamble_evidence: &mut evidence,
             })
             .await?;
+            frozen[session_row].provider_meta = retained_preamble_history_metadata(&evidence);
             if let Some(progress) = on_progress {
                 progress(ChatReloadProgress {
                     phase: ChatReloadPhase::Saving,

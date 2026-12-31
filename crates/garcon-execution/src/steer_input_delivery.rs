@@ -1,6 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{chat_command_contracts::SteerAcknowledgement, error_codes::ErrorCode};
 use garcon_interface::{
     domain_error::DomainError, errors::executor_disconnect::as_agent_call_error,
@@ -31,6 +32,13 @@ pub trait SteerInputDeliveryHost {
         content: &str,
         options: &UserInputAdmissionOptions,
     ) -> ExecutionOperationResult<bool>;
+    async fn restore_preamble_boundary(
+        &self,
+        _chat_id: &str,
+        _client_message_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
     fn discard_prepared_input(
         &self,
         chat_id: &str,
@@ -144,6 +152,7 @@ impl SteerInputDelivery {
             target,
             after_pending_registered,
             user_message_presentation,
+            script_profile,
         } = input;
         let mut inserted = false;
         let result: ExecutionOperationResult<_> = async {
@@ -169,6 +178,7 @@ impl SteerInputDelivery {
                         script_control_guard: guard.cloned(),
                         question_reply: options.question_reply.clone(),
                         user_message_presentation,
+                        script_profile,
                         ..Default::default()
                     },
                 )
@@ -210,6 +220,18 @@ impl SteerInputDelivery {
                 error
             }
         });
+        if inserted
+            && result.is_err()
+            && let Err(error) = self
+                .options
+                .host
+                .restore_preamble_boundary(chat_id, &options.client_message_id)
+                .await
+        {
+            create_logger("steer-input").error(&format!(
+                "Could not restore the preamble boundary after steering: {error}"
+            ));
+        }
         if inserted {
             self.options
                 .host

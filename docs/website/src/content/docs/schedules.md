@@ -7,7 +7,7 @@ Scheduled prompts retain future execution configuration on the controller. They 
 
 ## Create a schedule
 
-Open **More actions > Scheduled prompts**. Choose the target, prompt, one-off or recurring timing, and what to do if an existing chat is busy. Verify the executor shown in the form and list before saving.
+Open **More actions > Scheduled prompts**. Choose the target, prompt, one-off or recurring timing, and what to do if an existing chat is busy. Verify the executor shown in the form and list before saving. Save keeps the editor open. Use the back arrow to return to the list or open **Runs** to inspect this prompt’s history.
 
 For a delayed prompt in an established chat, use:
 
@@ -17,9 +17,9 @@ For a delayed prompt in an established chat, use:
 
 Durations use ordered days, hours and minutes, such as `1d2h30m`, without spaces. One-off delays range from one minute through 365 days. Agent-created recurrence supports one minute through 3,650 days. Explicit times require timezone-aware values; recurring end times are inclusive.
 
-If the chat is busy, has pending input or has a paused queue, **Queue message** saves the input for later and **Skip sending** drops that occurrence. The editor defaults to **Queue message** for new schedules targeting an existing chat. Pausing a schedule leaves already queued input in place.
+If the chat is busy, has pending input or has a paused queue, **Wait** saves the input for later and **Skip** drops that occurrence. The editor defaults to **Wait** for new schedules targeting an existing chat. Pausing a schedule leaves already queued input in place.
 
-**`/in` always skips sending** in every chat mode. Use the editor and choose **Queue message** if you want the prompt to wait.
+**`/in` always skips sending** in every chat mode. Use the editor and choose **Wait** if you want the prompt to wait.
 
 ## Delayed Shell commands and Notes
 

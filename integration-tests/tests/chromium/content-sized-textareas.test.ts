@@ -92,7 +92,7 @@ test('composer grows a line at a time, shrinks, caps long drafts, and refits wra
   });
 }, 180_000);
 
-test('New Chat rests at one line and a scheduled prompt at three, and both fit their content', async () => {
+test('New Chat grows from one line and a scheduled prompt fills its panel', async () => {
   await withChromiumFixture('content-sized-prompt-forms', async ({ page, integration, assertNoBrowserErrors }) => {
     await page.goto(integration.garcon.baseUrl);
     await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
@@ -119,18 +119,18 @@ test('New Chat rests at one line and a scheduled prompt at three, and both fit t
     await page.goto(integration.garcon.baseUrl);
     await page.getByRole('button', { name: 'More actions', exact: true }).first().click();
     await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true }).getByRole('button', { name: 'Edit prompt', exact: true }).first().click();
-    const prompt = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true }).getByLabel('Prompt', { exact: true });
+    await page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true }).getByRole('button', { name: 'Edit Synthetic restored prompt', exact: true }).first().click();
+    const prompt = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true }).getByRole('textbox', { name: 'Prompt', exact: true });
     await browserExpect(prompt).toHaveValue('Synthetic restored prompt');
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      await browserExpect(prompt).toHaveCSS('height', '90px');
-      await prompt.fill(Array.from({ length: 4 }, () => 'Synthetic scheduled line').join('\n'));
-      await browserExpect(prompt).toHaveCSS('height', '114px');
-      await prompt.fill(Array.from({ length: 24 }, () => 'Synthetic scheduled line').join('\n'));
-      await browserExpect(prompt).toHaveCSS('height', '300px');
+      const height = await prompt.evaluate(element => element.clientHeight);
+      expect(height).toBeGreaterThan(90);
+      await prompt.fill(Array.from({ length: 60 }, () => 'Synthetic scheduled line').join('\n'));
+      await browserExpect.poll(() => prompt.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+      expect(await prompt.evaluate(element => element.clientHeight)).toBe(height);
       await prompt.fill('Synthetic restored prompt');
-      await browserExpect(prompt).toHaveCSS('height', '90px');
+      expect(await prompt.evaluate(element => element.scrollHeight)).toBe(height);
     }
     assertNoBrowserErrors();
   });

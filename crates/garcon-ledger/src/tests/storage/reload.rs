@@ -487,6 +487,85 @@ impl Fixture {
     }
 }
 
+#[tokio::test]
+async fn reload_retains_an_unmatched_steered_receipt_until_native_history_catches_up() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(), Default::default(),
+            ).unwrap());
+            let application = preamble();
+            let mut rows = initial_rows();
+            let mut rows = rows.split_off(rows.len() - 4);
+            let mut steer = rows[2].clone();
+            let LedgerRowData::UserInput { detail } = &mut steer.data else {
+                unreachable!()
+            };
+            detail.steer = true;
+            detail.client_message_id = Some("steered-input".into());
+            detail.message = user("Steered words".into());
+            detail.preamble_boundary = Some(PendingPreambleBoundary::SelectionChange {
+                ownership_epoch: "owner-1".into(),
+                selection_revision: 1,
+            });
+            rows.splice(1..1, [rows[1].clone(), steer, rows[3].clone()]);
+            let f = fixture_with_rows(store, &rows, 1).await;
+            f.history.chunks.set(Some(vec![Ok(vec![AgentImportedTranscriptRow {
+                message: ChatMessage::User(user(format!("{CARRIED}{}Old input", application.prefix))),
+                provider_meta: None,
+            }])]));
+            f.reload_with(TranscriptReloadOptions::default()).await.unwrap();
+            let first = f.store.current_rows(CHAT).unwrap();
+            let retained = first.iter().find_map(|row| match &row.data {
+                LedgerRowData::Session { .. } => row.provider_meta.as_ref(),
+                _ => None,
+            });
+            assert_eq!(
+                retained.unwrap()["garconPreambleHistory"].as_array().unwrap().len(),
+                1
+            );
+            let mut fork = crate::preamble_history::PreambleHistoryCollector::default();
+            for row in &first {
+                fork.add_row(row).unwrap();
+            }
+            let input = first.iter()
+                .find(|row| matches!(row.data, LedgerRowData::UserInput { .. }))
+                .unwrap();
+            let before_input = fork.finish_before(input.ordinal).unwrap();
+            assert_eq!(before_input.len(), 1);
+            assert!(!before_input[0].requires_native_occurrence);
+            assert!(!first.iter().any(|row| matches!(&row.data,
+                LedgerRowData::UserInput { detail } if detail.message.content.contains("Steered words"))));
+
+            f.history.chunks.set(Some(vec![
+                Ok(vec![AgentImportedTranscriptRow {
+                    message: ChatMessage::User(user(format!("{CARRIED}{}Steered words", application.prefix))),
+                    provider_meta: None,
+                }]),
+                Ok(vec![AgentImportedTranscriptRow {
+                    message: ChatMessage::User(user(format!("{}Old input", application.prefix))),
+                    provider_meta: None,
+                }]),
+            ]));
+            f.reload_with(TranscriptReloadOptions::default()).await.unwrap();
+            let second = f.store.current_rows(CHAT).unwrap();
+            assert!(second.iter().all(|row| !matches!(&row.data,
+                LedgerRowData::Session { .. } if row.provider_meta.is_some())));
+            let input = second.iter().find_map(|row| match &row.data {
+                LedgerRowData::UserInput { detail } => Some(detail),
+                _ => None,
+            });
+            assert_eq!(input.unwrap().message.content, "Steered words");
+            assert_eq!(
+                second.iter().filter(|row| matches!(&row.data,
+                    LedgerRowData::Notice { message, .. } if message == "Preambles applied")).count(),
+                2
+            );
+        })
+        .await;
+}
+
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn managed_reload_restores_after_staged_and_postcommit_panics_and_cancellation() {

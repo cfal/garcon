@@ -9,6 +9,8 @@ Los fragmentos insertan texto reutilizable y editable en un prompt. Se diferenci
 
 Abre **Fragmentos** desde Más acciones. Elige un nombre corto, una plantilla y argumentos predeterminados opcionales. Inserta con el selector, el disparador en línea (por defecto `;;`) o `/snippet <short-name> [arguments]` (`/s <short-name> [arguments]` es un alias). El nombre corto es obligatorio. Los preámbulos con nombre también aparecen en el selector compartido.
 
+En el chat, escribe `/s amp` o elige un script con `;;` para añadirlo al borrador. Usa el botón de fragmentos para elegir varios scripts sin cerrar la lista. Los fragmentos y preámbulos de texto siguen insertando texto editable. Los mensajes programados y Shell no ofrecen scripts.
+
 Por ejemplo, guarda una plantilla de revisión:
 
 ```text

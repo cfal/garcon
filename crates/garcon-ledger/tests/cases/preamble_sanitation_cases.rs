@@ -98,7 +98,7 @@ async fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         application: Option<PreambleHistoryEvidence>,
     }
     let result = match result {
-        SanitizePreamblePrefixesResult::Sanitized(rows) => {
+        SanitizePreamblePrefixesResult::Sanitized(rows, _) => {
             let messages = rows
                 .into_iter()
                 .map(|row| {

@@ -27,7 +27,7 @@ pub struct NativeHistorySeedInput<'a> {
     pub importer: &'a dyn AgentHistoryImport,
     pub signal: TranscriptReadSignal<'a>,
     pub now: &'a dyn Fn() -> LedgerResult<String>,
-    pub preamble_evidence: &'a [PreambleHistoryEvidence],
+    pub preamble_evidence: &'a mut Vec<PreambleHistoryEvidence>,
     pub on_rows_read: Option<&'a NativeHistoryProgress<'a>>,
 }
 
@@ -99,7 +99,8 @@ pub async fn import_native_history_drafts(
     )
     .await?
     {
-        SanitizePreamblePrefixesResult::Sanitized(rows) => {
+        SanitizePreamblePrefixesResult::Sanitized(rows, unmatched) => {
+            *input.preamble_evidence = unmatched;
             imported_drafts(rows, &|| (input.now)(), &mut steps, Some(input.signal)).await
         }
         SanitizePreamblePrefixesResult::NotYetPersisted(_) => Err(DomainError::new(

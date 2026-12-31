@@ -84,7 +84,6 @@ it('seeds create mode with the originating chat before startup completes', async
 	const initialized = form.initialize(null, '123');
 	expect(form.targetType).toBe('existing-chat');
 	expect(form.existingChatId).toBe('123');
-	expect(form.mode).toBe('create');
 	expect(form.prompt).toBe('');
 	loading.resolve();
 	await initialized;
@@ -109,11 +108,11 @@ function existingPrompt(schedule: ScheduledPrompt['schedule']): ScheduledPrompt 
 it('blocks saving while a snippet expansion is pending', async () => {
 	const form = createForm();
 	await form.initialize(existingPrompt({ type: 'once', nextRunAt: '2030-01-02T09:00:00.000Z' }));
-	expect(form.canSave).toBe(true);
+	expect(form.canSaveAt()).toBe(true);
 	form.promptTransformPending = true;
-	expect(form.canSave).toBe(false);
+	expect(form.canSaveAt()).toBe(false);
 	form.promptTransformPending = false;
-	expect(form.canSave).toBe(true);
+	expect(form.canSaveAt()).toBe(true);
 });
 
 it('expires one-off admission and its preview at the same clock boundary', async () => {
@@ -246,7 +245,7 @@ describe('ScheduledPromptFormState', () => {
 		form.taskName = ' Changed name ';
 		expect(form.buildDefinition()?.name).toBe('Changed name');
 		form.taskName = 'two\nlines';
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 		expect(form.buildDefinition()).toBeNull();
 	});
 	it('does not restore the old scheduled target over edits made during catalog discovery', async () => {
@@ -305,7 +304,7 @@ describe('ScheduledPromptFormState', () => {
 		form.startup.validationStatus = 'valid';
 		expect(form.startup.permissionMode).toBe('acceptEdits');
 		expect(form.startup.thinkingMode).toBe('high');
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 		loaded = true;
 		discovery.resolve();
 		await discovery.promise;
@@ -328,23 +327,23 @@ describe('ScheduledPromptFormState', () => {
 		form.time = '09:00';
 		form.prompt = 'Synthetic scheduled prompt';
 		const now = new Date('2030-01-01T00:00:00.000Z');
-		expect(form.canSave).toBe(true);
+		expect(form.canSaveAt()).toBe(true);
 		expect(form.buildDefinition(now)).not.toBeNull();
 
 		catalog.isValidated = false;
 		expect(form.startup.resolvedModelSelection).not.toBeNull();
 		expect(form.startup.modelSelectionPending).toBe(true);
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 		expect(form.buildDefinition(now)).toBeNull();
 
 		catalog.error = 'Failed to fetch model catalog: 503';
 		expect(form.startup.modelSelectionError).toBe(catalog.error);
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 		expect(form.buildDefinition(now)).toBeNull();
 
 		catalog.isValidated = true;
 		catalog.error = null;
-		expect(form.canSave).toBe(true);
+		expect(form.canSaveAt()).toBe(true);
 		expect(form.buildDefinition(now)?.prompt).toBe('Synthetic scheduled prompt');
 	});
 
@@ -397,11 +396,11 @@ describe('ScheduledPromptFormState', () => {
 		form.existingChatId = '123';
 		form.prompt = 'Continue the work';
 
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 		existingIds.add('123');
-		expect(form.canSave).toBe(true);
+		expect(form.canSaveAt()).toBe(true);
 		form.prompt = '/compact first';
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 	});
 
 	it('preserves literal scheduled source including slash prefixes and template-looking text', async () => {
@@ -409,7 +408,7 @@ describe('ScheduledPromptFormState', () => {
 		await form.initialize(existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }));
 		const source = '/markdown printf "{{chat_id}}"  \n';
 		form.prompt = source;
-		expect(form.canSave).toBe(true);
+		expect(form.canSaveAt()).toBe(true);
 		expect(form.buildDefinition()?.prompt).toBe(source);
 	});
 
@@ -418,17 +417,17 @@ describe('ScheduledPromptFormState', () => {
 		await form.initialize(existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }));
 		form.prompt = '  /usr/bin/printf "{{chat_id}}"  \n';
 		expect(form.executionPolicy).toBeNull();
-		expect(form.canSave).toBe(true);
+		expect(form.canSaveAt()).toBe(true);
 		expect(form.buildDefinition()?.prompt).toBe(form.prompt);
 		form.targetType = 'new-chat';
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 	});
 
 	it.each(['conversation', 'literal'] as const)('validates the saved rather than discarded whitespace for %s prompts', async (executionPolicy) => {
 		const form = createForm(undefined, undefined, { executionPolicy });
 		await form.initialize(existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }));
 		form.prompt = ' '.repeat(SCHEDULED_PROMPT_MAX_LENGTH) + 'printf result\n';
-		expect(form.canSave).toBe(executionPolicy === 'conversation');
+		expect(form.canSaveAt()).toBe(executionPolicy === 'conversation');
 		if (executionPolicy === 'conversation') expect(form.buildDefinition()?.prompt).toBe('printf result');
 	});
 
@@ -446,18 +445,18 @@ describe('ScheduledPromptFormState', () => {
 
 		expect(form.prompt).toHaveLength(SCHEDULED_PROMPT_MAX_LENGTH);
 		expect(form.promptError).toBe('The prompt is too long after variables are inserted.');
-		expect(form.canSave).toBe(false);
+		expect(form.canSaveAt()).toBe(false);
 
 		form.prompt = `${'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - 16)}${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`;
 		expect(form.promptError).toBeNull();
-		expect(form.canSave).toBe(true);
+		expect(form.canSaveAt()).toBe(true);
 	});
 
 	it.each(['conversation', 'literal'] as const)('validates template expansion on the normalized %s source', async (executionPolicy) => {
 		const form = createForm(undefined, undefined, { executionPolicy });
 		await form.initialize(existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }));
 		form.prompt = ' '.repeat(100) + 'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - 100 - '{{chat_id}} '.length) + '{{chat_id}} ';
-		expect(form.canSave).toBe(executionPolicy === 'conversation');
+		expect(form.canSaveAt()).toBe(executionPolicy === 'conversation');
 		if (executionPolicy === 'conversation') expect(form.buildDefinition()?.prompt).toBe(form.prompt.trim());
 	});
 
@@ -514,6 +513,7 @@ describe('ScheduledPromptFormState', () => {
 		const now = new Date(2030, 0, 1, 8, 0, 0, 0);
 		expect(form.schedulePreview(3, now)).toEqual({
 			issue: 'incomplete',
+			field: 'date',
 			upcomingRuns: [],
 			endAt: null,
 		});
@@ -559,7 +559,7 @@ describe('ScheduledPromptFormState', () => {
 		[15, 'minutes', 15],
 		[60, 'hours', 1],
 		[1440, 'days', 1],
-		[10080, 'days', 7],
+		[10080, 'weeks', 1],
 	] as const)('expresses a %i-minute interval in its largest whole unit', (intervalMinutes, unit, amount) => {
 		const form = createForm();
 		form.setIntervalMinutes(intervalMinutes);
@@ -961,4 +961,63 @@ describe('ScheduledPromptFormState', () => {
 			preambleChoice: { mode: 'explicit', orderedPreambleIds },
 		});
 	});
+});
+
+it('ignores late automatic model selection until a manual choice', async () => {
+	const form = createForm(undefined, undefined, {
+		getModels: () => [{ value: 'automatic', label: 'Automatic' }],
+	});
+	await form.initialize(null);
+	form.startup.applyResolvedModel(form.startup.agentId, 'automatic');
+	expect(form.startup.modelValue).toBe('automatic');
+	expect(form.hasChanges).toBe(false);
+	form.startup.selectAgent('codex');
+	expect(form.hasChanges).toBe(true);
+});
+
+it('only compares settings for the selected agent', async () => {
+	const form = createForm();
+	form.startup.selectAgent('claude');
+	await form.initialize(null);
+	form.startup.agentSettingsById = {
+		...form.startup.agentSettingsById,
+		codex: { ownerId: 'codex', schemaVersion: 1, values: {} },
+	};
+	expect(form.hasChanges).toBe(false);
+	form.startup.agentSettingsById = {
+		...form.startup.agentSettingsById,
+		claude: { ownerId: 'claude', schemaVersion: 1, values: { speed: 'fast' } },
+	};
+	expect(form.hasChanges).toBe(true);
+});
+
+it('is clean again after returning to the stored model selection', async () => {
+	const form = createForm();
+	const model = { model: 'gpt-5', apiProviderId: null, modelEndpointId: null, modelProtocol: null };
+	form.startup.restoreSelection('claude', model);
+	await form.initialize(null);
+	form.startup.selectModel('other');
+	expect(form.hasChanges).toBe(true);
+	const picked = { ...model, label: 'GPT-5' };
+	form.startup.selectModel('gpt-5', picked);
+	expect(form.hasChanges).toBe(false);
+});
+
+it('compares automatic startup values after a first save', async () => {
+	const form = createForm();
+	await form.initialize(null);
+	form.startup.settingsLoaded = true;
+	form.startup.validationStatus = 'valid';
+	form.startup.agentId = 'codex';
+	form.startup.projectPath = '/workspace/project';
+	form.date = '2030-01-02';
+	form.prompt = 'Continue the work';
+	const target = form.buildDefinition(new Date('2030-01-01T00:00:00Z'))?.target;
+	if (target?.type !== 'new-chat') throw new Error('Expected new chat');
+	form.captureSave()(newChatPrompt(target));
+	expect(form.hasChanges).toBe(false);
+	form.startup.setPermissionMode('acceptEdits');
+	expect(form.hasChanges).toBe(true);
+	form.startup.setPermissionMode('default');
+	expect(form.hasChanges).toBe(false);
 });

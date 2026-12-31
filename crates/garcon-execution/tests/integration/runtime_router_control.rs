@@ -328,9 +328,14 @@ impl RuntimeRouterLedger for Ports {
             },
         }))
     }
-    fn take_prepared_input(&self, chat: &str, message: &str) -> ExecutionOperationResult<()> {
+    fn take_prepared_input(&self, chat: &str, message: &str) -> ExecutionOperationResult<String> {
         self.push(json!(["take", chat, message]));
-        Ok(())
+        Ok(if self.mode == "prefixed" {
+            "PREAMBLE "
+        } else {
+            ""
+        }
+        .into())
     }
 }
 
@@ -528,6 +533,12 @@ async fn dropping_the_permission_waiter_does_not_strand_its_claim() {
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_steer_carries_the_preambles_of_its_input() {
+    let trace = steer_trace("prefixed").await;
+    assert_eq!(trace["effects"][3][4], "PREAMBLE content");
 }
 
 #[tokio::test]

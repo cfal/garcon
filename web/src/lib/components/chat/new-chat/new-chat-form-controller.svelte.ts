@@ -114,7 +114,7 @@ export class NewChatFormController {
 		$effect(() => {
 			void projectTarget;
 			untrack(() => {
-				composer.expansion.cancel();
+				composer.expansion.cancelRequest();
 				form.validateChangedPath();
 			});
 		});
@@ -171,21 +171,18 @@ export class NewChatFormController {
 
 	submit(): void {
 		const { composer, form } = this;
-		if (!form.canSubmit || composer.transformPending) return;
+		if (composer.transformPending) return;
 		const command = composer.conversationInput
 			? parseSnippetCommand(form.firstMessage)
 			: { kind: 'none' as const };
+		if (!form.canSubmit && !(command.kind === 'valid' && form.preambles.summaryLoading)) return;
 		if (command.kind === 'invalid') {
-			this.#options.notifications.error(
-				command.error === 'short-name-required'
-					? m.snippets_command_name_required()
-					: m.snippets_command_name_invalid(),
-			);
+			this.#options.notifications.error(m.snippets_command_name_required());
 			return;
 		}
 		if (command.kind === 'valid') {
 			composer.focus();
-			void composer.expansion.expandInvocation(command);
+			void composer.expandCommand(command);
 			return;
 		}
 		const config = form.buildConfig();

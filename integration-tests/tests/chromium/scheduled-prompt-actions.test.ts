@@ -31,24 +31,24 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         await actions.click();
         await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
       };
-      const row = (name: string) => list.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+      const row = (name: string) => list.getByRole('article').filter({ has: page.getByText(name, { exact: true }) });
       await page.goto(integration.garcon.baseUrl);
       await openList();
-      await row('Third task').getByRole('button', { name: 'Prompt actions' }).click();
+      await row('Third task').getByRole('button', { name: /More actions for/ }).click();
       await page.getByRole('menuitem', { name: 'Move to top', exact: true }).click();
-      await browserExpect(list.getByRole('heading', { level: 3 })).toHaveText(['Third task', 'First task', 'Second task']);
+      await browserExpect(list.getByText(/^(First|Second|Third) task$/)).toHaveText(['Third task', 'First task', 'Second task']);
       await browserExpect.poll(async () => (await client.getScheduledPrompts()).prompts.map(prompt => prompt.name)).toEqual(['Third task', 'First task', 'Second task']);
-      await row('Third task').getByRole('button', { name: 'Prompt actions' }).click();
+      await row('Third task').getByRole('button', { name: /More actions for/ }).click();
       await browserExpect(page.getByRole('menuitem', { name: 'Move to top', exact: true })).toBeDisabled();
       await page.getByRole('menuitem', { name: 'Move to bottom', exact: true }).click();
-      await browserExpect(list.getByRole('heading', { level: 3 })).toHaveText(names);
+      await browserExpect(list.getByText(/^(First|Second|Third) task$/)).toHaveText(names);
       await browserExpect.poll(async () => (await client.getScheduledPrompts()).prompts.map(prompt => prompt.name)).toEqual(names);
 
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         phase(`opening at ${viewport.width}px`);
         await page.setViewportSize(viewport);
         const before = await client.getScheduledPrompts();
-        await row('Second task').getByRole('button', { name: 'Prompt actions' }).click();
+        await row('Second task').getByRole('button', { name: /More actions for/ }).click();
         if (screenshots) await page.screenshot({ path: join(screenshots, `${executionBackend}-menu-${viewport.width}.png`) });
         const releaseRender = Promise.withResolvers<void>();
         await page.route('**/api/v1/scheduled-prompts/render', async route => {
@@ -60,7 +60,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         try {
           await page.getByRole('menuitem', { name: 'Open in new chat', exact: true }).click();
           await renderRequested;
-          await browserExpect(list.getByRole('button', { name: 'Add Prompt', exact: true })).toBeDisabled();
+          await browserExpect(list.getByRole('button', { name: 'New', exact: true })).toBeDisabled();
         } finally {
           releaseRender.resolve();
           await rendering;
@@ -108,7 +108,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         target: { ...source.target, apiProviderId: integration.directAgents.anthropic.provider.providerId },
       } });
       await openList();
-      await row('Mismatched provider').getByRole('button', { name: 'Prompt actions' }).click();
+      await row('Mismatched provider').getByRole('button', { name: /More actions for/ }).click();
       await page.getByRole('menuitem', { name: 'Open in new chat', exact: true }).click();
       const prompt = page.getByPlaceholder('How can I help you today?');
       const newChat = page.getByRole('dialog').filter({ has: prompt });
@@ -129,7 +129,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
 
       phase('retaining the rendered chat ID through edit, close, reload, and ordinary New Chat');
       await openList();
-      await row('Second task').getByRole('button', { name: 'Prompt actions' }).click();
+      await row('Second task').getByRole('button', { name: /More actions for/ }).click();
       const rendering = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/scheduled-prompts/render');
       await page.getByRole('menuitem', { name: 'Open in new chat', exact: true }).click();
       const rendered = await (await rendering).json();

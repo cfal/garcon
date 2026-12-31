@@ -37,7 +37,7 @@ use garcon_ledger::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId,
         is_conversational_ledger_row,
     },
-    preamble_history::PreambleHistoryCollector,
+    preamble_history::{PreambleHistoryCollector, retained_preamble_history_metadata},
     projection::FrozenConversationDrafts,
     store::{
         InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal,
@@ -422,26 +422,29 @@ impl ForkChatService {
             view_id: watermark.view_id,
             ordinal,
         };
-        let (rows, last_active_compaction) = self
+        let (rows, requires_materialization) = self
             .ledger
             .row_pages_through(source_chat_id, &selected, 1, Some(signal))
             .try_fold(
-                (Vec::new(), None),
-                |(mut rows, mut last_active_compaction), page| {
+                (Vec::new(), false),
+                |(mut rows, mut requires_materialization), page| {
                     for row in page {
-                        if row.ordinal >= source_view.content_start_ordinal
-                            && matches!(
-                                &row.data,
+                        if row.ordinal >= source_view.content_start_ordinal {
+                            requires_materialization |= match &row.data {
                                 LedgerRowData::ProviderRow {
-                                    message: ChatMessage::Compaction(_)
+                                    message: ChatMessage::Compaction(_),
+                                } => true,
+                                LedgerRowData::Session { .. } => {
+                                    row.provider_meta.as_ref().is_some_and(|meta| {
+                                        meta.get("garconPreambleHistory").is_some()
+                                    })
                                 }
-                            )
-                        {
-                            last_active_compaction = Some(row.ordinal);
+                                _ => false,
+                            };
                         }
                         rows.push(row);
                     }
-                    ready(Ok((rows, last_active_compaction)))
+                    ready(Ok((rows, requires_materialization)))
                 },
             )
             .await?;
@@ -501,7 +504,7 @@ impl ForkChatService {
             None
         };
         let source = approved_source.as_ref().unwrap_or(source);
-        let prompted = prompted && last_active_compaction.is_none();
+        let prompted = prompted && !requires_materialization;
         let mut native = None;
         let mut cleanup = None;
         let mut deferred_native_fork = None;
@@ -648,6 +651,7 @@ impl ForkChatService {
                     .await);
             }
         };
+        let mut unmatched = Vec::new();
         let native_seed = if let Some(fork) = &cleanup {
             let history = async {
                 let mut evidence = PreambleHistoryCollector::default();
@@ -658,6 +662,7 @@ impl ForkChatService {
                     evidence.add_row(row)?;
                     steps.next().await;
                 }
+                unmatched = evidence.finish()?;
                 let seed = self
                     .sessions
                     .read_history(ForkNativeHistoryInput {
@@ -665,7 +670,7 @@ impl ForkChatService {
                         source_session: source,
                         fork,
                         signal,
-                        preamble_evidence: &evidence.finish()?,
+                        preamble_evidence: &mut unmatched,
                     })
                     .await?;
                 signal.check()?;
@@ -729,7 +734,7 @@ impl ForkChatService {
             if let (Some(native), Some(at)) = (&native, at) {
                 drafts.push(LedgerRowDraft {
                     at,
-                    provider_meta: None,
+                    provider_meta: retained_preamble_history_metadata(&unmatched),
                     data: LedgerRowData::Session {
                         detail: AgentEstablishedSession {
                             agent_session_id: native.agent_session_id.clone(),

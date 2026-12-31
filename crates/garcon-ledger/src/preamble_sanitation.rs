@@ -13,7 +13,7 @@ use crate::{
 };
 
 pub enum SanitizePreamblePrefixesResult {
-    Sanitized(Vec<ImportedRow>),
+    Sanitized(Vec<ImportedRow>, Vec<PreambleHistoryEvidence>),
     NotYetPersisted(&'static str),
     Mismatch(&'static str),
 }
@@ -32,7 +32,7 @@ pub async fn sanitize_recorded_preamble_prefixes(
 ) -> LedgerResult<SanitizePreamblePrefixesResult> {
     use SanitizePreamblePrefixesResult::*;
     if evidence.is_empty() {
-        return Ok(Sanitized(rows));
+        return Ok(Sanitized(rows, Vec::new()));
     }
     let mut used = HashSet::new();
     for row in &mut rows {
@@ -87,12 +87,20 @@ pub async fn sanitize_recorded_preamble_prefixes(
         row.preamble_application = Some(evidence[index].clone());
     }
 
+    let mut unmatched = Vec::new();
     let mut counts = HashMap::<_, (usize, usize)>::new();
     for (index, entry) in evidence.iter().enumerate() {
         signal.check()?;
         let count = counts.entry(signature(entry)).or_default();
         count.0 += usize::from(entry.requires_native_occurrence);
-        count.1 += usize::from(used.contains(&index));
+        if used.contains(&index) {
+            count.1 += 1;
+        } else {
+            unmatched.push(PreambleHistoryEvidence {
+                requires_native_occurrence: false,
+                ..entry.clone()
+            });
+        }
         steps.next().await;
     }
     for (required, observed) in counts.into_values() {
@@ -105,5 +113,5 @@ pub async fn sanitize_recorded_preamble_prefixes(
         steps.next().await;
     }
     signal.check()?;
-    Ok(Sanitized(rows))
+    Ok(Sanitized(rows, unmatched))
 }

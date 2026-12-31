@@ -169,6 +169,8 @@ pub struct AgentRunCommandRequest {
     pub user_message_presentation: Option<UserMessagePresentation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question_reply: Option<AsyncQuestionReply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_preamble_ids: Option<Vec<PreambleId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -291,6 +293,8 @@ pub struct QueueEntryCreateCommandRequest {
     pub expected_agent_ownership_epoch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff: Option<AgentHandoffRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_preamble_ids: Option<Vec<PreambleId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -365,6 +369,8 @@ pub struct SteerCommandRequest {
     pub user_message_presentation: Option<UserMessagePresentation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub when_turn_unavailable: Option<SteerUnavailableTurnPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_preamble_ids: Option<Vec<PreambleId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,18 +463,20 @@ pub struct ProjectPathPatchRequest {
     pub expected_project_path: String,
 }
 
-fn optional_ordered_preamble_ids(
-    value: Option<&Value>,
+fn optional_preamble_ids(
+    field: &str,
+    value: Option<crate::request_json::RequestJson>,
 ) -> Result<Option<Vec<PreambleId>>, ValidationError> {
     let Some(value) = value else {
         return Ok(None);
     };
     let ids = value
+        .as_value()
         .as_array()
-        .ok_or_else(|| ValidationError::new("orderedPreambleIds must be an array"))?;
+        .ok_or_else(|| ValidationError::new(format!("{field} must be an array")))?;
     parse_preamble_selection_ids(ids.iter().map(Value::as_str))
         .map(Some)
-        .map_err(ValidationError::new)
+        .map_err(|message| ValidationError::new(format!("{field} {message}")))
 }
 
 fn property<'a>(body: &'a Map<String, Value>, name: &str) -> &'a Value {

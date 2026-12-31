@@ -98,13 +98,19 @@ describe('scripted Claude steering before the turn can take it', () => {
       }));
       if (!started.turnId) throw new Error('Scripted Claude start did not return a turn identity.');
 
+      const catalog = await fixture.client.get<{ revision: number }>('/api/v1/preambles');
+      const { snapshot } = await fixture.client.post<{ snapshot: { preambles: { id: string; title: string }[] } }>('/api/v1/preambles', {
+        expectedRevision: catalog.revision,
+        preamble: { title: 'Waiting steer', content: 'WAITING_PREFIX', enabled: false, scope: { type: 'global' } },
+      });
+      const id = snapshot.preambles.find(entry => entry.title === 'Waiting steer')!.id;
       const queuedSteers = [];
       for (const content of [firstSteer, secondSteer]) {
         queuedSteers.push(await fixture.client.steer({
           clientRequestId: crypto.randomUUID(),
           clientMessageId: crypto.randomUUID(),
           chatId,
-          content,
+          content, addPreambleIds: [id],
           whenTurnUnavailable: 'queue',
         }));
       }
@@ -132,6 +138,7 @@ describe('scripted Claude steering before the turn can take it', () => {
 
       const [promptRequest, steerRequest] = testEnvironment.model.requestsSince(requestCursor);
       expect(JSON.stringify(promptRequest?.body)).not.toContain(firstSteer);
+      expect(JSON.stringify(steerRequest?.body)).toContain('WAITING_PREFIX');
       const steerText = steerRequest?.lastUserText ?? '';
       expect(steerText.indexOf(firstSteer)).toBeGreaterThanOrEqual(0);
       expect(steerText.indexOf(secondSteer)).toBeGreaterThan(steerText.indexOf(firstSteer));

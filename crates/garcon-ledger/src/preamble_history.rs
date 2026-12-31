@@ -43,7 +43,7 @@ pub fn collect_preamble_history_evidence(
 #[derive(Default)]
 pub struct PreambleHistoryCollector {
     evidence: Vec<(u64, PreambleHistoryEvidence)>,
-    active_applications: Vec<usize>,
+    active_application: Option<usize>,
     pending_preambles: Option<Vec<AppliedPreambleReference>>,
 }
 
@@ -51,7 +51,7 @@ impl PreambleHistoryCollector {
     pub fn add_row(&mut self, row: &LedgerRow) -> Result<(), PreambleHistoryError> {
         use LedgerRowData::*;
         if matches!(&row.data, UserInput { detail } if !detail.steer) {
-            self.active_applications.clear();
+            self.active_application = None;
         }
         if self.pending_preambles.is_some() {
             let UserInput { detail } = &row.data else {
@@ -62,7 +62,9 @@ impl PreambleHistoryCollector {
             else {
                 return Err(PreambleHistoryError::MissingInput);
             };
-            self.active_applications.push(self.evidence.len());
+            if !detail.steer {
+                self.active_application = Some(self.evidence.len());
+            }
             self.evidence.push((
                 row.ordinal,
                 PreambleHistoryEvidence {
@@ -102,7 +104,7 @@ impl PreambleHistoryCollector {
                 origin: RunOrigin::Provider,
                 ..
             } => {
-                for index in self.active_applications.drain(..) {
+                if let Some(index) = self.active_application.take() {
                     self.evidence[index].1.requires_native_occurrence = true;
                 }
             }

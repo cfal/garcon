@@ -48,6 +48,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	const routeTicketId = $derived(selectedTicketFromUrl(page.url));
 	const routeWorkflowRunId = $derived(selectedWorkflowRunFromUrl(page.url));
 	const routeOrigin = $derived(workflowOriginFromUrl(page.url.searchParams));
+	let previousUrl = untrack(() => page.url.href);
 	let handledOrigin: string | null = null;
 	let handledWorkflowRun: string | null = null;
 	let presentedRunRouteId: string | null = null;
@@ -57,6 +58,9 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	let handledTicketLink: string | null = null;
 
 	$effect(() => {
+		const before = previousUrl;
+		const href = page.url.href;
+		previousUrl = href;
 		const origin = routeOrigin;
 		if (!origin || routeTicketId || routeWorkflowRunId) {
 			handledOrigin = null;
@@ -66,7 +70,12 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 		if (handledOrigin === key) return;
 		handledOrigin = key;
 		untrack(() => {
-			appShell.openScheduledPrompts(origin.scheduleId);
+			appShell.openScheduledPrompts(origin.scheduleId, () => {
+				if (page.url.href !== href || before === href) return;
+				const prior = workflowOriginFromUrl(new URL(before).searchParams);
+				handledOrigin = prior ? JSON.stringify(prior) : null;
+				void goto(before, { replaceState: true, reset: false });
+			});
 		});
 	});
 

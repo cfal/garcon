@@ -150,6 +150,20 @@ async fn queue_profile_comes_from_browser_ingress_not_the_local_principal_alone(
         body["scriptProfile"] = json!("interactive");
         assert_eq!(post_from(&route, body, context).await.0, 400);
     }
+    for context in [
+        HttpRouteContext::private_cli(None),
+        HttpRouteContext::delegated("synthetic-executor".into(), || Ok(())),
+    ] {
+        let mut body = create_body(json!([]));
+        body["content"] = json!("Synthetic prompt");
+        body["addPreambleIds"] = json!(["3502b645-222b-49d2-ac39-1c91f9fb1174"]);
+        let (status, reply) = post_from(&route, body, context).await;
+        assert_eq!(status, 400);
+        assert_eq!(
+            reply["error"],
+            "addPreambleIds is only available in browser requests"
+        );
+    }
     assert_eq!(
         recorded.borrow().as_slice(),
         [

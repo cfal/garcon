@@ -210,7 +210,7 @@ fn validation(error: impl std::fmt::Display) -> DomainError {
     DomainError::new_validation(error.to_string())
 }
 
-fn update_reply(result: RouteResult) -> RouteResult {
+pub(super) fn update_reply(result: RouteResult) -> RouteResult {
     if let Err(error) = &result
         && let Some(partial) = preamble_selection_partial(error.as_ref())
     {

@@ -66,7 +66,7 @@ test('new-chat executor and project fields have matching heights', async () => {
       const projectRect = (await project.boundingBox())!;
       expect(pickerRect.height).toBe(projectRect.height);
       expect(pickerRect.x + pickerRect.width <= projectRect.x || pickerRect.y + pickerRect.height <= projectRect.y).toBe(true);
-      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await browserExpect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await page.screenshot({ path: join(artifacts, `new-chat-fields-${width}.png`) });
     }
     assertNoBrowserErrors();
@@ -79,8 +79,9 @@ test('scheduled-chat executor and path fields align for mouse and touch input', 
     await page.goto(integration.garcon.baseUrl);
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
-    await page.getByRole('button', { name: 'Add Prompt', exact: true }).click();
+    await page.getByRole('button', { name: 'New', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add Scheduled Prompt', exact: true });
+    await dialog.getByRole('tab', { name: 'Destination' }).click();
     const project = dialog.locator('#scheduled-project-path');
     await browserExpect(project).toBeVisible();
     const worktreeLink = dialog.getByRole('button', { name: 'Select a different worktree', exact: true });
@@ -93,9 +94,9 @@ test('scheduled-chat executor and path fields align for mouse and touch input', 
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(touch);
       for (const width of [1440, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
-        await browserExpect(dialog).toHaveCSS('width', `${Math.min(width, 768)}px`);
+        await browserExpect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(width < 640 ? width : Math.round(Math.min(width * 0.94, 1216)));
         for (const scrollTop of [0, 64]) {
-          await dialog.locator('div.overflow-y-auto').evaluate((element, top) => {
+          await dialog.locator('.overflow-y-auto:visible').first().evaluate((element, top) => {
             element.scrollTop = top;
           }, scrollTop);
           const geometry = await worktreeLink.evaluate(link => {
@@ -114,7 +115,9 @@ test('scheduled-chat executor and path fields align for mouse and touch input', 
           const { picker: pickerRect, project: projectRect, bounds } = geometry;
           expect(pickerRect.height).toBe(projectRect.height);
           expect(pickerRect.x + pickerRect.width <= projectRect.x || pickerRect.y + pickerRect.height <= projectRect.y).toBe(true);
-          expect(geometry.feedbackGap).toBe(4);
+          expect(geometry.feedbackGap).toBeGreaterThanOrEqual(4);
+          expect(geometry.feedbackGap).toBeLessThanOrEqual(16);
+          expect(projectRect.width).toBeGreaterThan(100);
           expect(geometry.contained).toBe(true);
           expect(bounds.x).toBeGreaterThanOrEqual(0);
           expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);

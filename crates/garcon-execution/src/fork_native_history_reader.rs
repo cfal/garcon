@@ -25,7 +25,7 @@ pub struct ForkNativeHistoryInput<'a> {
     pub source_session: &'a ChatRegistryEntry,
     pub fork: &'a NativeForkCleanup,
     pub signal: TranscriptReadSignal<'a>,
-    pub preamble_evidence: &'a [PreambleHistoryEvidence],
+    pub preamble_evidence: &'a mut Vec<PreambleHistoryEvidence>,
 }
 
 pub async fn read_forked_native_history(

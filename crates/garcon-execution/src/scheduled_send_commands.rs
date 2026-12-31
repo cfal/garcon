@@ -133,6 +133,7 @@ async fn submit_locked(
                         expected_model: None,
                         expected_agent_id: None,
                         expected_agent_ownership_epoch: None,
+                        add_preamble_ids: None,
                     },
                     deadline,
                 )

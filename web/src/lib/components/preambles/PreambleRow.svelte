@@ -68,7 +68,7 @@
 >
 	<button
 		id={'preamble-' + preamble.id}
-		class="row col-span-1 min-w-0 py-2 text-start sm:col-span-2 sm:grid-cols-subgrid"
+		class="grid items-center gap-x-3 col-span-1 min-w-0 py-2 text-start sm:col-span-2 sm:grid-cols-subgrid"
 		{disabled}
 		aria-label={m.preambles_edit_named({ title: preamble.title })}
 		aria-describedby={descriptionId}
@@ -167,10 +167,3 @@
 		{error ?? ''}
 	</span>
 </article>
-
-<style>
-	button.row {
-		display: grid;
-		align-items: center;
-	}
-</style>

@@ -30,6 +30,9 @@ const COLOR_CLASSES: Record<TagColorVariant, string> = {
 	orange: 'border-tag-orange-border bg-tag-orange text-tag-orange-foreground',
 };
 
+export const SCRIPT_TAG_CLASSES = COLOR_CLASSES.teal;
+export const TEXT_PREAMBLE_TAG_CLASSES = COLOR_CLASSES.blue;
+
 function hashTag(tag: string): number {
 	let sum = 0;
 	for (let i = 0; i < tag.length; i++) {

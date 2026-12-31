@@ -280,6 +280,7 @@ impl LockedScheduledSend for ScheduledSendCommands {
             handoff: None,
             user_message_presentation: None,
             question_reply: None,
+            add_preamble_ids: None,
         };
         if let Some(guard) = input.workflow_guard {
             self.session

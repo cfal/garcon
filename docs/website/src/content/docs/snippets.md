@@ -9,6 +9,8 @@ Snippets insert reusable, editable text into a prompt. They differ from preamble
 
 Open **Snippets** from More actions. Choose a short name, template and optional default arguments. Insert with the picker, the inline trigger (default `;;`), or `/snippet <short-name> [arguments]` (`/s <short-name> [arguments]` is an alias). The short name is required. Named preambles also appear in the shared picker.
 
+In chat, type `/s amp` or choose a script with `;;` to add it to your draft. Use the snippet button to pick several scripts without closing the list. Snippets and text preambles still insert editable text. Scheduled prompts and Shell do not offer scripts.
+
 For example, save a review template:
 
 ```text

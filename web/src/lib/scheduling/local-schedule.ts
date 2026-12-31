@@ -83,6 +83,26 @@ export function formatScheduledDate(value: string): string {
 	return new Intl.DateTimeFormat(formatLocale(), { dateStyle: 'medium' }).format(new Date(value));
 }
 
+export function formatNearbyInstant(value: string, now = new Date()): string {
+	const date = new Date(value);
+	if (date.getFullYear() !== now.getFullYear()) return formatScheduledInstant(value);
+	return new Intl.DateTimeFormat(formatLocale(), {
+		weekday: 'short',
+		month: 'short',
+		day: 'numeric',
+		hour: 'numeric',
+		minute: '2-digit',
+	}).format(date);
+}
+
+export function formatNearbyDate(value: string, now = new Date()): string {
+	const date = new Date(value);
+	if (date.getFullYear() !== now.getFullYear()) return formatScheduledDate(value);
+	return new Intl.DateTimeFormat(formatLocale(), { month: 'short', day: 'numeric' })
+		.format(date)
+		.replaceAll(' ', '\u00a0');
+}
+
 export function formatScheduledTime(value: string): string {
 	return new Intl.DateTimeFormat(formatLocale(), { timeStyle: 'short' }).format(new Date(value));
 }

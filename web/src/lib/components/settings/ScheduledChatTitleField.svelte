@@ -4,34 +4,36 @@
 	import type { ScheduledPromptFormState } from './scheduled-prompt-form-state.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let { form, onkeydown }: { form: ScheduledPromptFormState; onkeydown: (event: KeyboardEvent) => void } = $props();
+	let {
+		form,
+		onkeydown,
+	}: { form: ScheduledPromptFormState; onkeydown: (event: KeyboardEvent) => void } = $props();
 	const id = $props.id();
 	let input = $state<HTMLInputElement | null>(null);
 	const visibleError = $derived(form.customTitleTemplate ? form.titleError : null);
 </script>
 
 <div class="space-y-2">
-	<label class="flex items-center gap-2 text-sm font-medium">
-		<input type="checkbox" bind:checked={form.customTitleEnabled} disabled={form.saving} class="size-4 accent-primary" />
+	<label class="flex items-center gap-2 text-sm">
+		<input type="checkbox" bind:checked={form.customTitleEnabled} class="size-4 accent-primary" />
 		{m.scheduled_prompts_custom_title()}
 	</label>
 	{#if form.customTitleEnabled}
 		<div class="flex min-w-0 items-center gap-2">
 			<input
+				id="scheduled-chat-title"
 				bind:this={input}
 				bind:value={form.customTitleTemplate}
 				aria-label={m.scheduled_prompts_chat_title()}
 				aria-invalid={visibleError ? 'true' : undefined}
 				aria-describedby={visibleError ? `${id}-error` : undefined}
-				disabled={form.saving}
 				{onkeydown}
-				class="h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-base focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
+				class="h-10 sm:pointer-fine:h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-base focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
 			/>
 			<TemplateVariableMenu
 				variables={RUNTIME_TEMPLATE_VARIABLES}
 				getInput={() => input}
 				onInsert={(value) => (form.customTitleTemplate = value)}
-				disabled={form.saving}
 			/>
 		</div>
 		{#if visibleError}

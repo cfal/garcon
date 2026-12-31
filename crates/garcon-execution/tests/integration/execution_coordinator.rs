@@ -1989,6 +1989,7 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
             content: "early guidance".into(),
             client_message_id: "message-steer".into(),
             transcript_view_id: VIEW.into(),
+            script_profile: Default::default(),
             settlement: Rc::new(ChatCommandSettlement::new(receipts)),
         })
         .await
@@ -2055,6 +2056,7 @@ async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_th
                         settlement: Rc::new(ChatCommandSettlement::new(ledger)),
                         question_reply: None,
                         user_message_presentation: None,
+                        script_profile: Default::default(),
                     },
                     expected_revision: 1,
                     expected_reorder_revision: 0,

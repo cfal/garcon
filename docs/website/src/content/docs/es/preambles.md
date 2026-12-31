@@ -13,7 +13,9 @@ Los filtros de agente y de etiqueta restringen los valores predeterminados autom
 
 ## Seleccionar instrucciones {#select-instructions}
 
-Los chats nuevos resuelven los valores predeterminados elegibles según su ejecutor, proyecto, agente y etiquetas. Para elegir en su lugar, abre el selector de preámbulos en **Nuevo chat**, añade las entradas en el orden que quieras y elige **Aplicar**. Para un chat existente, elige **Más acciones > Configurar preámbulos**, edita la selección ordenada y guarda. El cambio se aplica con el siguiente mensaje normal. Las entradas ausentes o fuera del ámbito siguen visibles como no disponibles en lugar de convertirse silenciosamente en otro preámbulo.
+Los chats nuevos resuelven los valores predeterminados elegibles según su ejecutor, proyecto, agente y etiquetas. Para elegir en su lugar, abre el selector de preámbulos en **Nuevo chat**, añade las entradas en el orden que quieras y elige **Aplicar**. Para un chat existente, elige **Más acciones > Configurar preámbulos**, edita la selección ordenada y guarda. El cambio se aplica al siguiente mensaje, incluso si lo envías con Ctrl+Enter. Las entradas ausentes o fuera del ámbito siguen visibles como no disponibles en lugar de convertirse silenciosamente en otro preámbulo.
+
+Escribe `/s amp` para añadir **Script: garcon-amp** al borrador. Añade más scripts en el orden que quieras. Se incorporan al chat al enviar el mensaje, ponerlo en cola o dirigir el turno en curso. Quita un preámbulo activo en **Este chat** para cambiar la selección de inmediato.
 
 Los preámbulos se aplican en casos como un chat nuevo, una bifurcación, una continuación, un cambio de agente y un cambio explícito de selección. Los preámbulos no se anteponen a ciegas a cada mensaje, y editar un preámbulo no reescribe las filas históricas de la transcripción.
 

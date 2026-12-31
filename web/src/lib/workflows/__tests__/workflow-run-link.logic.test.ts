@@ -17,6 +17,8 @@ describe('workflow run deep links', () => {
 	it('resolves an exact schedule', () => {
 		const scheduled = workflowOriginHref({ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-01T09:00:00Z' });
 		expect(workflowOriginFromUrl(new URL(scheduled, 'https://example.test').searchParams)).toEqual({ kind: 'schedule', scheduleId: 'schedule-a' });
-		expect(workflowOriginFromUrl(new URLSearchParams('workflowSchedule=a&workflowSchedule=b'))).toBeNull();
+		expect(workflowOriginFromUrl(new URLSearchParams('workflowOrigin=a'))).toEqual({kind:'schedule',scheduleId:'a'});
+  expect(workflowOriginFromUrl(new URLSearchParams('workflowOrigin=a&workflowSchedule=b'))).toBeNull();
+  expect(workflowOriginFromUrl(new URLSearchParams('workflowSchedule=a&workflowSchedule=b'))).toBeNull();
 	});
 });

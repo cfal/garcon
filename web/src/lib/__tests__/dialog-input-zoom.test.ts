@@ -123,7 +123,7 @@ describe('dialog input zoom protection', () => {
 			join(componentsRoot, 'ui/input/input.svelte'),
 			join(componentsRoot, 'ui/textarea/textarea.svelte'),
 			join(componentsRoot, 'settings/CompletionSoundSettings.svelte'),
-			join(componentsRoot, 'settings/ScheduledPromptField.svelte'),
+			join(componentsRoot, 'scheduled-prompts/ScheduledPromptText.svelte'),
 		];
 		const failures = auditedControls.flatMap((path) =>
 			auditDialogControls(path, componentSource(path)),

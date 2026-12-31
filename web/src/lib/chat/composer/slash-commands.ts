@@ -1,7 +1,8 @@
 import type { SlashCommand } from '$shared/slash-commands';
 import { hasLeadingSlashCommand } from '$shared/scheduled-prompts';
 import { parseScheduleDuration, type ScheduleDurationError } from '$shared/schedule-duration';
-import { SNIPPET_SHORT_NAME_PATTERN, type SnippetArgumentsInput } from '$shared/snippets';
+import type { SnippetArgumentsInput } from '$shared/snippets';
+import { scriptName } from '$lib/snippets/selectable-snippet.js';
 import type { ChatOrderBoundary } from '$shared/chat-order-contracts';
 import { normalizeTags } from '$shared/tags';
 import { parseForkCommand } from './fork-command.js';
@@ -228,7 +229,7 @@ export function isClearCommand(input: string): boolean {
 
 export type SnippetCommandParseResult =
 	| { kind: 'not-command' }
-	| { kind: 'invalid'; error: 'short-name-required' | 'invalid-short-name' }
+	| { kind: 'invalid' }
 	| { kind: 'valid'; shortName: string; arguments: SnippetArgumentsInput };
 
 function stripSnippetArgumentSeparator(remainder: string): string {
@@ -241,14 +242,11 @@ export function parseSnippetCommand(input: string): SnippetCommandParseResult {
 	if (!SNIPPET_SLASH_COMMAND_NAME_SET.has(command[1])) return { kind: 'not-command' };
 	const afterCommand = input.slice(command[0].length);
 	const nameSeparator = /^\s+/.exec(afterCommand);
-	if (!nameSeparator) return { kind: 'invalid', error: 'short-name-required' };
-	const afterSeparator = afterCommand.slice(nameSeparator[0].length);
+	if (!nameSeparator) return { kind: 'invalid' };
+	const afterSeparator = scriptName(afterCommand.slice(nameSeparator[0].length));
 	const name = /^\S+/.exec(afterSeparator);
 	const shortName = name?.[0] ?? '';
-	if (!shortName) return { kind: 'invalid', error: 'short-name-required' };
-	if (!SNIPPET_SHORT_NAME_PATTERN.test(shortName)) {
-		return { kind: 'invalid', error: 'invalid-short-name' };
-	}
+	if (!shortName) return { kind: 'invalid' };
 	const remainder = afterSeparator.slice(shortName.length);
 	return {
 		kind: 'valid',

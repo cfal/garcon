@@ -48,6 +48,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
       const palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
       const search = palette.getByRole('combobox', { name: 'Search snippets' });
       const options = palette.getByRole('option');
+      const items = options.filter({ hasText: /item-\d{2}/ });
       const assertActive = async (option: Locator) => {
         await settlePaletteLayout(palette);
         await browserExpect(option).toHaveAttribute('aria-selected', 'true');
@@ -68,7 +69,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
       const parkedPointer = { x: 720, y: 450 };
       await page.mouse.move(parkedPointer.x, parkedPointer.y);
       releaseCatalog.resolve(undefined);
-      await browserExpect(options).toHaveCount(16);
+      await browserExpect(items).toHaveCount(16);
       await assertActive(options.first());
       const optionIdUnderPointer = await page.evaluate(
         ({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="option"]')?.id,
@@ -85,7 +86,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
 
       phase('checking multi-result filtering and keyboard scrolling');
       await search.fill('Summarize');
-      await browserExpect(options).toHaveCount(8);
+      await browserExpect(items).toHaveCount(8);
       await assertActive(options.first());
       await search.press('End');
       await assertActive(options.last());

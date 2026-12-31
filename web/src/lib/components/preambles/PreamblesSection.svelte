@@ -1,6 +1,5 @@
 <script lang="ts">
-	import Maximize from '@lucide/svelte/icons/maximize-2';
-	import Minimize from '@lucide/svelte/icons/minimize-2';
+	import LibraryDialogContent from '../shared/LibraryDialogContent.svelte';
 	import PreambleRow from './PreambleRow.svelte';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { onMount, tick } from 'svelte';
@@ -18,7 +17,8 @@
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import Plus from '@lucide/svelte/icons/plus';
-	import Search from '@lucide/svelte/icons/search';
+	import LibraryTable from '../shared/LibraryTable.svelte';
+	import LibraryFilter from '../shared/LibraryFilter.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import FileUp from '@lucide/svelte/icons/file-up';
@@ -41,7 +41,6 @@
 		| { kind: 'create'; format: 'text' | 'python'; file?: File }
 		| { kind: 'edit'; preamble: Preamble; revision: number; data?: boolean };
 
-	let maximized = $state(false);
 	const appShell = getAppShell();
 	const preambles = getPreambles();
 	let query = $state('');
@@ -56,12 +55,6 @@
 	let catalogMutationBusy = $state(false);
 	let operationError = $state<string | null>(null);
 	let operationLocked = $derived(catalogMutationBusy || preambles.isRefreshing);
-	const filters = {
-		all: m.sidebar_select_all,
-		yours: m.preambles_yours,
-		builtIn: m.preambles_built_in_badge,
-		project: m.tickets_project,
-	};
 	let filter = $state('all');
 	const filtered = $derived(Boolean(query.trim()) || filter !== 'all');
 	let importer = $state<HTMLInputElement>();
@@ -258,13 +251,7 @@
 </script>
 
 <Dialog.Root open requestClose={() => requestLeave(() => appShell.closePreambles())}>
-	<Dialog.Content
-		transientKind="file-dialog"
-		layout={maximized ? 'sheet' : 'modal'}
-		class={maximized
-			? undefined
-			: 'flex flex-col gap-0 overflow-hidden p-0 max-sm:h-[var(--app-height,100dvh)] max-sm:max-h-[var(--app-height,100dvh)] max-sm:w-[var(--app-width,100%)] max-sm:max-w-full max-sm:rounded-none h-[calc(var(--app-height,100dvh)*0.86)] sm:w-[var(--app-width,100%)] sm:max-w-[min(calc(var(--app-width,100vw)*0.94),76rem)]'}
-	>
+	<LibraryDialogContent>
 		<Dialog.Description class="sr-only">{m.preambles_description()}</Dialog.Description>
 		{#if form.kind !== 'closed'}
 			{@const entry = form.kind === 'edit' ? form.preamble : null}
@@ -331,41 +318,26 @@
 					</DropdownMenuContent></DropdownMenu
 				>
 			</Dialog.Header>
-			<div
-				class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5 sm:py-4"
+			<LibraryFilter
+				bind:query
+				bind:filter
+				label={m.preambles_filter_label()}
+				placeholder={m.preambles_filter_placeholder()}
+				options={[
+					{ value: 'all', label: m.sidebar_select_all() },
+					{ value: 'yours', label: m.preambles_yours() },
+					{ value: 'builtIn', label: m.preambles_built_in_badge() },
+					{ value: 'project', label: m.tickets_project() },
+				]}
+			/>
+			<LibraryTable
+				bodySlot="preambles-scroll-body"
+				columns="[--columns:minmax(0,1fr)_4rem_1.5rem] sm:[--columns:minmax(0,1fr)_24%_5.25rem_2rem]"
 			>
-				<label
-					class="flex h-9 min-w-0 flex-[1_1_14rem] items-center gap-2 rounded-md border bg-background px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring sm:max-w-md"
-				>
-					<Search class="size-4 shrink-0" /><input
-						type="search"
-						aria-label={m.preambles_filter_label()}
-						class="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none sm:pointer-fine:text-sm"
-						placeholder={m.preambles_filter_placeholder()}
-						bind:value={query}
-					/>
-				</label>
-				<div class="flex rounded-lg bg-muted p-1 max-sm:w-full">
-					{#each Object.entries(filters) as [key, label] (key)}
-						<button
-							class={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium sm:flex-none sm:whitespace-nowrap sm:px-3 ' +
-								(filter === key
-									? 'bg-background text-foreground shadow-sm'
-									: 'text-muted-foreground')}
-							onclick={() => (filter = key)}
-							aria-pressed={filter === key}>{label()}</button
-						>
-					{/each}
-				</div>
-			</div>
-			<div
-				class="rows shrink-0 border-b bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground sm:px-5"
-			>
-				<span>{m.filetree_name()}</span><span class="hidden sm:block"
-					>{m.preambles_scope_label()}</span
-				><span class="text-center">{m.preambles_new_chats()}</span><span></span>
-			</div>
-			<div data-slot="preambles-scroll-body" class="min-h-0 flex-1 overflow-y-auto">
+				{#snippet head()}<span>{m.filetree_name()}</span><span class="hidden sm:block"
+						>{m.preambles_scope_label()}</span
+					><span class="text-center">{m.preambles_new_chats()}</span><span></span>
+				{/snippet}
 				{#if operationError ?? preambles.error}<p class="p-4 text-sm text-destructive" role="alert">
 						{operationError ?? preambles.error}
 					</p>{/if}
@@ -399,7 +371,7 @@
 						{/snippet}
 					</svelte:boundary>
 				{/each}
-			</div>
+			</LibraryTable>
 			<footer
 				class="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground"
 			>
@@ -420,14 +392,6 @@
 				>
 			</footer>
 		{/if}
-		<button
-			type="button"
-			class="absolute end-12 top-4 hidden sm:block"
-			aria-label={maximized ? m.file_session_restore_dialog() : m.file_session_maximize_dialog()}
-			onclick={() => (maximized = !maximized)}
-		>
-			{#if maximized}<Minimize class="size-4" />{:else}<Maximize class="size-4" />{/if}
-		</button>
 		{#if pendingLeave}
 			<ConfirmDialog
 				open
@@ -470,22 +434,5 @@
 				onClose={() => (restoreTarget = null)}
 			/>
 		{/if}
-	</Dialog.Content>
+	</LibraryDialogContent>
 </Dialog.Root>
-
-<style>
-	.rows,
-	[data-slot='preambles-scroll-body'] :global(article.row) {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 24% 5.25rem 2rem;
-		align-items: center;
-		column-gap: 0.75rem;
-	}
-	@media (width < 40rem) {
-		.rows,
-		[data-slot='preambles-scroll-body'] :global(article.row) {
-			grid-template-columns: minmax(0, 1fr) 4rem 1.5rem;
-			column-gap: 0.5rem;
-		}
-	}
-</style>

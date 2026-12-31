@@ -60,7 +60,7 @@ describe.each(['local', '22222222-2222-4222-8222-222222222222'])('cached catalog
 		const expectAdmission = (admitted: boolean) => {
 			expect(newChat.canSubmit).toBe(admitted);
 			expect(newChat.buildConfig() !== null).toBe(admitted);
-			expect(scheduled.canSave).toBe(admitted);
+			expect(scheduled.canSaveAt(now)).toBe(admitted);
 			expect(scheduled.buildDefinition(now) !== null).toBe(admitted);
 		};
 		expectAdmission(true);

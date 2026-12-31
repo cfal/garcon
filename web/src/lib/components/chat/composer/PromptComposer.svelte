@@ -15,6 +15,8 @@
 	} from '$lib/chat/composer/composer-availability.js';
 	import PromptComposerEditor from './PromptComposerEditor.svelte';
 	import ComposerSnippetPalette from './ComposerSnippetPalette.svelte';
+	import AttachedPreambleChips from './AttachedPreambleChips.svelte';
+	import { ComposerPreambles } from './composer-preambles.svelte.js';
 	import {
 		getComposerState,
 		getLocalSettings,
@@ -84,6 +86,7 @@
 		onModelChange,
 		onExecutorChange,
 		onPermissionModeChange,
+		transcriptViewId,
 		scriptPermission,
 		onThinkingModeChange,
 		onAgentSettingChange,
@@ -565,22 +568,19 @@
 		if (!canSubmit || (source && nativeInteraction.consumePair(source))) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
 		if (command.kind === 'invalid') {
-			notifications.error(
-				command.error === 'short-name-required'
-					? m.snippets_command_name_required()
-					: m.snippets_command_name_invalid(),
-			);
+			notifications.error(m.snippets_command_name_required());
 			return;
 		}
 		if (command.kind === 'valid') {
 			returnComposerFocus();
-			void snippetExpansion.expandInvocation(command);
+			void snippetExpansion.expandInvocation(command, chips.scriptTarget);
 			return;
 		}
 		if (formattedDraft) void markdown.edit();
 		if (action === 'steer-preferred') onSteerPreferredSubmit();
 		else onsubmit();
 	}
+
 	const nativeInteraction = new NativeComposerInteraction({
 		input: () => (formattedDraft ? ui.formattedTarget : textarea),
 		document: () => formattedDraft?.document,
@@ -619,6 +619,12 @@
 	const chatAgent = $derived(chatCatalog.getAgent(capabilityAgentId));
 	const isDisabled = $derived(directAdmissionPending && sessions.selectedChat?.status === 'draft');
 	const currentSelectionMissing = $derived(sessions.selectedChat === null);
+	const chips = new ComposerPreambles({
+		get transcriptViewId() { return transcriptViewId; },
+		get scriptPermission() { return scriptPermission; },
+		get conversationInput() { return conversationInput; },
+		palette: ui.snippetPalette, snippetExpansion,
+	});
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
@@ -697,7 +703,10 @@
 		untrack(() => onAvailabilityNoticeChange?.(presentation));
 	});
 	onDestroy(() => onAvailabilityNoticeChange?.(null));
-	const canSubmit = $derived(!ui.formattedSwitchPending && submissionReadiness.kind === 'ready');
+	const canSubmit = $derived(
+		!ui.formattedSwitchPending && submissionReadiness.kind === 'ready' &&
+		chips.canSubmit,
+	);
 	const modelsLoading = $derived(submissionReadiness.kind === 'blocked' &&
 		submissionReadiness.reason === 'catalog-loading' && !submissionCatalog.error);
 	const loading = new ComposerLoadingIndicator(() => modelsLoading ? submissionCatalog : null);
@@ -798,6 +807,7 @@
 				ui.snippetPalette.dismiss();
 				editSnippets();
 			}}
+			scripts={chips.paletteScripts}
 		/>
 
 		<form
@@ -820,6 +830,15 @@
 					onExclude={(ordinal) => onExcludeResendCandidate?.(ordinal)}
 				/>
 			{/if}
+			<AttachedPreambleChips
+				preambles={chips.attached}
+				problem={chips.problem}
+				disabled={directAdmissionPending || chips.removing}
+				onRemove={(id) => {
+					void chips.detach(id);
+					returnComposerFocus();
+				}}
+			/>
 			<ComposerAttachmentList
 				files={composerState.images}
 				previewUrls={imageAttachments.urls}

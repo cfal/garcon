@@ -31,14 +31,24 @@ function copyPreambleSelectionChoice(choice: PreambleSelectionChoice): PreambleS
 export class NewChatPreambleSelectionState {
 	choice = $state<PreambleSelectionChoice>({ mode: 'defaults' });
 	preview = $state<PreambleSelectionProjection | null>(null);
+	previewError = $state<string>();
 	previewLoading = $state(false);
+
+	get summaryLoading(): boolean {
+		const { nonblankPath, validationStatus } = this.options;
+		return !!nonblankPath && (validationStatus === 'idle' || validationStatus === 'checking' || this.previewLoading);
+	}
+
 	canonicalProjectPath = $state('');
 
 	#previewVersion = 0;
-	#choiceVersion = 0;
 	#previewSourceContext = '';
 
 	constructor(private readonly options: NewChatPreambleSelectionStateOptions) {}
+
+	get projectPath(): string {
+		return this.canonicalProjectPath || this.options.nonblankPath;
+	}
 
 	get executorId(): string {
 		return effectiveExecutorId(this.options.executorId);
@@ -65,20 +75,17 @@ export class NewChatPreambleSelectionState {
 
 	restoreChoice(choice: PreambleSelectionChoice): void {
 		this.choice = copyPreambleSelectionChoice(choice);
-		this.#choiceVersion += 1;
 		this.invalidatePreview();
 	}
 
 	setExplicit(orderedPreambleIds: readonly PreambleId[]): void {
 		this.choice = { mode: 'explicit', orderedPreambleIds: [...orderedPreambleIds] };
-		this.#choiceVersion += 1;
 		this.invalidatePreview();
 		void this.refreshPreview();
 	}
 
 	resetToDefaults(): void {
 		this.choice = { mode: 'defaults' };
-		this.#choiceVersion += 1;
 		this.invalidatePreview();
 		void this.refreshPreview();
 	}
@@ -86,6 +93,7 @@ export class NewChatPreambleSelectionState {
 	pathValidationStarted(): void {
 		const context = this.#previewContext();
 		this.#previewVersion += 1;
+		this.previewLoading = false;
 		if (
 			this.options.validationStatus === 'invalid' || this.options.validationStatus === 'error' ||
 			(this.#previewSourceContext !== '' && context.key !== this.#previewSourceContext)
@@ -109,6 +117,7 @@ export class NewChatPreambleSelectionState {
 	}
 
 	async refreshPreview(): Promise<void> {
+		this.previewError = undefined;
 		const context = this.#previewContext();
 		const projectPath = context.projectPath;
 		if (!projectPath || this.options.validationStatus === 'invalid' || this.options.validationStatus === 'error') {
@@ -117,28 +126,26 @@ export class NewChatPreambleSelectionState {
 		}
 
 		const version = ++this.#previewVersion;
-		const choiceVersion = this.#choiceVersion;
 		this.previewLoading = true;
 
 		try {
-			const preview: PreambleSelectionPreviewResponse = await preambleSelectionPreview({
+			const preview = await preambleSelectionPreview({
 				executorId: this.options.executorId,
 				projectPath,
 				agentId: context.agentId,
 				tags: context.tags,
 				...this.creationFields,
 			});
-			if (!this.#isCurrentPreview(version, choiceVersion, context.key)) return;
+			if (!this.#isCurrentPreview(version, context.key)) return;
 			this.preview = preview.projection;
 			this.canonicalProjectPath = preview.canonicalProjectPath;
 			this.#previewSourceContext = context.key;
-		} catch {
-			if (!this.#isCurrentPreview(version, choiceVersion, context.key)) return;
+		} catch (error) {
+			if (!this.#isCurrentPreview(version, context.key)) return;
 			this.#clearPreview();
+			this.previewError = error instanceof Error ? error.message : String(error);
 		} finally {
-			if (this.#isCurrentPreview(version, choiceVersion, context.key)) {
-				this.previewLoading = false;
-			}
+			if (version === this.#previewVersion) this.previewLoading = false;
 		}
 	}
 
@@ -157,7 +164,6 @@ export class NewChatPreambleSelectionState {
 
 	reset(): void {
 		this.choice = { mode: 'defaults' };
-		this.#choiceVersion += 1;
 		this.#refreshForCurrentContext();
 	}
 
@@ -194,11 +200,7 @@ export class NewChatPreambleSelectionState {
 		};
 	}
 
-	#isCurrentPreview(version: number, choiceVersion: number, contextKey: string): boolean {
-		return (
-			version === this.#previewVersion &&
-			choiceVersion === this.#choiceVersion &&
-			contextKey === this.#previewContext().key
-		);
+	#isCurrentPreview(version: number, contextKey: string): boolean {
+		return version === this.#previewVersion && contextKey === this.#previewContext().key;
 	}
 }

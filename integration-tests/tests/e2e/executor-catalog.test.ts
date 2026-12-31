@@ -1,3 +1,4 @@
+import { clickOnNextFrame } from '../../support/lightpanda-action.js';
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -173,14 +174,17 @@ test('editing a remote schedule preserves its saved endpoint across failed disco
     await app.clickButton('More actions');
     await app.waitForMenuItemEnabled('Scheduled prompts');
     await app.clickMenuItem('Scheduled prompts');
-    await app.waitForButtonEnabled('Edit prompt');
-    await app.clickButton('Edit prompt');
+    await fixture.page.waitForSelector('article button[aria-label^="Edit "]:not(:disabled)');
+    await clickOnNextFrame(fixture.page, 'article button[aria-label^="Edit "]');
+    await app.waitForButtonEnabled('Destination');
+    await app.clickButton('Destination');
     await app.waitForText('Failed to fetch model catalog: 503');
     await fixture.page.evaluate(() => { document.documentElement.dataset.allowRemoteCatalog = 'true'; });
     await app.clickButton('Retry', { last: true });
-    await app.waitForButtonEnabled('Save Prompt');
-    await app.clickButton('Save Prompt', { last: true });
-    await fixture.page.waitForFunction(() => document.querySelector('#scheduled-project-path') === null);
+    await app.fill('#scheduled-prompt-name', 'Retry remote catalog');
+    await app.waitForButtonEnabled('Save');
+    await app.clickButton('Save', { last: true });
+    await app.waitForText('Saved');
     expect((await client.getScheduledPrompts()).prompts[0]?.target).toMatchObject(target);
     fixture.assertNoBrowserErrors();
   }, { executionBackend: 'remote-controller-dials', projectRoots: 'separate' });
@@ -228,8 +232,10 @@ test('late remote catalog discovery preserves a schedule retargeted to Local', a
     await app.clickButton('More actions');
     await app.waitForMenuItemEnabled('Scheduled prompts');
     await app.clickMenuItem('Scheduled prompts');
-    await app.waitForButtonEnabled('Edit prompt');
-    await app.clickButton('Edit prompt');
+    await fixture.page.waitForSelector('article button[aria-label^="Edit "]:not(:disabled)');
+    await clickOnNextFrame(fixture.page, 'article button[aria-label^="Edit "]');
+    await app.waitForButtonEnabled('Destination');
+    await app.clickButton('Destination');
     await fixture.page.waitForFunction(() => document.documentElement.dataset.remoteCatalogPending === 'true');
     await selectExecutor(fixture.page, '[role="dialog"] [data-executor-picker]', 'Local');
     await app.fill('#scheduled-project-path', dirs.project);
@@ -237,10 +243,10 @@ test('late remote catalog discovery preserves a schedule retargeted to Local', a
     await selectModelOption(fixture.page, 'Integration Echo');
     await fixture.page.evaluate(() => document.dispatchEvent(new Event('release-remote-catalog')));
     await fixture.page.waitForFunction(() => document.documentElement.dataset.remoteCatalogReleased === 'true');
-    await app.waitForDialogButtonEnabled('Save Prompt');
+    await app.waitForDialogButtonEnabled('Save');
     expect(await fixture.page.$eval('#scheduled-project-path', element => (element as HTMLInputElement).value)).toBe(dirs.project);
-    await app.clickButton('Save Prompt', { last: true });
-    await fixture.page.waitForFunction(() => document.querySelector('#scheduled-project-path') === null);
+    await app.clickButton('Save', { last: true });
+    await app.waitForText('Saved');
     const saved = (await client.getScheduledPrompts()).prompts[0]?.target;
     expect(saved).toMatchObject({ type: 'new-chat', projectPath: dirs.project,
       agentId: 'direct-openai-compatible', apiProviderId: directAgents.openAi.provider.providerId });
@@ -273,31 +279,37 @@ test('new and scheduled chats retain input and require Retry after cached remote
         await app.clickButton('More actions');
         await app.waitForMenuItemEnabled('Scheduled prompts');
         await app.clickMenuItem('Scheduled prompts');
-        await app.waitForButtonEnabled('Add Prompt');
-        await app.clickButton('Add Prompt');
+        await app.waitForButtonEnabled('New');
+        await app.clickButton('New');
+        await app.waitForButtonEnabled('Destination');
+        await app.clickButton('Destination');
       }
       await fixture.page.waitForSelector('[role="dialog"] [data-slot="model-selector-trigger"]:not(:disabled)');
       await selectExecutor(fixture.page, '[role="dialog"] [data-executor-picker]', 'Integration worker');
       await app.openAgentModels('Chat Completions');
       await selectModelOption(fixture.page, 'Integration Echo');
       const pathSelector = kind === 'new' ? '[role="dialog"] input[aria-label="Project Path"]' : '#scheduled-project-path';
-      const promptSelector = kind === 'new' ? '[role="dialog"] textarea[placeholder="How can I help you today?"]' : '[data-slot="scheduled-prompt-field"] textarea';
-      const submitLabel = kind === 'new' ? 'Start session' : 'Save Prompt';
+      const promptSelector = kind === 'new' ? '[role="dialog"] textarea[placeholder="How can I help you today?"]' : '#scheduled-prompt-text';
+      const submitLabel = kind === 'new' ? 'Start session' : 'Save';
       const prompt = `Synthetic ${kind} prompt held across catalog failure`;
       await app.fill(pathSelector, dirs.project);
+      if (kind === 'scheduled') await app.clickButton('Prompt');
       await app.fill(promptSelector, prompt);
       await app.waitForDialogButtonEnabled(submitLabel);
 
       await fixture.page.evaluate(() => { document.documentElement.dataset.rejectRemoteCatalog = 'true'; });
       await fixture.integration.crashAndRestartExecutorWorker();
+      if (kind === 'scheduled') await app.clickButton('Destination');
       await app.waitForText('Failed to fetch model catalog: 503');
       expect(await fixture.page.evaluate((label) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => (button.getAttribute('aria-label') || button.textContent)?.trim() === label)?.disabled, submitLabel)).toBe(true);
+      if (kind === 'scheduled') await app.clickButton('Prompt');
       expect(await fixture.page.$eval(promptSelector, (element, scheduled) => element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: scheduled, bubbles: true, cancelable: true })), kind === 'scheduled')).toBe(false);
       expect(await fixture.page.$eval(promptSelector, (element) => (element as HTMLTextAreaElement).value)).toBe(prompt);
       expect((await client.listChats()).sessions).toHaveLength(kind === 'new' ? 0 : 1);
       expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
 
       await fixture.page.evaluate(() => { document.documentElement.dataset.rejectRemoteCatalog = 'false'; });
+      if (kind === 'scheduled') await app.clickButton('Destination');
       await app.clickButton('Retry', { last: true });
       await app.waitForDialogButtonEnabled(submitLabel);
       await app.clickButton(submitLabel, { last: true });
@@ -305,7 +317,7 @@ test('new and scheduled chats retain input and require Retry after cached remote
         await app.waitForAssistantMessageContaining(`echo:${prompt}`);
         await app.waitForChatProcessing(false);
       } else {
-        await fixture.page.waitForFunction(() => document.querySelector('#scheduled-project-path') === null);
+        await app.waitForText('Saved');
         expect((await client.getScheduledPrompts()).prompts[0]?.target).toMatchObject({ executorId: client.executorId });
       }
     }

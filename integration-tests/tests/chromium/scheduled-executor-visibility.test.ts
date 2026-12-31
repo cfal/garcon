@@ -41,15 +41,16 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
       const list = page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true });
-      const pills = list.locator('[data-slot="scheduled-prompt-executor"]');
+      const pills = list.locator('[data-executor]:visible');
       await browserExpect(pills).toHaveCount(2);
       for (const pill of await pills.all()) {
         await browserExpect(pill).toBeVisible();
-        await browserExpect(pill).toHaveAttribute('title', `Executor: ${label}`);
+        await browserExpect(pill).toContainText(label);
       }
       await capture('desktop-list');
-      await list.getByRole('button', { name: 'Edit prompt', exact: true }).first().click();
+      await list.getByRole('button', { name: /^Edit / }).first().click();
       const editor = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true });
+      await editor.getByRole('tab', { name: 'Destination' }).click();
       const selector = editor.getByRole('button', { name: `Executor: ${label}`, exact: true });
       await browserExpect(selector).toHaveCount(executionBackend === 'local' ? 0 : 1);
       if (executionBackend !== 'local') {
@@ -58,7 +59,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         await page.keyboard.press('Escape');
       }
       await browserExpect(editor).toBeVisible();
-      await browserExpect(editor.getByRole('button', { name: 'Save Prompt', exact: true })).toBeEnabled({ timeout: 20_000 });
+      await browserExpect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
       await capture('desktop-editor');
 
       phase('fitting the scheduled model without duplicating the project executor');
@@ -86,7 +87,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await browserExpect(selector).toHaveCount(executionBackend === 'local' ? 0 : 1);
       await capture('mobile-editor');
       const browseRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/files/browse');
-      await editor.getByLabel('Project Path', { exact: true }).click();
+      await editor.locator('#scheduled-project-path').click();
       expect(new URL((await browseRequest).url()).searchParams.get('executorId')).toBe(client.executorId);
       const browser = page.getByRole('dialog', { name: 'Select Directory', exact: true });
       await browserExpect(browser).toBeVisible();
@@ -101,7 +102,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       expect(await browser.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await browser.getByRole('button', { name: 'Cancel', exact: true }).click();
       await browserExpect(selector).toHaveCount(executionBackend === 'local' ? 0 : 1);
-      await editor.getByRole('button', { name: 'Close', exact: true }).click();
+      await editor.getByRole('button', { name: 'Back to scheduled prompts', exact: true }).click();
       await page.setViewportSize({ width: 390, height: 844 });
       await browserExpect.poll(async () => {
         const bounds = await list.boundingBox();
@@ -109,7 +110,10 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 844) < 1;
       }).toBe(true);
       await browserExpect(pills).toHaveCount(2);
-      for (const pill of await pills.all()) await browserExpect(pill).toBeVisible();
+      for (const pill of await pills.all()) {
+        await browserExpect(pill).toBeVisible();
+        await browserExpect(pill).toContainText(label);
+      }
       await capture('mobile-list');
       await cdp.detach();
       assertNoBrowserErrors();

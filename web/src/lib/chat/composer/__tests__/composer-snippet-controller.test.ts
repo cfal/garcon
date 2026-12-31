@@ -73,11 +73,13 @@ function setup(overrides: Partial<ComposerSnippetControllerOptions<string>> = {}
 		snippets: {
 			hasLoaded: true,
 			snippets: [snippet, pathSnippet],
+			loadInBackground: async () => {},
 			refreshIfLoaded: refreshSnippets,
 		},
 		preambles: {
 			hasLoaded: true,
 			preambles: [preamble],
+			loadInBackground: async () => {},
 			refreshIfLoaded: refreshPreambles,
 		},
 		notifications: { error: notifyError },
@@ -144,6 +146,18 @@ describe('ComposerSnippetController', () => {
 		);
 		expect(env.palette.complete).toHaveBeenCalledTimes(1);
 		expect(env.palette.dismiss).not.toHaveBeenCalled();
+	});
+
+	it.each(['Review', 'review.name'])('refuses the invalid short name %s', async (shortName) => {
+		const env = setup();
+		await env.controller.expandInvocation({
+			kind: 'valid',
+			shortName,
+			arguments: { type: 'default' },
+		});
+		expect(env.notifyError).toHaveBeenCalledOnce();
+		expect(env.onExpanded).not.toHaveBeenCalled();
+		expect(mockExpandSnippet).not.toHaveBeenCalled();
 	});
 
 	it('expands loaded slash invocations locally and preserves omitted vs empty arguments', async () => {
@@ -226,6 +240,7 @@ describe('ComposerSnippetController', () => {
 			preambles: {
 				hasLoaded: true,
 				preambles: [datePreamble],
+				loadInBackground: async () => {},
 				refreshIfLoaded: refreshPreambles,
 			},
 		});
@@ -302,6 +317,7 @@ describe('ComposerSnippetController', () => {
 					get snippets() {
 						return loadedSnippets;
 					},
+					loadInBackground: async () => {},
 					refreshIfLoaded: vi.fn(async () => {}),
 				},
 			});
@@ -376,6 +392,7 @@ describe('ComposerSnippetController', () => {
 				get snippets() {
 					return loadedSnippets;
 				},
+				loadInBackground: async () => {},
 				refreshIfLoaded: vi.fn(async () => {}),
 			},
 		});
@@ -404,6 +421,7 @@ describe('ComposerSnippetController', () => {
 				get snippets() {
 					return snippetsLoaded ? [snippet] : [];
 				},
+				loadInBackground: async () => {},
 				refreshIfLoaded: vi.fn(async () => {}),
 			},
 		});
@@ -429,6 +447,7 @@ describe('ComposerSnippetController', () => {
 			preambles: {
 				hasLoaded: true,
 				preambles: [preamble, duplicatePreamble],
+				loadInBackground: async () => {},
 				refreshIfLoaded: preamblesRefresh,
 			},
 		});
@@ -477,6 +496,7 @@ describe('ComposerSnippetController', () => {
 				get preambles() {
 					return loadedPreambles;
 				},
+				loadInBackground: async () => {},
 				refreshIfLoaded: preamblesRefresh,
 			},
 		});

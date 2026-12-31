@@ -70,7 +70,10 @@ pub use settings::create_chat_settings_routes;
 pub use start::create_chat_start_routes;
 pub use steer::create_chat_steer_routes;
 
+use garcon_execution::chat_selection_service::ChatPreambleSelectionService;
+
 pub fn create_chat_queue_routes(
+    preambles: Rc<ChatPreambleSelectionService>,
     registry: Rc<ChatRegistry>,
     queries: Rc<dyn ChatExecutionQueries>,
     commands: Rc<QueueCommands>,
@@ -86,9 +89,16 @@ pub fn create_chat_queue_routes(
     };
     let create = {
         let commands = commands.clone();
-        queue_entry_create_route(async move |input, profile| match profile {
-            ScriptTurnProfile::Interactive => commands.create_browser(input).await,
-            _ => commands.create(input).await,
+        queue_entry_create_route(async move |mut input, profile| {
+            if let Some(ids) = input.add_preamble_ids.take() {
+                preambles
+                    .add(&input.chat_id, &input.transcript_view_id, ids, true)
+                    .await?;
+            }
+            match profile {
+                ScriptTurnProfile::Interactive => commands.create_browser(input).await,
+                _ => commands.create(input).await,
+            }
         })
     };
     RouteMap::from([
@@ -140,6 +150,16 @@ fn queue_write_route(
     .workspace_mutation()
 }
 
+fn input_profile(browser: bool, additions: bool) -> Result<ScriptTurnProfile, DomainError> {
+    match (browser, additions) {
+        (true, _) => Ok(ScriptTurnProfile::Interactive),
+        (false, false) => Ok(ScriptTurnProfile::Unattended),
+        (false, true) => Err(DomainError::new_validation(
+            "addPreambleIds is only available in browser requests",
+        )),
+    }
+}
+
 fn queue_entry_create_route(
     create: impl AsyncFn(
         QueueEntryCreateCommandRequest,
@@ -149,12 +169,11 @@ fn queue_entry_create_route(
 ) -> Route {
     queue_write_route(async move |body, context| {
         let mut input: QueueEntryCreateCommandRequest = typed(body)?;
+        let profile = input_profile(
+            context.browser_principal().is_some(),
+            input.add_preamble_ids.is_some(),
+        )?;
         validate_attachments(&mut input.images)?;
-        let profile = if context.browser_principal().is_some() {
-            ScriptTurnProfile::Interactive
-        } else {
-            ScriptTurnProfile::Unattended
-        };
         Ok(json_response(
             StatusCode::ACCEPTED,
             &create(input, profile).await?,
@@ -277,11 +296,17 @@ async fn write_queue(
 }
 
 pub fn create_chat_run_routes(
+    preambles: Rc<ChatPreambleSelectionService>,
     registry: Rc<ChatRegistry>,
     commands: Rc<SessionCommands>,
     handoffs: Rc<HandoffCommands>,
 ) -> RouteMap<Route> {
-    chat_run_routes(async move |path, input, context| {
+    chat_run_routes(async move |path, mut input, context| {
+        if let Some(ids) = input.add_preamble_ids.take() {
+            preambles
+                .add(&input.chat_id, &input.transcript_view_id, ids, false)
+                .await?;
+        }
         run_chat(&registry, &commands, &handoffs, path, input, context).await
     })
 }
@@ -298,6 +323,10 @@ fn chat_run_routes(
                 .await?;
             let include_transcripts = context.chat_list_access().transcript_previews;
             let result = async {
+                input_profile(
+                    context.browser_principal().is_some(),
+                    input.add_preamble_ids.is_some(),
+                )?;
                 validate_attachments(&mut input.images)?;
                 if input.handoff.is_some() {
                     request.disable_idle_timeout();
@@ -543,6 +572,11 @@ fn clear_request(body: ClearBody) -> Result<ClearChatRequest, DomainError> {
 }
 
 fn command_error(error: Box<dyn Error>) -> RouteResult {
+    if garcon_execution::chat_selection_service::preamble_selection_partial(error.as_ref())
+        .is_some()
+    {
+        return super::chat_preambles::update_reply(Err(error));
+    }
     match command_refusal(error.as_ref()) {
         Some(CommandRefusal::Validation(validation)) => validation_reply(validation),
         Some(CommandRefusal::StartProjectUnavailable(refusal)) => {
