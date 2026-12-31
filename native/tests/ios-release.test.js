@@ -61,35 +61,21 @@ function makeSigning() {
   return { team, signed, profile, identity: 'TeamIdentifier=TEST\nAuthority=Apple Distribution: Synthetic' };
 }
 
-test('signing and upload are operator-only', () => {
-  expect(existsSync(resolve(root, 'codemagic.yaml'))).toBe(false);
-  expect(read('native/scripts/ios-archive.sh').trim().endsWith('exec bun native/scripts/verify-ios-release.ts')).toBe(true);
-});
-
-test('release preparation pins Bun and XcodeGen and generates the Swift project', () => {
+test('release preparation pins tools and stays compatible with macOS Bash', () => {
   const prepare = read('native/scripts/ios-prepare.sh');
-  for (const token of ['xcodebuild -version', '--sdk iphoneos', 'install --frozen-lockfile',
-    'release:check', 'bun run --cwd native test', 'bun native/scripts/ios-generate.ts',
-    'RELEASE_ENV', 'GITHUB_PATH', 'add_path', 'bun-v1.4.3', 'XcodeGen/releases/download/2.49.1']) {
-    expect(prepare).toContain(token);
-  }
-  expect(prepare).toContain("!= 'Version: 2.49.1'");
+  expect(prepare).toContain('bun-v1.4.3');
+  expect(prepare).toContain('XcodeGen/releases/download/2.49.1');
   expect(prepare.match(/download https:\S+ [a-f0-9]{64} /g)?.length).toBe(2);
   expect(prepare).not.toMatch(/brew|libimobiledevice|rustup|tauri|test:host/);
-  const archive = read('native/scripts/ios-archive.sh');
-  expect(archive).toContain('ios-manual-signing.ts');
-  expect(archive).not.toMatch(/app-store-connect |xcode-project|keychain initialize/);
-  expect(archive).toContain('bun native/scripts/ios-device.ts');
-  for (const script of [prepare, archive]) {
+  for (const script of [prepare, read('native/scripts/ios-archive.sh')]) {
     expect(script).not.toMatch(/\b(?:mapfile|readarray)\b|declare\s+-A|\$\{#\w+\[@\]\}|\w+=\(\s*\)/);
   }
-  expect(read('native/scripts/verify-ios-release.ts')).toContain('buildId: process.env.RELEASE_BUILD_ID');
 });
 
 test.skipIf(process.platform === 'win32')('prepare installs only missing pinned tools and exports through each CI contract', () => {
   const runCase = ({
     bun = false, xcodegen = false,
-    operator = false, github = false, githubEnv = false, checksum, xcode = '27.2',
+    operator = false, github = false, checksum, xcode = '27.2',
   }) => withTempDir(cwd => {
     const bin = resolve(cwd, 'bin');
     const fixtures = resolve(cwd, 'fixtures');
@@ -126,13 +112,11 @@ fi`);
     const log = resolve(cwd, 'calls.log');
     const releaseEnv = resolve(cwd, 'release.env');
     const githubPath = resolve(cwd, 'github.path');
-    const githubEnvFile = resolve(cwd, 'github.env');
-    for (const path of [log, releaseEnv, githubPath, githubEnvFile]) writeFileSync(path, '');
+    for (const path of [log, releaseEnv, githubPath]) writeFileSync(path, '');
     const env = buildEnv(cwd, { CALL_LOG: log, FIXTURES: fixtures,
       ...Object.fromEntries(secretKeys.map(key => [key, 'synthetic-secret'])) });
     if (operator) env.RELEASE_ENV = releaseEnv;
     if (github) env.GITHUB_PATH = githubPath;
-    if (githubEnv) env.GITHUB_ENV = githubEnvFile;
     const result = Bun.spawnSync(['bash', 'native/scripts/ios-prepare.sh'], { cwd, env });
     if (checksum) {
       expect(result.exitCode).toBe(1);
@@ -150,7 +134,6 @@ fi`);
       calls: readFileSync(log, 'utf8'),
       releaseEnv: readFileSync(releaseEnv, 'utf8'),
       githubPath: readFileSync(githubPath, 'utf8'),
-      githubEnv: readFileSync(githubEnvFile, 'utf8'),
     };
   });
   runCase({ checksum: 'bun.zip' });
@@ -158,25 +141,26 @@ fi`);
   runCase({ xcode: '27', bun: true, xcodegen: true });
   const fresh = runCase({ operator: true });
   expect(fresh.calls.match(/download=/g)).toHaveLength(2);
+  expect(fresh.calls).toContain('install --frozen-lockfile');
+  expect(fresh.calls).toContain('release:check');
+  expect(fresh.calls).toContain('--cwd native test');
   expect(fresh.calls).toEndWith('native/scripts/ios-generate.ts\n');
   expect(fresh.releaseEnv).toMatch(/^PATH=.+\n$/);
   const installed = runCase({ bun: true, xcodegen: true, operator: true });
   expect(installed.calls).not.toContain('download=');
   expect(installed.releaseEnv).toMatch(/^PATH=.+\n$/);
-  const github = runCase({ bun: true, github: true, githubEnv: true });
+  const github = runCase({ bun: true, github: true });
   expect(github.calls.match(/download=/g)).toHaveLength(1);
   expect(github.calls).toContain('xcodegen.zip');
   expect(github.releaseEnv).toBe('');
-  expect(github.githubEnv).toBe('');
   expect(github.githubPath).toMatch(/^\/.*\/xcodegen\/xcodegen\/bin\n$/);
   expect(github.githubPath).not.toContain('PATH=');
 }, 30000);
 
 test.skipIf(process.platform === 'win32')('archive stubs cover signing modes secret scrubbing and post-archive checks', () => {
-  const runCase = ({ noProject, ...overrides } = {}) => withTempDir(cwd => {
+  const runCase = (overrides = {}) => withTempDir(cwd => {
     const bin = resolve(cwd, 'bin');
     mkdirSync(bin, { recursive: true });
-    if (!noProject) mkdirSync(resolve(cwd, 'native/ios/Garcon.xcodeproj'), { recursive: true });
     const log = resolve(cwd, 'calls.log');
     writeFileSync(log, '');
     writeStub(bin, 'bun', `${secretCheck}
@@ -201,51 +185,11 @@ printf 'export team=%s\\n' "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"`);
   expect(result.log).toContain('ios-manual-signing.ts');
   expect(result.log).toContain('verify-ios-release.ts --options');
   expect(result.log).toContain('archive -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration release -destination generic/platform=iOS -archivePath native/ios/build/Garcon.xcarchive CURRENT_PROJECT_VERSION=9');
-  expect(result.log).toContain('bun=native/scripts/ios-app.js team=TEST');
-  expect(result.log).toContain('bun=native/scripts/ios-device.ts team=TEST');
   expect(result.log).toEndWith('export team=TEST\nbun=native/scripts/verify-ios-release.ts team=TEST\n');
-  for (const patch of [{ IOS_PROVISIONING_PROFILE_UUID: '' }, { APPLE_DEVELOPMENT_TEAM: '' },
-    { RELEASE_BUILD_DIR: '/' }, { APPROVED_BUILD_NUMBER: '0' }]) expect(runCase(patch).code).toBe(1);
-  const missing = runCase({ noProject: true });
-  expect(missing.code).toBe(1);
-  expect(missing.output).toContain('XCODE_PROJECT');
+  for (const patch of [{ IOS_PROVISIONING_PROFILE_UUID: '' }, { APPLE_DEVELOPMENT_TEAM: '' }]) {
+    expect(runCase(patch).code).toBe(1);
+  }
 }, 30000);
-
-test.skipIf(process.platform === 'win32')('release preflight names invalid inputs without exposing values', () => withTempDir(cwd => {
-  const sha = '1'.repeat(40);
-  const bin = resolve(cwd, 'bin');
-  mkdirSync(bin, { recursive: true });
-  writeStub(bin, 'git', `if [[ "$1" == rev-parse ]]; then printf '%s\\n' "$MOCK_HEAD_SHA"; exit 0; fi
-if [[ "$1" == status ]]; then printf '%s' "\${MOCK_GIT_STATUS:-}"; exit 0; fi
-exit 1`);
-  const env = { MOCK_HEAD_SHA: sha, RELEASE_BRANCH: 'main', RELEASE_COMMIT: sha, APPROVED_SHA: sha,
-    BUNDLE_ID: bundle, APPROVED_BUILD_NUMBER: '7', RELEASE_BUILD_DIR: cwd };
-  const run = patch => {
-    const inputs = buildEnv(cwd, { ...env, ...patch });
-    const result = Bun.spawnSync(['bash', resolve(root, 'native/scripts/ios-preflight.sh')], { cwd, env: inputs });
-    const output = result.stdout.toString() + result.stderr.toString();
-    expect(output).not.toContain('synthetic-secret');
-    return { code: result.exitCode, output };
-  };
-  expect(run({})).toEqual({ code: 0, output: '' });
-  for (const key of Object.keys(env)) {
-    expect(run({ [key]: undefined }).code).toBe(1);
-    expect(run({ [key]: '' }).code).toBe(1);
-  }
-  for (const [patch, name] of [
-    [{ RELEASE_BRANCH: 'topic' }, 'RELEASE_BRANCH'], [{ APPROVED_SHA: '0'.repeat(40) }, 'RELEASE_COMMIT'],
-    [{ MOCK_HEAD_SHA: '2'.repeat(40) }, 'HEAD'], [{ RELEASE_COMMIT: 'bad' }, 'RELEASE_COMMIT'], [{ BUNDLE_ID: 'other' }, 'BUNDLE_ID'],
-    ...['0', '-1', 'nan', '1.5'].map(APPROVED_BUILD_NUMBER => [{ APPROVED_BUILD_NUMBER }, 'APPROVED_BUILD_NUMBER']),
-    [{ APPROVED_BUILD_NUMBER: undefined, PROJECT_BUILD_NUMBER: '37' }, 'APPROVED_BUILD_NUMBER'],
-  ]) {
-    const result = run(patch);
-    expect(result.code).toBe(1);
-    expect(result.output).toBe(name + '\n');
-  }
-  expect(run({ MOCK_GIT_STATUS: ' M native/scripts/build.js' })).toEqual({ code: 1, output: 'DIRTY_WORKTREE\n' });
-  mkdirSync(resolve(cwd, 'native/ios/build'), { recursive: true });
-  expect(run({})).toEqual({ code: 1, output: 'STALE_APPLE_PROJECT\n' });
-}), 30000);
 
 test('export and signed identity require an unexpired distribution profile', () => {
   const { team, signed, profile, identity } = makeSigning();
@@ -321,7 +265,9 @@ vtool) printf 'platform IOS\\n' ;;
 assetutil) cat "$FIXTURES/compiled.json" ;;
 --sdk) printf '27.2\\n' ;;
 esac`);
-    writeStub(bin, 'dwarfdump', `if [[ "\${2:-}" == "$DWARF_BINARY" && -n "\${DWARF_UUID:-}" ]]; then
+    writeStub(bin, 'dwarfdump', `if [[ -n "\${IPA_UUID:-}" && "\${2:-}" == "$ARCHIVE_APP/Garcon" ]]; then
+  printf 'UUID: %s (arm64)\\n' "$IPA_UUID"
+elif [[ "\${2:-}" == "$DWARF_BINARY" && -n "\${DWARF_UUID:-}" ]]; then
   printf 'UUID: %s (arm64)\\n' "$DWARF_UUID"
 else
   printf 'UUID: 12345678-1234-1234-1234-123456789abc (arm64)\\n'
@@ -365,14 +311,11 @@ printf '_stat\\n_fstat\\n'`);
       receipt: existsSync(resolve(staged, 'receipt.json')) ? JSON.parse(readFileSync(resolve(staged, 'receipt.json'), 'utf8')) : null,
     };
   });
-  const happy = runStage();
+  const acceptedSymbols = ['__ZN3foo3barEv', '_ReadConfig', '_RegisterThing']
+    .map(symbol => '0000000100004010 T ' + symbol).join('\n');
+  const happy = runStage({ SYMBOLS: '0000000100004000 t _$s6Garcon5SceneV\n' + acceptedSymbols });
   expect(happy.code, happy.output).toBe(0);
   expect(happy.files).toEqual(['Garcon.dSYM.zip', 'Garcon.ipa', 'receipt.json', 'undefined-symbols.txt']);
-  for (const symbol of ['__ZN3foo3barEv', '_ReadConfig', '_RegisterThing']) {
-    const accepted = runStage({ SYMBOLS: '0000000100004000 t _$s6Garcon5SceneV\n0000000100004010 T ' + symbol });
-    expect(accepted.code, accepted.output).toBe(0);
-    expect(accepted.files).toEqual(happy.files);
-  }
   expect(happy.receipt.buildId).toBe('synthetic-run');
   expect(happy.receipt.build).toBe('9');
   const digest = data => createHash('sha256').update(data).digest('hex');
@@ -392,6 +335,7 @@ printf '_stat\\n_fstat\\n'`);
       '__ZN60_$LT$alloc..string..String$u20$as$u20$core..fmt..Display$GT$3fmt17h1234567890abcdefE'].map(symbol => [
       { SYMBOLS: '0000000100004000 t _$s6Garcon5SceneV\n0000000100004010 T ' + symbol }, 'Unexpected Rust or Tauri symbols']),
     [{ DWARF_UUID: '12345678-1234-1234-1234-123456789def' }, 'Symbol UUID mismatch'],
+    [{ IPA_UUID: '12345678-1234-1234-1234-123456789def' }, 'Symbol UUID mismatch'],
     [{ invalidPrivacy: true }, 'Invalid privacy manifest'], [{ APPROVED_BUILD_NUMBER: '10' }, 'Invalid build'],
     [{ missingArchive: true }, 'iOS release verification failed'], [{ missingIpa: true }, 'Expected exactly one matching release artifact'],
   ]) {

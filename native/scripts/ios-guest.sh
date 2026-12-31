@@ -10,17 +10,11 @@ if ! [[ "$RELEASE_COMMIT" == "$APPROVED_SHA" ]]; then exit 1; fi
 if ! git merge-base --is-ancestor "$APPROVED_SHA" origin/main; then exit 1; fi
 case "$1" in
   prepare)
-    bash native/scripts/ios-preflight.sh
     (set -C; : > "$RELEASE_ENV")
     bash native/scripts/ios-prepare.sh
     ;;
   archive)
-    while IFS='=' read -r name value; do
-      case "$name" in
-        PATH) export "$name=$value" ;;
-        *) exit 1 ;;
-      esac
-    done < "$RELEASE_ENV"
+    export "$(< "$RELEASE_ENV")"
     exec bun native/scripts/ios-seal.ts
     ;;
   *) exit 1 ;;

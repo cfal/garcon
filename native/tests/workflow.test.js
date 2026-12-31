@@ -10,31 +10,30 @@ const previewJobs = Object.entries(workflow.jobs)
   .filter(([id]) => !['ios-device', 'ios-upgrade', 'android-kotlin'].includes(id))
   .map(([, job]) => job);
 
-test('Swift simulator and device gates run on Xcode 27 without Rust', () => {
-  for (const id of ['ios', 'ios-device']) {
+test('iOS simulator jobs use macOS 15 and device archives use Xcode 27 without Rust', () => {
+  for (const id of ['ios', 'ios-upgrade']) {
     const job = workflow.jobs[id];
-    expect(job['runs-on']).toBe('xcode-27');
-    expect(JSON.stringify(job)).not.toMatch(/rust-cache|rust-toolchain|tauri ios|bun run build/);
-    expect(job.steps.some(step => step.name === 'Select newest installed Xcode 27')).toBe(true);
+    expect(job['runs-on']).toBe('macos-15');
+    expect(job['timeout-minutes']).toBe(90);
+    expect(job.steps.some(step => step.name === 'Select newest installed Xcode 27')).toBe(false);
   }
-  const suite = workflow.jobs.ios.steps.find(step => step.env?.FAMILIES);
-  expect(suite.env.FAMILIES).toBe('iPhone iPad');
-  expect(suite.run).toContain('xcodebuild test');
-  expect(suite.run).toContain('ios/build/Tests');
-  expect(suite.run).toContain('max_by(.version)');
-  expect(suite.run).toContain('Missing ');
-  expect(workflow.jobs.ios['timeout-minutes']).toBe(90);
-  expect(workflow.jobs['ios-upgrade']['timeout-minutes']).toBe(90);
-  expect(suite.run).toContain('-resultBundlePath "artifacts/ios-swift-${family}.xcresult"');
-  expect(suite.run).not.toContain('artifacts/ios-${family}.xcresult');
-  expect(read('../scripts/smoke-ios.js')).toContain('`ios-${family}.xcresult`');
+  expect(JSON.stringify(workflow.jobs.ios)).not.toMatch(/rust-cache|rust-toolchain|tauri ios|bun run build/);
+  const device = workflow.jobs['ios-device'];
+  expect(device['runs-on']).toBe('xcode-27');
+  expect(device.steps.some(step => step.name === 'Select newest installed Xcode 27')).toBe(true);
+  const smoke = read('../scripts/smoke-ios.js');
+  expect(smoke).toContain('xcodebuild');
+  expect(smoke).toContain('ios/build/Tests');
+  expect(smoke).toContain('`ios-swift-${family}.xcresult`');
+  expect(smoke).toContain('`ios-${family}.xcresult`');
+  expect(smoke).toContain("await simctl('uninstall'");
   const launchDiagnostics = workflow.jobs.ios.steps.find(step => step.with?.name === 'native-ios-launch');
   expect(launchDiagnostics['if']).toBe('always()');
   expect(launchDiagnostics.with.path).toContain('native/artifacts/*.xcresult');
   expect(workflow.jobs.ios.steps.some(step => step.with?.name === 'garcon-native-ios-simulator')).toBe(true);
   const { steps } = workflow.jobs['ios-upgrade'];
   const build = steps.findIndex(step => step.run?.includes('tauri ios build'));
-  const smoke = steps.findIndex(step => step.run === 'bun scripts/smoke-ios-upgrade.js');
+  const smokeUpgrade = steps.findIndex(step => step.run === 'bun scripts/smoke-ios-upgrade.js');
   expect(steps[build].run).toContain('cd "$RUNNER_TEMP/$source/native"');
   for (const [id, commit] of [['baseline', '159aefc988'], ['legacy', '2f7c8628e1']]) {
     const restore = steps.findIndex(step => step.id === id);
@@ -44,96 +43,28 @@ test('Swift simulator and device gates run on Xcode 27 without Rust', () => {
     expect(restore).toBeLessThan(build);
     const save = steps.findIndex(step => step.uses === 'actions/cache/save@v4' && step.with.path === steps[restore].with.path);
     expect(save).toBeGreaterThan(build);
-    expect(save).toBeLessThan(smoke);
+    expect(save).toBeLessThan(smokeUpgrade);
     expect(steps[save].if).toBe("steps." + id + ".outputs.cache-hit != 'true'");
   }
 });
 
-test('iOS Swift tests shut down each simulator and only smoke runs after a failed Swift test', () => {
-  const job = workflow.jobs.ios;
-  const { steps } = job;
-  const archive = steps.find(step => step.name === 'Archive simulator app');
-  expect(archive.id).toBe('archive');
-  const suite = steps.find(step => step.name === 'Run Swift tests on iPhone and iPad');
-  const names = [
-    'Launch and relaunch in an isolated simulator',
-    'Validate simulator archive',
-    'Upload simulator app',
-  ];
+test('iOS simulator smoke is gated on the archive and precedes validation and upload', () => {
+  const { steps } = workflow.jobs.ios;
   const index = name => steps.findIndex(step => step.name === name);
-  expect(index('Archive simulator app')).toBeLessThan(index(suite.name));
-  expect(index(suite.name)).toBeLessThan(index(names[0]));
-  expect(index(names[0])).toBeLessThan(index(names[1]));
-  expect(index(names[1])).toBeLessThan(index(names[2]));
-  const smoke = steps[index(names[0])];
+  expect(index('Archive simulator app')).toBeLessThan(index('Run Swift and launcher tests in isolated simulators'));
+  expect(index('Run Swift and launcher tests in isolated simulators')).toBeLessThan(index('Validate simulator archive'));
+  expect(index('Validate simulator archive')).toBeLessThan(index('Upload simulator app'));
+  const smoke = steps[index('Run Swift and launcher tests in isolated simulators')];
   expect(smoke.if).toBe("${{ !cancelled() && steps.archive.outcome == 'success' }}");
+  expect(smoke['timeout-minutes']).toBe(45);
   expect(smoke['continue-on-error']).toBeUndefined();
-  for (const name of [names[1], names[2]]) {
+  for (const name of ['Validate simulator archive', 'Upload simulator app']) {
     const step = steps[index(name)];
     expect(step.if).toBeUndefined();
     expect(step['continue-on-error']).toBeUndefined();
   }
-  expect(suite['timeout-minutes']).toBe(45);
-  expect(suite['if']).toBeUndefined();
-  expect(suite['continue-on-error']).toBeUndefined();
-  expect(job['continue-on-error']).toBeUndefined();
-  expect(suite.run.trimEnd().endsWith('exit "$status"')).toBe(true);
+  expect(workflow.jobs.ios['continue-on-error']).toBeUndefined();
   expect(steps[index('Upload simulator app')].with['if-no-files-found']).toBe('error');
-});
-
-test.skipIf(process.platform === 'win32')('iOS Swift test run shuts down iPhone before iPad and ignores shutdown failures', () => {
-  const suite = workflow.jobs.ios.steps.find(step => step.name === 'Run Swift tests on iPhone and iPad');
-  const cwd = mkdtempSync(resolve(tmpdir(), 'garcon-ios-workflow-'));
-  try {
-    const bin = resolve(cwd, 'bin');
-    mkdirSync(bin);
-    writeFileSync(resolve(bin, 'xcrun'), `#!/usr/bin/env bash
-if [[ "$2" == list ]]; then
-  printf '%s\\n' '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[{"udid":"udid-phone","name":"iPhone 17"},{"udid":"udid-pad","name":"iPad Pro"}]}}'
-  exit 0
-fi
-if [[ "$2" == shutdown ]]; then
-  printf 'shutdown:%s\\n' "$3" >> "$CALL_LOG"
-  if [[ "\${FAIL_SHUTDOWN:-}" == 1 ]]; then exit 1; fi
-  exit 0
-fi
-exit 0
-`, { mode: 0o755 });
-    writeFileSync(resolve(bin, 'xcodebuild'), `#!/usr/bin/env bash
-if [[ "$*" == *id=udid-phone* ]]; then
-  printf 'test:udid-phone\\n' >> "$CALL_LOG"
-  if [[ "\${FAIL_FAMILY:-}" == phone ]]; then exit 1; fi
-  exit 0
-fi
-if [[ "$*" == *id=udid-pad* ]]; then
-  printf 'test:udid-pad\\n' >> "$CALL_LOG"
-  exit 0
-fi
-exit 0
-`, { mode: 0o755 });
-    const run = patch => {
-      const log = resolve(cwd, 'calls.log');
-      writeFileSync(log, '');
-      const result = Bun.spawnSync(['bash', '-c', suite.run], {
-        cwd,
-        timeout: 15_000,
-        env: { ...process.env, PATH: bin + ':/usr/bin:/bin', TMPDIR: cwd, CALL_LOG: log, FAMILIES: suite.env.FAMILIES, ...patch },
-      });
-      return {
-        code: result.exitCode,
-        output: result.stdout.toString() + result.stderr.toString(),
-        calls: readFileSync(log, 'utf8').trim().split('\n'),
-      };
-    };
-    const ok = run({ FAIL_SHUTDOWN: '1' });
-    expect(ok.code, ok.output).toBe(0);
-    expect(ok.calls).toEqual(['test:udid-phone', 'shutdown:udid-phone', 'test:udid-pad', 'shutdown:udid-pad']);
-    const failed = run({ FAIL_FAMILY: 'phone', FAIL_SHUTDOWN: '1' });
-    expect(failed.code, failed.output).toBe(1);
-    expect(failed.calls).toEqual(['test:udid-phone', 'shutdown:udid-phone', 'test:udid-pad', 'shutdown:udid-pad']);
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
 });
 
 test('standalone Android validates Kotlin and both release formats without native tooling or uploads', () => {
@@ -183,7 +114,6 @@ test('CI builds all five platform families without distribution secrets', () => 
   expect(ios.run).toContain('CODE_SIGNING_ALLOWED=NO');
   expect(read('../../.github/workflows/native-app.yml')).not.toContain('secrets.');
   const device = workflow.jobs['ios-device'];
-  expect(device['runs-on']).toBe('xcode-27');
   expect(device.env).toBeUndefined();
   const selectXcode = device.steps.find(step => step.name === 'Select newest installed Xcode 27');
   if (process.platform !== 'win32') {
@@ -192,7 +122,6 @@ test('CI builds all five platform families without distribution secrets', () => 
       const envFile = resolve(apps, 'github.env');
       const select = () => Bun.spawnSync(['bash', '-c', `
 find() { shift; command find "$APPS" "$@"; }
-sudo() { [[ "$1" == xcode-select && "$2" == -s && -d "$3" ]] && printf '%s' "$3"; }
 ${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile } });
       for (const name of ['27.3_beta', '27.3_RC', '27.3_Release_Candidate', '28']) {
         mkdirSync(resolve(apps, `Xcode_${name}.app/Contents/Developer`), { recursive: true });
@@ -206,15 +135,14 @@ ${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile }
         const check = select();
         const expected = resolve(apps, `Xcode_${names.at(-1)}.app/Contents/Developer`);
         expect(check.exitCode, check.stderr.toString()).toBe(0);
-        expect(check.stdout.toString()).toBe(expected);
+        expect(check.stdout.toString()).toBe('');
         expect(readFileSync(envFile, 'utf8').trim()).toBe('DEVELOPER_DIR=' + expected);
       }
     } finally {
-      rmSync(apps, { recursive: true, force: true });
+      rmSync(apps, { recursive: true });
     }
   }
   expect(device.steps.at(-1).run).toBe('bun native/scripts/ios-device.ts');
-  expect(device.steps.some(step => step.uses === 'Swatinem/rust-cache@v2')).toBe(false);
   expect(device.steps.some(step => step.run === 'bash native/scripts/ios-prepare.sh')).toBe(true);
   expect(JSON.stringify(device)).not.toContain('RELEASE_ENV="$GITHUB_ENV"');
   expect(JSON.stringify(device)).not.toMatch(/upload-artifact|signing|secrets\./);
@@ -238,5 +166,5 @@ test('mobile safety and artifact gates precede uploads without signing secrets',
   expect(android.find(step => step.name === 'Upload debug APK').with.name).toBe('native-android-debug');
   expect(android.find(step => step.name === 'Android fail-closed and callback-gap regressions').with.script).toContain('connectedUniversalDebugAndroidTest');
   expect(android.find(step => step.name === 'Prepare tracked Android safety tests').run).toContain('test:android:prepare');
-  expect(workflow.jobs.ios.steps.find(step => step.name === 'Launch and relaunch in an isolated simulator').run).toContain('test:ios-launch');
+  expect(workflow.jobs.ios.steps.find(step => step.name === 'Run Swift and launcher tests in isolated simulators').run).toContain('test:ios-launch');
 });

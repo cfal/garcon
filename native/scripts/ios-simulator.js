@@ -6,9 +6,8 @@ import { chooseSimulator } from './ios-app.js';
 
 export const artifacts = resolve(import.meta.dir, '../artifacts');
 
-const log = [];
-
 const simctlTimeout = 15 * 60_000;
+const cleanupTimeout = 60_000;
 
 export async function simctl(...args) {
   return simctlWithTimeout(simctlTimeout, ...args);
@@ -22,9 +21,10 @@ export async function simctlWithTimeout(timeout, ...args) {
   const text = await output;
   const stderr = (await errors).trim();
   const timedOut = child.exitCode === null && child.signalCode === 'SIGKILL';
-  log.push(timedOut ? `simctl ${args[0]} timed out after ${timeout}ms` : `simctl ${args[0]} exited ${code} ${stderr}`.trim());
-  if (timedOut) throw new Error(`simctl ${args[0]} timed out after ${timeout}ms${stderr ? ': ' + stderr : ''}`);
-  if (code !== 0) throw new Error(`simctl ${args[0]} failed (${code}): ${stderr}`);
+  const result = `simctl ${args[0]} ${timedOut ? `killed by SIGKILL (limit ${timeout}ms)` : `exited ${code}`} ${stderr}`.trim();
+  console.log(result);
+  if (timedOut) throw new Error(result);
+  if (code !== 0) throw new Error(result);
   return text.trim();
 }
 
@@ -33,7 +33,7 @@ export async function run(cwd, ...cmd) {
   assert.equal(await child.exited, 0, cmd.join(' '));
 }
 
-async function warmUpWebKit(device, timeout = 240_000) {
+async function warmUpWebKit(device) {
   const started = Date.now();
   let loaded = false;
   const server = Bun.serve({
@@ -44,28 +44,23 @@ async function warmUpWebKit(device, timeout = 240_000) {
     },
   });
   try {
-    const deadline = started + timeout;
-    while (!loaded) {
-      assert.ok(Date.now() < deadline, 'Simulator WebKit did not load a page');
-      await simctlWithTimeout(Math.max(1, deadline - Date.now()), 'openurl', device, `http://127.0.0.1:${server.port}/`).catch(() => {});
-      for (let tick = 0; tick < 60 && !loaded && Date.now() < deadline; tick++) {
-        await Bun.sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
-      }
-    }
+    await simctl('openurl', device, `http://127.0.0.1:${server.port}/`);
+    for (let second = 0; second < 240 && !loaded; second++) await Bun.sleep(1000);
     await simctl('terminate', device, 'com.apple.mobilesafari').catch(() => {});
+    assert.ok(loaded, 'Simulator WebKit did not load a page');
   } finally {
-    log.push(`WebKit warm-up took ${Date.now() - started}ms`);
+    console.log(`WebKit warm-up took ${Date.now() - started}ms`);
     server.stop(true);
   }
 }
 
-export async function withSimulator(catalog, family, label, exercise, warmUpTimeout = 240_000, cleanupTimeout = 60_000) {
+export async function withSimulator(catalog, family, label, exercise) {
   const { runtime, deviceType } = chooseSimulator(catalog, family);
   const device = await simctl('create', label, deviceType, runtime);
   try {
     await simctl('boot', device);
     await simctl('bootstatus', device, '-b');
-    await warmUpWebKit(device, warmUpTimeout);
+    await warmUpWebKit(device);
     await exercise(device);
   } catch (error) {
     await simctlWithTimeout(cleanupTimeout, 'io', device, 'screenshot', resolve(artifacts, `${label}-failure.png`)).catch(() => {});
@@ -73,16 +68,20 @@ export async function withSimulator(catalog, family, label, exercise, warmUpTime
   } finally {
     await simctlWithTimeout(cleanupTimeout, 'shutdown', device).catch(() => {});
     await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
-    await Bun.write(resolve(artifacts, `${label}.log`), log.splice(0).join('\n')).catch(() => {});
   }
 }
 
-export async function runUITest(cwd, device, test, result) {
-  await rm(result, { recursive: true, force: true });
-  await run(cwd, 'xcodebuild', 'test', '-project', 'Launcher.xcodeproj', '-scheme', 'Harness',
-    '-destination', `platform=iOS Simulator,id=${device}`, '-parallel-testing-enabled', 'NO',
-    `-only-testing:LauncherTests/${test}`, '-resultBundlePath', result);
+export function requirePassedTests(result, test) {
   const summary = JSON.parse(execFileSync('xcrun',
     ['xcresulttool', 'get', 'test-results', 'summary', '--path', result], { encoding: 'utf8' }));
-  assert.ok(summary.passedTests > 0, `${test} did not pass any tests`);
+  assert.ok(Number.isFinite(summary.passedTests) && summary.passedTests > 0, `${test} did not pass any tests`);
+}
+
+export async function runUITest(cwd, device, test, result, environment = {}) {
+  await rm(result, { recursive: true, force: true });
+  const variables = Object.entries(environment).map(([name, value]) => `TEST_RUNNER_${name}=${value}`);
+  await run(cwd, 'xcodebuild', 'test', '-project', 'Launcher.xcodeproj', '-scheme', 'Harness',
+    '-destination', `platform=iOS Simulator,id=${device}`, '-parallel-testing-enabled', 'NO',
+    `-only-testing:LauncherTests/${test}`, '-resultBundlePath', result, ...variables);
+  requirePassedTests(result, test);
 }

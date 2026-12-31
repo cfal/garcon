@@ -150,6 +150,21 @@ test('Rust steering event matches the live web receiver and unsubscribe behavior
   expect(deliveries).toBe(1);
 });
 
+test('Swift steering event matches the live web receiver and unsubscribe behavior', async () => {
+  const { subscribeNativeKeyboard } = await import('../../web/src/lib/native/native-keyboard.ts');
+  const source = await Bun.file(new URL('../ios/Garcon/Session/BrowserSession.swift', import.meta.url)).text();
+  const event = source.match(/dispatch\("([^"]+)", \["action": "([^"]+)"\]\)/);
+  expect(event).toHaveLength(3);
+  const { window } = fixture({ platform: 'ios' });
+  let deliveries = 0;
+  const unsubscribe = subscribeNativeKeyboard(window, () => { deliveries++; });
+  runInNewContext(`window.dispatchEvent(new CustomEvent('${event[1]}', {detail: {action: '${event[2]}'}}))`, { window, CustomEvent });
+  expect(deliveries).toBe(1);
+  unsubscribe();
+  runInNewContext(`window.dispatchEvent(new CustomEvent('${event[1]}', {detail: {action: '${event[2]}'}}))`, { window, CustomEvent });
+  expect(deliveries).toBe(1);
+});
+
 test('iOS bridge never activates on bundled or exact development launcher origins', () => {
   for (const origin of [
     'tauri://localhost/', 'tauri://localhost/index.html',

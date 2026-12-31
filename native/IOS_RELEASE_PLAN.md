@@ -8,11 +8,9 @@ GitHub Actions builds and checks unsigned products. A trusted operator runs the 
 
 ## Current native host
 
-The Swift UIKit application owns the chooser and a WKWebView per active server scene. Remote pages receive the version 1 bridge at document start, with no Tauri internals or general IPC. The scene delegate retains its Objective-C name `TaoSceneDelegate` so UIKit can reconnect sessions from earlier builds.
+The SwiftUI application owns the chooser and a WKWebView per active server scene. Remote pages receive the version 1 bridge at document start, with no Tauri internals or general IPC. The scene delegate retains its Objective-C name `TaoSceneDelegate` so UIKit can reconnect sessions from earlier builds.
 
-Each session tracks its pending load, last committed URL, navigation identity, load generation and desired keyboard state. Cancellation stops loading and clears the active load generation, and timers, deferred actions and page-load callbacks are fenced by navigation identity and generation. A terminated remote page reloads its last committed route on the first termination. A failed recovery dispatch, ten seconds without a remote commit, or a second termination within 15 seconds even after a finished load returns only that scene to the native chooser. Its saved binding survives recovery. The simulator gate covers cold restore, iPhone chooser return, iPad chooser cancellation and explicit last-window close. Verify scene disconnect and restoration on a physical iPad.
-
-UIKit positions the chooser within the safe area and keyboard layout guide. On iPhone, Cancel resumes the existing server page. On iPad, Open server requests a second scene.
+The scene, recovery, and simulator interaction contract is documented in [README.md](README.md#ios-loading-and-recovery). Physical iPad verification remains required for scene disconnect, restoration, keyboard behavior, and background/resume.
 
 ## Icons and privacy inputs
 
@@ -34,9 +32,9 @@ The first signed NoMac archive, 0.5.2 (4), showed `_fstat` and `_stat` in `undef
 
 ## Verification gates
 
-The Xcode 27 simulator job builds the Swift app and runs XCTest and launcher interactions on iPhone and iPad. The temporary upgrade job installs over Tauri commit `159aefc988` and pre-scenes commit `2f7c8628e1`. Both use `com.garconcode.garcon`. The published v0.5.2 preview used the earlier identifier `com.garconcloud.garcon`, which creates a separate app container and cannot exercise an in-place upgrade. Verify persisted names, cookies and localStorage, scene restoration where supported, and rollback to the scene-enabled Tauri host. The pre-scenes build has no saved scenes and reopens through recents.
+The macOS 15 simulator jobs use the default Xcode for XCTest and launcher interactions on iPhone and iPad. The temporary upgrade job installs over Tauri commit `159aefc988` and pre-scenes commit `2f7c8628e1`. Both use `com.garconcode.garcon`. The published v0.5.2 preview used the earlier identifier `com.garconcloud.garcon`, which creates a separate app container and cannot exercise an in-place upgrade. Verify persisted names, cookies and localStorage, scene restoration where supported, and rollback to the scene-enabled Tauri host. The pre-scenes build has no saved scenes and reopens through recents.
 
-GitHub's existing preview jobs retain their packaging and artifact checks. The additional `ios-device` job uses `xcode-27`, selects the newest stable `/Applications/Xcode_27*.app` (skipping beta and release-candidate bundles) with `xcode-select`, and exports the matching `DEVELOPER_DIR`. It installs only missing pinned tools, prepares the project, builds an ARM64 archive with `xcodebuild archive` and `CODE_SIGNING_ALLOWED=NO`, verifies the Single Size icon catalog and checks the application bundle and compiled icon renditions. It has no signing group, secrets, artifact upload or distribution step.
+GitHub's existing preview jobs retain their packaging and artifact checks. The additional `ios-device` job uses `xcode-27`, selects the newest stable `/Applications/Xcode_27*.app` by path (skipping beta and release-candidate bundles) and exports the matching `DEVELOPER_DIR`. It installs only missing pinned tools, prepares the project, builds an ARM64 archive with `xcodebuild archive` and `CODE_SIGNING_ALLOWED=NO`, verifies the Single Size icon catalog and checks the application bundle and compiled icon renditions. It has no signing group, secrets, artifact upload or distribution step.
 
 Device verification requires the shared identifier, root marketing version, iOS 17.4 minimum, both device families, an `iphoneos` SDK of at least major 27, ARM64 Mach-O platform `IOS`, the encryption declaration and the bundled privacy manifest. Inspect GameController linkage with `otool -L` and reject Rust or Tauri symbols in `nm` output. Simulator and device metadata checks remain separate.
 

@@ -1,6 +1,6 @@
 # Garcon Native Preview
 
-Desktop Tauri 2 client and Swift UIKit iOS client for the existing Garcon web
+Desktop Tauri 2 client and SwiftUI iOS client for the existing Garcon web
 application. Bundle identifier: `com.garconcode.garcon`.
 
 This first milestone establishes native packaging and CI. It bundles only the
@@ -11,7 +11,7 @@ executor is local to that server, not the phone or desktop client.
 **Android is currently build-only:** its APK displays the launcher but the Rust
 host disables server connections. Android's navigation callback does not cover
 POST forms or their method-preserving redirects. A tested native request guard
-is required before enabling remote pages. **iOS uses a Swift UIKit chooser**
+is required before enabling remote pages. **iOS uses a SwiftUI chooser**
 and a confined WKWebView per scene for server switching, reload,
 and confirmation-gated external links through the associated app or default
 browser. Its iPad keyboard integration uses
@@ -68,7 +68,7 @@ IPv4/IPv6 address, including LAN and VPN servers
 The chooser shows a red warning beneath HTTP URLs without blocking connection.
 HTTP itself is unencrypted; use HTTPS unless the network or VPN is trusted.
 HTTPS still requires valid certificates. A phone's localhost is the phone,
-not the development machine. The shared Apple `Info.plist` permits HTTP in
+not the development machine. The separate Apple `Info.plist` files permit HTTP in
 WebView content via `NSAllowsArbitraryLoadsInWebContent`, not a general native
 networking exception. Apple runtime verification and App Store justification
 remain platform/distribution gates. No certificate bypass, native HTTP bridge,
@@ -120,11 +120,11 @@ bun run test:ios-launch
 ```
 
 The unsigned preview at `artifacts/Garcon-simulator.app.zip` runs on the simulator.
-CI checks launch, relaunch, rotation, server switching and timeout recovery with
-synthetic servers on iPhone and iPad simulators. Artifact validation alone cannot
-attest to those runtime checks. The [iOS release plan](IOS_RELEASE_PLAN.md)
-covers operator-triggered device signing and Internal TestFlight uploads.
-The Codemagic workflow has been retired. A trusted operator runs
+CI runs Swift unit tests and launcher interactions on iPhone and iPad with the
+macOS 15 default Xcode, and verifies the unsigned device archive with Xcode 27.
+Artifact validation alone cannot attest to those runtime checks. The
+[iOS release plan](IOS_RELEASE_PLAN.md) covers operator-triggered device signing
+and Internal TestFlight uploads. A trusted operator runs
 `bun native/scripts/ios-nomac-release.ts` with an approved main commit,
 build number and private output directory. It uses the NoMac REST API to allocate a paid,
 disposable Mac, seal signing inputs and retrieve the signed artifacts. After
@@ -367,9 +367,11 @@ hotkeys, right-click interception or network preflight is installed.
 
 ## iOS Loading And Recovery
 
-UIKit displays the chooser until an in-mount document commits. HTTP failures
-show their status immediately. A ten-second timeout stops the pending load
-and enables Retry and Cancel. Retry starts a fresh attempt.
+SwiftUI displays the chooser until an in-mount document commits. HTTP failures
+show their status in the server row. A ten-second timeout stops the pending load
+and shows **The server did not respond in time.** in that row. Tap the failed row
+to start a fresh attempt. Cancel stops an active attempt, or returns to a page
+or another scene when one is available.
 
 On iPhone, Open server presents the chooser over the current page. Cancel
 resumes that page. On iPad, a new chooser scene can return focus to its
@@ -385,10 +387,10 @@ active deployment while the live same-document route changes. Native steering
 accepts any current URL inside that deployment's origin/mount. Reload targets the
 validated live same-document route, falling back to the last validated route or
 committed URL when a provisional full navigation is in flight or the live URL is
-unavailable. An uncommitted provisional target is never used. Public
-`WKWebView.isLoading` reconciliation clears failed provisional loads after they
-settle, and a timed-out native Reload calls `stopLoading` while preserving the
-validated live route across uncommitted redirects. Out-of-mount or
+unavailable. An uncommitted provisional target is never used. Failed provisional
+navigations are handled directly by `webView(_:didFailProvisionalNavigation:withError:)`;
+a timed-out native Reload calls `stopLoading` while preserving the validated live
+route across uncommitted redirects. Out-of-mount or
 uncommitted provisional URLs remain rejected for steering. A real document commit
 replaces this state and fences older shortcut updates and external alerts.
 

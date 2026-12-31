@@ -2,6 +2,8 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { version } from '../../package.json';
 
+export { version };
+
 export class VerificationError extends Error {}
 
 export const bundle = 'com.garconcode.garcon';

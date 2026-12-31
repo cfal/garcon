@@ -65,7 +65,7 @@ function withPlist(name, check) {
   return async () => {
     const window = new Window();
     try {
-      const plist = new window.DOMParser().parseFromString(read('../src-tauri/' + name), 'application/xml');
+      const plist = new window.DOMParser().parseFromString(read(name), 'application/xml');
       check(plist.querySelector('plist > dict'));
     } finally { await window.happyDOM.close(); }
   };
@@ -80,9 +80,11 @@ function following(dict, key, type) {
   return value;
 }
 
-test('Apple HTTP allowance is limited to WebView content', withPlist('Info.plist', dict => {
-  const transport = following(dict, 'NSAppTransportSecurity', 'dict');
-  expect(transport.children.length).toBe(2);
-  following(transport, 'NSAllowsArbitraryLoadsInWebContent', 'true');
-  following(dict, 'ITSAppUsesNonExemptEncryption', 'false');
-}));
+for (const path of ['../src-tauri/Info.plist', '../ios/Config/Info.plist']) {
+  test('Apple HTTP allowance is limited to WebView content in ' + path, withPlist(path, dict => {
+    const transport = following(dict, 'NSAppTransportSecurity', 'dict');
+    expect(transport.children.length).toBe(2);
+    following(transport, 'NSAllowsArbitraryLoadsInWebContent', 'true');
+    following(dict, 'ITSAppUsesNonExemptEncryption', 'false');
+  }));
+}
