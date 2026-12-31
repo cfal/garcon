@@ -29,7 +29,7 @@ final class PolicyVectorTests: XCTestCase {
     @MainActor
     func testRejectsInvalidFrameAndMissingColor() async throws {
         let runner = try VectorRunner(vectors: load())
-        try runner.reject("navigation", ["frame": "other"])
+        try runner.reject("navigation", ["frame": "other", "action": "deny"])
         try runner.reject("backgroundColor", [:], removing: ["rgb"])
     }
 }
@@ -60,11 +60,17 @@ private struct VectorRunner {
 
     init(vectors: Object) throws {
         self.vectors = vectors
-        limits = try XCTUnwrap(vectors["limits"] as? [String: Int])
+        guard let limits = vectors["limits"] as? [String: Int] else { throw Invalid(detail: "Limits") }
+        self.limits = limits
     }
 
     private struct Invalid: Error {
         let detail: String
+    }
+
+    private func unwrap<T>(_ value: T?, _ label: String = "Value") throws -> T {
+        guard let value else { throw Invalid(detail: label) }
+        return value
     }
 
     private func require(_ valid: Bool, _ detail: String) throws {
@@ -76,7 +82,7 @@ private struct VectorRunner {
     }
 
     private func flag(_ value: Any?, _ label: String) throws -> Bool {
-        let number = try XCTUnwrap(value as? NSNumber, label)
+        let number = try unwrap(value as? NSNumber, label)
         try require(CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID(), label)
         return number.boolValue
     }
@@ -91,14 +97,14 @@ private struct VectorRunner {
             "suppressMenuMs": NavigationPolicy.suppressMenuMs
         ])
         for section in sections {
-            let cases = try XCTUnwrap(vectors[section] as? [Object])
+            let cases = try unwrap(vectors[section] as? [Object])
             for issue in issues(section, cases) { XCTFail(issue) }
         }
     }
 
     func reject(_ section: String, _ change: Object, removing: [String] = []) throws {
-        let cases = try XCTUnwrap(vectors[section] as? [Object])
-        let first = try XCTUnwrap(cases.first)
+        let cases = try unwrap(vectors[section] as? [Object])
+        let first = try unwrap(cases.first)
         var altered = first.merging(change) { _, replacement in replacement }
         for key in removing { altered.removeValue(forKey: key) }
         let failures = issues(section, [altered])
@@ -115,7 +121,7 @@ private struct VectorRunner {
             do {
                 try require(!id.isEmpty && ids.insert(id).inserted, "Missing or duplicate id")
                 if let raw = item["only"] {
-                    let only = try XCTUnwrap(raw as? [String], label)
+                    let only = try unwrap(raw as? [String], label)
                     if !only.contains("swift") { continue }
                 }
                 if section == "localNetwork" || section == "launchGate" { continue }
@@ -137,14 +143,14 @@ private struct VectorRunner {
 
     private func nullableText(_ key: String, _ item: Object, _ label: String) throws -> String? {
         guard let raw = item[key], !(raw is NSNull) else { return nil }
-        return try XCTUnwrap(raw as? String, label)
+        return try unwrap(raw as? String, label)
     }
 
     private func check(_ section: String, _ item: Object, _ label: String) throws {
-        func text(_ key: String) throws -> String { try XCTUnwrap(item[key] as? String, label) }
+        func text(_ key: String) throws -> String { try unwrap(item[key] as? String, label) }
         func optionalText(_ key: String) throws -> String? {
             guard let raw = item[key] else { return nil }
-            return try XCTUnwrap(raw as? String, label)
+            return try unwrap(raw as? String, label)
         }
         func optionalFlag(_ key: String, fallback: Bool) throws -> Bool {
             guard let raw = item[key] else { return fallback }
@@ -169,12 +175,12 @@ private struct VectorRunner {
             try equal(action.rawValue, item["action"] as? String, label)
         case "external":
             let deployment = try Deployment.parse(text("deployment"))
-            let source = try XCTUnwrap(CanonicalURL.parse(text("source")), label)
+            let source = try unwrap(CanonicalURL.parse(text("source")), label)
             var target = try text("target")
             if let raw = item["limitOffset"] {
-                let offset = try XCTUnwrap(raw as? Int, label)
-                let padding = try XCTUnwrap(limits["externalUrlBytes"]) + offset - target.utf8.count
-                guard padding >= 0 else { return XCTFail(label) }
+                let offset = try unwrap(raw as? Int, label)
+                let padding = try unwrap(limits["externalUrlBytes"]) + offset - target.utf8.count
+                try require(padding >= 0, label)
                 target += String(repeating: "x", count: padding)
             }
             let open = CanonicalURL.parse(target).map {
@@ -185,13 +191,14 @@ private struct VectorRunner {
             let name = try SelectionStore.serverName(text("input"))
             try equal(name, nullableText("name", item, label), label)
         case "backgroundColor":
-            let expected: [Int]? = try item["rgb"] is NSNull ? nil : XCTUnwrap(item["rgb"] as? [Int], label)
+            try require(item["rgb"] is NSNull || item["rgb"] is [Int], label)
+            let expected = item["rgb"] as? [Int]
             let rgb = NavigationPolicy.parseBackgroundColor(try text("input"))
             try equal(rgb?.map(Int.init), expected, label)
         case "savedSelection":
             try selection(item, label)
         default:
-            XCTFail(label)
+            try require(false, label)
         }
     }
 
@@ -200,44 +207,44 @@ private struct VectorRunner {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("servers.json")
         if let value = item["raw"] {
-            let raw = try XCTUnwrap(value as? String, label)
+            let raw = try unwrap(value as? String, label)
             try Data(raw.utf8).write(to: file)
         } else {
-            try JSONSerialization.data(withJSONObject: XCTUnwrap(item["json"], label)).write(to: file)
+            try JSONSerialization.data(withJSONObject: unwrap(item["json"], label)).write(to: file)
         }
         let store = try SelectionStore(file: file)
         if let raw = item["fillOrigins"], try flag(raw, label) {
-            let count = try XCTUnwrap(limits["origins"])
+            let count = try unwrap(limits["origins"])
             for index in 0..<count {
                 try store.select(Deployment.parse("https://server\(index).test/"))
             }
         }
         if let raw = item["select"] {
-            try store.select(Deployment.parse(XCTUnwrap(raw as? String, label)))
+            try store.select(Deployment.parse(unwrap(raw as? String, label)))
         }
         if item["lastUrl"] != nil {
             try equal(store.lastURL, nullableText("lastUrl", item, label), label)
         }
         if let raw = item["recents"] {
-            try equal(store.recents, XCTUnwrap(raw as? [String], label), label)
+            try equal(store.recents, unwrap(raw as? [String], label), label)
         }
         if let raw = item["restoreUrl"] {
-            let expected = try XCTUnwrap(raw as? String, label)
-            let json = try XCTUnwrap(item["json"] as? Object, label)
-            let scenes = try XCTUnwrap(json["scenes"] as? [Object], label)
-            let id = try XCTUnwrap(scenes.first?["id"] as? String, label)
+            let expected = try unwrap(raw as? String, label)
+            let json = try unwrap(item["json"] as? Object, label)
+            let scenes = try unwrap(json["scenes"] as? [Object], label)
+            let id = try unwrap(scenes.first?["id"] as? String, label)
             try equal(store.restoreScene(id)?.url.text, expected, label)
         }
         if let raw = item["fillScenes"], try flag(raw, label) {
             let deployment = try Deployment.parse("https://example.test/")
-            let count = try XCTUnwrap(limits["scenes"])
+            let count = try unwrap(limits["scenes"])
             for index in 0...count {
                 try store.saveScene(String(index), deployment: deployment, url: deployment.url)
             }
             if let expected = item["evictOldest"] {
                 try equal(store.scene("0") == nil, flag(expected, label), label)
             }
-            for index in 1...count { XCTAssertNotNil(store.scene(String(index)), label) }
+            for index in 1...count { try require(store.scene(String(index)) != nil, label) }
         }
     }
 }

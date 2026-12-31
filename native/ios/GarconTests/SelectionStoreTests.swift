@@ -85,6 +85,8 @@ final class SelectionStoreTests: XCTestCase {
         try store.saveScene("one", deployment: first, url: first.url)
         XCTAssertNil(store.scene("one")?.name)
         try store.select(first, name: "Work")
+        try store.saveScene("one", deployment: first, url: first.url)
+        XCTAssertEqual(store.scene("one")?.name, "Work")
         try store.editRecent(first.url.text, deployment: first, name: "")
         try store.saveScene("one", deployment: first, url: first.url)
         XCTAssertNil(store.scene("one")?.name)
