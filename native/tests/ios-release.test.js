@@ -3,10 +3,9 @@ import { expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { PNG } from 'pngjs';
-import { checkOptions, checkSigning, checkSymbols } from '../scripts/verify-ios-release.ts';
-import { checkCheckout, root, sole, validateCompiledIcons, validateDevice, validatePrivacyManifest } from '../scripts/ios-device.ts';
-import { checkIconCatalog, iconVariants, syncIconCatalog, validateIcon } from '../scripts/ios-app.js';
+import { checkOptions, checkSigning } from '../scripts/verify-ios-release.ts';
+import { checkCheckout, checkSymbols, root, sole, validateCompiledIcons, validateDevice, validatePrivacyManifest } from '../scripts/ios-device.ts';
+import { checkIconCatalog, iconVariants } from '../scripts/ios-app.js';
 
 const read = path => readFileSync(resolve(root, path), 'utf8');
 const bundle = 'com.garconcode.garcon';
@@ -67,17 +66,16 @@ test('signing and upload are operator-only', () => {
   expect(read('native/scripts/ios-archive.sh').trim().endsWith('exec bun native/scripts/verify-ios-release.ts')).toBe(true);
 });
 
-test('release tools are pinned and privacy metadata is regenerated into the app target', () => {
+test('release preparation pins Bun and XcodeGen and generates the Swift project', () => {
   const prepare = read('native/scripts/ios-prepare.sh');
-  for (const token of ['xcodebuild -version', '--sdk iphoneos', 'aarch64-apple-ios', 'install --frozen-lockfile',
-    'release:check', 'test:host', 'ios init --ci --skip-targets-install', 'Sources/garcon-native/PrivacyInfo.xcprivacy',
-    'xcodegen generate --spec', 'RELEASE_ENV', 'GITHUB_PATH', 'GITHUB_ENV', 'add_path', 'rustc --print sysroot',
-    'POD_MISSING', 'GEM_MISSING', 'init-only/idevicesyslog', 'bun-v1.4.3', 'rustup/archive/1.29.3', 'XcodeGen/releases/download/2.49.1']) {
+  for (const token of ['xcodebuild -version', '--sdk iphoneos', 'install --frozen-lockfile',
+    'release:check', 'bun run --cwd native test', 'bun native/scripts/ios-generate.ts',
+    'RELEASE_ENV', 'GITHUB_PATH', 'add_path', 'bun-v1.4.3', 'XcodeGen/releases/download/2.49.1']) {
     expect(prepare).toContain(token);
   }
   expect(prepare).toContain("!= 'Version: 2.49.1'");
-  expect(prepare.match(/download https:\S+ [a-f0-9]{64} /g)?.length).toBe(3);
-  expect(prepare).not.toMatch(/brew|libimobiledevice|CARGO_BUILD_JOBS/);
+  expect(prepare.match(/download https:\S+ [a-f0-9]{64} /g)?.length).toBe(2);
+  expect(prepare).not.toMatch(/brew|libimobiledevice|rustup|tauri|test:host/);
   const archive = read('native/scripts/ios-archive.sh');
   expect(archive).toContain('ios-manual-signing.ts');
   expect(archive).not.toMatch(/app-store-connect |xcode-project|keychain initialize/);
@@ -90,7 +88,7 @@ test('release tools are pinned and privacy metadata is regenerated into the app 
 
 test.skipIf(process.platform === 'win32')('prepare installs only missing pinned tools and exports through each CI contract', () => {
   const runCase = ({
-    bun = false, rust = false, xcodegen = false, idevicesyslog = false,
+    bun = false, xcodegen = false,
     operator = false, github = false, githubEnv = false, checksum, xcode = '27.2',
   }) => withTempDir(cwd => {
     const bin = resolve(cwd, 'bin');
@@ -98,52 +96,24 @@ test.skipIf(process.platform === 'win32')('prepare installs only missing pinned 
     mkdirSync(bin, { recursive: true });
     mkdirSync(fixtures, { recursive: true });
     mkdirSync(resolve(cwd, 'native/scripts'), { recursive: true });
-    mkdirSync(resolve(cwd, 'native/src-tauri'), { recursive: true });
-    writeFileSync(resolve(cwd, 'rust-toolchain.toml'), '[toolchain]\nchannel = "1.99.1"\n');
     writeFileSync(resolve(cwd, 'native/scripts/ios-prepare.sh'), read('native/scripts/ios-prepare.sh'));
-    writeFileSync(resolve(cwd, 'native/src-tauri/PrivacyInfo.xcprivacy'), read('native/src-tauri/PrivacyInfo.xcprivacy'));
     writeStub(fixtures, 'bun', `if [[ "$#" -gt 0 && "$1" == --version ]]; then printf '1.4.3\\n'; exit 0; fi
-if [[ "$*" == *"tauri ios init"* ]]; then
-  found=$(command -v idevicesyslog || true)
-  printf 'init-idevicesyslog=%s\\n' "$found" >> "$CALL_LOG"
-  if [[ -n "$found" ]]; then
-    set +e
-    "$found"
-    printf 'init-idevicesyslog-rc=%s\\n' "$?" >> "$CALL_LOG"
-    set -e
-  fi
-  mkdir -p native/src-tauri/gen/apple/Sources/garcon-native
-  : > native/src-tauri/gen/apple/project.yml
-fi`);
-    writeStub(fixtures, 'rustc', `if [[ "$#" -gt 0 && "$1" == --print ]]; then printf '%s\\n' "$FIXTURES/sysroot"; else printf 'rustc 1.99.1 (synthetic)\\n'; fi`);
-    writeStub(fixtures, 'rustup', "printf 'target=%s CARGO_HOME=%s RUSTUP_HOME=%s\\n' \"$*\" \"$CARGO_HOME\" \"$RUSTUP_HOME\" >> \"$CALL_LOG\"");
-    writeStub(fixtures, 'rustup-init', "printf 'rustup-init\\n' >> \"$CALL_LOG\"");
+printf '%s\\n' "$*" >> "$CALL_LOG"`);
     writeStub(fixtures, 'xcodegen', `if [[ "$#" -gt 0 && "$1" == --version ]]; then printf 'Version: 2.49.1\\n'; fi`);
-    for (const [installed, name] of [[bun, 'bun'], [rust, 'rustc'], [rust, 'rustup'], [xcodegen, 'xcodegen']]) {
+    for (const [installed, name] of [[bun, 'bun'], [xcodegen, 'xcodegen']]) {
       if (installed) writeFileSync(resolve(bin, name), readFileSync(resolve(fixtures, name)), { mode: 0o755 });
       else writeStub(bin, name, 'exit 1');
     }
     writeStub(bin, 'xcodebuild', `${secretCheck}
 printf 'Xcode ${xcode}\\nBuild version 1234\\n'`);
     writeStub(bin, 'xcrun', "printf '27.2\\n'");
-    writeStub(bin, 'plutil', 'exit 0');
-    writeStub(bin, 'pod', 'exit 0');
-    if (idevicesyslog) writeStub(bin, 'idevicesyslog', 'exit 0');
-    writeStub(bin, 'gem', 'exit 0');
     if (!checksum) writeStub(bin, 'shasum', 'exit 0');
     writeStub(bin, 'curl', `output=''
 while [[ "$#" -gt 0 ]]; do
   if [[ "$1" == -o ]]; then output=$2; shift 2; else shift; fi
 done
 printf 'download=%s\\n' "$output" >> "$CALL_LOG"
-if [[ "$output" == */rustup-init ]]; then
-  mkdir -p "$CARGO_HOME/bin"
-  cp "$FIXTURES/rustc" "$CARGO_HOME/bin/rustc"
-  cp "$FIXTURES/rustup" "$CARGO_HOME/bin/rustup"
-  cp "$FIXTURES/rustup-init" "$output"
-else
-  printf 'synthetic-archive\\n' > "$output"
-fi`);
+  printf 'synthetic-archive\\n' > "$output"`);
     writeStub(bin, 'ditto', `destination=\${@: -1}
 printf 'extract=%s\\n' "$destination" >> "$CALL_LOG"
 if [[ "$destination" == */bun ]]; then
@@ -160,7 +130,6 @@ fi`);
     for (const path of [log, releaseEnv, githubPath, githubEnvFile]) writeFileSync(path, '');
     const env = buildEnv(cwd, { CALL_LOG: log, FIXTURES: fixtures,
       ...Object.fromEntries(secretKeys.map(key => [key, 'synthetic-secret'])) });
-    if (rust) Object.assign(env, { CARGO_HOME: resolve(cwd, 'preinstalled-cargo'), RUSTUP_HOME: resolve(cwd, 'preinstalled-rustup') });
     if (operator) env.RELEASE_ENV = releaseEnv;
     if (github) env.GITHUB_PATH = githubPath;
     if (githubEnv) env.GITHUB_ENV = githubEnvFile;
@@ -185,41 +154,18 @@ fi`);
     };
   });
   runCase({ checksum: 'bun.zip' });
-  runCase({ checksum: 'rustup-init', bun: true });
-  runCase({ checksum: 'xcodegen.zip', bun: true, rust: true });
-  const fresh = runCase({ operator: true, xcode: '27' });
-  expect(fresh.calls.match(/download=/g)).toHaveLength(3);
-  expect(fresh.calls).toContain('rustup-init');
-  expect(fresh.releaseEnv).toContain('/bun/bun-darwin-aarch64');
-  expect(fresh.releaseEnv).toContain('/xcodegen/xcodegen/bin');
-  expect(fresh.releaseEnv).toContain('/cargo/bin');
-  expect(fresh.releaseEnv).toContain('/sysroot/bin');
-  expect(fresh.releaseEnv).toContain('RUSTUP_HOME=');
-  expect(fresh.releaseEnv).toContain('CARGO_HOME=');
-  expect(fresh.releaseEnv).not.toContain('init-only');
-  expect(fresh.calls).toContain('/init-only/idevicesyslog');
-  expect(fresh.calls).toContain('init-idevicesyslog-rc=1');
-  expect(fresh.githubPath).toBe('');
-  const freshGithub = runCase({ github: true, githubEnv: true });
-  expect(freshGithub.calls.match(/download=/g)).toHaveLength(3);
-  expect(freshGithub.githubEnv).toContain('RUSTUP_HOME=');
-  expect(freshGithub.githubEnv).toContain('CARGO_HOME=');
-  expect(freshGithub.githubPath).toContain('/sysroot/bin');
-  expect(freshGithub.githubPath).not.toContain('init-only');
-  const installed = runCase({ bun: true, rust: true, xcodegen: true, idevicesyslog: true, operator: true });
+  runCase({ checksum: 'xcodegen.zip', bun: true });
+  runCase({ xcode: '27', bun: true, xcodegen: true });
+  const fresh = runCase({ operator: true });
+  expect(fresh.calls.match(/download=/g)).toHaveLength(2);
+  expect(fresh.calls).toEndWith('native/scripts/ios-generate.ts\n');
+  expect(fresh.releaseEnv).toMatch(/^PATH=.+\n$/);
+  const installed = runCase({ bun: true, xcodegen: true, operator: true });
   expect(installed.calls).not.toContain('download=');
-  expect(installed.calls).not.toContain('init-only');
-  expect(installed.calls).toContain('init-idevicesyslog-rc=0');
-  expect(installed.calls).toContain('CARGO_HOME=');
-  expect(installed.calls).toContain('preinstalled-cargo');
-  expect(installed.calls).toContain('preinstalled-rustup');
-  expect(installed.releaseEnv).toContain('PATH=');
-  expect(installed.releaseEnv).not.toContain('RUSTUP_HOME=');
-  expect(installed.releaseEnv).not.toContain('CARGO_HOME=');
-  const github = runCase({ bun: true, rust: true, github: true, githubEnv: true });
+  expect(installed.releaseEnv).toMatch(/^PATH=.+\n$/);
+  const github = runCase({ bun: true, github: true, githubEnv: true });
   expect(github.calls.match(/download=/g)).toHaveLength(1);
   expect(github.calls).toContain('xcodegen.zip');
-  expect(github.calls).toContain('preinstalled-cargo');
   expect(github.releaseEnv).toBe('');
   expect(github.githubEnv).toBe('');
   expect(github.githubPath).toMatch(/^\/.*\/xcodegen\/xcodegen\/bin\n$/);
@@ -230,13 +176,17 @@ test.skipIf(process.platform === 'win32')('archive stubs cover signing modes sec
   const runCase = ({ noProject, ...overrides } = {}) => withTempDir(cwd => {
     const bin = resolve(cwd, 'bin');
     mkdirSync(bin, { recursive: true });
-    if (!noProject) mkdirSync(resolve(cwd, 'native/src-tauri/gen/apple/Test.xcodeproj'), { recursive: true });
+    if (!noProject) mkdirSync(resolve(cwd, 'native/ios/Garcon.xcodeproj'), { recursive: true });
     const log = resolve(cwd, 'calls.log');
     writeFileSync(log, '');
     writeStub(bin, 'bun', `${secretCheck}
-printf 'bun=%s team=%s\\n' "$*" "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"
-if [[ "$*" == *"tauri ios build"* ]]; then mkdir -p native/src-tauri/gen/apple/build/Test.xcarchive; fi`);
+printf 'bun=%s team=%s\\n' "$*" "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"`);
     writeStub(bin, 'xcodebuild', `${secretCheck}
+if [[ "$1" == archive ]]; then
+  printf '%s\\n' "$*" >> "$CALL_LOG"
+  mkdir -p native/ios/build/Garcon.xcarchive
+  exit 0
+fi
 printf 'export team=%s\\n' "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"`);
     const env = buildEnv(cwd, {
       CALL_LOG: log, RELEASE_BUILD_DIR: cwd, BUNDLE_ID: bundle, APPROVED_BUILD_NUMBER: '9',
@@ -250,7 +200,7 @@ printf 'export team=%s\\n' "$APPLE_DEVELOPMENT_TEAM" >> "$CALL_LOG"`);
   expect(result.code, result.output).toBe(0);
   expect(result.log).toContain('ios-manual-signing.ts');
   expect(result.log).toContain('verify-ios-release.ts --options');
-  expect(result.log).toContain('tauri ios build --ci --target aarch64 --archive-only');
+  expect(result.log).toContain('archive -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration release -destination generic/platform=iOS -archivePath native/ios/build/Garcon.xcarchive CURRENT_PROJECT_VERSION=9');
   expect(result.log).toContain('bun=native/scripts/ios-app.js team=TEST');
   expect(result.log).toContain('bun=native/scripts/ios-device.ts team=TEST');
   expect(result.log).toEndWith('export team=TEST\nbun=native/scripts/verify-ios-release.ts team=TEST\n');
@@ -293,7 +243,7 @@ exit 1`);
     expect(result.output).toBe(name + '\n');
   }
   expect(run({ MOCK_GIT_STATUS: ' M native/scripts/build.js' })).toEqual({ code: 1, output: 'DIRTY_WORKTREE\n' });
-  mkdirSync(resolve(cwd, 'native/src-tauri/gen/apple'), { recursive: true });
+  mkdirSync(resolve(cwd, 'native/ios/build'), { recursive: true });
   expect(run({})).toEqual({ code: 1, output: 'STALE_APPLE_PROJECT\n' });
 }), 30000);
 
@@ -329,13 +279,15 @@ test.skipIf(process.platform === 'win32')('release staging verifies synthetic ar
   const runStage = (patch = {}) => withTempDir(cwd => {
     const bin = resolve(cwd, 'bin');
     const fixtures = resolve(cwd, 'fixtures');
-    const archive = resolve(cwd, 'native/src-tauri/gen/apple/build/Test.xcarchive');
+    const archive = resolve(cwd, 'native/ios/build/Test.xcarchive');
     const app = resolve(archive, 'Products/Applications/Garcon.app');
     const artifacts = resolve(cwd, 'native/artifacts');
     mkdirSync(bin, { recursive: true });
     mkdirSync(fixtures, { recursive: true });
     mkdirSync(app, { recursive: true });
-    mkdirSync(resolve(archive, 'dSYMs/Garcon.app.dSYM'), { recursive: true });
+    const dwarf = resolve(archive, 'dSYMs/Garcon.app.dSYM/Contents/Resources/DWARF');
+    mkdirSync(dwarf, { recursive: true });
+    if (!patch.missingDwarf) writeFileSync(resolve(dwarf, 'Garcon'), 'synthetic');
     mkdirSync(resolve(cwd, 'native/scripts'), { recursive: true });
     mkdirSync(resolve(artifacts, 'ios-export'), { recursive: true });
     for (const name of ['ios-device.ts', 'verify-ios-release.ts']) {
@@ -364,11 +316,16 @@ if [[ "\${MISSING_FRAMEWORK:-}" != true ]]; then
 fi`);
     writeStub(bin, 'lipo', "printf 'arm64\\n'");
     writeStub(bin, 'xcrun', `case "$1" in
+swiftc) echo Swift ;;
 vtool) printf 'platform IOS\\n' ;;
 assetutil) cat "$FIXTURES/compiled.json" ;;
 --sdk) printf '27.2\\n' ;;
 esac`);
-    writeStub(bin, 'dwarfdump', "printf 'UUID: 12345678-1234-1234-1234-123456789abc (arm64)\\n'");
+    writeStub(bin, 'dwarfdump', `if [[ "\${2:-}" == "$DWARF_BINARY" && -n "\${DWARF_UUID:-}" ]]; then
+  printf 'UUID: %s (arm64)\\n' "$DWARF_UUID"
+else
+  printf 'UUID: 12345678-1234-1234-1234-123456789abc (arm64)\\n'
+fi`);
     writeStub(bin, 'codesign', `case "$1" in
 --verify)
   if [[ -n "\${FAIL_PATH:-}" && "$*" == *"$FAIL_PATH"* ]]; then exit 1; fi
@@ -385,17 +342,18 @@ if [[ "$input" == profile ]]; then cat "$FIXTURES/profile.json"; else cat "$FIXT
 else
   printf 'symbols' > "$5"
 fi`);
-    writeStub(bin, 'rustc', "printf 'rustc 1.99.1 (synthetic)\\n'");
+    writeStub(bin, 'xcodegen', 'echo 2.49.1');
     writeStub(bin, 'xcodebuild', "printf 'Xcode 27.2\\n'");
-    writeStub(bin, 'nm', `if [[ "$#" != 2 || "$1" != -u || "$2" != "$ARCHIVE_APP/Garcon" ]]; then exit 1; fi
+    writeStub(bin, 'nm', `if [[ "$#" == 1 && "$1" == "$DWARF_BINARY" ]]; then echo "\${SYMBOLS-0000000100004000 t _\\\$s6Garcon5SceneV}"; exit 0; fi
+if [[ "$#" != 2 || "$1" != -u || "$2" != "$ARCHIVE_APP/Garcon" ]]; then exit 1; fi
 if [[ "\${FAIL_NM:-false}" == true ]]; then exit 1; fi
 printf '_stat\\n_fstat\\n'`);
-    if (patch.missingArchive) rmSync(resolve(cwd, 'native/src-tauri/gen/apple/build'), { recursive: true });
+    if (patch.missingArchive) rmSync(resolve(cwd, 'native/ios/build'), { recursive: true });
     if (patch.missingIpa) rmSync(resolve(artifacts, 'ios-export/fixture.ipa'));
-    const env = buildEnv(cwd, { FIXTURES: fixtures, ARCHIVE_APP: app,
+    const env = buildEnv(cwd, { FIXTURES: fixtures, ARCHIVE_APP: app, DWARF_BINARY: resolve(dwarf, 'Garcon'),
       RELEASE_BUILD_DIR: cwd, RELEASE_COMMIT: '1'.repeat(40), RELEASE_BUILD_ID: 'synthetic-run', APPROVED_BUILD_NUMBER: '9',
       APPLE_DEVELOPMENT_TEAM: 'TEST', ...patch });
-    for (const key of ['invalidPrivacy', 'missingArchive', 'missingIpa']) delete env[key];
+    for (const key of ['invalidPrivacy', 'missingDwarf', 'missingArchive', 'missingIpa']) delete env[key];
     const result = Bun.spawnSync([process.execPath, 'native/scripts/verify-ios-release.ts'], { cwd, env });
     const staged = resolve(artifacts, 'ios-release');
     expect(readdirSync(artifacts).filter(name => name.startsWith('.verify-'))).toEqual([]);
@@ -410,6 +368,11 @@ printf '_stat\\n_fstat\\n'`);
   const happy = runStage();
   expect(happy.code, happy.output).toBe(0);
   expect(happy.files).toEqual(['Garcon.dSYM.zip', 'Garcon.ipa', 'receipt.json', 'undefined-symbols.txt']);
+  for (const symbol of ['__ZN3foo3barEv', '_ReadConfig', '_RegisterThing']) {
+    const accepted = runStage({ SYMBOLS: '0000000100004000 t _$s6Garcon5SceneV\n0000000100004010 T ' + symbol });
+    expect(accepted.code, accepted.output).toBe(0);
+    expect(accepted.files).toEqual(happy.files);
+  }
   expect(happy.receipt.buildId).toBe('synthetic-run');
   expect(happy.receipt.build).toBe('9');
   const digest = data => createHash('sha256').update(data).digest('hex');
@@ -421,7 +384,14 @@ printf '_stat\\n_fstat\\n'`);
   for (const [patch, message] of [
     [{ FAIL_PATH: 'Products' }, 'codesign failed'], [{ FAIL_PATH: 'Payload' }, 'codesign failed'],
     [{ MISSING_FRAMEWORK: 'true' }, 'Missing GameController linkage'],
+    [{ missingDwarf: true }, 'Missing Garcon dSYM DWARF binary'],
     [{ FAIL_NM: 'true' }, 'nm failed'],
+    ...['', '                 U _$s6Garcon5SceneV'].map(SYMBOLS => [{ SYMBOLS }, 'Missing Garcon symbols']),
+    ...['_rust_begin_unwind', '___rust_alloc', '___rust_dealloc', '_rust_panic',
+      '__RNvCs1234_4core3foo', '__ZN4core9panicking9panic_fmt17h1234567890abcdefE',
+      '__ZN60_$LT$alloc..string..String$u20$as$u20$core..fmt..Display$GT$3fmt17h1234567890abcdefE'].map(symbol => [
+      { SYMBOLS: '0000000100004000 t _$s6Garcon5SceneV\n0000000100004010 T ' + symbol }, 'Unexpected Rust or Tauri symbols']),
+    [{ DWARF_UUID: '12345678-1234-1234-1234-123456789def' }, 'Symbol UUID mismatch'],
     [{ invalidPrivacy: true }, 'Invalid privacy manifest'], [{ APPROVED_BUILD_NUMBER: '10' }, 'Invalid build'],
     [{ missingArchive: true }, 'iOS release verification failed'], [{ missingIpa: true }, 'Expected exactly one matching release artifact'],
   ]) {
@@ -483,61 +453,10 @@ test('checkout verification rejects a missing root and resolves the approved rea
   }
 });
 
-test('all opaque RGB appearance assets survive icon catalog repair', () => withTempDir(dir => {
-  const source = resolve(dir, 'src-tauri/icons/ios');
-  const catalog = resolve(dir, 'src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset');
-  mkdirSync(source, { recursive: true });
-  mkdirSync(catalog, { recursive: true });
-  for (const variant of iconVariants) {
-    const pixels = new PNG({ width: 1024, height: 1024 });
-    pixels.data.fill(Buffer.from([...variant.background, 255]));
-    for (const [left, rgb] of [[300, variant.left], [500, variant.right]]) {
-      const pixel = Buffer.from([...rgb, 255]);
-      for (let y = 300; y < 700; y++) {
-        const offset = (y * pixels.width + left) * 4;
-        pixels.data.fill(pixel, offset, offset + 400);
-      }
-    }
-    validateIcon(pixels, variant);
-    const bytes = PNG.sync.write(pixels, { colorType: 2 });
-    expect(bytes[25]).toBe(2);
-    expect(bytes.readUInt32BE(16)).toBe(1024);
-    expect(bytes.readUInt32BE(20)).toBe(1024);
-    writeFileSync(resolve(source, variant.filename), bytes);
-  }
-  const small = new PNG({ width: 20, height: 20 });
-  small.data.fill(255);
-  const smallBytes = PNG.sync.write(small, { colorType: 2 });
-  writeFileSync(resolve(source, 'AppIcon-20x20@1x.png'), smallBytes);
-  writeFileSync(resolve(catalog, 'AppIcon-20x20@1x.png'), smallBytes);
-  writeFileSync(resolve(catalog, 'Contents.json'), JSON.stringify({ images: [
-    { size: '1024x1024', filename: 'Legacy.png', idiom: 'ios-marketing' },
-    { size: '20x20', filename: 'AppIcon-20x20@1x.png', idiom: 'iphone' },
-  ] }));
-  expect(() => checkIconCatalog(dir)).toThrow();
-  syncIconCatalog(dir);
-  checkIconCatalog(dir);
-  const contents = JSON.parse(readFileSync(resolve(catalog, 'Contents.json'), 'utf8'));
-  expect(contents.images).toEqual(iconVariants.map(variant => ({
-    filename: variant.filename,
-    idiom: 'universal',
-    platform: 'ios',
-    size: '1024x1024',
-    ...(variant.appearances ? { appearances: variant.appearances } : {}),
-  })));
-  expect(readdirSync(catalog).filter(name => name.endsWith('.png')).sort()).toEqual(iconVariants.map(variant => variant.filename).sort());
-  expect(readdirSync(source)).toContain('AppIcon-20x20@1x.png');
-  syncIconCatalog(dir);
-  checkIconCatalog(dir);
-  contents.images[0].scale = '1x';
-  writeFileSync(resolve(catalog, 'Contents.json'), JSON.stringify(contents));
-  expect(() => checkIconCatalog(dir)).toThrow('Single Size');
-  syncIconCatalog(dir);
-  writeFileSync(resolve(catalog, 'AppIcon-20x20@1x.png'), smallBytes);
-  expect(() => checkIconCatalog(dir)).toThrow('legacy iOS icon PNG');
-  syncIconCatalog(dir);
-  checkIconCatalog(dir);
-}));
+test('tracked Swift icon catalog contains all three Jade variants', () => {
+  checkIconCatalog(resolve(root, 'native'));
+  expect(iconVariants).toHaveLength(3);
+});
 
 test('disposable guest checks keychain access and restores release permissions before building', () => {
   const signing = read('native/scripts/ios-signing.py');
@@ -551,5 +470,5 @@ test('disposable guest checks keychain access and restores release permissions b
   expect(guest).toContain('TMPDIR=/var/tmp');
   const archive = read('native/scripts/ios-archive.sh');
   expect(archive.indexOf('umask 022')).toBeGreaterThan(archive.indexOf('umask 077'));
-  expect(archive.indexOf('umask 022')).toBeLessThan(archive.indexOf('tauri ios build'));
+  expect(archive.indexOf('umask 022')).toBeLessThan(archive.indexOf('xcodebuild archive'));
 });

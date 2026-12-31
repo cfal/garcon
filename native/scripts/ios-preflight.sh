@@ -14,6 +14,6 @@ head_sha=$(git rev-parse HEAD 2>/dev/null) || fail HEAD
 if [[ "$head_sha" != "$APPROVED_SHA" ]]; then fail HEAD; fi
 dirty=$(git status --porcelain --untracked-files=normal 2>/dev/null) || fail DIRTY_WORKTREE
 if [[ -n "$dirty" ]]; then fail DIRTY_WORKTREE; fi
-if [[ -e native/src-tauri/gen/apple ]]; then fail STALE_APPLE_PROJECT; fi
+if [[ -e native/ios/Garcon.xcodeproj || -e native/ios/build ]]; then fail STALE_APPLE_PROJECT; fi
 if [[ ! "${APPROVED_BUILD_NUMBER:-}" =~ $num_re ]]; then fail APPROVED_BUILD_NUMBER; fi
 if [[ "${RELEASE_BUILD_DIR:-}" != "$(pwd -P)" ]]; then fail RELEASE_BUILD_DIR; fi

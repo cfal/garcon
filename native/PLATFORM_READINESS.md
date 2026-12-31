@@ -113,15 +113,10 @@ unchanged. Rerun preparation after any `android init` regeneration.
 
 ### iPadOS Public API Qualification
 
-The iOS host uses the exact dependencies in `src-tauri/Cargo.lock`: Tauri 2.12.5,
-Wry 0.57.1, `objc2` 0.6.5, `objc2-foundation` 0.3.2, `objc2-ui-kit` 0.3.2, and
-`objc2-web-kit` 0.3.2 through Wry. Tauri's
-`WebviewWindowBuilder.with_input_accessory_view_builder` returns no accessory
-view only on iPad, leaving iPhone's native **Done** accessory untouched.
-`PlatformWebview.inner()` and `view_controller()` provide the native
-handles used on the main thread. Wry owns the iOS `WKWebView` binding; the
-handle is accessed as its public UIKit `UIView`/`UIResponder` superclass because
-the pinned generated `objc2-web-kit::WKWebView` type is macOS-only.
+The Swift UIKit app in `native/ios` owns each scene and its WKWebView.
+Xcode 27 CI runs unit and UI checks for both device families, verifies the
+unsigned archive and checks upgrade and rollback against Tauri baselines.
+The iPad WebView suppresses the accessory bar. iPhone retains native controls.
 
 Each scene accepts indirect input and restores scroll bounce. The WebView
 follows the docked keyboard layout guide and extends to the bottom edge when
@@ -149,54 +144,34 @@ authoritative committed URL. A synchronous error cancels immediately; a
 ten-second no-commit timer marks a retryable failure, stops the in-flight load,
 and presents **The server did not respond in time.** with working **Retry** and
 **Cancel** controls and no **Show page** action. Cancel stops loading and clears
-the attempt, remaining idempotent across IPC fallback retries. Retry creates a
-fresh attempt and timeout for servers that need more than ten seconds for an
-initial response. The local launcher remains reloadable while an attempt is
-uncommitted or timed out, including WebContent process recovery. All connection
-refreshes use `garcon-chooser-update`, preserving edited URL/name fields. Reserved launcher
-origins are rejected before persistence, without changing recents or generations.
+the attempt. Retry creates a fresh attempt and timeout. HTTP errors expose the
+status before the timeout. UIKit preserves edited fields during recents updates.
 
 On iPad, opening a chooser creates another scene. Cancelling it prefers the originating server scene, falls back to another live server scene and requests destruction of the chooser session. A disconnect preserves its saved route. Explicit close forgets the binding.
 
-In-place chooser return remains staged until a matching local launcher route commits.
-Staging preserves desired shortcut state without treating the request as a
-document commit. Navigation failure cancels immediately, and a five-second
-timeout fenced by both deployment and document generations cancels a missing
-commit while preserving the active deployment for retry. Rollback uses the latest
-desired shortcut state, not a dispatch snapshot. An intervening in-mount commit
-supersedes the stage. A late launcher commit still reconciles to a functional
-chooser and clears stale attempts/windows. Orphaned late remote commits return to
-the launcher rather than being accepted by a different attempt or stranding the
-user. Reload targets the committed document's validated live same-document route
-and falls back to the last validated route or committed URL during a provisional
-full navigation or when unavailable, never an uncommitted provisional target.
-Public `WKWebView.isLoading` reconciliation clears failed provisional loads after
-they settle, and timed-out native Reloads call `stopLoading` while preserving the
-validated live route across uncommitted redirects,
-with equivalent revision-fenced no-commit recovery. All
-navigation-triggered UI work is spawned onto a later main-loop turn before
-calling the main-thread runtime, avoiding synchronous WebKit policy-callback
-re-entrancy. Native shortcut activation is removed for chooser return, reload,
-and every committed document.
+The iPhone chooser hides the live web view and disables its interactions.
+Cancel restores that page. Reload uses the validated in-mount route. Keyboard
+commands and external links require an active committed session.
 
 External candidates require proof of a committed in-deployment source URL;
 provisional `WKWebView.URL` values are insufficient. Candidates pass the shared
 canonical cross-origin/auth/length/path validator. A public
 `UIAlertController` with **Cancel** and **Open** requests confirmation, and an
 existing presentation suppresses duplicates. Only **Open** revalidates identity,
-deployment and document generations, source, destination, and the one-second
-launch gate before calling `UIApplication.openURL:options:completionHandler:`.
-That API may open an associated app or the default browser rather than Safari. Reserved launcher origins,
-missing active deployments, credentials, sibling mounts, authentication URLs,
-and other schemes fail closed. Wry 0.57.1 drops `new_window_req_handler` on iOS,
-so new windows remain denied without an external-alert path.
-`UIRequiresFullScreen` is false and all four iPad orientation declarations are
-present. These source and host-policy checks do not establish App Store
+deployment state and document revision, source, destination, and the one-second
+launch gate before calling `UIApplication.shared.open`.
+That API may open an associated app or the default browser rather than Safari.
+Missing active deployments, credentials, sibling mounts, authentication URLs,
+and other schemes fail closed. Eligible cross-origin popup links use the same
+prompt. `UIRequiresFullScreen` is false and all four iPad orientation declarations
+are present. These source and host-policy checks do not establish App Store
 acceptance.
 
 Before release, a physical iPad with a hardware keyboard must verify all of the
 following in both source and formatted composer modes:
 
+- A first server connection right after a device reboot connects and loads the
+  server UI.
 - Control+Enter follows the steering preference and existing submission gate,
   does not submit during IME composition or an open completion menu, and does
   not steal focus from another control.
@@ -211,7 +186,7 @@ following in both source and formatted composer modes:
 - External-link alerts show the target, suppress duplicates, and open an
   associated app or the default browser only after **Open** revalidates the
   request, document revision, and cooldown. **Cancel** and stale alerts never
-  leave the app. Non-web schemes and popups remain blocked, and external
+  leave the app. Non-web schemes remain blocked, and external
   authentication and return callbacks need separate verification.
 - Split View, Stage Manager, all orientations, software/hardware keyboard
   transitions, and window resizing preserve composer layout and focus.
@@ -227,13 +202,17 @@ document commit resets desired shortcut state and fences older alerts/revisions.
 
 Failed first loads remain pending attempts until commit. Navigation errors cancel;
 the ten-second no-commit timer marks a retryable failure and stops loading, while
-an in-deployment commit completes the attempt. Chooser return finalizes only on a
-matching launcher commit; navigation failure or a five-second timeout fenced by
-both deployment and document generations cancels the stage and preserves the
-active deployment for retry. Late launcher commits still reconcile to a
-functional chooser. Cancel can dismiss an extra iPad chooser. Process recovery reloads an active deployment once and returns to its chooser if dispatch fails, no commit arrives within ten seconds, or a second termination occurs within 15 seconds even after a finished load. Recovery uses the latest validated in-mount route and keeps the saved binding. Exiting and reopening
-the app remains the recovery path when the WebView itself is unusable. Physical
-failed-load, retry, and background/resume behavior remains unverified.
+an in-deployment commit completes the attempt. On iPhone, chooser return presents
+the native chooser over the existing WebView without navigating it away; Cancel
+hides the chooser and resumes that page. Cancel on an extra iPad chooser scene
+focuses the originating scene, or another live scene, and requests destruction
+of the chooser session. Process recovery reloads the last committed in-mount URL
+once after a content-process termination and returns that scene to the native
+chooser if recovery dispatch fails, no commit arrives within ten seconds, or a
+second termination occurs within 15 seconds even after a finished load. Recovery
+keeps the saved binding. Exiting and reopening the app remains the recovery path
+when the WebView itself is unusable. Physical failed-load, retry, and
+background/resume behavior remains unverified.
 
 The macOS CI simulator build and launch gate must also compile and launch these
 paths. Signing, a device archive, TestFlight, physical-device testing, App Store

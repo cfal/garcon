@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { version } from '../../package.json';
-import { apple, bundle, checkCheckout, deviceApp, plist, run, sole, VerificationError } from './ios-device';
+import { bundle, checkCheckout, checkSymbols, deviceApp, deviceArchive, plist, run, sole, VerificationError } from './ios-device';
 
 type Fields = Record<string, unknown>;
 
@@ -27,11 +27,6 @@ export function checkSigning(team: string, signed: Fields, profile: Fields, iden
       || values['com.apple.developer.get-task-allow'] || values['com.apple.developer.testflight-internal-only']
       || values['aps-environment'] === 'development') throw new VerificationError('Invalid distribution entitlements');
   }
-}
-
-export function checkSymbols(binary: string, symbols: string) {
-  const uuid = (value: string) => /^UUID: ([\da-f-]{36}) \(arm64\)/im.exec(value)?.[1].toLowerCase();
-  if (!uuid(binary) || uuid(binary) !== uuid(symbols)) throw new VerificationError('Symbol UUID mismatch');
 }
 
 function decoded(command: string[]) {
@@ -67,7 +62,7 @@ function stage(team: string) {
   const { APPROVED_BUILD_NUMBER: build, RELEASE_COMMIT: sha } = process.env;
   if (!build || !/^[1-9][\d]*$/.test(build)) throw new VerificationError('Invalid build');
   const artifacts = resolve(checkout, 'native/artifacts');
-  const archive = sole(resolve(apple, 'build'), '.xcarchive');
+  const archive = deviceArchive();
   const ipa = sole(resolve(artifacts, 'ios-export'), '.ipa');
   const temp = mkdtempSync(resolve(artifacts, '.verify-'));
   try {
@@ -82,7 +77,7 @@ function stage(team: string) {
     writeFileSync(resolve(output, 'undefined-symbols.txt'), run('nm', '-u', executable) + '\n');
     const hashes = Object.fromEntries(['Garcon.ipa', 'Garcon.dSYM.zip', 'undefined-symbols.txt'].map(name =>
       [name, createHash('sha256').update(readFileSync(resolve(output, name))).digest('hex')]));
-    const tools = { bun: Bun.version, rust: run('rustc', '--version'), xcode: run('xcodebuild', '-version'),
+    const tools = { bun: Bun.version, swift: run('xcrun', 'swiftc', '--version'), xcodegen: run('xcodegen', '--version'), xcode: run('xcodebuild', '-version'),
       sdk: run('xcrun', '--sdk', 'iphoneos', '--show-sdk-version') };
     writeFileSync(resolve(output, 'receipt.json'), JSON.stringify({
       sha, version, build, buildId: process.env.RELEASE_BUILD_ID ?? null, tools, hashes,
