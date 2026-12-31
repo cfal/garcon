@@ -363,10 +363,23 @@ jobs:
       - run: xcodebuild -version
       - run: brew install xcodegen
       - run: bun run --cwd native ios:generate
-      - name: Run Swift policy and store tests
-        run: |
-          device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
-          xcodebuild test -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration debug -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
+      - name: Run full Swift XCTest suite on iPhone
+        env:
+          FAMILIES: iPhone
+        run: &swift-tests |
+          set -euo pipefail
+          devices=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[]
+             | select(.key | test("SimRuntime[.]iOS-[0-9]+(-[0-9]+)*$"))
+             | .version = (.key | split("iOS-")[1] | split("-") | map(tonumber))
+             | select(.version >= [17, 4])]
+            | max_by(.version) | .value // error("No iOS runtime >= 17.4")')
+          for family in $FAMILIES; do
+            device=$(jq -er --arg family "$family" '
+              [.[] | select(.name | startswith($family))][0].udid
+              // error("Missing " + $family + " simulator on newest iOS runtime")' <<< "$devices")
+            xcodebuild test -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration debug -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
+          done
 
   ios-swift-xcode27:
     runs-on: xcode-27
@@ -391,3 +404,7 @@ jobs:
       - run: brew install xcodegen
       - run: bun run --cwd native ios:generate
       - run: xcodebuild build -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+      - name: Run full Swift XCTest suite on iPhone and iPad
+        env:
+          FAMILIES: iPhone iPad
+        run: *swift-tests

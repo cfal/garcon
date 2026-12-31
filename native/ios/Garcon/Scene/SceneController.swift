@@ -159,7 +159,14 @@ final class SceneController: UIViewController {
                 app.registry.refreshChoosers()
             case .retry:
                 if app.store == nil { app.loadStore() }
-                else if let retryTarget { begin(retryTarget) }
+                else if let retryTarget {
+                    if let live, retryTarget.deployment.url == live.deployment.url {
+                        presentChooser(.connecting)
+                        live.reload(target: retryTarget.url)
+                    } else {
+                        begin(retryTarget)
+                    }
+                }
             case .cancel: dismissChooser()
             }
         } catch {
@@ -175,7 +182,8 @@ final class SceneController: UIViewController {
             candidate = nil
             retryTarget = nil
             presentChooser(.selection)
-        } else if live != nil {
+        } else if let live {
+            if retryingLive { live.cancelReload() }
             resume()
         } else if app.registry.hasOtherApplicationScene(excluding: id) {
             app.registry.focusScene(preferredId: originSceneId, excluding: id)
@@ -224,6 +232,11 @@ final class SceneController: UIViewController {
         }
     }
 
+    private var retryingLive: Bool {
+        chooserVisible && chooser.model.status == .connecting && retryTarget != nil
+            && retryTarget?.deployment.url == live?.deployment.url
+    }
+
     private func receive(_ event: BrowserSession.Event, from session: BrowserSession) {
         if let attempt = candidate, attempt.session === session {
             switch event {
@@ -243,7 +256,9 @@ final class SceneController: UIViewController {
         }
         guard session === live, !closing else { return }
         switch event {
-        case .committed, .routeChanged: saveRoute()
+        case .committed:
+            if retryingLive { resume() } else { saveRoute() }
+        case .routeChanged: saveRoute()
         case .inputChanged: UIMenuSystem.main.setNeedsRebuild()
         case .backgroundChanged: view.backgroundColor = session.background
         case .chooser:
@@ -253,15 +268,16 @@ final class SceneController: UIViewController {
             if interactiveSession != nil { app.registry.close(self) }
         case .external(let target): promptExternal(target, session: session)
         case .failed(let reason):
-            guard !chooserVisible else { return }
+            guard !chooserVisible || retryingLive else { return }
             let url = session.lastCommitted ?? session.deployment.url
             retryTarget = Target(deployment: session.deployment, url: url, name: liveName)
-            chooser.model.enterURL(url.text)
+            chooser.model.enterURL(session.deployment.url.text)
             chooser.model.enterName(liveName ?? "")
             presentChooser(.failed(reason))
         case .lost:
             session.retire()
             live = nil
+            liveName = nil
             if !chooserVisible {
                 chooser.model = ChooserModel()
                 presentChooser(.selection)
@@ -315,8 +331,9 @@ final class SceneController: UIViewController {
 
     @objc private func garconNativeSteerOrSubmit() { interactiveSession?.steer() }
 
-    private func promptExternal(_ target: CanonicalURL, session: BrowserSession) {
+    private func promptExternal(_ url: URL, session: BrowserSession) {
         guard session === interactiveSession, let source = session.currentURL,
+              let target = CanonicalURL.parse(url.absoluteString),
               ExternalLinkPolicy.allows(target, from: source, deployment: session.deployment) else { return }
         let document = session.document
         let prompt = UIAlertController(title: "Open external link?", message: target.text, preferredStyle: .alert)
@@ -325,7 +342,7 @@ final class SceneController: UIViewController {
             guard let self, let session, live === session, !closing, !chooserVisible, session.canInteract,
                   session.document == document, let source = session.currentURL,
                   ExternalLinkPolicy.allows(target, from: source, deployment: session.deployment),
-                  let url = URL(string: target.text), url.absoluteString == target.text, gate.admit() else { return }
+                  gate.admit() else { return }
             UIApplication.shared.open(url)
         })
         present(prompt, animated: true)

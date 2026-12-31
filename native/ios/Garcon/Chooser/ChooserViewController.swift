@@ -68,6 +68,9 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         title.accessibilityTraits.insert(.header)
         stack.addArrangedSubview(title)
         stack.addArrangedSubview(fields)
+        configureLabel(openedFrom, .footnote)
+        fields.addArrangedSubview(openedFrom)
+        fields.addArrangedSubview(recents)
         configure(add, "Add Server", "server.add", #selector(addServer))
         fields.addArrangedSubview(add)
         configure(url, "Server URL", "https://garcon.example.com/", "server.url")
@@ -78,6 +81,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         url.smartDashesType = .no
         url.smartQuotesType = .no
         configureLabel(warning, .footnote)
+        warning.textColor = ChooserTheme.danger
         warning.text = "This endpoint is unencrypted. Use HTTPS, or connect only over a trusted network or VPN."
         fields.addArrangedSubview(warning)
         configure(name, "Name (optional)", "Work", "server.name")
@@ -85,8 +89,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         submit.backgroundColor = ChooserTheme.accent
         submit.tintColor = ChooserTheme.background
         fields.addArrangedSubview(submit)
-        configureLabel(openedFrom, .footnote)
-        fields.addArrangedSubview(openedFrom)
         for item in [heading, endpoint, detail, error] {
             configureLabel(item, item === heading ? .title2 : .body)
             stack.addArrangedSubview(item)
@@ -94,7 +96,7 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         error.textColor = ChooserTheme.danger
         configure(retry, "Retry", "server.retry", #selector(retryConnection))
         configure(cancel, "Cancel", "server.cancel", #selector(cancelAction))
-        for item in [retry, cancel, recents] as [UIView] { stack.addArrangedSubview(item) }
+        for item in [retry, cancel] { stack.addArrangedSubview(item) }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: ChooserViewController, _: UITraitCollection) in
             controller.updateBorders()
         }
@@ -199,11 +201,13 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
         for server in model.recents {
             let select = UIButton(type: .system)
             let remove = UIButton(type: .system)
-            select.setTitle(model.names[server].map { $0 + "\n" + server } ?? server, for: .normal)
-            select.titleLabel?.numberOfLines = 0
-            select.titleLabel?.lineBreakMode = .byTruncatingMiddle
-            select.titleLabel?.font = .preferredFont(forTextStyle: .body)
-            select.titleLabel?.adjustsFontForContentSizeCategory = true
+            var configuration = UIButton.Configuration.plain()
+            configuration.title = model.names[server] ?? server
+            configuration.subtitle = model.names[server] == nil ? nil : server
+            configuration.titleAlignment = .leading
+            configuration.titleLineBreakMode = .byCharWrapping
+            configuration.subtitleLineBreakMode = .byCharWrapping
+            select.configuration = configuration
             select.contentHorizontalAlignment = .leading
             select.addAction(UIAction { [weak self] _ in self?.model.enterURL(server) }, for: .touchUpInside)
             remove.setImage(UIImage(systemName: "trash"), for: .normal)

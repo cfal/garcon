@@ -36,7 +36,7 @@ struct PointerPolicy: Sendable {
     private var rectangles: [CGRect]?
     private var deadline: TimeInterval?
 
-    init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    init(clock: @escaping @Sendable () -> TimeInterval = { MonotonicClock.seconds() }) {
         self.clock = clock
     }
 

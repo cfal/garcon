@@ -118,6 +118,7 @@ struct CanonicalURL: Sendable, Equatable {
               let slash = rest.firstIndex(where: { "/?#".contains($0) }), rest[slash] == "/",
               let (host, port) = try? authority(String(rest[..<slash]), scheme: scheme) else { return nil }
         let segments = rest[slash...].split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        if segments.count == 2, segments[1].contains("`") { return nil }
         let route = segments[0].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         let path = String(route[0])
         let query = route.count == 2 ? String(route[1]) : nil
