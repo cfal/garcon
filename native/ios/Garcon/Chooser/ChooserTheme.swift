@@ -11,6 +11,18 @@ enum ChooserTheme {
     static let field = dynamic(0xffffff, 0x20262a)
     static let placeholder = dynamic(0xa9a9a9, 0xa9a9a9)
 
+    static func pressed(_ background: UIColor, foreground: UIColor) -> UIColor {
+        UIColor { traits in
+            func channels(_ color: UIColor) -> [CGFloat] {
+                var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+                color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: nil)
+                return [red, green, blue]
+            }
+            let mixed = zip(channels(background), channels(foreground)).map { $0 * 0.85 + $1 * 0.15 }
+            return UIColor(red: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
+        }
+    }
+
     private static func dynamic(_ light: Int, _ dark: Int) -> UIColor {
         UIColor { traits in
             let rgb = traits.userInterfaceStyle == .dark ? dark : light

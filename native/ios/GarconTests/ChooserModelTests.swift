@@ -306,6 +306,11 @@ final class ChooserModelTests: XCTestCase {
         let wideContent = wideView.bounds.width - wideView.safeAreaInsets.left - wideView.safeAreaInsets.right
         XCTAssertEqual(wideFrame.width, 472, accuracy: 1)
         XCTAssertEqual(wideFrame.minX - wideView.safeAreaInsets.left, (wideContent - 472) / 2, accuracy: 1)
+        var saved = ChooserModel()
+        saved.update(lastURL: nil, recents: (0..<4).map { "https://saved\($0).example.test/" }, names: [:])
+        wide.1.model = saved
+        wideView.layoutIfNeeded()
+        XCTAssertEqual(wideAdd.frame.width, 472, accuracy: 1)
     }
 
     @MainActor
@@ -445,6 +450,13 @@ final class ChooserModelTests: XCTestCase {
         assertColor(labelColor(try XCTUnwrap(submit.titleLabel)), rgb(0xffffff), traits)
         XCTAssertGreaterThanOrEqual(submit.frame.height, 48)
         XCTAssertFalse(cancel.isHidden)
+        for (button, normal, pressed) in [(named, rgb(0xffffff), rgb(0xdedee0)), (add, rgb(0xffffff), rgb(0xdedee0)),
+                                          (submit, rgb(0x096b4b), rgb(0x2e8166))] {
+            button.isHighlighted = true
+            try assertPixel(CGPoint(x: 4, y: 24), of: button, in: view, pressed, settlingFor: 2)
+            button.isHighlighted = false
+            try assertPixel(CGPoint(x: 4, y: 24), of: button, in: view, normal, settlingFor: 2)
+        }
 
         let urlField = try XCTUnwrap(viewByID(UITextField.self, "server.url", in: view))
         let nameField = try XCTUnwrap(viewByID(UITextField.self, "server.name", in: view))
@@ -542,6 +554,7 @@ final class ChooserModelTests: XCTestCase {
         selection.update(lastURL: "https://one.example.test/", recents: recents, names: [recents[0]: "One"])
         mounted.1.model = selection
         view.layoutIfNeeded()
+        XCTAssertEqual(stack.frame.width, 354, accuracy: 1)
         checkVisible("chooser.logo", nil, #filePath, #line)
         checkVisible("chooser.title", "Garcon", #filePath, #line)
         checkVisible("server.add", "Add Server", #filePath, #line)
@@ -557,6 +570,7 @@ final class ChooserModelTests: XCTestCase {
         connecting.status = .connecting
         mounted.1.model = connecting
         view.layoutIfNeeded()
+        XCTAssertEqual(stack.frame.width, 354, accuracy: 1)
         checkVisible("chooser.logo", nil, #filePath, #line)
         checkVisible("chooser.title", "Garcon", #filePath, #line)
         checkVisible("server.retry", "Retry", #filePath, #line)
@@ -574,6 +588,7 @@ final class ChooserModelTests: XCTestCase {
         failed.status = .failed("The server did not respond in time.")
         mounted.1.model = failed
         view.layoutIfNeeded()
+        XCTAssertEqual(stack.frame.width, 354, accuracy: 1)
         checkVisible("chooser.logo", nil, #filePath, #line)
         checkVisible("chooser.title", "Garcon", #filePath, #line)
         checkVisible("server.retry", "Retry", #filePath, #line)
@@ -589,6 +604,7 @@ final class ChooserModelTests: XCTestCase {
         storage.storageError = "Storage unavailable"
         mounted.1.model = storage
         view.layoutIfNeeded()
+        XCTAssertEqual(stack.frame.width, 354, accuracy: 1)
         checkVisible("chooser.logo", nil, #filePath, #line)
         checkVisible("chooser.title", "Garcon", #filePath, #line)
         checkVisible("server.add", "Add Server", #filePath, #line)
