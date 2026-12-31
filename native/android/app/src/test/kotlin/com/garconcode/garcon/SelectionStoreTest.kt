@@ -1,0 +1,71 @@
+package com.garconcode.garcon
+
+import com.garconcode.garcon.policy.Deployment
+import com.garconcode.garcon.store.SavedSelection
+import com.garconcode.garcon.store.SelectionStore
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class SelectionStoreTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val a = Deployment.parse("https://a.test/m/")
+    private val b = Deployment.parse("http://b.test/")
+
+    @Test fun atomicRoundTripAndRemovalKeepMountHistory() {
+        val store = SelectionStore(folder.root)
+        store.select(a, " A \"quoted\" \\ name ")
+        store.select(b, "B")
+        store.select(b, " ")
+        val loaded = SelectionStore(folder.root)
+        assertEquals(store.saved, loaded.saved)
+        assertEquals(listOf(b.url.text, a.url.text), loaded.saved.recents)
+        assertEquals(mapOf(a.url.text to "A \"quoted\" \\ name"), loaded.saved.names)
+        loaded.removeRecent(b.url.text)
+        assertEquals(a.url.text, loaded.saved.lastUrl)
+        loaded.removeRecent(a.url.text)
+        assertNull(loaded.saved.lastUrl)
+        assertThrows(IllegalArgumentException::class.java) {
+            SelectionStore(folder.root).select(Deployment.parse("https://a.test/other/"), null)
+        }
+        assertFalse(File(folder.root, "servers.json.new").exists())
+        assertFalse(File(folder.root, "servers.json").readText().contains("scenes"))
+    }
+
+    @Test fun corruptionIsNeverOverwritten() {
+        val file = File(folder.root, "servers.json")
+        val bad = listOf("{}", """{"mounts":{},"scenes":[]}""", """{"mounts":{},"names":null}""",
+            """{"mounts":{},"last_url":42}""", """{"mounts":{"x":true}}""", """{"mounts":{},"recents":[null]}""",
+            """{"mounts":{},"mounts":{}}""", """{"mounts":{},"last_url":"\ud800"}""",
+            """{"mounts":{},"names":{"x":5}}""", """{"mounts":{},}""", """{"mounts":{}}null""")
+        for (bytes in bad.map { it.toByteArray() } + listOf(byteArrayOf(-1))) {
+            file.writeBytes(bytes)
+            val error = assertThrows(IllegalArgumentException::class.java) { SelectionStore(folder.root) }
+            assertEquals("Saved server settings are invalid.", error.message)
+            assertArrayEquals(bytes, file.readBytes())
+        }
+    }
+
+    @Test fun failedWritesNeverPublishInMemory() {
+        val store = SelectionStore(folder.root)
+        val before = store.select(a, null)
+        folder.newFolder("servers.json.new")
+        val error = assertThrows(IllegalStateException::class.java) { store.select(b, null) }
+        assertEquals("Unable to save server settings.", error.message)
+        assertEquals(before, store.saved)
+        assertEquals(before, SelectionStore(folder.root).saved)
+    }
+
+    @Test fun namesCountScalarsAndRejectControls() {
+        val name = "\uD800\uDC00".repeat(SavedSelection.MAX_NAME)
+        assertEquals(name, SavedSelection.serverName(name))
+        for (invalid in listOf(name + "x", "\u001cx", "x\u007f")) {
+            assertThrows(IllegalArgumentException::class.java) { SavedSelection.serverName(invalid) }
+        }
+        val escaped = SavedSelection.decode("""{"mounts":{},"last_url":"a\u002fb\nc"}""")
+        assertEquals("a/b\nc", escaped.lastUrl)
+        assertEquals(escaped, SavedSelection.decode(escaped.encode()))
+    }
+}

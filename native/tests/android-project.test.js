@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -51,4 +52,31 @@ test.skipIf(process.platform !== 'linux')('Android CI installs the Gradle mirror
       expect(await readFile(installed, 'utf8')).toBe(expected);
     }
   });
+});
+
+const androidRoot = resolve(root, 'android');
+
+test('standalone Android pins the official Gradle 9.6.1 wrapper and distribution', async () => {
+  const wrapper = resolve(androidRoot, 'gradle/wrapper');
+  const jar = await readFile(resolve(wrapper, 'gradle-wrapper.jar'));
+  expect(createHash('sha256').update(jar).digest('hex')).toBe('497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7');
+  const properties = await readFile(resolve(wrapper, 'gradle-wrapper.properties'), 'utf8');
+  expect(properties.match(/^distributionUrl=.*$/gm)).toEqual(['distributionUrl=https\\://services.gradle.org/distributions/gradle-9.6.1-bin.zip']);
+  expect(properties.match(/^distributionSha256Sum=.*$/gm)).toEqual(['distributionSha256Sum=9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14']);
+});
+
+test('Android core runs without platform URL or Android types and sources are comment-free', async () => {
+  const files = new Bun.Glob('**/*.{kt,kts,xml,properties,toml,bat}');
+  const core = new Set();
+  for (const path of ['gradlew', ...files.scanSync({ cwd: androidRoot })]) {
+    const relative = path.replaceAll('\\', '/');
+    if (relative === 'local.properties' || relative.startsWith('app/build/') || relative.startsWith('build/')) continue;
+    const source = await readFile(resolve(androidRoot, path), 'utf8');
+    expect(source, path).not.toMatch(/<!--|\/\*|^\s*(?:#(?!\!)|@?rem\s|::)|(?:^|\s)\/\//im);
+    if (/\/(policy|store)\/.*\.kt$|\/session\/ConnectionState\.kt$/.test(relative)) {
+      core.add(relative.split('/').at(-2));
+      expect(source, path).not.toMatch(/\b(?:android|java\.net)\./);
+    }
+  }
+  expect([...core].sort()).toEqual(['policy', 'session', 'store']);
 });

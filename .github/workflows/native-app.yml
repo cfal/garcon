@@ -159,6 +159,26 @@ jobs:
           path: native/artifacts/
           if-no-files-found: ignore
 
+  android-kotlin:
+    name: Android Kotlin core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK and Build Tools
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+      - name: Use Google's Maven Central mirror
+        run: install -Dm644 native/scripts/android-ci.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/garcon-android.gradle"
+      - name: Test Kotlin core and build unsigned APK and AAB
+        run: native/android/gradlew -p native/android --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease
+
   android:
     name: Android build-only APK and safety regressions
     runs-on: ubuntu-24.04

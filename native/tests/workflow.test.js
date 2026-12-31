@@ -7,7 +7,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const workflow = Bun.YAML.parse(read('../../.github/workflows/native-app.yml'));
 
 const previewJobs = Object.entries(workflow.jobs)
-  .filter(([id]) => !['ios-device', 'ios-swift', 'ios-swift-xcode27'].includes(id))
+  .filter(([id]) => !['ios-device', 'ios-swift', 'ios-swift-xcode27', 'android-kotlin'].includes(id))
   .map(([, job]) => job);
 
 test('Swift validation jobs build without publishing distribution artifacts', () => {
@@ -20,6 +20,14 @@ test('Swift validation jobs build without publishing distribution artifacts', ()
     expect(build.run).toContain('CODE_SIGNING_ALLOWED=NO');
     expect(JSON.stringify(job)).not.toContain('upload-artifact');
   }
+});
+
+test('standalone Android validates Kotlin and both release formats without native tooling or uploads', () => {
+  const job = workflow.jobs['android-kotlin'];
+  expect(job['runs-on']).toBe('ubuntu-24.04');
+  expect(job['continue-on-error']).toBeUndefined();
+  expect(job.steps.at(-1).run).toBe('native/android/gradlew -p native/android --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease');
+  expect(JSON.stringify(job)).not.toMatch(/rust|cargo|ndk|tauri|upload-artifact/i);
 });
 
 test('Linux desktop CI lints the native host after building launcher assets', () => {
