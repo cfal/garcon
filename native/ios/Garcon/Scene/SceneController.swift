@@ -148,9 +148,11 @@ final class SceneController: UIViewController {
             case .edit(let original, let url, let name):
                 guard let store = app.store else { return .failure(app.storageError ?? "Unable to read saved server settings.") }
                 try store.editRecent(original, deployment: Deployment.parse(url), name: name)
+                clearFailedAttempt(for: original)
                 app.registry.refreshChoosers()
             case .remove(let url):
                 try app.store?.removeRecent(url)
+                clearFailedAttempt(for: url)
                 app.registry.refreshChoosers()
             case .retry:
                 if app.store == nil { app.loadStore() }
@@ -168,6 +170,12 @@ final class SceneController: UIViewController {
         } catch {
             return .failure(error.localizedDescription)
         }
+    }
+
+    private func clearFailedAttempt(for url: String) {
+        guard case .failed(let server, _) = chooser.model.status, server.url == url else { return }
+        retryTarget = nil
+        chooser.model.status = .selection
     }
 
     @objc private func dismissChooser() {

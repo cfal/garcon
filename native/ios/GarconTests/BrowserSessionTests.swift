@@ -557,6 +557,76 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedRowSurvivesRemovalFromAnotherChooser() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        server.rejectRoot = true
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AppDelegate()
+        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
+        let controller = try mountScene(app, id: "failed-active")
+        let other = SceneController(app: app, id: "failed-other")
+        other.connect(.chooser(originSceneId: nil))
+        defer {
+            other.disconnect()
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
+        controller.connect(.chooser(originSceneId: nil))
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        let otherChooser = try XCTUnwrap(other.children.first as? ChooserViewController)
+        let target = ChooserServer(url: server.base, name: "Work")
+        _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
+        try await eventually { chooser.model.status == .failed(target, "The server returned HTTP 502.") }
+        _ = otherChooser.performAction?(.remove(server.base))
+        XCTAssertEqual(chooser.model.status, .failed(target, "The server returned HTTP 502."))
+        XCTAssertEqual(chooser.model.servers.map(\.url), [server.base])
+        _ = chooser.performAction?(.retry)
+        XCTAssertEqual(chooser.model.status, .connecting(target))
+        _ = chooser.performAction?(.cancel)
+        XCTAssertEqual(chooser.model.status, .selection)
+        XCTAssertTrue(chooser.model.servers.isEmpty)
+    }
+
+    @MainActor
+    func testLocalRemoveAndEditClearFailedAttempt() async throws {
+        let server = try LoopbackServer()
+        defer { server.stop() }
+        try await server.start()
+        server.rejectRoot = true
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AppDelegate()
+        app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
+        let controller = try mountScene(app, id: "local-edit")
+        defer {
+            controller.disconnect()
+            controller.view.removeFromSuperview()
+        }
+        controller.connect(.chooser(originSceneId: nil))
+        let chooser = try XCTUnwrap(controller.children.first as? ChooserViewController)
+        let target = ChooserServer(url: server.base, name: "Work")
+        _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
+        try await eventually { chooser.model.status == .failed(target, "The server returned HTTP 502.") }
+        _ = chooser.performAction?(.remove(server.base))
+        XCTAssertEqual(chooser.model.status, .selection)
+        XCTAssertTrue(chooser.model.servers.isEmpty)
+        _ = chooser.performAction?(.retry)
+        XCTAssertEqual(chooser.model.status, .selection)
+        _ = chooser.performAction?(.connect(url: server.base, name: "Work"))
+        try await eventually { chooser.model.status == .failed(target, "The server returned HTTP 502.") }
+        _ = chooser.performAction?(.edit(original: server.base, url: "https://edited.test/", name: "Edited"))
+        XCTAssertEqual(chooser.model.status, .selection)
+        XCTAssertEqual(chooser.model.servers.map(\.url), ["https://edited.test/"])
+        XCTAssertEqual(chooser.model.servers.first?.name, "Edited")
+        _ = chooser.performAction?(.retry)
+        XCTAssertEqual(chooser.model.status, .selection)
+        XCTAssertNil(controller.live)
+    }
+
+    @MainActor
     func testChooserEditPreservesRowsWithoutConnecting() async throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
