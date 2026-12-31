@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Garcon
 
@@ -40,5 +41,17 @@ final class ChooserModelTests: XCTestCase {
         model.status = .connecting(ChooserServer(url: url, name: "Attempt"))
         model.update(recents: [url], names: [url: "Saved"])
         XCTAssertEqual(model.servers.first?.name, "Saved")
+    }
+
+    func testThemeColorsResolveOffTheMainThread() async {
+        let traits = UITraitCollection(userInterfaceStyle: .dark)
+        let resolved = await Task.detached {
+            [ChooserTheme.background, ChooserTheme.accent, ChooserTheme.accentText].map { $0.resolvedColor(with: traits) }
+        }.value
+        XCTAssertEqual(resolved, [
+            UIColor(red: 20 / 255, green: 23 / 255, blue: 25 / 255, alpha: 1),
+            UIColor(red: 130 / 255, green: 216 / 255, blue: 176 / 255, alpha: 1),
+            UIColor(red: 16 / 255, green: 39 / 255, blue: 30 / 255, alpha: 1)
+        ])
     }
 }
