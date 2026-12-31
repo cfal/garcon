@@ -242,6 +242,14 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testMediaPlaybackConfiguration() throws {
+        let session = try BrowserSession(deployment: Deployment.parse("https://example.test/"))
+        defer { session.retire() }
+        XCTAssertTrue(session.webView.configuration.allowsInlineMediaPlayback)
+        XCTAssertTrue(session.webView.configuration.mediaTypesRequiringUserActionForPlayback.isEmpty)
+    }
+
+    @MainActor
     func testRedirectsAndHTTPFailures() async throws {
         let server = try await startServer()
         for code in ["302", "307", "308", "502"] {
@@ -604,7 +612,7 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
-    func testFirstLaunchDraftSurvivesSiblingSelectionAndClearsOnKeyboardCancel() async throws {
+    func testSiblingSelectionAndKeyboardCancelLeaveServerListUsable() async throws {
         let first = try await startServer()
         let second = try await startServer()
         let store = try SelectionStore(file: temporaryStoreFile())
@@ -618,20 +626,18 @@ final class BrowserSessionTests: XCTestCase {
         try await eventually { controller.live?.canInteract == true }
         controller.chooseInPlace()
         _ = chooser.performAction?(.remove(first.base))
-        chooser.firstLaunchHasDraft = true
-        let dismissal = chooser.firstLaunchDismissal
+        XCTAssertTrue(chooser.model.servers.isEmpty)
         let other = SceneController(app: fixture.app, id: "other")
         other.connect(.chooser(originSceneId: nil))
         defer { other.disconnect() }
         _ = other.chooser.performAction?(.connect(url: second.base, name: "Other"))
-        XCTAssertTrue(chooser.firstLaunchHasDraft)
-        XCTAssertEqual(chooser.firstLaunchDismissal, dismissal)
+        XCTAssertEqual(chooser.model.servers.map(\.url), [second.base])
         let escape = try XCTUnwrap(controller.keyCommands?.first { $0.input == UIKeyCommand.inputEscape })
         _ = controller.perform(escape.action, with: nil)
-        XCTAssertFalse(chooser.firstLaunchHasDraft)
-        XCTAssertEqual(chooser.firstLaunchDismissal, dismissal + 1)
         XCTAssertEqual(chooser.model.status, .selection)
         XCTAssertFalse(controller.chooserVisible)
+        controller.chooseInPlace()
+        XCTAssertEqual(chooser.model.servers.map(\.url), [second.base])
     }
 
     @MainActor

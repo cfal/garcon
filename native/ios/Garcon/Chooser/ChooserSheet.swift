@@ -3,7 +3,6 @@ import UIKit
 
 struct FirstLaunchView: View {
     let perform: ChooserPerform
-    let onDraftChange: @MainActor (Bool) -> Void
     @State private var address = ""
     @State private var error: String?
 
@@ -47,10 +46,7 @@ struct FirstLaunchView: View {
         .scrollBounceBehavior(.basedOnSize)
         .submitLabel(.go)
         .onSubmit { submit() }
-        .onChange(of: address) { _, value in
-            error = nil
-            onDraftChange(!value.isEmpty)
-        }
+        .onChange(of: address) { _, _ in error = nil }
     }
 
     private func submit() {
