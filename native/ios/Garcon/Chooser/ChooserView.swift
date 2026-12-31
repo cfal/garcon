@@ -48,7 +48,7 @@ struct ChooserView: View {
             .toolbar {
                 if state.model.canCancel {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { _ = perform(.cancel) }
+                        Button("Cancel") { perform(.cancel) }
                     }
                 }
             }
@@ -75,7 +75,7 @@ struct ChooserView: View {
             Form {
                 Section {
                     Text(storageError)
-                    Button("Retry") { _ = perform(.retry) }
+                    Button("Retry") { perform(.retry) }
                 }
             }
         } else if state.model.servers.isEmpty {
@@ -141,7 +141,7 @@ struct ChooserView: View {
 
     @ViewBuilder
     private func editButtons(_ server: ChooserServer) -> some View {
-        Button("Remove", role: .destructive) { _ = perform(.remove(server.url)) }
+        Button("Remove", role: .destructive) { perform(.remove(server.url)) }
             .tint(.red)
             .disabled(state.model.status.isConnecting)
         Button("Edit") { sheet = server }
@@ -151,9 +151,9 @@ struct ChooserView: View {
 
     private func choose(_ server: ChooserServer) {
         if case .failed = state.model.status(for: server) {
-            _ = perform(.retry)
+            perform(.retry)
         } else {
-            _ = perform(.connect(url: server.url, name: server.name))
+            perform(.connect(url: server.url, name: server.name))
         }
     }
 
@@ -166,10 +166,9 @@ struct ChooserView: View {
         return state.model.servers.first { $0.url == url }?.displayName ?? target.deployment.url.hostText
     }
 
-    private func perform(_ action: ChooserState.Action) -> String? {
+    private func perform(_ action: ChooserState.Action) {
         let message = handler(action)
         actionError = message
         if let message { announce(message) }
-        return message
     }
 }

@@ -25,6 +25,13 @@ final class PolicyVectorTests: XCTestCase {
         ]
         for (section, change) in changes { try runner.reject(section, change) }
     }
+
+    @MainActor
+    func testRejectsInvalidFrameAndMissingColor() async throws {
+        let runner = try VectorRunner(vectors: load())
+        try runner.reject("navigation", ["frame": "other"])
+        try runner.reject("backgroundColor", [:], removing: ["rgb"])
+    }
 }
 
 @MainActor
@@ -89,10 +96,11 @@ private struct VectorRunner {
         }
     }
 
-    func reject(_ section: String, _ change: Object) throws {
+    func reject(_ section: String, _ change: Object, removing: [String] = []) throws {
         let cases = try XCTUnwrap(vectors[section] as? [Object])
         let first = try XCTUnwrap(cases.first)
-        let altered = first.merging(change) { _, replacement in replacement }
+        var altered = first.merging(change) { _, replacement in replacement }
+        for key in removing { altered.removeValue(forKey: key) }
         let failures = issues(section, [altered])
         XCTAssertTrue(failures.contains { $0.contains(first["id"] as? String ?? "") }, "\(section): \(change)")
     }
@@ -127,14 +135,15 @@ private struct VectorRunner {
         return failures
     }
 
+    private func nullableText(_ key: String, _ item: Object, _ label: String) throws -> String? {
+        guard let raw = item[key], !(raw is NSNull) else { return nil }
+        return try XCTUnwrap(raw as? String, label)
+    }
+
     private func check(_ section: String, _ item: Object, _ label: String) throws {
         func text(_ key: String) throws -> String { try XCTUnwrap(item[key] as? String, label) }
         func optionalText(_ key: String) throws -> String? {
             guard let raw = item[key] else { return nil }
-            return try XCTUnwrap(raw as? String, label)
-        }
-        func nullableText(_ key: String) throws -> String? {
-            guard let raw = item[key], !(raw is NSNull) else { return nil }
             return try XCTUnwrap(raw as? String, label)
         }
         func optionalFlag(_ key: String, fallback: Bool) throws -> Bool {
@@ -150,9 +159,11 @@ private struct VectorRunner {
             let url = CanonicalURL.parse(try text("url"))
             try equal(url.map(deployment.allows) ?? false, flag(item["allow"], label), label)
         case "navigation":
-            let deployment = try nullableText("deployment").map(Deployment.parse)
+            let deployment = try nullableText("deployment", item, label).map(Deployment.parse)
+            let frame = try optionalText("frame") ?? "main"
+            try require(["main", "subframe"].contains(frame), label)
             let action = NavigationPolicy.decide(try text("url"), deployment: deployment,
-                mainFrame: (try optionalText("frame") ?? "main") == "main",
+                mainFrame: frame == "main",
                 method: try optionalText("method") ?? "GET", redirect: try optionalFlag("redirect", fallback: false),
                 gesture: try optionalFlag("gesture", fallback: true))
             try equal(action.rawValue, item["action"] as? String, label)
@@ -172,16 +183,9 @@ private struct VectorRunner {
             try equal(open, flag(item["open"], label), label)
         case "serverName":
             let name = try SelectionStore.serverName(text("input"))
-            try equal(name, nullableText("name"), label)
+            try equal(name, nullableText("name", item, label), label)
         case "backgroundColor":
-            let expected: [Int]?
-            if item["rgb"] is NSNull {
-                expected = nil
-            } else if let raw = item["rgb"] {
-                expected = try XCTUnwrap(raw as? [Int], label)
-            } else {
-                expected = nil
-            }
+            let expected: [Int]? = try item["rgb"] is NSNull ? nil : XCTUnwrap(item["rgb"] as? [Int], label)
             let rgb = NavigationPolicy.parseBackgroundColor(try text("input"))
             try equal(rgb?.map(Int.init), expected, label)
         case "savedSelection":
@@ -211,14 +215,8 @@ private struct VectorRunner {
         if let raw = item["select"] {
             try store.select(Deployment.parse(XCTUnwrap(raw as? String, label)))
         }
-        if let raw = item["lastUrl"] {
-            let expected: String?
-            if raw is NSNull {
-                expected = nil
-            } else {
-                expected = try XCTUnwrap(raw as? String, label)
-            }
-            try equal(store.lastURL, expected, label)
+        if item["lastUrl"] != nil {
+            try equal(store.lastURL, nullableText("lastUrl", item, label), label)
         }
         if let raw = item["recents"] {
             try equal(store.recents, XCTUnwrap(raw as? [String], label), label)

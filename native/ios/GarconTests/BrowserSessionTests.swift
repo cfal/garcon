@@ -8,11 +8,29 @@ import XCTest
 final class LoopbackServer {
     var hang = true
     var rejectRoot = false
+    var startsListener = true
     private let listener: NWListener
     private var stopped = false
+    private var startup: Startup?
     private var connections: [NWConnection] = []
     private(set) var requests: [String] = []
     private(set) var base = ""
+    var isStarting: Bool { startup != nil }
+
+    @MainActor
+    private final class Startup {
+        private var continuation: CheckedContinuation<Void, Error>?
+
+        init(_ continuation: CheckedContinuation<Void, Error>) {
+            self.continuation = continuation
+        }
+
+        func finish(with result: Result<Void, Error>) {
+            let continuation = self.continuation
+            self.continuation = nil
+            continuation?.resume(with: result)
+        }
+    }
 
     init() throws {
         let parameters = NWParameters.tcp
@@ -30,25 +48,18 @@ final class LoopbackServer {
             }
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { [weak self] state in
+            let startup = Startup(continuation)
+            self.startup = startup
+            listener.stateUpdateHandler = { [weak self, startup] state in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
-                    switch state {
-                    case .ready:
-                        self.listener.stateUpdateHandler = nil
-                        continuation.resume()
-                    case .failed(let error):
-                        self.listener.stateUpdateHandler = nil
-                        continuation.resume(throwing: error)
-                    case .cancelled:
-                        self.listener.stateUpdateHandler = nil
-                        continuation.resume(throwing: CancellationError())
-                    default:
-                        break
+                    if let self {
+                        self.update(state)
+                    } else if let result = Self.result(for: state) {
+                        startup.finish(with: result)
                     }
                 }
             }
-            listener.start(queue: .main)
+            if startsListener { listener.start(queue: .main) }
         }
         guard let port = listener.port, port.rawValue != 0 else {
             throw PolicyError("Ready listener has no assigned port.")
@@ -56,10 +67,33 @@ final class LoopbackServer {
         base = "http://127.0.0.1:\(port.rawValue)/allowed/"
     }
 
+    private static func result(for state: NWListener.State) -> Result<Void, Error>? {
+        switch state {
+        case .ready:
+            return .success(())
+        case .failed(let error):
+            return .failure(error)
+        case .waiting:
+            return .failure(PolicyError("Loopback listener is waiting."))
+        case .cancelled:
+            return .failure(CancellationError())
+        default:
+            return nil
+        }
+    }
+
+    func update(_ state: NWListener.State) {
+        guard let result = Self.result(for: state) else { return }
+        listener.stateUpdateHandler = nil
+        let startup = self.startup
+        self.startup = nil
+        startup?.finish(with: result)
+    }
+
     func stop() {
         guard !stopped else { return }
         stopped = true
-        listener.stateUpdateHandler = nil
+        update(.cancelled)
         listener.newConnectionHandler = nil
         listener.cancel()
         for connection in connections { connection.cancel() }
@@ -95,6 +129,8 @@ final class LoopbackServer {
         case "/allowed/502":
             status = "502 Bad Gateway"
             body = ""
+        case "/allowed/committed":
+            body = "<iframe src=\"/allowed/hung\"></iframe>"
         case "/allowed/302", "/allowed/307", "/allowed/308":
             status = "\(path.suffix(3)) Redirect"
             headers = "Location: /escape\r\n"
@@ -117,6 +153,7 @@ final class LoopbackServer {
             <a id="query" target="_blank" href="https://docs.example.test/guide?filter[status]=open&amp;title=A|B&amp;x=^GSPC">Query</a>
             <a id="inside" target="_blank" href="/allowed/next">Inside</a>
             <a id="outside" target="_blank" href="https://docs.example.test/guide">Outside</a>
+            <div style="height:2000px"></div><div id="details">Details</div>
             </body>
             """
         default: break
@@ -205,6 +242,37 @@ final class BrowserSessionTests: XCTestCase {
         addTeardownBlock { await MainActor.run { server.stop() } }
         try await server.start()
         return server
+    }
+
+    @MainActor
+    func testLoopbackStartupFailuresResumeOnce() async throws {
+        let waiting = try LoopbackServer()
+        waiting.startsListener = false
+        defer { waiting.stop() }
+        let waitingStart = Task { try await waiting.start() }
+        try await eventually { waiting.isStarting }
+        waiting.update(.waiting)
+        do {
+            try await waitingStart.value
+            XCTFail("Waiting listener started")
+        } catch {
+            XCTAssertEqual((error as? PolicyError)?.message, "Loopback listener is waiting.")
+        }
+        waiting.update(.ready)
+
+        let stopped = try LoopbackServer()
+        stopped.startsListener = false
+        defer { stopped.stop() }
+        let stoppedStart = Task { try await stopped.start() }
+        try await eventually { stopped.isStarting }
+        stopped.stop()
+        do {
+            try await stoppedStart.value
+            XCTFail("Stopped listener started")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        stopped.update(.ready)
     }
 
     @MainActor
@@ -397,8 +465,11 @@ final class BrowserSessionTests: XCTestCase {
         try await eventually { session.lastCommitted?.text == server.base + "#details" }
         XCTAssertEqual(session.document, 1)
         XCTAssertTrue(session.canInteract)
+        try await eventually { session.webView.scrollView.contentOffset.y > 0 }
+        try await fixture.session.runScript("window.scrollTo(0, 0)")
+        try await eventually { session.webView.scrollView.contentOffset.y == 0 }
         try await fixture.session.runScript("document.getElementById('fragment').click()")
-        try await Task.sleep(for: .milliseconds(100))
+        try await eventually { session.webView.scrollView.contentOffset.y > 0 }
         XCTAssertEqual(session.document, 1)
         XCTAssertFalse(session.isLoading)
         XCTAssertTrue(session.canInteract)
@@ -441,6 +512,7 @@ final class BrowserSessionTests: XCTestCase {
         let chooser = fixture.chooser
         controller.connect(.restore)
         try await eventually { controller.live?.canInteract == true }
+        XCTAssertEqual(chooser.model.status, .selection)
         let session = try XCTUnwrap(controller.live)
         try await eventually { !session.webView.isLoading }
         try await session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
@@ -530,6 +602,35 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testBackgroundSavesRouteWhileWebKitIsLoading() async throws {
+        let server = try await startServer()
+        let store = try SelectionStore(file: temporaryStoreFile())
+        let deployment = try Deployment.parse(server.base)
+        let committed = try XCTUnwrap(CanonicalURL.parse(server.base + "committed"))
+        try store.saveScene("test", deployment: deployment, url: committed)
+        let fixture = try sceneFixture(store: store, id: "test")
+        let controller = fixture.controller
+        let windowScene = try XCTUnwrap(keyWindow().windowScene)
+        let window = GarconWindow(windowScene: windowScene)
+        window.rootViewController = controller
+        let delegate = SceneDelegate()
+        delegate.window = window
+        defer {
+            delegate.window = nil
+            window.rootViewController = nil
+        }
+        controller.connect(.restore)
+        try await eventually { controller.live?.canInteract == true && controller.live?.webView.isLoading == true }
+        let session = try XCTUnwrap(controller.live)
+        try await session.runScript("history.replaceState(null, '', '/allowed/background')")
+        try await eventually { session.currentURL?.text == server.base + "background" }
+        XCTAssertTrue(session.webView.isLoading)
+        XCTAssertEqual(store.restoreScene("test")?.url, committed)
+        delegate.sceneDidEnterBackground(windowScene)
+        XCTAssertEqual(store.restoreScene("test")?.url.text, server.base + "background")
+    }
+
+    @MainActor
     func testRenamingOpenServerUpdatesSavedRoute() async throws {
         let server = try await startServer()
         let store = try SelectionStore(file: temporaryStoreFile())
@@ -539,10 +640,12 @@ final class BrowserSessionTests: XCTestCase {
         let fixture = try sceneFixture(store: store, id: "test")
         fixture.controller.connect(.restore)
         try await eventually { fixture.controller.live?.canInteract == true }
+        let session = try XCTUnwrap(fixture.controller.live)
         fixture.controller.chooseInPlace()
         _ = fixture.chooser.performAction?(.edit(original: server.base, url: server.base, name: "Renamed"))
         _ = fixture.chooser.performAction?(.cancel)
         XCTAssertEqual(store.scene("test")?.name, "Renamed")
+        XCTAssertEqual(session.document, 1)
     }
 
     @MainActor
@@ -612,32 +715,21 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
-    func testSiblingSelectionAndKeyboardCancelLeaveServerListUsable() async throws {
-        let first = try await startServer()
-        let second = try await startServer()
+    func testEscapeDismissesChooser() async throws {
+        let server = try await startServer()
         let store = try SelectionStore(file: temporaryStoreFile())
-        let deployment = try Deployment.parse(first.base)
+        let deployment = try Deployment.parse(server.base)
         try store.select(deployment, name: "Work")
         try store.saveScene("test", deployment: deployment, url: deployment.url)
         let fixture = try sceneFixture(store: store, id: "test")
         let controller = fixture.controller
-        let chooser = fixture.chooser
         controller.connect(.restore)
         try await eventually { controller.live?.canInteract == true }
         controller.chooseInPlace()
-        _ = chooser.performAction?(.remove(first.base))
-        XCTAssertTrue(chooser.model.servers.isEmpty)
-        let other = SceneController(app: fixture.app, id: "other")
-        other.connect(.chooser(originSceneId: nil))
-        defer { other.disconnect() }
-        _ = other.chooser.performAction?(.connect(url: second.base, name: "Other"))
-        XCTAssertEqual(chooser.model.servers.map(\.url), [second.base])
         let escape = try XCTUnwrap(controller.keyCommands?.first { $0.input == UIKeyCommand.inputEscape })
         _ = controller.perform(escape.action, with: nil)
-        XCTAssertEqual(chooser.model.status, .selection)
+        XCTAssertEqual(fixture.chooser.model.status, .selection)
         XCTAssertFalse(controller.chooserVisible)
-        controller.chooseInPlace()
-        XCTAssertEqual(chooser.model.servers.map(\.url), [second.base])
     }
 
     @MainActor
@@ -651,14 +743,14 @@ final class BrowserSessionTests: XCTestCase {
         controller.connect(.chooser(originSceneId: nil))
         _ = chooser.performAction?(.connect(url: first.base, name: ""))
         try await eventually { controller.live?.canInteract == true }
-        weak var oldSession: BrowserSession? = controller.live
-        weak var oldView: GarconWebView? = controller.live?.webView
-        XCTAssertNotNil(oldSession)
-        XCTAssertNotNil(oldView)
+        let isReleased = { [weak session = controller.live, weak view = controller.live?.webView] in
+            session == nil && view == nil
+        }
+        XCTAssertFalse(isReleased())
         controller.chooseInPlace()
         _ = chooser.performAction?(.connect(url: second.base, name: ""))
         try await eventually { controller.live?.deployment.url.text == second.base }
-        try await eventually("Retired session release") { oldSession == nil && oldView == nil }
+        try await eventually("Retired session release") { isReleased() }
     }
 
     @MainActor

@@ -58,6 +58,36 @@ final class SelectionStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testRepeatedSceneRemovalAfterFailurePersistsDeletion() async throws {
+        let file = try temporaryStoreFile()
+        let store = try SelectionStore(file: file)
+        let deployment = try Deployment.parse("https://example.test/work/")
+        try store.saveScene("one", deployment: deployment, url: deployment.url)
+        let blocker = file.appendingPathExtension("new")
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try store.removeScene("one"))
+        try FileManager.default.removeItem(at: blocker)
+        try store.removeScene("one")
+        XCTAssertNil(try SelectionStore(file: file).scene("one"))
+    }
+
+    @MainActor
+    func testSceneNameFollowsRecentsMembership() async throws {
+        let store = try SelectionStore(file: temporaryStoreFile())
+        let first = try Deployment.parse("https://first.test/")
+        let second = try Deployment.parse("https://second.test/")
+        try store.select(first, name: "Work")
+        try store.saveScene("one", deployment: first, url: first.url)
+        try store.editRecent(first.url.text, deployment: second, name: "Other")
+        try store.saveScene("one", deployment: first, url: first.url)
+        XCTAssertEqual(store.scene("one")?.name, "Work")
+        try store.select(first, name: "Work")
+        try store.editRecent(first.url.text, deployment: first, name: "")
+        try store.saveScene("one", deployment: first, url: first.url)
+        XCTAssertNil(store.scene("one")?.name)
+    }
+
+    @MainActor
     func testOriginLimitRejectsOnlyTheThirtyThirdOrigin() async throws {
         let file = try temporaryStoreFile()
         let store = try SelectionStore(file: file)
