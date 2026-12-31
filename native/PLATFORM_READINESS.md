@@ -118,7 +118,8 @@ loading and recovery, keyboard, multitasking, and external-link behavior are
 documented once in [README.md](README.md#ios-loading-and-recovery). The simulator
 jobs use the macOS 15 default Xcode for Swift unit tests and launcher interactions
 on iPhone and iPad, plus upgrade and rollback against Tauri baselines. The
-unsigned device archive is verified separately with Xcode 27. Simulators are
+`ios-device` job verifies the unsigned archive and runs the same Swift unit tests
+on iPhone and iPad with Xcode 27 after the archive. Simulators are
 created and deleted by the harness and do not establish physical-device behavior.
 
 Before release, a physical iPad with a hardware keyboard must verify all of the
@@ -144,13 +145,6 @@ following in both source and formatted composer modes:
   authentication and return callbacks need separate verification.
 - Split View, Stage Manager, all orientations, software/hardware keyboard
   transitions, and window resizing preserve composer layout and focus.
-
-Process recovery reloads the last committed in-mount route once after a
-content-process termination. A failed recovery dispatch, ten seconds without a
-commit, or a second termination within 15 seconds returns only that scene to the
-native chooser and preserves its saved binding. Exiting and reopening the app
-remains the recovery path when the WebView itself is unusable. Physical
-failed-load, retry, and background/resume behavior remains unverified.
 
 Signing, a device archive, TestFlight, physical-device testing, App Store
 metadata review, and minimum-functionality review remain mandatory release

@@ -8,13 +8,6 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
-    private func tapStaticText(_ label: String, timeout: TimeInterval = 15) {
-        let text = staticText(label).firstMatch
-        XCTAssertTrue(text.waitForExistence(timeout: timeout))
-        text.tap()
-    }
-
-    @MainActor
     private func submit(_ url: String, named name: String) {
         XCTAssertEqual(hittable(field("Server URL"), "URL field", timeout: 20).value as? String, url)
         XCTAssertEqual(hittable(field("Name (optional)"), "Name field", timeout: 20).value as? String, name)
@@ -27,23 +20,26 @@ final class UpgradeTests: LauncherTestCase {
         var attempt = 0
         let entered = poll(30) {
             if attempt > 0 {
-                tapStaticText("Garcon")
+                hittable(staticText("Garcon"), "Garcon", timeout: 15).tap()
                 _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
                 if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { return true }
                 hittable(button("Add Server"), "Add Server", timeout: 15).tap()
             }
             focus(query, "URL field").typeText(url)
             attempt += 1
-            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url ? true : nil }
+            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url }
         }
-        XCTAssertTrue(entered != nil)
+        if !entered {
+            let actual = pollMatch(query, fallback: .singleMatch)?.value as? String ?? "nil"
+            XCTFail("Expected \(url), got \(actual)")
+        }
     }
 
     @MainActor
     private func enterServer(_ url: String, named name: String) {
         enterLegacyURL(url)
         focus(field("Name (optional)"), "Name field").typeText(name)
-        tapStaticText("Garcon", timeout: 20)
+        hittable(staticText("Garcon"), "Garcon", timeout: 20).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         submit(url, named: name)
     }

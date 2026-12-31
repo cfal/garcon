@@ -72,9 +72,7 @@ async function exerciseLauncher(device, family) {
   try {
     await runUITest(cwd, device, 'LauncherTests', resolve(artifacts, `ios-${family}.xcresult`), {
       fixtureURL: `http://127.0.0.1:${server.port}/mount/`,
-      writtenURL: `http://127.0.0.1:${server.port}/mount/`,
       failureURL: `http://127.0.0.1:${gateway.port}/failure/`,
-      hasScenes: 'true',
       isIPad: String(isIPad),
       stalledURL: `http://127.0.0.1:${stalled.port}/`,
     });
