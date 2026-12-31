@@ -37,7 +37,12 @@ struct CanonicalURL: Sendable, Equatable {
     let query: String?
     let fragment: String?
     var hostText: String { host.text }
-    var origin: String { scheme + "://" + hostText + (port.map { ":" + String($0) } ?? "") }
+    var origin: String { Self.origin(scheme: scheme, host: host, port: port) }
+    var hasUnescapedPath: Bool { !path.contains("%") && !path.contains("//") }
+
+    static func origin(scheme: String, host: Host, port: UInt16?) -> String {
+        scheme + "://" + host.text + (port.map { ":" + String($0) } ?? "")
+    }
 
     private static func ipv4(_ raw: String) -> [UInt8]? {
         let parts = raw.components(separatedBy: ".")

@@ -41,13 +41,13 @@ struct Deployment: Sendable {
             throw PolicyError.mount
         }
         if !path.hasSuffix("/") { path += "/" }
-        let origin = scheme + "://" + host.text + (port.map { ":" + String($0) } ?? "")
+        let origin = CanonicalURL.origin(scheme: scheme, host: host, port: port)
         guard let url = CanonicalURL.parse(origin + path) else { throw PolicyError.mount }
         return Self(url)
     }
 
     func allows(_ target: CanonicalURL) -> Bool {
-        target.origin == origin && !target.path.contains("%") && !target.path.contains("//")
+        target.origin == origin && target.hasUnescapedPath
             && (target.path.hasPrefix(mount) || target.path == mount.dropLast())
     }
 }

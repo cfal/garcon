@@ -22,6 +22,21 @@ final class ChooserModelTests: XCTestCase {
         XCTAssertTrue(model.recents.isEmpty)
     }
 
+    func testSubmittedPrefillSurvivesSiblingSelection() {
+        var model = ChooserModel()
+        let first = "https://first.test/"
+        let second = "https://second.test/"
+        model.update(lastURL: first, recents: [first], names: [first: "First"])
+        model.markSubmitted()
+        for status in [ChooserModel.Status.connecting, .failed("Unavailable"), .selection] {
+            model.status = status
+            model.update(lastURL: second, recents: [second, first], names: [second: "Second"])
+            XCTAssertEqual(model.url, first)
+            XCTAssertEqual(model.name, "First")
+            XCTAssertEqual(model.recents, [second, first])
+        }
+    }
+
     func testAttemptAndSettingsGates() {
         var model = ChooserModel()
         XCTAssertFalse(model.canCancel)
@@ -42,15 +57,11 @@ final class ChooserModelTests: XCTestCase {
 
     @MainActor
     func testLongRecentsKeepValidationAndEditingInView() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = AppDelegate()
         app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
-        let controller = SceneController(app: app, id: "small")
-        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
-        controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
-        window.addSubview(controller.view)
+        let controller = try mountScene(app, id: "small", frame: CGRect(x: 0, y: 0, width: 320, height: 568))
         defer {
             controller.disconnect()
             controller.view.removeFromSuperview()

@@ -12,7 +12,7 @@ struct ExternalLinkPolicy: Sendable {
 
     static func allows(_ target: CanonicalURL, from source: CanonicalURL, deployment: Deployment) -> Bool {
         guard deployment.allows(source), target.origin != deployment.origin,
-              !target.path.contains("%"), !target.path.contains("//"),
+              target.hasUnescapedPath,
               target.fragment?.contains("=") != true else { return false }
         if target.hostText.split(separator: ".").contains(where: {
             $0 == "accounts" || authSegments.contains(String($0))

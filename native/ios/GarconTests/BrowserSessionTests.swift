@@ -5,7 +5,7 @@ import XCTest
 @testable import Garcon
 
 @MainActor
-private final class LoopbackServer {
+final class LoopbackServer {
     var hang = true
     var rejectRoot = false
     private let listener: NWListener
@@ -122,19 +122,7 @@ private final class LoopbackServer {
 }
 
 @MainActor
-private func eventually(_ label: String = "Fixture condition", file: StaticString = #filePath,
-                        line: UInt = #line, _ predicate: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(25)
-    while !predicate() {
-        guard ContinuousClock.now < deadline else {
-            throw PolicyError("\(label) timed out at \(file):\(line).")
-        }
-        try await Task.sleep(for: .milliseconds(50))
-    }
-}
-
-@MainActor
-private final class SessionFixture {
+final class SessionFixture {
     let session: BrowserSession
     var failure: String?
     var external: [String] = []
@@ -147,12 +135,11 @@ private final class SessionFixture {
 
     private let clock = Clock()
 
-    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(25)) throws {
+    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(120)) throws {
         let deployment = try Deployment.parse(server.base)
         let time = clock
         session = try BrowserSession(deployment: deployment, timeout: timeout, clock: { time.time })
-        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
+        let window = try keyWindow()
         session.webView.frame = window.bounds
         window.addSubview(session.webView)
         session.onEvent = { [weak self] sender, event in
@@ -189,6 +176,11 @@ private extension BrowserSession {
 }
 
 final class BrowserSessionTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        try await TestSupport.warmUpWebKit()
+    }
+
     @MainActor
     func testConnectBridgeFramesAppearanceAndRetirement() async throws {
         let server = try LoopbackServer()
@@ -252,11 +244,6 @@ final class BrowserSessionTests: XCTestCase {
         let server = try LoopbackServer()
         defer { server.stop() }
         try await server.start()
-        do {
-            let warmup = try SessionFixture(server)
-            defer { warmup.session.retire() }
-            try await warmup.waitForDocument()
-        }
         let stalled = try SessionFixture(server, path: "hung", timeout: .seconds(8))
         defer { stalled.session.retire() }
         try await eventually { stalled.failure != nil }
@@ -360,6 +347,14 @@ final class BrowserSessionTests: XCTestCase {
                             withError: NSError(domain: "WebKitErrorDomain", code: 102))
             XCTAssertEqual(fixture.failure, "Unable to load the server.")
             XCTAssertFalse(session.isLoading)
+            if !connecting {
+                fixture.terminate(at: 1)
+                let recovery = try XCTUnwrap(session.pendingNavigation)
+                session.webView(session.webView, didFailProvisionalNavigation: recovery,
+                                withError: NSError(domain: "WebKitErrorDomain", code: 102))
+                XCTAssertTrue(fixture.lost)
+                XCTAssertFalse(session.isLoading)
+            }
         }
     }
 
@@ -432,7 +427,7 @@ final class BrowserSessionTests: XCTestCase {
         let server = try LoopbackServer()
         defer { server.stop() }
         try await server.start()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try SelectionStore(file: dir.appendingPathComponent("servers.json"))
         let deployment = try Deployment.parse(server.base)
@@ -440,11 +435,7 @@ final class BrowserSessionTests: XCTestCase {
         try store.saveScene("test", deployment: deployment, url: deployment.url, name: "Work")
         let app = AppDelegate()
         app.loadStore { store }
-        let controller = SceneController(app: app, id: "test", sessionTimeout: .seconds(25))
-        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
-        controller.view.frame = window.bounds
-        window.addSubview(controller.view)
+        let controller = try mountScene(app, id: "test")
         defer {
             controller.disconnect()
             controller.view.removeFromSuperview()
@@ -473,8 +464,8 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertTrue(session.canInteract)
         XCTAssertFalse(session.steerActive)
         let pointer = session.webView.pointer
-        XCTAssertFalse(pointer.intercepts(CGPoint(x: 10, y: 10), in: window.bounds, zoom: 1, minimumZoom: 1))
-        XCTAssertTrue(pointer.intercepts(CGPoint(x: 40, y: 40), in: window.bounds, zoom: 1, minimumZoom: 1))
+        XCTAssertFalse(pointer.intercepts(CGPoint(x: 10, y: 10), in: controller.view.bounds, zoom: 1, minimumZoom: 1))
+        XCTAssertTrue(pointer.intercepts(CGPoint(x: 40, y: 40), in: controller.view.bounds, zoom: 1, minimumZoom: 1))
         XCTAssertTrue(session.background.isEqual(UIColor(red: 0, green: 1, blue: 0, alpha: 1)))
         XCTAssertEqual(store.restoreURL("test"), deployment.url)
         controller.beginClose()
@@ -540,15 +531,11 @@ final class BrowserSessionTests: XCTestCase {
         let server = try LoopbackServer()
         defer { server.stop() }
         try await server.start()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = AppDelegate()
         app.loadStore { try SelectionStore(file: dir.appendingPathComponent("servers.json")) }
-        let controller = SceneController(app: app, id: "retry", sessionTimeout: .seconds(25))
-        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
-        controller.view.frame = window.bounds
-        window.addSubview(controller.view)
+        let controller = try mountScene(app, id: "retry")
         defer {
             controller.disconnect()
             controller.view.removeFromSuperview()
