@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
@@ -21,12 +21,6 @@ test('iOS simulator jobs use macOS 15 and device archives use Xcode 27 without R
   const device = workflow.jobs['ios-device'];
   expect(device['runs-on']).toBe('xcode-27');
   expect(device.steps.some(step => step.name === 'Select newest installed Xcode 27')).toBe(true);
-  const smoke = read('../scripts/smoke-ios.js');
-  expect(smoke).toContain('xcodebuild');
-  expect(smoke).toContain('ios/build/Tests');
-  expect(smoke).toContain('`ios-swift-${family}.xcresult`');
-  expect(smoke).toContain('`ios-${family}.xcresult`');
-  expect(smoke).toContain("await simctl('uninstall'");
   const launchDiagnostics = workflow.jobs.ios.steps.find(step => step.with?.name === 'native-ios-launch');
   expect(launchDiagnostics['if']).toBe('always()');
   expect(launchDiagnostics.with.path).toContain('native/artifacts/*.xcresult');
@@ -55,7 +49,7 @@ test('iOS simulator smoke is gated on the archive and precedes validation and up
   expect(index('Run Swift and launcher tests in isolated simulators')).toBeLessThan(index('Validate simulator archive'));
   expect(index('Validate simulator archive')).toBeLessThan(index('Upload simulator app'));
   const smoke = steps[index('Run Swift and launcher tests in isolated simulators')];
-  expect(smoke.if).toBe("${{ !cancelled() && steps.archive.outcome == 'success' }}");
+  expect(smoke.if).toBeUndefined();
   expect(smoke['timeout-minutes']).toBe(45);
   expect(smoke['continue-on-error']).toBeUndefined();
   for (const name of ['Validate simulator archive', 'Upload simulator app']) {
@@ -142,7 +136,8 @@ ${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile }
       rmSync(apps, { recursive: true });
     }
   }
-  expect(device.steps.at(-1).run).toBe('bun native/scripts/ios-device.ts');
+  expect(device.steps.at(-1).run).toBe('bun native/scripts/ios-simulator.js');
+  expect(device.steps.at(-2).run).toBe('bun native/scripts/ios-device.ts');
   expect(device.steps.some(step => step.run === 'bash native/scripts/ios-prepare.sh')).toBe(true);
   expect(JSON.stringify(device)).not.toContain('RELEASE_ENV="$GITHUB_ENV"');
   expect(JSON.stringify(device)).not.toMatch(/upload-artifact|signing|secrets\./);

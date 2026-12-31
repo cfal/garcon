@@ -8,5 +8,8 @@ let isIPad = environmentValue("isIPad") == "true"
 let stalledURL = environmentValue("stalledURL")
 
 private func environmentValue(_ name: String) -> String {
-    ProcessInfo.processInfo.environment[name] ?? ""
+    guard let value = ProcessInfo.processInfo.environment[name] else {
+        fatalError("Missing test environment value: \(name)")
+    }
+    return value
 }

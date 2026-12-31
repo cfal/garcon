@@ -1,7 +1,7 @@
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { bundleId, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
-import { artifacts, requirePassedTests, run, runUITest, simctl, withSimulator } from './ios-simulator.js';
+import { artifacts, run, runSwiftTests, runUITest, simctl, withSimulators } from './ios-simulator.js';
 
 const root = resolve(import.meta.dir, '..');
 const app = findSimulatorApp(root);
@@ -10,31 +10,18 @@ await validateSimulatorApp(app);
 await mkdir(artifacts, { recursive: true });
 const catalog = JSON.parse(await simctl('list', '--json'));
 const cwd = await mkdtemp(resolve(artifacts, 'launcher-'));
-await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
-await run(cwd, 'xcodegen', 'generate');
-const failures = [];
 try {
-  for (const family of ['iPhone', 'iPad']) {
-    try {
-      await withSimulator(catalog, family, `ios-${family}`, async device => {
-        const unitResult = resolve(artifacts, `ios-swift-${family}.xcresult`);
-        await run(root, 'xcodebuild', 'test', '-project', 'ios/Garcon.xcodeproj', '-scheme', 'Garcon',
-          '-configuration', 'debug', '-derivedDataPath', 'ios/build/Tests',
-          '-destination', `platform=iOS Simulator,id=${device}`, '-resultBundlePath', unitResult, 'CODE_SIGNING_ALLOWED=NO');
-        requirePassedTests(unitResult, `GarconTests ${family}`);
-        await simctl('uninstall', device, bundleId);
-        await simctl('install', device, app);
-        await exerciseLauncher(device, family);
-      });
-    } catch (error) {
-      failures.push(error);
-      console.error(`${family}: ${error}`);
-    }
-  }
+  await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
+  await run(cwd, 'xcodegen', 'generate');
+  await withSimulators(catalog, async (device, family) => {
+    await runSwiftTests(device, family);
+    await simctl('uninstall', device, bundleId);
+    await simctl('install', device, app);
+    await exerciseLauncher(device, family);
+  });
 } finally {
   await rm(cwd, { recursive: true, force: true }).catch(() => {});
 }
-if (failures.length > 0) throw new AggregateError(failures, 'iOS simulator checks failed');
 
 async function exerciseLauncher(device, family) {
   const isIPad = family === 'iPad';

@@ -23,8 +23,7 @@ export async function simctlWithTimeout(timeout, ...args) {
   const timedOut = child.exitCode === null && child.signalCode === 'SIGKILL';
   const result = `simctl ${args[0]} ${timedOut ? `killed by SIGKILL (limit ${timeout}ms)` : `exited ${code}`} ${stderr}`.trim();
   console.log(result);
-  if (timedOut) throw new Error(result);
-  if (code !== 0) throw new Error(result);
+  if (timedOut || code !== 0) throw new Error(result);
   return text.trim();
 }
 
@@ -46,9 +45,9 @@ async function warmUpWebKit(device) {
   try {
     await simctl('openurl', device, `http://127.0.0.1:${server.port}/`);
     for (let second = 0; second < 240 && !loaded; second++) await Bun.sleep(1000);
-    await simctl('terminate', device, 'com.apple.mobilesafari').catch(() => {});
     assert.ok(loaded, 'Simulator WebKit did not load a page');
   } finally {
+    await simctlWithTimeout(cleanupTimeout, 'terminate', device, 'com.apple.mobilesafari').catch(() => {});
     console.log(`WebKit warm-up took ${Date.now() - started}ms`);
     server.stop(true);
   }
@@ -71,6 +70,29 @@ export async function withSimulator(catalog, family, label, exercise) {
   }
 }
 
+export async function runSwiftTests(device, family) {
+  const result = resolve(artifacts, `ios-swift-${family}.xcresult`);
+  await rm(result, { recursive: true, force: true });
+  const root = resolve(import.meta.dir, '..');
+  await run(root, 'xcodebuild', 'test', '-project', 'ios/Garcon.xcodeproj', '-scheme', 'Garcon',
+    '-configuration', 'debug', '-derivedDataPath', 'ios/build/Tests',
+    '-destination', `platform=iOS Simulator,id=${device}`, '-resultBundlePath', result, 'CODE_SIGNING_ALLOWED=NO');
+  requirePassedTests(result, `GarconTests ${family}`);
+}
+
+export async function withSimulators(catalog, exercise) {
+  const failures = [];
+  for (const family of ['iPhone', 'iPad']) {
+    try {
+      await withSimulator(catalog, family, `ios-${family}`, device => exercise(device, family));
+    } catch (error) {
+      failures.push(error);
+      console.error(`${family}: ${error}`);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'iOS simulator checks failed');
+}
+
 export function requirePassedTests(result, test) {
   const summary = JSON.parse(execFileSync('xcrun',
     ['xcresulttool', 'get', 'test-results', 'summary', '--path', result], { encoding: 'utf8' }));
@@ -79,9 +101,20 @@ export function requirePassedTests(result, test) {
 
 export async function runUITest(cwd, device, test, result, environment = {}) {
   await rm(result, { recursive: true, force: true });
-  const variables = Object.entries(environment).map(([name, value]) => `TEST_RUNNER_${name}=${value}`);
-  await run(cwd, 'xcodebuild', 'test', '-project', 'Launcher.xcodeproj', '-scheme', 'Harness',
+  const variables = Object.fromEntries(Object.entries(environment).map(([name, value]) => [`TEST_RUNNER_${name}`, value]));
+  const child = Bun.spawn(['xcodebuild', 'test', '-project', 'Launcher.xcodeproj', '-scheme', 'Harness',
     '-destination', `platform=iOS Simulator,id=${device}`, '-parallel-testing-enabled', 'NO',
-    `-only-testing:LauncherTests/${test}`, '-resultBundlePath', result, ...variables);
+    `-only-testing:LauncherTests/${test}`, '-resultBundlePath', result], {
+    cwd,
+    env: { ...process.env, ...variables },
+    stdout: 'inherit',
+    stderr: 'inherit',
+  });
+  assert.equal(await child.exited, 0, `xcodebuild ${test}`);
   requirePassedTests(result, test);
+}
+
+if (import.meta.main) {
+  const catalog = JSON.parse(await simctl('list', '--json'));
+  await withSimulators(catalog, runSwiftTests);
 }

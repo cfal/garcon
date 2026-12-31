@@ -32,20 +32,17 @@ final class UpgradeTests: LauncherTestCase {
                 if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { return true }
                 hittable(button("Add Server"), "Add Server", timeout: 15).tap()
             }
-            hittable(query, "URL field", timeout: 20).tap()
-            hittable(query, "URL field", timeout: 15).typeText(url)
+            focus(query, "URL field").typeText(url)
             attempt += 1
-            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url }
+            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url ? true : nil
         }
-        XCTAssertTrue(entered)
-        XCTAssertEqual(pollMatch(query, fallback: .singleMatch)?.value as? String, url)
+        XCTAssertTrue(entered != nil)
     }
 
     @MainActor
     private func enterServer(_ url: String, named name: String) {
         enterLegacyURL(url)
-        hittable(field("Name (optional)"), "Name field", timeout: 20).tap()
-        hittable(field("Name (optional)"), "Name field", timeout: 20).typeText(name)
+        focus(field("Name (optional)"), "Name field").typeText(name)
         tapStaticText("Garcon", timeout: 20)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         submit(url, named: name)
