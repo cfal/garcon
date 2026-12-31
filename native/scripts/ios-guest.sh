@@ -19,7 +19,7 @@ case "$1" in
     ;;
   archive)
     release_path=$(< "$RELEASE_ENV")
-    if [[ $(wc -l < "$RELEASE_ENV") -ne 1 || "$release_path" != PATH=?* || "$release_path" == *$'\n'* ]]; then exit 1; fi
+    if [[ "$release_path" != PATH=?* || "$release_path" == *$'\n'* ]]; then exit 1; fi
     export "$release_path"
     exec bun native/scripts/ios-seal.ts
     ;;
