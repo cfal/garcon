@@ -4,6 +4,7 @@
   "version": "0.5.2",
   "type": "module",
   "scripts": {
+    "ios:generate": "bun scripts/ios-generate.ts",
     "tauri": "tauri",
     "build": "bun scripts/build.js",
     "test": "bun test tests/*.test.js",

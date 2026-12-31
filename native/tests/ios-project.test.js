@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { PNG } from 'pngjs';
+import { iconVariants, validateIcon } from '../scripts/ios-app.js';
 import { Window } from 'happy-dom';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -202,5 +205,34 @@ test('iOS webview enhancements use public extension points without private API s
     for (const forbidden of ['WKContentView', 'method_exchangeImplementations', 'valueForKey:', 'setValue:forKey:']) {
       expect(source).not.toContain(forbidden);
     }
+  }
+});
+
+const root = resolve(import.meta.dir, '../ios/Garcon');
+
+test('Swift policies are independent of UI and platform URL parsers', () => {
+  const files = [...new Bun.Glob('Policy/*.swift').scanSync(root)];
+  expect(files.length).toBeGreaterThanOrEqual(5);
+  for (const path of files) {
+    expect(readFileSync(resolve(root, path), 'utf8')).not.toMatch(/\b(?:UIKit|WebKit|URLComponents|NSURLComponents|NSURL)\b|\bURL\s*\(/);
+  }
+});
+
+test('Swift app uses public APIs without runtime replacement', () => {
+  for (const path of new Bun.Glob('**/*.swift').scanSync(root)) {
+    expect(readFileSync(resolve(root, path), 'utf8')).not.toMatch(/WKContentView|method_exchangeImplementations|method_setImplementation|class_replaceMethod|class_addMethod|object_setClass|valueForKey|setValue:forKey|forKeyPath:|value\(forKey:|setValue\(.*forKey:/);
+  }
+});
+
+test('the iOS asset catalog ships three opaque RGB icons', () => {
+  const icons = resolve(root, 'Resources/Assets.xcassets/AppIcon.appiconset');
+  const catalog = JSON.parse(readFileSync(resolve(icons, 'Contents.json'), 'utf8'));
+  expect(catalog.images.map(image => image.filename)).toEqual(iconVariants.map(variant => variant.filename));
+  for (const variant of iconVariants) {
+    const bytes = readFileSync(resolve(icons, variant.filename));
+    expect(bytes[25]).toBe(2);
+    const image = PNG.sync.read(bytes);
+    expect([image.width, image.height]).toEqual([1024, 1024]);
+    validateIcon(image, variant);
   }
 });

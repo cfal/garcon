@@ -331,3 +331,43 @@ jobs:
         run: bun native/scripts/ios-app.js
       - name: Verify unsigned device archive
         run: bun native/scripts/ios-device.ts
+
+  ios-swift:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: xcodebuild -version
+      - run: brew install xcodegen
+      - run: bun run --cwd native ios:generate
+      - name: Run Swift policy and store tests
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcodebuild test -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration debug -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
+
+  ios-swift-xcode27:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Select newest installed Xcode 27
+        run: |
+          set -euo pipefail
+          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
+          if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
+          xcode_dev="$xcode_app.app/Contents/Developer"
+          sudo xcode-select -s "$xcode_dev"
+          printf 'DEVELOPER_DIR=%s\n' "$xcode_dev" >> "$GITHUB_ENV"
+      - run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devicetypes
+      - run: brew install xcodegen
+      - run: bun run --cwd native ios:generate
+      - run: xcodebuild build -project native/ios/Garcon.xcodeproj -scheme Garcon -configuration release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO

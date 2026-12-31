@@ -1,0 +1,47 @@
+import XCTest
+@testable import Garcon
+
+final class SelectionStoreTests: XCTestCase {
+    @MainActor
+    func testCorruptionCannotBeOverwritten() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("servers.json")
+        for raw in ["{}", "{\"mounts\":{},\"names\":null}", "{\"mounts\":{},\"scenes\":null}"] {
+            let data = Data(raw.utf8)
+            try data.write(to: file)
+            XCTAssertThrowsError(try SelectionStore(file: file))
+            XCTAssertEqual(try Data(contentsOf: file), data)
+        }
+    }
+
+    @MainActor
+    func testPersistenceAndFailedRemoval() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("servers.json")
+        let store = try SelectionStore(file: file)
+        let d = try Deployment.parse("https://example.test/work/")
+        try store.select(d, name: " Work ")
+        try store.removeRecent(d.url.text)
+        XCTAssertThrowsError(try store.select(Deployment.parse("https://example.test/other/")))
+        XCTAssertTrue(store.recents.isEmpty)
+        let route = try XCTUnwrap(CanonicalURL.parse(d.url.text + "chat#top"))
+        try store.saveScene("one", deployment: d, url: d.url, name: nil)
+        try store.saveScene("one", deployment: d, url: route, name: "Work")
+        XCTAssertEqual(try SelectionStore(file: file).restoreURL("one"), route)
+        let blocker = file.appendingPathExtension("new")
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try store.removeScene("one"))
+        XCTAssertNil(store.scene("one"))
+        XCTAssertNotNil(try SelectionStore(file: file).scene("one"))
+        try FileManager.default.removeItem(at: blocker)
+        try store.select(d)
+        let restored = try SelectionStore(file: file)
+        XCTAssertNil(restored.scene("one"))
+        XCTAssertNil(restored.names[d.url.text])
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        XCTAssertNil(json["scenes"])
+    }
+}
