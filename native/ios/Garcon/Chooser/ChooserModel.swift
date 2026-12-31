@@ -31,6 +31,11 @@ struct ChooserModel: Sendable {
         }
     }
 
+    mutating func markSubmitted() {
+        edited = true
+        error = nil
+    }
+
     mutating func enterURL(_ text: String) {
         edited = true
         url = text

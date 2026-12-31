@@ -36,8 +36,8 @@ final class CanonicalURLTests: XCTestCase {
     }
 
     func testLaunchClock() {
-        var gate = LaunchGate(clock: { 1234 })
-        XCTAssertTrue(gate.admit())
-        XCTAssertFalse(gate.admit())
+        var gate = LaunchGate()
+        XCTAssertTrue(gate.admit(at: 1234))
+        XCTAssertFalse(gate.admit(at: 1234))
     }
 }

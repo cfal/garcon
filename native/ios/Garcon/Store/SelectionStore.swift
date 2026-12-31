@@ -1,5 +1,11 @@
-import Foundation
 import Darwin
+import Foundation
+
+struct RestoredScene: Sendable {
+    let deployment: Deployment
+    let url: CanonicalURL
+    let name: String?
+}
 
 @MainActor
 final class SelectionStore {
@@ -76,10 +82,14 @@ final class SelectionStore {
         return saved.scenes.first { $0.id == id }
     }
 
-    func restoreURL(_ id: String) -> CanonicalURL? {
+    func restoreScene(_ id: String) -> RestoredScene? {
         guard let scene = scene(id), let deployment = try? Deployment.parse(scene.deploymentURL) else { return nil }
-        guard let url = CanonicalURL.parse(scene.lastURL), deployment.allows(url) else { return deployment.url }
-        return url
+        let url = CanonicalURL.parse(scene.lastURL).flatMap { deployment.allows($0) ? $0 : nil }
+        return RestoredScene(deployment: deployment, url: url ?? deployment.url, name: scene.name)
+    }
+
+    func restoreURL(_ id: String) -> CanonicalURL? {
+        restoreScene(id)?.url
     }
 
     func saveScene(_ id: String, deployment: Deployment, url: CanonicalURL, name: String?) throws {

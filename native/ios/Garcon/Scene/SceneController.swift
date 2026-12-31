@@ -2,24 +2,13 @@ import UIKit
 
 @MainActor
 final class SceneController: UIViewController {
-    private struct Target {
-        let deployment: Deployment
-        let url: CanonicalURL
-        let name: String?
-    }
-
-    private struct Attempt {
-        let session: BrowserSession
-        let target: Target
-    }
-
     let id: String
     private let app: AppDelegate
     private let sessionTimeout: Duration
     private let chooser = ChooserViewController()
     private let cover = UIView()
-    private var candidate: Attempt?
-    private var retryTarget: Target?
+    private var candidate: BrowserSession?
+    private var retryTarget: RestoredScene?
     private var originSceneId: String?
     private var liveName: String?
     private var reveal: Task<Void, Never>?
@@ -74,12 +63,8 @@ final class SceneController: UIViewController {
             originSceneId = origin
             refreshChooser()
         case .restore:
-            if let store = app.store, let saved = store.scene(id),
-               let deployment = try? Deployment.parse(saved.deploymentURL),
-               let url = store.restoreURL(id) {
-                chooser.model.enterURL(deployment.url.text)
-                chooser.model.enterName(saved.name ?? "")
-                begin(Target(deployment: deployment, url: url, name: saved.name), restoring: true)
+            if let saved = app.store?.restoreScene(id) {
+                begin(saved, restoring: true)
             }
         }
     }
@@ -88,7 +73,7 @@ final class SceneController: UIViewController {
         saveRoute()
         app.registry.unregister(self)
         reveal?.cancel()
-        candidate?.session.retire()
+        candidate?.retire()
         candidate = nil
         live?.retire()
         live = nil
@@ -96,7 +81,12 @@ final class SceneController: UIViewController {
 
     func refreshChooser() {
         guard chooserVisible else { return }
+        updateChooser { _ in }
+    }
+
+    private func updateChooser(_ edit: (inout ChooserModel) -> Void) {
         var model = chooser.model
+        edit(&model)
         model.storageError = app.storageError
         model.canDismiss = live != nil || app.registry.hasOtherApplicationScene(excluding: id)
         model.openedFrom = live?.deployment.url.text ?? originSceneId.flatMap { app.registry.deploymentURL(for: $0) }
@@ -106,7 +96,7 @@ final class SceneController: UIViewController {
         chooser.model = model
     }
 
-    private func presentChooser(_ status: ChooserModel.Status) {
+    private func presentChooser(_ status: ChooserModel.Status, edit: (inout ChooserModel) -> Void = { _ in }) {
         reveal?.cancel()
         cover.isHidden = true
         chooserVisible = true
@@ -114,9 +104,11 @@ final class SceneController: UIViewController {
         live?.webView.isUserInteractionEnabled = false
         live?.webView.accessibilityElementsHidden = true
         live?.setLive(false)
-        chooser.model.status = status
+        updateChooser {
+            edit(&$0)
+            $0.status = status
+        }
         chooser.view.isHidden = false
-        refreshChooser()
         UIMenuSystem.main.setNeedsRebuild()
     }
 
@@ -139,10 +131,11 @@ final class SceneController: UIViewController {
         guard !closing, !chooserVisible, let live else { return }
         routeCleared = true
         try? app.store?.removeScene(id)
-        chooser.model = ChooserModel()
-        chooser.model.enterURL(live.deployment.url.text)
-        chooser.model.enterName(liveName ?? "")
-        presentChooser(.selection)
+        presentChooser(.selection) {
+            $0 = ChooserModel()
+            $0.enterURL(live.deployment.url.text)
+            $0.enterName(liveName ?? "")
+        }
     }
 
     private func perform(_ action: ChooserViewController.Action) {
@@ -153,16 +146,16 @@ final class SceneController: UIViewController {
                 guard chooser.model.canSubmit, let store = app.store else { return }
                 let deployment = try Deployment.parse(chooser.model.url)
                 let name = try store.select(deployment, name: chooser.model.name)
-                chooser.model.error = nil
+                chooser.model.markSubmitted()
                 app.registry.refreshChoosers()
-                begin(Target(deployment: deployment, url: deployment.url, name: name))
+                begin(RestoredScene(deployment: deployment, url: deployment.url, name: name))
             case .remove(let url):
                 try app.store?.removeRecent(url)
                 app.registry.refreshChoosers()
             case .retry:
                 if app.store == nil { app.loadStore() }
                 else if let retryTarget {
-                    if let live, retryTarget.deployment.url == live.deployment.url {
+                    if let live, isLiveTarget {
                         presentChooser(.connecting)
                         live.reload(target: retryTarget.url)
                     } else {
@@ -179,8 +172,8 @@ final class SceneController: UIViewController {
     @objc private func dismissChooser() {
         guard chooserVisible, !closing, chooser.model.canCancel else { return }
         chooser.view.endEditing(true)
-        if candidate != nil || (retryTarget != nil && retryTarget?.deployment.url != live?.deployment.url) {
-            candidate?.session.retire()
+        if candidate != nil || (retryTarget != nil && !isLiveTarget) {
+            candidate?.retire()
             candidate = nil
             retryTarget = nil
             presentChooser(.selection)
@@ -193,20 +186,25 @@ final class SceneController: UIViewController {
         }
     }
 
-    private func begin(_ target: Target, restoring: Bool = false) {
+    private func begin(_ target: RestoredScene, restoring: Bool = false) {
         if let live, live.deployment.url == target.deployment.url {
             liveName = target.name
             resume()
             live.reload()
             return
         }
-        candidate?.session.retire()
+        candidate?.retire()
         candidate = nil
         retryTarget = target
-        presentChooser(.connecting)
+        presentChooser(.connecting) {
+            if restoring {
+                $0.enterURL(target.deployment.url.text)
+                $0.enterName(target.name ?? "")
+            }
+        }
         do {
             let session = try BrowserSession(deployment: target.deployment, timeout: sessionTimeout)
-            candidate = Attempt(session: session, target: target)
+            candidate = session
             session.onEvent = { [weak self] sender, event in self?.receive(event, from: sender) }
             let page = session.webView
             page.translatesAutoresizingMaskIntoConstraints = false
@@ -224,7 +222,7 @@ final class SceneController: UIViewController {
                 cover.isHidden = false
                 reveal = Task { [weak self, weak session] in
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    guard let self, let session, candidate?.session === session else { return }
+                    guard let self, let session, candidate === session else { return }
                     cover.isHidden = true
                 }
             }
@@ -234,19 +232,22 @@ final class SceneController: UIViewController {
         }
     }
 
+    private var isLiveTarget: Bool {
+        retryTarget != nil && retryTarget?.deployment.url == live?.deployment.url
+    }
+
     private var retryingLive: Bool {
-        chooserVisible && chooser.model.status == .connecting && retryTarget != nil
-            && retryTarget?.deployment.url == live?.deployment.url
+        chooserVisible && chooser.model.status == .connecting && isLiveTarget
     }
 
     private func receive(_ event: BrowserSession.Event, from session: BrowserSession) {
-        if let attempt = candidate, attempt.session === session {
+        if candidate === session {
             switch event {
             case .committed:
                 candidate = nil
                 live?.retire()
                 live = session
-                liveName = attempt.target.name
+                liveName = retryTarget?.name
                 resume()
             case .failed(let reason):
                 session.retire()
@@ -272,10 +273,11 @@ final class SceneController: UIViewController {
         case .failed(let reason):
             guard !chooserVisible || retryingLive else { return }
             let url = session.lastCommitted ?? session.deployment.url
-            retryTarget = Target(deployment: session.deployment, url: url, name: liveName)
-            chooser.model.enterURL(session.deployment.url.text)
-            chooser.model.enterName(liveName ?? "")
-            presentChooser(.failed(reason))
+            retryTarget = RestoredScene(deployment: session.deployment, url: url, name: liveName)
+            presentChooser(.failed(reason)) {
+                $0.enterURL(session.deployment.url.text)
+                $0.enterName(liveName ?? "")
+            }
         case .lost:
             let wasRetryingLive = retryingLive
             session.retire()
@@ -284,8 +286,7 @@ final class SceneController: UIViewController {
             if wasRetryingLive && candidate == nil {
                 presentChooser(.failed("Unable to load the server."))
             } else if !chooserVisible {
-                chooser.model = ChooserModel()
-                presentChooser(.selection)
+                presentChooser(.selection) { $0 = ChooserModel() }
             } else { refreshChooser() }
         }
     }
@@ -317,8 +318,7 @@ final class SceneController: UIViewController {
         self.live = nil
         liveName = nil
         originSceneId = nil
-        chooser.model = ChooserModel()
-        presentChooser(.selection)
+        presentChooser(.selection) { $0 = ChooserModel() }
     }
 
     override var keyCommands: [UIKeyCommand]? {

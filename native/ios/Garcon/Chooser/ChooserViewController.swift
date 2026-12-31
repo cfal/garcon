@@ -30,8 +30,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.keyboardLayoutGuide.followsUndockedKeyboard = false
-        view.keyboardLayoutGuide.usesBottomSafeArea = false
         view.backgroundColor = ChooserTheme.background
         view.tintColor = ChooserTheme.accent
         view.accessibilityViewIsModal = true
@@ -199,10 +197,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
                 scroll.layoutIfNeeded()
                 let target = error.convert(error.bounds, to: scroll)
                 scroll.scrollRectToVisible(target, animated: false)
-                if target.maxY > scroll.bounds.maxY {
-                    let bottom = min(target.maxY, scroll.contentSize.height)
-                    scroll.contentOffset.y = max(0, bottom - scroll.bounds.height)
-                }
             }
             if let announcement = error.text ?? heading.text {
                 UIAccessibility.post(notification: .announcement, argument: announcement)
@@ -264,8 +258,6 @@ final class ChooserViewController: UIViewController, UITextFieldDelegate, UIGest
     @objc private func retryConnection() { performAction?(.retry) }
 
     @objc private func cancelAction() {
-        guard model.canCancel else { return }
-        blur()
         performAction?(.cancel)
     }
 

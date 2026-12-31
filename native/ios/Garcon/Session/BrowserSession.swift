@@ -120,8 +120,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !isRetired else { return }
         isRetired = true
         isLive = false
-        generation += 1
-        deadline?.cancel()
+        clearLoad()
         observation?.invalidate()
         observation = nil
         keyboard.stop()
@@ -329,7 +328,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         if isLoading && url.scheme == "garcon-host" { return decisionHandler(.cancel) }
         if action.shouldPerformDownload {
             decisionHandler(.cancel)
-            if action.targetFrame?.isMainFrame == true, load == .connect || load == .reload {
+            if action.targetFrame?.isMainFrame == true && isLoading {
                 denial = "Unable to load the server."
             }
             return
@@ -347,24 +346,22 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         let decision = NavigationPolicy.decide(destination, deployment: deployment, mainFrame: frame.isMainFrame,
             method: action.request.httpMethod ?? "", redirect: redirect, gesture: action.navigationType == .linkActivated)
         decisionHandler(decision == .allow ? .allow : .cancel)
+        let event: Event
         switch decision {
         case .allow:
             if frame.isMainFrame, case .page(let target) = destination { requestedURL = target }
+            return
         case .deny:
             if redirect { denial = "Server redirected outside its mount." }
-        case .ready: break
-        case .chooser, .reload, .prompt:
-            guard trustedSource(action), canInteract else { return }
-            deferred { session in
-                guard session.canInteract else { return }
-                switch decision {
-                case .chooser: session.onEvent?(session, .chooser)
-                case .reload: session.onEvent?(session, .reload)
-                case .prompt:
-                    session.onEvent?(session, .external(url))
-                default: break
-                }
-            }
+            return
+        case .ready: return
+        case .chooser: event = .chooser
+        case .reload: event = .reload
+        case .prompt: event = .external(url)
+        }
+        guard trustedSource(action), canInteract else { return }
+        deferred { session in
+            if session.canInteract { session.onEvent?(session, event) }
         }
     }
 
@@ -415,12 +412,11 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         committedNavigation = navigation
         document += 1
         lastCommitted = url
-        desiredSteer = false
-        resetInput()
-        self.webView.pointer = PointerPolicy()
+        resetDocument()
+        environment = nil
         applyBackground(color)
         onEvent?(self, .committed)
-        publishEnvironment(force: true)
+        publishEnvironment()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -434,7 +430,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         let failure = error as NSError
         let interrupted = failure.domain == "WebKitErrorDomain" && failure.code == 102
         let cancelled = failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
-        if interrupted, denial != nil || load == .connect || load == .reload {
+        if interrupted && (denial != nil || load != .page) {
             fail(denial ?? "Unable to load the server.")
             return
         }
@@ -448,16 +444,15 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         fail("Unable to load the server.")
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        guard webView === self.webView, !isRetired, let navigation, navigation === pendingNavigation else { return }
-        fail(denial ?? "Unable to load the server.")
+    private func resetDocument() {
+        desiredSteer = false
+        resetInput()
+        webView.pointer = PointerPolicy()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView, !isRetired else { return }
-        resetInput()
-        self.webView.pointer = PointerPolicy()
-        desiredSteer = false
+        resetDocument()
         let now = clock()
         guard let route = lastCommitted, lastTermination.map({ now - $0 > 15 }) ?? true else {
             clearLoad()

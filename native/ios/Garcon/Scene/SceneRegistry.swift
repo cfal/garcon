@@ -27,10 +27,6 @@ final class SceneRegistry {
         entries.object(forKey: id as NSString)?.live?.deployment.url.text
     }
 
-    func foregroundActiveScenes() -> [SceneController] {
-        controllers.filter { !$0.closing && $0.scene?.activationState == .foregroundActive }
-    }
-
     private func others(_ id: String) -> [SceneController] {
         controllers.filter { $0.id != id && !$0.closing && $0.scene?.session.role == .windowApplication }
     }
