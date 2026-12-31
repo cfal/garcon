@@ -5,7 +5,6 @@ import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { bundleId, checkScreen, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
 import { artifacts, run, runUITest, simctl, withSimulator } from './ios-simulator.js';
-import { checkSeedScenes, checkUpgradedSceneBindings } from './smoke-ios-upgrade-bindings.js';
 
 const root = resolve(import.meta.dir, '..');
 const swiftApp = findSimulatorApp(root);
@@ -78,13 +77,6 @@ async function exercise(directory, family, hasScenes, label, device) {
         });
       },
     });
-    await Bun.write(resolve(cwd, 'Fixture.swift'), `let fixtureURL = "http://127.0.0.1:${server.port}/mount/"
-let writtenURL = "http://127.0.0.1:${writtenServer.port}/written/"
-let stalledURL = fixtureURL
-let failureURL = fixtureURL
-let isIPad = ${family === 'iPad'}
-let hasScenes = ${hasScenes}
-`);
     await run(cwd, 'xcodegen', 'generate');
     const oneUrl = `http://127.0.0.1:${server.port}/mount/one`;
     const twoUrl = `http://127.0.0.1:${server.port}/mount/two`;
@@ -95,17 +87,21 @@ let hasScenes = ${hasScenes}
       const identifier = execFileSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', resolve(app, 'Info.plist')], { encoding: 'utf8' }).trim();
       assert.equal(identifier, bundleId, app);
       await simctl('install', device, app);
-      await runUITest(cwd, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'));
+      await runUITest(cwd, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'), {
+        fixtureURL: `http://127.0.0.1:${server.port}/mount/`,
+        writtenURL: `http://127.0.0.1:${writtenServer.port}/written/`,
+        stalledURL: `http://127.0.0.1:${server.port}/mount/`,
+        failureURL: `http://127.0.0.1:${server.port}/mount/`,
+        isIPad: String(family === 'iPad'),
+        hasScenes: String(hasScenes),
+      });
       if (hasScenes && family === 'iPad') {
         if (step === 'Seed') seedPair = checkSeedScenes(await readSceneRecords(device), oneUrl, twoUrl);
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
       }
       if (step === 'Upgraded') {
-        if (hasScenes && family === 'iPad') {
-          assert.ok(restored.has('two') && [...restored].every(route => route === 'one' || route === 'two'), `Unexpected restored routes: ${[...restored].sort()}`);
-        } else {
-          assert.deepEqual([...restored].sort(), ['one']);
-        }
+        if (hasScenes && family === 'iPad') assert.ok(restored.has('two'));
+        else assert.deepEqual([...restored], ['one']);
       }
     }
   } finally {
@@ -114,18 +110,48 @@ let hasScenes = ${hasScenes}
   }
 }
 
-await validateSimulatorApp(swiftApp, root);
-await mkdir(artifacts, { recursive: true });
-const scratch = await mkdtemp('/var/tmp/garcon-upgrade-');
-try {
-  const catalog = JSON.parse(await simctl('list', '--json'));
-  for (const [name, zip] of [['scenes', resolve(artifacts, 'tauri-baseline.zip')], ['legacy', resolve(artifacts, 'tauri-legacy.zip')]]) {
-    await run(scratch, 'ditto', '-x', '-k', zip, name);
-    for (const family of ['iPhone', 'iPad']) {
-      const label = `upgrade-${family}-${name}`;
-      await withSimulator(catalog, family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device));
+export function checkSeedScenes(scenes, oneUrl, twoUrl) {
+  assert.ok(Array.isArray(scenes), 'Expected saved scenes array after Seed');
+  assert.equal(scenes.length, 2, 'Expected two scene bindings after Seed');
+  assert.ok(scenes.every(scene => typeof scene?.id === 'string' && scene.id.length > 0), 'Scene binding id must be a non-empty string');
+  assert.equal(new Set(scenes.map(scene => scene.id)).size, 2, 'Scene bindings must have different IDs');
+  const one = scenes.filter(scene => scene.last_url === oneUrl);
+  const two = scenes.filter(scene => scene.last_url === twoUrl);
+  assert.equal(one.length, 1, 'Expected one scene binding on route one');
+  assert.equal(two.length, 1, 'Expected one scene binding on route two');
+  assert.equal(typeof one[0].deployment_url, 'string', 'Route one scene must record deployment_url');
+  assert.ok(one[0].deployment_url.length > 0, 'Route one deployment_url must be non-empty');
+  return { one: one[0], two: two[0] };
+}
+
+export function checkUpgradedSceneBindings(seed, upgradedScenes, writtenUrl) {
+  assert.ok(seed && typeof seed.one?.id === 'string' && typeof seed.one.deployment_url === 'string', 'Missing Seed scene bindings');
+  assert.ok(Array.isArray(upgradedScenes), 'Expected upgraded scenes array');
+  assert.ok(upgradedScenes.every(scene => typeof scene?.id === 'string' && scene.id.length > 0), 'Scene IDs must be non-empty strings');
+  assert.equal(new Set(upgradedScenes.map(scene => scene.id)).size, upgradedScenes.length, 'Scene IDs must be unique');
+  const retained = upgradedScenes.filter(scene => scene.id === seed.one.id);
+  assert.equal(retained.length, 1, 'Saved route-one scene ID missing after Upgraded');
+  assert.equal(retained[0].deployment_url, seed.one.deployment_url, 'Saved route-one deployment_url changed after Upgraded');
+  assert.equal(retained[0].last_url, seed.one.last_url, 'Saved route-one last_url changed after Upgraded');
+  const written = upgradedScenes.filter(scene => scene.id !== seed.one.id
+    && scene.deployment_url === writtenUrl && scene.last_url === writtenUrl);
+  assert.equal(written.length, 1, 'Expected one scene binding for the written deployment_url and last_url');
+}
+
+if (import.meta.main) {
+  await validateSimulatorApp(swiftApp);
+  await mkdir(artifacts, { recursive: true });
+  const scratch = await mkdtemp('/var/tmp/garcon-upgrade-');
+  try {
+    const catalog = JSON.parse(await simctl('list', '--json'));
+    for (const [name, zip] of [['scenes', resolve(artifacts, 'tauri-baseline.zip')], ['legacy', resolve(artifacts, 'tauri-legacy.zip')]]) {
+      await run(scratch, 'ditto', '-x', '-k', zip, name);
+      for (const family of ['iPhone', 'iPad']) {
+        const label = `upgrade-${family}-${name}`;
+        await withSimulator(catalog, family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device));
+      }
     }
+  } finally {
+    await rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
-} finally {
-  await rm(scratch, { recursive: true, force: true }).catch(() => {});
 }

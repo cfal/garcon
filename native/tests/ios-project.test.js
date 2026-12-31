@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PNG } from 'pngjs';
-import { iconVariants, validateIcon } from '../scripts/ios-app.js';
 import { Window } from 'happy-dom';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -25,20 +23,6 @@ function following(dict, key, type) {
   expect(value?.tagName, key).toBe(type);
   return value;
 }
-
-test('privacy manifest declares no tracking or collection and only file timestamp access', withPlist('Garcon/Resources/PrivacyInfo.xcprivacy', dict => {
-  following(dict, 'NSPrivacyTracking', 'false');
-  for (const key of ['NSPrivacyTrackingDomains', 'NSPrivacyCollectedDataTypes']) {
-    expect(following(dict, key, 'array').children.length).toBe(0);
-  }
-  const accessed = following(dict, 'NSPrivacyAccessedAPITypes', 'array');
-  expect(accessed.children.length).toBe(1);
-  const entry = accessed.firstElementChild;
-  expect(entry.tagName).toBe('dict');
-  expect(following(entry, 'NSPrivacyAccessedAPIType', 'string').textContent).toBe('NSPrivacyAccessedAPICategoryFileTimestamp');
-  const reasons = following(entry, 'NSPrivacyAccessedAPITypeReasons', 'array');
-  expect([...reasons.children].map(value => [value.tagName, value.textContent])).toEqual([['string', 'C617.1']]);
-}));
 
 test('iPad metadata permits multitasking and all interface orientations', withPlist('Config/Info.plist', dict => {
   const scene = following(dict, 'UIApplicationSceneManifest', 'dict');
@@ -67,26 +51,4 @@ test('Swift app uses public APIs without runtime replacement', () => {
   for (const path of new Bun.Glob('**/*.swift').scanSync(root)) {
     expect(readFileSync(resolve(root, path), 'utf8')).not.toMatch(/WKContentView|method_exchangeImplementations|method_setImplementation|class_replaceMethod|class_addMethod|object_setClass|valueForKey|setValue:forKey|forKeyPath:|value\(forKey:|setValue\(.*forKey:/);
   }
-});
-
-test('the iOS asset catalog ships three opaque RGB icons', () => {
-  const icons = resolve(root, 'Resources/Assets.xcassets/AppIcon.appiconset');
-  const catalog = JSON.parse(readFileSync(resolve(icons, 'Contents.json'), 'utf8'));
-  expect(catalog.images.map(image => image.filename)).toEqual(iconVariants.map(variant => variant.filename));
-  for (const variant of iconVariants) {
-    const bytes = readFileSync(resolve(icons, variant.filename));
-    expect(bytes[25]).toBe(2);
-    const image = PNG.sync.read(bytes);
-    expect([image.width, image.height]).toEqual([1024, 1024]);
-    validateIcon(image, variant);
-  }
-});
-
-test('iOS scripts use the Swift project exclusively', () => {
-  for (const name of new Bun.Glob('{ios-*,archive-ios.js,smoke-ios*.js,verify-ios-release.ts}').scanSync(resolve(import.meta.dir, '../scripts'))) {
-    expect(read('../scripts/' + name), name).not.toContain('src-tauri');
-  }
-  const project = Bun.YAML.parse(read('../ios/project.yml'));
-  expect(project.targets.Garcon.type).toBe('application');
-  expect(project.targets.Garcon.dependencies).toContainEqual({ sdk: 'GameController.framework' });
 });

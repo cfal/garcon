@@ -8,6 +8,13 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
+    private func tapStaticText(_ label: String, timeout: TimeInterval = 15) {
+        let text = staticText(label).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: timeout))
+        text.tap()
+    }
+
+    @MainActor
     private func submit(_ url: String, named name: String) {
         XCTAssertEqual(hittable(field("Server URL"), "URL field", timeout: 20).value as? String, url)
         XCTAssertEqual(hittable(field("Name (optional)"), "Name field", timeout: 20).value as? String, name)
@@ -17,46 +24,36 @@ final class UpgradeTests: LauncherTestCase {
     @MainActor
     private func enterLegacyURL(_ url: String) {
         let query = field("Server URL")
-        let deadline = Date().addingTimeInterval(30)
         var attempt = 0
-        while Date() < deadline {
+        let entered = poll(30) {
             if attempt > 0 {
-                hittable(staticText("Garcon"), "Garcon", kind: .text, timeout: 15).tap()
+                tapStaticText("Garcon")
                 _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
-                if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { return }
+                if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { return true }
                 hittable(button("Add Server"), "Add Server", timeout: 15).tap()
             }
-            focus(query, "URL field").typeText(url)
-            let typedDeadline = Date().addingTimeInterval(2)
-            while Date() < typedDeadline {
-                if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { break }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            }
-            if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { return }
+            hittable(query, "URL field", timeout: 20).tap()
+            hittable(query, "URL field", timeout: 15).typeText(url)
             attempt += 1
+            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url }
         }
+        XCTAssertTrue(entered)
         XCTAssertEqual(pollMatch(query, fallback: .singleMatch)?.value as? String, url)
     }
 
     @MainActor
     private func enterServer(_ url: String, named name: String) {
         enterLegacyURL(url)
-        focus(field("Name (optional)"), "Name field").typeText(name)
-        hittable(staticText("Garcon"), "Garcon", kind: .text, timeout: 20).tap()
+        hittable(field("Name (optional)"), "Name field", timeout: 20).tap()
+        hittable(field("Name (optional)"), "Name field", timeout: 20).typeText(name)
+        tapStaticText("Garcon", timeout: 20)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         submit(url, named: name)
     }
 
     @MainActor
-    private func enterNativeServer(_ url: String, named name: String) {
-        enterInitialURL(url)
-        focus(field("Name"), "Name field").typeText(name)
-        hittable(button("Connect"), "Connect", timeout: 20).tap()
-    }
-
-    @MainActor
     private func savedServer() {
-        hittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Synthetic'")), "Synthetic", timeout: 20).tap()
+        hittable(row("Synthetic"), "Synthetic", timeout: 20).tap()
     }
 
     @MainActor
@@ -99,13 +96,12 @@ final class UpgradeTests: LauncherTestCase {
         expectPage(pageLabel)
         checkScreen(route)
         hittable(button(pageLabel), pageLabel, timeout: 20).tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Synthetic'")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: 20))
         hittable(button("Cancel"), "Cancel", timeout: 15).tap()
         expectPage(pageLabel)
         XCTAssertTrue(app.staticTexts["Screen checked \(route)"].exists)
         hittable(button(pageLabel), pageLabel, timeout: 20).tap()
-        hittable(button("Add Server"), "Add Server", timeout: 20).tap()
-        enterNativeServer(writtenURL, named: "Swift saved")
+        addServer(writtenURL, named: "Swift saved", timeout: 20)
         expectPage("Restored written")
         backgroundAndTerminate()
     }

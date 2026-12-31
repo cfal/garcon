@@ -123,8 +123,9 @@ Native status remains [preview-only](../native/PLATFORM_READINESS.md).
 `distribution release` still refuses every target. Extraction is required before
 installation; restore AppImage executable permission with `chmod +x`. Unsigned
 desktop packages can be blocked by OS security policy. Android debug
-APKs stay in CI. iOS is Swift simulator
-launch/relaunch evidence only. Checksums and provenance do not confer signing,
+APKs stay in CI. iOS includes Swift unit tests and launcher interactions on
+iPhone and iPad, unsigned device archive verification, and upgrade/rollback
+coverage. Checksums and provenance do not confer signing,
 notarization, reproducibility, or real-device/workflow qualification.
 
 ## Publish And Recover

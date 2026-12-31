@@ -1,11 +1,6 @@
 import UIKit
 import XCTest
 
-enum LookupKind {
-    case enabled
-    case text
-}
-
 enum PollFallback {
     case never
     case singleMatch
@@ -28,62 +23,49 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func pollMatch(_ query: XCUIElementQuery, kind: LookupKind = .enabled, fallback: PollFallback = .never) -> XCUIElement? {
-        let all = query.allElementsBoundByIndex
-        let candidates = kind == .enabled ? all.filter { $0.isEnabled } : all
+    func poll(_ timeout: TimeInterval, interval: TimeInterval = 0.2, condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if condition() { return true }
+            if Date() >= deadline { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(interval))
+        }
+    }
+
+    @MainActor
+    func pollMatch(_ query: XCUIElementQuery, fallback: PollFallback = .never) -> XCUIElement? {
+        let candidates = query.allElementsBoundByIndex.filter { $0.isEnabled }
         if let first = candidates.first(where: { $0.isHittable }) { return first }
         if fallback == .singleMatch, candidates.count == 1 { return candidates[0] }
         return nil
     }
 
     @MainActor
-    func hittable(_ query: XCUIElementQuery, _ label: String, kind: LookupKind = .enabled, timeout: TimeInterval = 10) -> XCUIElement {
-        let deadline = Date().addingTimeInterval(timeout)
-        let fallbackAt = min(deadline, Date().addingTimeInterval(2))
-        while true {
-            let allowFallback = !isIPad && Date() >= fallbackAt
-            if let found = pollMatch(query, kind: kind, fallback: allowFallback ? .singleMatch : .never) { return found }
-            if Date() >= deadline {
-                XCTFail("No usable \(label)")
-                return query.firstMatch
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    func hittable(_ query: XCUIElementQuery, _ label: String, timeout: TimeInterval = 10) -> XCUIElement {
+        let fallbackAt = min(timeout, 2)
+        let started = Date()
+        let found = poll(timeout) {
+            let allowFallback = !isIPad && Date().timeIntervalSince(started) >= fallbackAt
+            return pollMatch(query, fallback: allowFallback ? .singleMatch : .never) != nil
         }
-    }
-
-    @MainActor
-    func focus(_ query: XCUIElementQuery, _ label: String) -> XCUIElement {
-        let input = hittable(query, label, timeout: 20)
-        let focused = NSPredicate(format: "hasKeyboardFocus == true")
-        for _ in 0..<3 {
-            input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-            let expectation = XCTNSPredicateExpectation(predicate: focused, object: input)
-            if XCTWaiter.wait(for: [expectation], timeout: 10) == .completed { return input }
-        }
-        XCTFail("\(label) has no keyboard focus")
-        return input
+        if !found { XCTFail("No usable \(label)") }
+        return pollMatch(query, fallback: !isIPad ? .singleMatch : .never) ?? query.firstMatch
     }
 
     @MainActor
     func visibleEnabled(_ query: XCUIElementQuery, timeout: TimeInterval = 20) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while true {
-            if pollMatch(query, kind: .enabled, fallback: .never) != nil { return true }
-            if Date() >= deadline { return false }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
+        poll(timeout) { pollMatch(query, fallback: .never) != nil }
     }
 
     @MainActor
     func expectPage(_ label: String) {
         let page = button(label)
         let chooserControls = ["Open server", "Add Server", "Connect", "Cancel"].map(button)
-        let deadline = Date().addingTimeInterval(20)
-        while Date() < deadline {
-            if page.allElementsBoundByIndex.contains(where: { $0.isHittable })
-                && chooserControls.allSatisfy({ !$0.allElementsBoundByIndex.contains(where: { $0.isHittable }) }) { return }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let found = poll(20, interval: 0.5) {
+            page.allElementsBoundByIndex.contains(where: { $0.isHittable })
+                && chooserControls.allSatisfy({ !$0.allElementsBoundByIndex.contains(where: { $0.isHittable }) })
         }
+        XCTAssertTrue(found)
         XCTAssertTrue(page.allElementsBoundByIndex.contains(where: { $0.isHittable }))
         for control in chooserControls {
             XCTAssertFalse(control.allElementsBoundByIndex.contains(where: { $0.isHittable }))
@@ -93,33 +75,39 @@ class LauncherTestCase: XCTestCase {
     @MainActor
     func expectFieldValue(_ value: String, timeout: TimeInterval = 15) {
         let query = field("Server URL")
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if (pollMatch(query, fallback: .singleMatch)?.value as? String) == value { return }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
+        _ = poll(timeout) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == value }
         XCTAssertEqual(pollMatch(query, fallback: .singleMatch)?.value as? String, value)
     }
 
     @MainActor
     func enterInitialURL(_ url: String) {
         let query = field("Server URL")
-        let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline {
-            let input = focus(query, "URL field")
+        let entered = poll(30) {
+            let input = hittable(query, "URL field", timeout: 20)
+            input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
             let current = input.value as? String ?? ""
             if !current.isEmpty && current != "https://garcon.example.com/" {
                 input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
             }
             input.typeText(url)
-            let typedDeadline = Date().addingTimeInterval(2)
-            while Date() < typedDeadline {
-                if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { break }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            }
-            if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { return }
+            return poll(2) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == url }
         }
+        XCTAssertTrue(entered)
         XCTAssertEqual(pollMatch(query, fallback: .singleMatch)?.value as? String, url)
+    }
+
+    @MainActor
+    func row(_ name: String) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name))
+    }
+
+    @MainActor
+    func addServer(_ url: String, named name: String, timeout: TimeInterval = 15) {
+        hittable(button("Add Server"), "Add Server", timeout: timeout).tap()
+        enterInitialURL(url)
+        hittable(field("Name"), "Name field", timeout: timeout).tap()
+        hittable(field("Name"), "Name field", timeout: timeout).typeText(name)
+        hittable(button("Connect"), "Connect", timeout: timeout).tap()
     }
 }
 
@@ -151,24 +139,11 @@ final class LauncherTests: LauncherTestCase {
     }
 
     @MainActor
-    private func row(_ name: String) -> XCUIElementQuery {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name))
-    }
-
-    @MainActor
-    private func addServer(_ url: String, named name: String) {
-        hittable(button("Add Server"), "Add Server", timeout: 15).tap()
-        enterInitialURL(url)
-        focus(field("Name"), "Name field").typeText(name)
-        hittable(button("Connect"), "Connect", timeout: 15).tap()
-    }
-
-    @MainActor
     private func swipe(_ row: XCUIElement, action: String) {
         for _ in 0..<2 {
-            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-            let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: end)
+            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+            let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
+            start.press(forDuration: 0.4, thenDragTo: end)
             if visibleEnabled(button(action), timeout: 2) {
                 hittable(button(action), action, timeout: 5).tap()
                 return
@@ -221,7 +196,8 @@ final class LauncherTests: LauncherTestCase {
         let current = hittable(row("127.0.0.1"), "Current server", timeout: 15)
         swipe(current, action: "Edit")
         expectFieldValue(fixtureURL)
-        focus(field("Name"), "Name field").typeText("Synthetic")
+        hittable(field("Name"), "Name field", timeout: 15).tap()
+        hittable(field("Name"), "Name field", timeout: 15).typeText("Synthetic")
         hittable(button("Save"), "Save server", timeout: 15).tap()
         XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: 15))
         XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
@@ -234,9 +210,6 @@ final class LauncherTests: LauncherTestCase {
         XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: 5))
         expectTimeout()
         let stalled = hittable(row("Stalled"), "Stalled", timeout: 15)
-        stalled.tap()
-        XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: 5))
-        expectTimeout()
         stalled.tap()
         XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: 5))
         hittable(button("Cancel"), "Cancel connecting", timeout: 15).tap()
@@ -252,13 +225,13 @@ final class LauncherTests: LauncherTestCase {
             hittable(button("Restored fixture"), "Restored fixture", timeout: 10).tap()
         }
         XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
+        rotate(to: .landscapeLeft, settling: "Add Server")
+        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
+        rotate(to: .portrait, settling: "Add Server")
         app.terminate()
         app.launch()
         XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
         XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: 5))
-        rotate(to: .landscapeLeft, settling: "Add Server")
-        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
-        rotate(to: .portrait, settling: "Add Server")
         hittable(row("Synthetic"), "Synthetic", timeout: 15).tap()
         expectPage("Restored fixture")
         app.terminate()

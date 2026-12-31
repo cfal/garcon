@@ -2,13 +2,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { PNG } from 'pngjs';
+import { bundle, plist, run, version } from './ios-device';
 
-export const bundleId = 'com.garconcode.garcon';
-const marketingIcon = 'AppIcon-512@2x.png';
+export const bundleId = bundle;
 
 export const iconVariants = [
   {
-    filename: marketingIcon,
+    filename: 'AppIcon-512@2x.png',
     background: [255, 255, 255],
     left: [0, 86, 77],
     right: [7, 151, 106],
@@ -54,25 +54,6 @@ export function validateSimulatorMetadata(info, version) {
   }
 }
 
-function iconCatalog(root) {
-  const directory = resolve(root, 'ios/Garcon/Resources/Assets.xcassets/AppIcon.appiconset');
-  return { directory, contents: JSON.parse(readFileSync(resolve(directory, 'Contents.json'), 'utf8')) };
-}
-
-function iconEntry(variant) {
-  const entry = {
-    filename: variant.filename,
-    idiom: 'universal',
-    platform: 'ios',
-    size: '1024x1024',
-  };
-  if (variant.appearances) entry.appearances = variant.appearances;
-  return entry;
-}
-
-const iconImages = iconVariants.map(iconEntry);
-const iconFilenames = new Set(iconImages.map(image => image.filename));
-
 function matchesColor(data, offset, expected) {
   return Math.abs(data[offset] - expected[0]) <= 2
     && Math.abs(data[offset + 1] - expected[1]) <= 2
@@ -107,14 +88,21 @@ export function validateIcon(pixels, variant) {
 }
 
 export function checkIconCatalog(root) {
-  const catalog = iconCatalog(root);
-  if (!isDeepStrictEqual(catalog.contents.images, iconImages)) throw new Error('Expected the Single Size iOS icon catalog');
-  const pngs = readdirSync(catalog.directory).filter(name => name.endsWith('.png'));
-  if (pngs.length !== iconFilenames.size || pngs.some(name => !iconFilenames.has(name))) {
+  const directory = resolve(root, 'ios/Garcon/Resources/Assets.xcassets/AppIcon.appiconset');
+  const contents = JSON.parse(readFileSync(resolve(directory, 'Contents.json'), 'utf8'));
+  const images = iconVariants.map(variant => {
+    const entry = { filename: variant.filename, idiom: 'universal', platform: 'ios', size: '1024x1024' };
+    if (variant.appearances) entry.appearances = variant.appearances;
+    return entry;
+  });
+  if (!isDeepStrictEqual(contents.images, images)) throw new Error('Expected the Single Size iOS icon catalog');
+  const filenames = new Set(images.map(image => image.filename));
+  const pngs = readdirSync(directory).filter(name => name.endsWith('.png'));
+  if (pngs.length !== filenames.size || pngs.some(name => !filenames.has(name))) {
     throw new Error('Unexpected legacy iOS icon PNG');
   }
   for (const variant of iconVariants) {
-    const path = resolve(catalog.directory, variant.filename);
+    const path = resolve(directory, variant.filename);
     const bytes = readFileSync(path);
     if (bytes[25] !== 2 || bytes.readUInt32BE(16) !== 1024 || bytes.readUInt32BE(20) !== 1024) {
       throw new Error(`Unexpected iOS marketing icon: ${variant.filename}`);
@@ -125,15 +113,10 @@ export function checkIconCatalog(root) {
 
 if (import.meta.main) checkIconCatalog(resolve(import.meta.dir, '..'));
 
-export async function validateSimulatorApp(app, root) {
-  checkIconCatalog(root);
-  const result = Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', resolve(app, 'Info.plist')]);
-  if (result.exitCode !== 0) throw new Error('Unable to read simulator Info.plist');
-  const version = (await Bun.file(resolve(root, '../package.json')).json()).version;
-  validateSimulatorMetadata(JSON.parse(result.stdout.toString()), version);
-  const executable = resolve(app, 'Garcon');
-  const build = Bun.spawnSync(['xcrun', 'vtool', '-show-build', executable]);
-  if (build.exitCode !== 0 || !/platform IOSSIMULATOR\b/.test(build.stdout.toString()) || /platform IOS\b/.test(build.stdout.toString())) {
+export async function validateSimulatorApp(app) {
+  validateSimulatorMetadata(plist(resolve(app, 'Info.plist')), version);
+  const build = run('xcrun', 'vtool', '-show-build', resolve(app, 'Garcon'));
+  if (!/platform IOSSIMULATOR\b/.test(build) || /platform IOS\b/.test(build)) {
     throw new Error('Garcon executable is not an iOS simulator binary');
   }
 }

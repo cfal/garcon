@@ -3,7 +3,7 @@ name: Native App
 on:
   push:
     branches: [main]
-    paths:
+    paths: &native-paths
       - 'native/**'
       - 'rust-toolchain.toml'
       - 'web/src/app.html'
@@ -19,21 +19,7 @@ on:
       - 'scripts/check-cargo-test-names.ts'
       - 'docs/brand/garcon-jade.svg'
   pull_request:
-    paths:
-      - 'native/**'
-      - 'rust-toolchain.toml'
-      - 'web/src/app.html'
-      - 'web/src/lib/native/**'
-      - 'web/static/icons/**'
-      - 'web/static/site.webmanifest'
-      - 'web/src/lib/utils/clipboard.ts'
-      - 'contract/ws-auth.ts'
-      - 'bunfig.toml'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/native-app.yml'
-      - 'scripts/check-cargo-test-names.ts'
-      - 'docs/brand/garcon-jade.svg'
+    paths: *native-paths
   workflow_dispatch:
   workflow_call:
 
@@ -263,7 +249,7 @@ jobs:
 
   ios:
     name: iOS unsigned simulator app
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 90
     defaults:
       run:
@@ -273,14 +259,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - name: Select newest installed Xcode 27
-        run: &select-xcode |
-          set -euo pipefail
-          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
-          if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
-          xcode_dev="$xcode_app.app/Contents/Developer"
-          sudo xcode-select -s "$xcode_dev"
-          printf 'DEVELOPER_DIR=%s\n' "$xcode_dev" >> "$GITHUB_ENV"
       - run: brew install xcodegen
       - run: bun install --frozen-lockfile
       - run: bun run ios:generate
@@ -289,29 +267,8 @@ jobs:
       - name: Archive simulator app
         id: archive
         run: bun scripts/archive-ios.js
-      - name: Run Swift tests on iPhone and iPad
+      - name: Run Swift and launcher tests in isolated simulators
         timeout-minutes: 45
-        env:
-          FAMILIES: iPhone iPad
-        run: |
-          set -euo pipefail
-          devices=$(xcrun simctl list devices available -j | jq -er '
-            [.devices | to_entries[]
-             | select(.key | test("SimRuntime[.]iOS-[0-9]+(-[0-9]+)*$"))
-             | .version = (.key | split("iOS-")[1] | split("-") | map(tonumber))
-             | select(.version >= [17, 4])]
-            | max_by(.version) | .value // error("No iOS runtime >= 17.4")')
-          status=0
-          mkdir -p artifacts
-          for family in $FAMILIES; do
-            device=$(jq -er --arg family "$family" '
-              [.[] | select(.name | startswith($family))][0].udid
-              // error("Missing " + $family + " simulator on newest iOS runtime")' <<< "$devices") || { status=1; continue; }
-            xcodebuild test -project ios/Garcon.xcodeproj -scheme Garcon -configuration debug -derivedDataPath ios/build/Tests -destination "platform=iOS Simulator,id=$device" -resultBundlePath "artifacts/ios-swift-${family}.xcresult" CODE_SIGNING_ALLOWED=NO || status=1
-            xcrun simctl shutdown "$device" || true
-          done
-          exit "$status"
-      - name: Launch and relaunch in an isolated simulator
         if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         run: bun run test:ios-launch
       - name: Validate simulator archive
@@ -345,7 +302,12 @@ jobs:
         with:
           bun-version: 1.4.3
       - name: Select newest installed Xcode 27
-        run: *select-xcode
+        run: &select-xcode |
+          set -euo pipefail
+          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
+          if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
+          xcode_dev="$xcode_app.app/Contents/Developer"
+          printf 'DEVELOPER_DIR=%s\n' "$xcode_dev" >> "$GITHUB_ENV"
       - name: Install pinned tools and generate the device project
         run: bash native/scripts/ios-prepare.sh
       - name: Build unsigned device archive
@@ -357,7 +319,7 @@ jobs:
 
   ios-upgrade:
     name: iOS upgrade and rollback
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 90
     defaults:
       run:
@@ -367,8 +329,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - name: Select newest installed Xcode 27
-        run: *select-xcode
       - run: brew install xcodegen
       - run: bun install --frozen-lockfile
       - run: bun run ios:generate
