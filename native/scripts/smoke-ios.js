@@ -8,12 +8,11 @@ const app = findSimulatorApp(root);
 
 await validateSimulatorApp(app);
 await mkdir(artifacts, { recursive: true });
-const catalog = JSON.parse(await simctl('list', '--json'));
 const cwd = await mkdtemp(resolve(artifacts, 'launcher-'));
 try {
   await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
   await run(cwd, 'xcodegen', 'generate');
-  await withSimulators(catalog, async (device, family) => {
+  await withSimulators(async (device, family) => {
     await runSwiftTests(device, family);
     await simctl('uninstall', device, bundleId);
     await simctl('install', device, app);

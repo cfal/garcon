@@ -29,15 +29,21 @@ export const iconVariants = [
   },
 ];
 
-export function chooseSimulator(catalog, family = 'iPhone') {
-  const runtime = catalog.runtimes.filter(item => {
+function simulatorRuntime(catalog) {
+  return catalog.runtimes.filter(item => {
     const [major, minor = 0] = item.version.split('.').map(Number);
     return item.isAvailable && item.identifier.includes('.iOS-') && (major > 17 || (major === 17 && minor >= 4));
   }).sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
-  if (!runtime) throw new Error('No supported iOS simulator runtime installed');
+}
+
+export function chooseSimulator(catalog, family = 'iPhone') {
+  const runtime = simulatorRuntime(catalog);
+  if (!runtime) throw new Error('No supported iOS simulator runtime installed (runtime none, 0 supported device types)');
   const deviceType = catalog.devicetypes.find(item => item.name.startsWith(family)
     && runtime.supportedDeviceTypes?.some(supported => supported.identifier === item.identifier));
-  if (!deviceType) throw new Error(`No compatible ${family} simulator device type`);
+  if (!deviceType) {
+    throw new Error(`No compatible ${family} simulator device type (runtime ${runtime.identifier}, ${runtime.supportedDeviceTypes?.length ?? 0} supported device types)`);
+  }
   return { runtime: runtime.identifier, deviceType: deviceType.identifier };
 }
 

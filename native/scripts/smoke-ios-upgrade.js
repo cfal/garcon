@@ -138,7 +138,6 @@ if (import.meta.main) {
   await mkdir(artifacts, { recursive: true });
   const scratch = await mkdtemp('/var/tmp/garcon-upgrade-');
   try {
-    const catalog = JSON.parse(await simctl('list', '--json'));
     const project = resolve(scratch, 'launcher');
     await cp(resolve(root, 'tests/ios'), project, { recursive: true });
     await run(project, 'xcodegen', 'generate');
@@ -146,7 +145,7 @@ if (import.meta.main) {
       await run(scratch, 'ditto', '-x', '-k', zip, name);
       for (const family of ['iPhone', 'iPad']) {
         const label = `upgrade-${family}-${name}`;
-        await withSimulator(catalog, family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device, project));
+        await withSimulator(family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device, project));
       }
     }
   } finally {

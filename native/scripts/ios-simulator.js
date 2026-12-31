@@ -43,9 +43,20 @@ async function warmUpWebKit(device) {
     },
   });
   try {
-    await simctl('openurl', device, `http://127.0.0.1:${server.port}/`);
-    for (let second = 0; second < 480 && !loaded; second++) await Bun.sleep(1000);
-    assert.ok(loaded, 'Simulator WebKit did not load a page');
+    let openError;
+    const open = async () => {
+      try {
+        await simctlWithTimeout(cleanupTimeout, 'openurl', device, `http://127.0.0.1:${server.port}/`);
+      } catch (error) {
+        openError = error;
+      }
+    };
+    await open();
+    for (let second = 0; second < 480 && !loaded; second++) {
+      if (second > 0 && second % 60 === 0) await open();
+      await Bun.sleep(1000);
+    }
+    assert.ok(loaded, `Simulator WebKit did not load a page${openError ? `: ${openError.message}` : ''}`);
   } finally {
     await simctlWithTimeout(cleanupTimeout, 'terminate', device, 'com.apple.mobilesafari').catch(() => {});
     console.log(`WebKit warm-up took ${Date.now() - started}ms`);
@@ -53,12 +64,32 @@ async function warmUpWebKit(device) {
   }
 }
 
-export async function withSimulator(catalog, family, label, exercise) {
+async function chooseDevice(family) {
+  let failure;
+  for (let attempt = 0; attempt <= 12; attempt++) {
+    const catalog = JSON.parse(await simctl('list', '--json'));
+    try {
+      return chooseSimulator(catalog, family);
+    } catch (error) {
+      failure = error;
+    }
+    if (attempt < 12) await Bun.sleep(5000);
+  }
+  throw failure;
+}
+
+export async function withSimulator(family, label, exercise) {
   await mkdir(artifacts, { recursive: true });
-  const { runtime, deviceType } = chooseSimulator(catalog, family);
-  const device = await simctl('create', label, deviceType, runtime);
+  const { runtime, deviceType } = await chooseDevice(family);
+  let device = await simctl('create', label, deviceType, runtime);
   try {
-    await simctl('boot', device);
+    try {
+      await simctl('boot', device);
+    } catch {
+      await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
+      device = await simctl('create', label, deviceType, runtime);
+      await simctl('boot', device);
+    }
     await simctl('bootstatus', device, '-b');
     await warmUpWebKit(device);
     await exercise(device);
@@ -81,11 +112,11 @@ export async function runSwiftTests(device, family) {
   requirePassedTests(result, `GarconTests ${family}`);
 }
 
-export async function withSimulators(catalog, exercise) {
+export async function withSimulators(exercise) {
   const failures = [];
   for (const family of ['iPhone', 'iPad']) {
     try {
-      await withSimulator(catalog, family, `ios-${family}`, device => exercise(device, family));
+      await withSimulator(family, `ios-${family}`, device => exercise(device, family));
     } catch (error) {
       failures.push(error);
       console.error(`${family}: ${error}`);
@@ -116,6 +147,5 @@ export async function runUITest(cwd, device, test, result, environment = {}) {
 }
 
 if (import.meta.main) {
-  const catalog = JSON.parse(await simctl('list', '--json'));
-  await withSimulators(catalog, runSwiftTests);
+  await withSimulators(runSwiftTests);
 }
