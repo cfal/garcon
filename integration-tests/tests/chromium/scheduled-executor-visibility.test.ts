@@ -3,6 +3,7 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { setViewportAndFit } from '../../support/viewport-fit.js';
 import type { ScheduledPromptTarget } from '../../../contract/scheduled-prompts.js';
 
 for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -97,9 +98,8 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await browserExpect(browser.getByRole('button', { name: 'Select this directory', exact: true })).toBeEnabled();
       expect(await browser.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await capture('mobile-directory');
-      await page.setViewportSize({ width: 320, height: 740 });
+      await setViewportAndFit(page, browser, { width: 320, height: 740 });
       await browserExpect(browserPill).toBeVisible();
-      expect(await browser.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await browser.getByRole('button', { name: 'Cancel', exact: true }).click();
       await browserExpect(selector).toHaveCount(executionBackend === 'local' ? 0 : 1);
       await editor.getByRole('button', { name: 'Back to scheduled prompts', exact: true }).click();

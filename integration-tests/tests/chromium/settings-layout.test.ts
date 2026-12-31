@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { setViewportAndFit } from '../../support/viewport-fit.js';
 
 test('settings navigation and host sections fit desktop and mobile dialogs', async () => {
   await withChromiumFixture('settings-layout', async ({ page, integration, assertNoBrowserErrors }, phase) => {
@@ -61,12 +62,11 @@ test('new-chat executor and project fields have matching heights', async () => {
     const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
     await mkdir(artifacts, { recursive: true });
     for (const width of [1440, 768, 390, 320]) {
-      await page.setViewportSize({ width, height: 900 });
+      await setViewportAndFit(page, dialog, { width, height: 900 });
       const pickerRect = (await picker.boundingBox())!;
       const projectRect = (await project.boundingBox())!;
       expect(pickerRect.height).toBe(projectRect.height);
       expect(pickerRect.x + pickerRect.width <= projectRect.x || pickerRect.y + pickerRect.height <= projectRect.y).toBe(true);
-      await browserExpect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await page.screenshot({ path: join(artifacts, `new-chat-fields-${width}.png`) });
     }
     assertNoBrowserErrors();
