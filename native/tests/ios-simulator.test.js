@@ -146,22 +146,16 @@ test.skipIf(process.platform === 'win32')('simulator warm-up ignores a failed op
   expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(2);
 }, 30_000);
 
-test.skipIf(process.platform === 'win32')('simulator warm-up stops sleeping as soon as the page loads', () => {
-  const xcrun = simulatorStub();
-  const { code, output, calls } = withFakeTools({ xcrun }, `(async () => {
-  let sleeps = 0;
-  const originalSleep = Bun.sleep;
-  Bun.sleep = async ms => {
-    sleeps++;
-    await originalSleep(ms);
-  };
-  await withSimulator('iPad', 'synthetic', async () => { console.log('EXERCISED'); });
-  console.log('SLEEPS ' + sleeps);
-})()`, { CALLS: 'calls', CATALOG_JSON: catalog });
+test.skipIf(process.platform === 'win32')('simulator warm-up continues as soon as the page loads', () => {
+  const xcrun = simulatorStub({ 'openurl)': `printf '%s' "$4" > url ;;` });
+  const { code, output, calls } = withFakeTools({ xcrun }, `${fakeClock}const sleep = Bun.sleep;
+Bun.sleep = async ms => {
+  await sleep(ms);
+  if (Date.now() >= 5000) await fetch(process.getBuiltinModule('node:fs').readFileSync('url', 'utf8') + 'loaded');
+};
+await withSimulator('iPad', 'synthetic', async () => { console.log('EXERCISED AT ' + Date.now()); })`, { CALLS: 'calls', CATALOG_JSON: catalog });
   expect(code, output).toBe(0);
-  expect(output).toContain('EXERCISED');
-  expect(output).toContain('simctl openurl exited 0');
-  expect(output).toContain('SLEEPS 0');
+  expect(output).toContain('EXERCISED AT 5000');
   expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(1);
 }, 30_000);
 
