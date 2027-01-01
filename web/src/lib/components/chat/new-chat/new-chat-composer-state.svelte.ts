@@ -4,11 +4,7 @@ import {
 	ComposerSnippetController,
 	type SnippetCommand,
 } from '$lib/chat/composer/composer-snippet-controller.js';
-import {
-	applySnippetTriggerReplacement,
-	findSnippetTrigger,
-	type SnippetTrigger,
-} from '$lib/chat/composer/snippet-trigger.js';
+import { findSnippetTrigger, type SnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
 import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
 import type { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte.js';
 import type { NewChatPromptDraft } from '$lib/chat/new-chat/new-chat-prompt-draft';
@@ -34,13 +30,6 @@ export class NewChatComposerState {
 	readonly expansionLayer: Attachment<HTMLElement>;
 	readonly editor = new NewChatComposerEditorState();
 	readonly refinement: ReturnType<typeof createNewChatPromptRefinementController>;
-	get draftScripts(): readonly NamedPreamble[] {
-		return this.form.scripts;
-	}
-
-	set draftScripts(value: readonly NamedPreamble[]) {
-		this.form.scripts = value;
-	}
 	readonly #markdownState: NewChatMarkdownState;
 	#interactionGeneration = $state(0);
 
@@ -243,9 +232,8 @@ export class NewChatComposerState {
 		return this.conversationInput && this.options.executors.supportsScripts(this.form.executorId);
 	}
 
-	get attachedScripts(): NamedPreamble[] {
-		if (!this.#scriptsSupported) return [];
-		return this.draftScripts.map((item) => ({ id: item.id, name: item.name }));
+	get attachedScripts(): readonly NamedPreamble[] {
+		return this.#scriptsSupported ? this.form.scripts : [];
 	}
 
 	get selectionCount(): number | undefined {
@@ -260,24 +248,18 @@ export class NewChatComposerState {
 
 	attachScriptFromPalette = (script: PaletteItem): void => {
 		this.#addScript(script);
-		this.expansion.removeTrigger(this.palette);
+		const { trigger } = this.palette;
+		this.palette.complete();
+		if (trigger) void this.expansion.removeTrigger(trigger);
 	};
 
 	detachScript(id: string): void {
-		this.draftScripts = this.draftScripts.filter((item) => item.id !== id);
+		this.form.scripts = this.form.scripts.filter((item) => item.id !== id);
 	}
 
-	clearDraftScripts(): void {
-		this.draftScripts = [];
-	}
-
-	mergeDraftScriptIds(base: readonly PreambleId[]): PreambleId[] {
-		const merged = [...base];
-		if (!this.#scriptsSupported) return merged;
-		for (const item of this.draftScripts) {
-			if (!merged.some((id) => preambleCatalogId(id) === item.id)) merged.push(item.id);
-		}
-		return merged;
+	get preambleIdsWithScripts(): PreambleId[] {
+		const added = this.attachedScripts.filter((item) => !this.hasPreamble(item.id));
+		return [...this.#preambleIds, ...added.map((item) => item.id)];
 	}
 
 	async finishPaletteSelection(
@@ -285,26 +267,13 @@ export class NewChatComposerState {
 		trigger: SnippetTrigger | null,
 		caret?: number,
 	): Promise<void> {
-		if (saved) {
-			const selected = this.#preambleIds;
-			this.draftScripts = this.draftScripts.filter(
-				(item) => !selected.some((id) => preambleCatalogId(id) === item.id),
-			);
-			if (trigger) {
-				const replacement = applySnippetTriggerReplacement(
-					this.form.firstMessage,
-					trigger,
-					trigger.words ?? '',
-				);
-				this.form.firstMessage = replacement.text;
-				caret = replacement.caret;
-			}
-		}
+		if (saved)
+			this.form.scripts = this.form.scripts.filter((item) => !this.hasPreamble(item.id));
 		await tick();
-		const input = this.textarea;
-		if (!input) return;
-		input.focus({ preventScroll: true });
-		if (caret !== undefined) input.setSelectionRange(caret, caret);
+		this.textarea?.focus({ preventScroll: true });
+		await (saved && trigger
+			? this.expansion.removeTrigger(trigger)
+			: this.#settleAfterSnippet(caret));
 	}
 
 	get #preambleIds(): readonly PreambleId[] {
@@ -318,8 +287,8 @@ export class NewChatComposerState {
 
 	#addScript = (script: PaletteItem): void => {
 		if (this.hasPreamble(script.id)) return;
-		if (this.draftScripts.some((item) => item.id === script.id)) return;
-		this.draftScripts = [...this.draftScripts, { id: script.id, name: script.title }];
+		if (this.form.scripts.some((item) => item.id === script.id)) return;
+		this.form.scripts = [...this.form.scripts, { id: script.id, name: script.title }];
 	};
 
 	expandCommand(command: SnippetCommand): Promise<void> {

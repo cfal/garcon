@@ -94,7 +94,7 @@ export class AppShellStore {
 	#sidebarSearch = createActionSignal();
 	#scheduledPromptReturnFocus: (() => void) | null = null;
 	#preamblesReturnFocus: (() => void) | null = null;
-	#chatPreambleSelectionSettled: ((saved: boolean, selectedIds?: readonly string[]) => void) | null = null;
+	#chatPreambleSelectionSettled: ((savedIds?: readonly string[]) => void) | null = null;
 	#permissionTargetToken = 0;
 	#settingsDiscardToken = 0;
 	#pendingSettingsDiscardAction: (() => void) | null = null;
@@ -282,19 +282,18 @@ export class AppShellStore {
 	openChatPreambleSelection(
 		chatId: string,
 		transcriptViewId: string,
-		onSettled?: (saved: boolean, selectedIds?: readonly string[]) => void,
+		onSettled?: (savedIds?: readonly string[]) => void,
 	): void {
-		this.#chatPreambleSelectionSettled?.(false);
+		this.#chatPreambleSelectionSettled?.();
 		this.#chatPreambleSelectionSettled = onSettled ?? null;
 		this.chatPreambleSelectionTarget = { chatId, transcriptViewId };
 	}
 
-	closeChatPreambleSelection(saved = false, selectedIds?: readonly string[]): void {
+	closeChatPreambleSelection(savedIds?: readonly string[]): void {
 		const onSettled = this.#chatPreambleSelectionSettled;
 		this.#chatPreambleSelectionSettled = null;
 		this.chatPreambleSelectionTarget = null;
-		if (selectedIds === undefined) onSettled?.(saved);
-		else onSettled?.(saved, selectedIds);
+		onSettled?.(savedIds);
 	}
 
 	setSettingsTab(tab: string): void {

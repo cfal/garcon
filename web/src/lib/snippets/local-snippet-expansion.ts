@@ -3,7 +3,6 @@ import {
 	expandScheduledSnippetTemplate,
 	expandSnippetTemplate,
 	ScheduledSnippetBoundaryError,
-	SnippetExpansionError,
 } from '$shared/snippet-template';
 import {
 	SNIPPET_ARGUMENTS_MAX_LENGTH,
@@ -46,13 +45,13 @@ export function isPromptSelectionStale(
 ): boolean {
 	if (
 		response &&
-		(response.sourceId !== item.id || !sameTimestamp(response.sourceUpdatedAt, item.updatedAt))
+		(response.sourceId !== item.id || !sameTimestamp(response.sourceUpdatedAt, item.preamble.updatedAt))
 	) {
 		return true;
 	}
 	if (!catalog.hasLoaded) return true;
 	const current = catalog.preambles.find((entry) => entry.id === item.id);
-	return !current || current.updatedAt !== item.updatedAt;
+	return !current || current.updatedAt !== item.preamble.updatedAt;
 }
 
 function collectActiveVariables<Variable extends string>(
@@ -97,7 +96,7 @@ export function tryExpandSelectablePromptLocally(
 		return { kind: 'fallback' };
 	}
 	const argumentValue =
-		argumentsInput.type === 'default' ? item.defaultArguments : argumentsInput.value;
+		argumentsInput.type === 'default' ? (item.preamble.defaultArguments ?? '') : argumentsInput.value;
 	try {
 		const expandedText =
 			mode.kind === 'scheduled'
@@ -116,7 +115,7 @@ export function tryExpandSelectablePromptLocally(
 		}
 		return { kind: 'expanded', expandedText };
 	} catch (error) {
-		if (error instanceof SnippetExpansionError || error instanceof TemplateExpansionTooLongError) {
+		if (error instanceof TemplateExpansionTooLongError) {
 			return { kind: 'error', message: m.prompts_expanded_too_long() };
 		}
 		if (error instanceof ScheduledSnippetBoundaryError) {

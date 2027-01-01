@@ -52,7 +52,6 @@ export class ScheduledPromptSnippets {
 	}
 
 	async insert(item: PaletteItem, argumentsText: string): Promise<SnippetInsertionResult> {
-		if (item.source !== 'prompt') return 'failed';
 		if (this.expansion.pending) return 'failed';
 		const key = this.options.interactionKey;
 		const source = this.options.prompt;

@@ -22,7 +22,6 @@
 		draftIds,
 		projection = null,
 		choice = { mode: 'defaults' },
-		defaultsIds = draftIds,
 		previewLoading = false,
 		canLoadAutomaticPreview = true,
 		onMove = () => undefined,
@@ -45,13 +44,12 @@
 		draftIds: readonly PreambleId[];
 		projection?: PreambleSelectionProjection | null;
 		choice?: { mode: 'defaults' } | { mode: 'explicit'; orderedPreambleIds: readonly PreambleId[] };
-		defaultsIds?: readonly PreambleId[];
 		previewLoading?: boolean;
 		canLoadAutomaticPreview?: boolean;
 		onMove?: (id: PreambleId, direction: 'up' | 'down') => void;
 		onRemove?: (id: PreambleId) => void;
 		onAdd?: (id: PreambleId) => void;
-		onClose?: () => void;
+		onClose?: (applied: boolean) => void;
 		onApplyExplicit?: (ids: readonly PreambleId[]) => void;
 		onApplyDefaults?: () => void;
 		onLoadAutomaticPreview?: () => Promise<PreambleSelectionPreviewResponse>;
@@ -86,7 +84,6 @@
 	<NewChatPreamblePicker
 		open={pickerOpen}
 		{choice}
-		{defaultsIds}
 		{previewLoading}
 		{canLoadAutomaticPreview}
 		{projection}

@@ -1,5 +1,8 @@
 use garcon_cases::{CaseError, text, unknown};
-use garcon_contract::{snippet_template::*, template_tokens::RuntimeTemplateValues};
+use garcon_contract::{
+    snippet_template::*,
+    template_tokens::{RuntimeTemplateValues, TemplateExpansionError},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -11,10 +14,6 @@ struct TemplateValues {
     arguments: String,
     project_path: String,
     context: Option<RuntimeTemplateValues>,
-}
-
-fn expansion_error(error: SnippetExpansionError) -> Value {
-    json!({"$":"error", "name":"SnippetExpansionError", "message":error.to_string(), "properties":{}})
 }
 
 fn boundary_error(error: ScheduledSnippetBoundaryError) -> Value {
@@ -59,7 +58,6 @@ fn snippet_template_cases_match() {
                         &input.project_path,
                     )
                 }
-                "new SnippetExpansionError" => return Ok(expansion_error(SnippetExpansionError)),
                 "new ScheduledSnippetBoundaryError" => {
                     return Ok(boundary_error(ScheduledSnippetBoundaryError));
                 }
@@ -67,7 +65,9 @@ fn snippet_template_cases_match() {
             };
             Ok(match result {
                 Ok(value) => json!(value),
-                Err(SnippetTemplateError::ExpansionTooLong(error)) => expansion_error(error),
+                Err(SnippetTemplateError::Template(TemplateExpansionError::TooLong(error))) => {
+                    super::template_tokens::out_of_space(error)
+                }
                 Err(SnippetTemplateError::Boundary(error)) => boundary_error(error),
                 Err(SnippetTemplateError::Template(error)) => {
                     json!({"$":"error", "name":"TypeError", "message":error.to_string(), "properties":{}})

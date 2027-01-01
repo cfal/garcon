@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{bun::bun_fixtures, helpers::recorded_cases};
 
-fn out_of_space(error: TemplateExpansionTooLongError) -> Value {
+pub(super) fn out_of_space(error: TemplateExpansionTooLongError) -> Value {
     json!({"$":"error", "name":"TemplateExpansionTooLongError", "message":error.to_string(), "properties":{"maxLength":markers::number(error.max_length)}})
 }
 

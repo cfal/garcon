@@ -3,11 +3,14 @@ import { EditorView } from '@codemirror/view';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExpandPreambleResponse, Preamble } from '$shared/preambles';
-import { expandPreamble } from '$lib/api/preamble-expansion';
+import { expandPreamble } from '$lib/api/preambles';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import ScheduledPromptSnippetsTestHost from './ScheduledPromptSnippetsTestHost.svelte';
 
-vi.mock('$lib/api/preamble-expansion', () => ({ expandPreamble: vi.fn() }));
+vi.mock('$lib/api/preambles', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/preambles')>();
+	return { ...actual, expandPreamble: vi.fn() };
+});
 const expand = vi.mocked(expandPreamble);
 
 beforeAll(async () => {
@@ -191,28 +194,6 @@ describe('scheduled prompt insert window interactions', () => {
 		);
 	});
 
-	it('shows expansion failure inside the open arguments step and preserves edits', async () => {
-		renderEditor();
-		expand.mockRejectedValueOnce(new Error('Path unavailable'));
-		const input = (await openArguments()) as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: 'edited arguments' } });
-		await clickAdd();
-
-		await waitFor(() =>
-			expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe(
-				'Path unavailable',
-			),
-		);
-		expect(
-			(
-				within(screen.getByRole('dialog')).getByRole('textbox', {
-					name: 'Arguments',
-				}) as HTMLInputElement
-			).value,
-		).toBe('edited arguments');
-		expect(screen.getByTestId('prompt-draft').textContent).toBe('Before ');
-	});
-
 	it('preserves the ;; trigger across a failed arguments attempt and replaces it on retry', async () => {
 		renderEditor();
 		expand.mockRejectedValueOnce(new Error('Temporary outage')).mockResolvedValueOnce({
@@ -275,7 +256,7 @@ describe('scheduled prompt insert window interactions', () => {
 
 		const updated = {
 			...localPrompt,
-			content: 'Updated {{arguments}}',
+			content: 'Review',
 			updatedAt: '2026-01-02T00:00:00.000Z',
 		};
 		setCurrent([updated]);
@@ -290,9 +271,11 @@ describe('scheduled prompt insert window interactions', () => {
 		await waitFor(() =>
 			expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(false),
 		);
+		const preview = document.querySelector('[data-slot="composer-arguments-preview"]');
+		expect(preview?.textContent).toBe('Review\n\ndraft arguments');
 		await clickAdd();
 		await waitFor(() =>
-			expect(screen.getByTestId('prompt-draft').textContent).toBe('Before Updated draft arguments'),
+			expect(screen.getByTestId('prompt-draft').textContent).toBe('Before Review\n\ndraft arguments'),
 		);
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});

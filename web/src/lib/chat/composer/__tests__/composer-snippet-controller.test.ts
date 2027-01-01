@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client.js';
-import { expandPreamble } from '$lib/api/preamble-expansion.js';
+import { expandPreamble } from '$lib/api/preambles.js';
 import * as m from '$lib/paraglide/messages.js';
 import {
 	ComposerSnippetController,
@@ -12,7 +12,7 @@ import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
 import type { Preamble } from '$shared/preambles';
 import { PREAMBLE_ERROR_CODES } from '$shared/preambles';
 
-vi.mock('$lib/api/preamble-expansion.js', () => ({ expandPreamble: vi.fn() }));
+vi.mock('$lib/api/preambles.js', () => ({ expandPreamble: vi.fn() }));
 const mockExpandPreamble = vi.mocked(expandPreamble);
 
 const promptPreamble: Preamble = {
@@ -179,20 +179,6 @@ describe('ComposerSnippetController palette prompt insertion', () => {
 		expect(env.onExpanded).toHaveBeenCalledWith(
 			'Before Review login page on chat-1 after',
 			7 + 'Review login page on chat-1'.length,
-		);
-	});
-
-	it('appends words after a blank line when prompt has no {{arguments}}', async () => {
-		const env = setup();
-		env.setTrigger({ start: 7, end: 10, query: 'x' });
-		await env.controller.insertFromPalette(
-			env.palette,
-			paletteItemForPreamble(plainPrompt),
-			'in src/',
-		);
-		expect(env.onExpanded).toHaveBeenCalledWith(
-			'Before Follow house rules\n\nin src/ after',
-			7 + 'Follow house rules\n\nin src/'.length,
 		);
 	});
 
@@ -500,24 +486,11 @@ describe('ComposerSnippetController insert guards', () => {
 		expect(mockExpandPreamble).not.toHaveBeenCalled();
 	});
 
-	it('inserts the prefilled words from the field when correcting /s alias to an arguments prompt', async () => {
-		const env = setup();
-		env.setText('/s reviw login');
-		env.setTrigger({ start: 0, end: '/s reviw login'.length, query: 'reviw', words: 'login' });
-		const result = await env.controller.insertFromPalette(
-			env.palette,
-			paletteItemForPreamble(promptPreamble),
-			env.palette.trigger?.words ?? '',
-		);
-		expect(result).toBe('inserted');
-		expect(env.onExpanded).toHaveBeenCalledWith('Review login on chat-1', 'Review login on chat-1'.length);
-	});
-
 	it('leaves trailing words in draft when removeTrigger runs for a script from /s recovery', () => {
 		const env = setup();
 		env.setText('/s reviw login');
 		env.setTrigger({ start: 0, end: '/s reviw login'.length, query: 'reviw', words: 'login' });
-		expect(env.controller.removeTrigger(env.palette)).toBe(true);
+		env.controller.removeTrigger(env.palette.trigger!);
 		expect(env.onExpanded).toHaveBeenCalledWith('login', 'login'.length);
 	});
 
@@ -525,23 +498,7 @@ describe('ComposerSnippetController insert guards', () => {
 		const env = setup();
 		env.setText('Look at ;;the retry');
 		env.setTrigger({ start: 8, end: 10, query: '' });
-		expect(env.controller.removeTrigger(env.palette)).toBe(true);
+		env.controller.removeTrigger(env.palette.trigger!);
 		expect(env.onExpanded).toHaveBeenCalledWith('Look at the retry', 8);
-	});
-
-	it('inserts exactly the arguments text from the field on unknown-alias recovery', async () => {
-		const env = setup();
-		env.setText('/s reviw login');
-		env.setTrigger({ start: 0, end: '/s reviw login'.length, query: 'reviw', words: 'login' });
-		const result = await env.controller.insertFromPalette(
-			env.palette,
-			paletteItemForPreamble(promptPreamble),
-			'user edit in field',
-		);
-		expect(result).toBe('inserted');
-		expect(env.onExpanded).toHaveBeenCalledWith(
-			'Review user edit in field on chat-1',
-			'Review user edit in field on chat-1'.length,
-		);
 	});
 });

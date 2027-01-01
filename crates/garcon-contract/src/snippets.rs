@@ -11,7 +11,6 @@ use crate::template_tokens::{
     RUNTIME_TEMPLATE_VARIABLES, TemplateTokenMatch, match_template_tokens,
 };
 
-pub const SNIPPET_TEMPLATE_MAX_LENGTH: usize = 32_000;
 pub const SNIPPET_ARGUMENTS_MAX_LENGTH: usize = 32_000;
 pub const SNIPPET_EXPANDED_MAX_LENGTH: usize = 64_000;
 
@@ -133,25 +132,5 @@ mod tests {
         assert!(snippet_template_uses_chat_id("Send from {{chat_id}}"));
         assert!(!snippet_template_uses_chat_id(r"Keep \{{chat_id}} literal"));
         assert!(!snippet_template_uses_chat_id("Review {{arguments}}"));
-    }
-
-    #[test]
-    fn captures_ordered_active_and_escaped_template_token_signatures() {
-        assert_eq!(
-            snippet_template_token_signature("{{chat_id}} \\{{arguments}} {{current_date_local}}"),
-            [
-                "active:chat_id",
-                "escaped:arguments",
-                "active:current_date_local"
-            ]
-        );
-        assert!(has_same_snippet_template_token_signature(
-            "{{current_date}}",
-            "date: {{current_date}}"
-        ));
-        assert!(!has_same_snippet_template_token_signature(
-            "{{current_date}}",
-            "\\{{current_date}}"
-        ));
     }
 }

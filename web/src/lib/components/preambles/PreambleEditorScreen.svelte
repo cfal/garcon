@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ApiError } from '$lib/api/client.js';
 	import { DraftRefinementController } from '$lib/prompt-editor/draft-refinement-controller.js';
-	import { SNIPPET_TEMPLATE_VARIABLES, SNIPPET_TEMPLATE_MAX_LENGTH } from '$shared/snippets';
+	import { SNIPPET_TEMPLATE_VARIABLES } from '$shared/snippets';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Square from '@lucide/svelte/icons/square';
 	import Search from '@lucide/svelte/icons/search';
@@ -146,7 +146,7 @@
 		transientLayers: getTransientLayers(),
 		layer: 'snippet-template-refinement',
 		target: 'snippet-template',
-		maxLength: Math.min(SNIPPET_TEMPLATE_MAX_LENGTH, PREAMBLE_CONTENT_MAX_LENGTH),
+		maxLength: PREAMBLE_CONTENT_MAX_LENGTH,
 		get startBlocked() {
 			return isScript || form.readingFile || form.saving || !textbox || disabled;
 		},
@@ -408,7 +408,7 @@
 			primary
 			describedBy={isScript ? undefined : helpId}
 			bind:textbox
-			label={isScript ? m.preambles_script_python() : m.preambles_content_label()}
+			label={isScript ? m.prompts_kind_script() : m.preambles_content_label()}
 		/>
 	</Tabs.Content>
 	{#if !isManualOnly(preamble)}

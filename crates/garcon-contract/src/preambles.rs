@@ -476,6 +476,7 @@ pub struct RestorablePreamble {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreamblesSnapshot {
+    pub read_only_reason: Option<String>,
     pub restorable_preambles: Vec<RestorablePreamble>,
     pub revision: u64,
     pub preambles: Vec<Preamble>,
@@ -495,7 +496,8 @@ impl Serialize for PreamblesSnapshot {
             .collect();
         let mut snapshot = serializer.serialize_struct(
             "PreamblesSnapshot",
-            2 + usize::from(!errors.is_empty())
+            2 + usize::from(self.read_only_reason.is_some())
+                + usize::from(!errors.is_empty())
                 + usize::from(!text_errors.is_empty())
                 + usize::from(!self.restorable_preambles.is_empty()),
         )?;
@@ -509,6 +511,9 @@ impl Serialize for PreamblesSnapshot {
         }
         if !self.restorable_preambles.is_empty() {
             snapshot.serialize_field("restorablePreambles", &self.restorable_preambles)?;
+        }
+        if let Some(reason) = &self.read_only_reason {
+            snapshot.serialize_field("readOnlyReason", reason)?;
         }
         snapshot.end()
     }
@@ -983,6 +988,7 @@ mod tests {
         assert!(error.contains("removed_call"), "{error}");
 
         let snapshot = PreamblesSnapshot {
+            read_only_reason: None,
             restorable_preambles: Default::default(),
             revision: 3,
             preambles: vec![preamble],

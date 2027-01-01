@@ -23,8 +23,8 @@ use garcon_contract::{
     generation_test_contracts::{
         GenerationModelTestRequest, GenerationTestTarget, generation_model_test_configuration_key,
     },
+    preambles::PREAMBLE_CONTENT_MAX_LENGTH,
     prompt_refinement::{PROMPT_REFINEMENT_DRAFT_MAX_LENGTH, PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH},
-    snippets::SNIPPET_TEMPLATE_MAX_LENGTH,
 };
 use garcon_execution::{
     generation_config_source::{
@@ -444,7 +444,7 @@ async fn rejects_invalid_input_before_settings_or_model_discovery() {
                     ErrorCode::PROMPT_REFINEMENT_INPUT_TOO_LONG,
                 ),
                 (
-                    "x".repeat(SNIPPET_TEMPLATE_MAX_LENGTH + 1),
+                    "x".repeat(PREAMBLE_CONTENT_MAX_LENGTH + 1),
                     "snippet-template",
                     ErrorCode::PROMPT_REFINEMENT_INPUT_TOO_LONG,
                 ),

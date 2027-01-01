@@ -35,10 +35,6 @@ export class SnippetPaletteTriggerState {
 		this.isOpen = false;
 	}
 
-	reopen(): void {
-		this.isOpen = true;
-	}
-
 	dismiss(): void {
 		if (this.trigger) {
 			this.#dismissedOccurrence = { start: this.trigger.start, prefix: this.#activePrefix };

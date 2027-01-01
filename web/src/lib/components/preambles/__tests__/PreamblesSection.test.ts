@@ -859,7 +859,7 @@ describe('PreamblesSection', () => {
 
 		const menu = screen.getByRole('button', { name: 'More actions for First conventions' });
 		await fireEvent.keyDown(menu, { key: 'Enter' });
-		for (const name of ['Edit First conventions', 'Script data']) {
+		for (const name of ['Edit First conventions', 'Script data', 'Move up', 'Move down']) {
 			const item = await screen.findByRole('menuitem', { name });
 			expect(item.getAttribute('aria-disabled')).toBe('true');
 		}

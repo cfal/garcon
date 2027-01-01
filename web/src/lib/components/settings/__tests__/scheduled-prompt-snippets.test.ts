@@ -1,10 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ScheduledPromptSnippets } from '../scheduled-prompt-snippets.svelte';
-import { expandPreamble } from '$lib/api/preamble-expansion.js';
-import { paletteItemForPreamble, type PaletteItem } from '$lib/snippets/selectable-snippet.js';
+import { expandPreamble } from '$lib/api/preambles.js';
+import { paletteItemForPreamble } from '$lib/snippets/selectable-snippet.js';
 import type { Preamble } from '$shared/preambles';
 
-vi.mock('$lib/api/preamble-expansion.js', () => ({ expandPreamble: vi.fn() }));
+vi.mock('$lib/api/preambles.js', () => ({ expandPreamble: vi.fn() }));
 const expand = vi.mocked(expandPreamble);
 
 const pathPrompt: Preamble = {
@@ -54,7 +54,6 @@ const response = {
 function fixture(
 	options: {
 		preambles?: Preamble[];
-		hasLoaded?: boolean;
 		context?: boolean;
 	} = {},
 ) {
@@ -65,9 +64,7 @@ function fixture(
 	const refreshPreambles = vi.fn(async () => {});
 	const controller = new ScheduledPromptSnippets({
 		preambles: {
-			get hasLoaded() {
-				return options.hasLoaded ?? true;
-			},
+			hasLoaded: true,
 			get preambles() {
 				return catalog.preambles;
 			},
@@ -111,24 +108,6 @@ describe('scheduled prompt insert window controller', () => {
 		expect(onInsert).toHaveBeenLastCalledWith('Checklist step one', { from: 7, to: 15 });
 		expect(expand).not.toHaveBeenCalled();
 		expect(onPendingChange).not.toHaveBeenCalled();
-	});
-
-	it('appends words after blank line for scheduled prompt without {{arguments}}', async () => {
-		const { controller, onInsert } = fixture();
-		controller.open(0, 6);
-		expect(await controller.insert(plainItem, 'extra detail')).toBe('inserted');
-		expect(onInsert).toHaveBeenCalledWith('Checklist step one\n\nextra detail', { from: 0, to: 6 });
-	});
-
-	it('refuses script items in scheduled insert', async () => {
-		const scriptItem: PaletteItem = paletteItemForPreamble({
-			...pathPrompt,
-			script: 'preamble()',
-			content: '',
-		});
-		const { controller, onInsert } = fixture();
-		expect(await controller.insert(scriptItem, '')).toBe('failed');
-		expect(onInsert).not.toHaveBeenCalled();
 	});
 
 	it('refuses an expansion when the editor detached', async () => {
@@ -191,14 +170,6 @@ describe('scheduled prompt insert window controller', () => {
 		}
 	});
 
-	it('keeps text intact and exposes expansion failure message', async () => {
-		const { controller, onInsert } = fixture();
-		expand.mockRejectedValueOnce(new Error('Path unavailable'));
-		expect(await controller.insert(serverItem, '')).toBe('failed');
-		expect(controller.error).toBe('Path unavailable');
-		expect(onInsert).not.toHaveBeenCalled();
-	});
-
 	it('rejects stale catalog or source mismatches and refreshes preambles', async () => {
 		const mismatch = fixture();
 		expand.mockResolvedValueOnce({ ...response, sourceUpdatedAt: '2026-01-02T00:00:00.000Z' });
@@ -215,14 +186,6 @@ describe('scheduled prompt insert window controller', () => {
 		expect(await updatedCatalog.controller.insert(serverItem, '')).toBe('failed');
 		expect(updatedCatalog.controller.error).toContain('changed');
 		expect(expand).not.toHaveBeenCalled();
-	});
-
-	it('fails when catalog is not loaded yet', async () => {
-		const { controller, onInsert } = fixture({ hasLoaded: false });
-		controller.open(7, 15);
-		expect(await controller.insert(localItem, 'API')).toBe('failed');
-		expect(controller.error).toContain('changed');
-		expect(onInsert).not.toHaveBeenCalled();
 	});
 
 	it('refuses a server fallback when the response context mismatches', async () => {

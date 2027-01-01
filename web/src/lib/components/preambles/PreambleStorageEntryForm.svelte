@@ -57,7 +57,7 @@
 			<legend class="mb-1.5 font-medium text-foreground">{m.preamble_storage_type_label()}</legend>
 			<label>
 				<input type="radio" name="{uid}-type" value="text" bind:group={draft.type} />
-				{m.preamble_storage_type_text()}
+				{m.preambles_text()}
 			</label>
 			<label>
 				<input type="radio" name="{uid}-type" value="json" bind:group={draft.type} />

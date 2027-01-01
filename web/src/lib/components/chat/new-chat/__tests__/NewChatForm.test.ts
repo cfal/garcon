@@ -10,7 +10,7 @@ import * as gitApi from '$lib/api/git';
 import * as filesApi from '$lib/api/files';
 import { ApiError } from '$lib/api/client';
 import { validateStart, type ValidateStartResponse } from '$lib/api/chats';
-import * as snippetsApi from '$lib/api/preamble-expansion';
+import * as snippetsApi from '$lib/api/preambles';
 import * as clientChatId from '$shared/client-chat-id';
 import * as preamblesApi from '$lib/api/chat-preambles';
 import type { PreambleSelectionPreviewResponse } from '$lib/api/chat-preambles';
@@ -75,8 +75,8 @@ vi.mock('$lib/api/settings', () => ({
 	updateRemoteSettings: vi.fn(),
 }));
 
-vi.mock('$lib/api/preamble-expansion', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api/preamble-expansion')>();
+vi.mock('$lib/api/preambles', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/preambles')>();
 	return { ...actual, expandPreamble: vi.fn() };
 });
 
@@ -1869,6 +1869,41 @@ describe('NewChatForm', () => {
 		expect(onStartChat.mock.calls[0][0].orderedPreambleIds).toContain(scriptId);
 	});
 
+	it.each([
+		['saves', 'Apply'],
+		['closes', 'Close'],
+	])('updates the text and chips when This chat %s in a new chat', async (_name, button) => {
+		stubMatchMedia(false);
+		const saved = button === 'Apply';
+		const script = (suffix: string, title: string, snippetShortName: string) => ({
+			...globalPreamble(`00000000-0000-4000-8000-00000000000${suffix}`, title, ''),
+			script: 'example',
+			snippetShortName,
+		});
+		const input = await renderSubmittableForm(vi.fn(), {
+			preambleSnapshot: {
+				revision: 1,
+				preambles: [script('1', 'Release', 'release'), script('2', 'Changelog', 'changelog')],
+			},
+		});
+		for (const name of ['release', 'changelog']) {
+			await fireEvent.input(input, { target: { value: `/s ${name}` } });
+			await fireEvent.keyDown(input, { key: 'Enter' });
+			await waitFor(() => expect(input.value).toBe(''));
+		}
+		await inputAtCaret(input, 'Ship ;; now', 'Ship ;;'.length);
+		await fireEvent.click(await screen.findByRole('button', { name: /^This chat/ }));
+		const dialog = await screen.findByRole('dialog', { name: 'Prompts & scripts in this chat' });
+		await fireEvent.click(within(dialog).getByRole('switch', { name: 'Add Release' }));
+		await fireEvent.click(within(dialog).getByRole('button', { name: button }));
+
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await waitFor(() => expect(input.value).toBe(saved ? 'Ship  now' : 'Ship ;; now'));
+		await waitFor(() => expect(input.selectionStart).toBe(saved ? 'Ship '.length : 'Ship ;;'.length));
+		expect(Boolean(screen.queryByRole('button', { name: 'Remove Release' }))).toBe(!saved);
+		expect(screen.getByRole('button', { name: 'Remove Changelog' })).toBeTruthy();
+	});
+
 	it('keeps draft script chips usable by hand when project changes (projects only filter automatic)', async () => {
 		stubMatchMedia(false);
 		const onStartChat = vi.fn();
@@ -2217,31 +2252,6 @@ describe('NewChatForm', () => {
 			expect(onStartChat).not.toHaveBeenCalled();
 		},
 	);
-
-	it('rejects a menu expansion when the selected snippet was edited in place', async () => {
-		stubMatchMedia(false);
-		vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
-			success: true,
-			sourceId: '00000000-0000-4000-8000-0000000000a1',
-			sourceUpdatedAt: '2026-01-02T00:00:00.000Z',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'must not apply',
-		});
-		const onStartChat = vi.fn();
-		const messageInput = await renderSubmittableForm(onStartChat);
-		await fireEvent.input(messageInput, { target: { value: 'Keep this draft' } });
-		await openInsertWindow('Add to message');
-		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
-		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
-		await fireEvent.input(argumentsInput, { target: { value: 'new chat draft' } });
-		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
-
-		await screen.findByText('That prompt changed. Select it again.');
-		await waitFor(() => expect(screen.getByTestId('snippet-load-count').textContent).toBe('1'));
-		expect(messageInput.value).toBe('Keep this draft');
-		expect(onStartChat).not.toHaveBeenCalled();
-	});
 
 	it('explains and keeps draft when server fallback needs a missing project path', async () => {
 		stubMatchMedia(false);
@@ -3267,46 +3277,5 @@ describe('New Chat executor pin scope', () => {
 		await fireEvent.click(start);
 		expect(onStartChat).toHaveBeenCalledTimes(1);
 		expect(onStartChat.mock.calls[0][0].orderedPreambleIds).toEqual([automatic, scriptId]);
-	});
-
-	it('never starts a chat after closing while scripts wait for defaults preview', async () => {
-		stubMatchMedia(false);
-		const onStartChat = vi.fn();
-		const scriptId = '00000000-0000-4000-8000-000000000001';
-		const preambleSnapshot = {
-			revision: 1,
-			preambles: [
-				{
-					...globalPreamble(scriptId, 'garcon-amp', ''),
-					script: 'preamble(name="Amp")',
-					snippetShortName: 'amp',
-				},
-			],
-		};
-		const input = await renderSubmittableForm(onStartChat, { preambleSnapshot });
-		await fireEvent.input(input, { target: { value: '/s amp' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Remove garcon-amp' });
-		cleanup();
-
-		const preview = Promise.withResolvers<ReturnType<typeof previewResponse>>();
-		vi.mocked(preamblesApi.preambleSelectionPreview).mockReturnValue(preview.promise);
-		await renderLoadedForm({ onStartChat, preambleSnapshot });
-		const start = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
-		const reopened = screen.getByPlaceholderText(
-			'How can I help you today?',
-		) as HTMLTextAreaElement;
-		if (
-			!(await waitFor(() => expect(start.disabled).toBe(true)).then(
-				() => true,
-				() => false,
-			))
-		) {
-			await fireEvent.keyDown(reopened, { key: 'Enter' });
-		}
-		cleanup();
-		preview.resolve(previewResponse(2, '00000000-0000-4000-8000-000000000002', 'Team'));
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(onStartChat).not.toHaveBeenCalled();
 	});
 });

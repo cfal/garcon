@@ -119,13 +119,13 @@
 			{#if snippets.expansion.pending}<span role="status">{m.snippets_expanding()}</span>{/if}
 			<button
 				class="flex h-8 items-center gap-1.5 rounded px-2 hover:bg-muted hover:text-foreground disabled:opacity-50"
-				aria-label={m.scheduled_prompts_insert_snippet()}
-				title={m.scheduled_prompts_insert_snippet()}
+				aria-label={m.prompts_add_a_prompt_title()}
+				title={m.prompts_add_a_prompt_title()}
 				disabled={!textbox || snippets.expansion.pending}
 				onclick={() => {
 					const { from, to } = view.editor?.selection ?? { from: 0, to: 0 };
 					snippets.open(from, to);
-				}}><Scissors class="size-4" />{m.scheduled_prompts_insert_snippet()}</button
+				}}><Scissors class="size-4" />{m.prompts_add_a_prompt_title()}</button
 			>
 			<TemplateVariableMenu
 				target={view.editor}
@@ -162,7 +162,7 @@
 <ComposerSnippetPalette
 	open={snippets.palette.isOpen}
 	onOpenChange={(open) => {
-		if (open) return snippets.palette.reopen();
+		if (open) return;
 		snippets.palette.hide();
 		if (snippets.expansion.pending) snippets.cancelExpansion();
 	}}
@@ -174,12 +174,8 @@
 	onInsert={(item, argumentsText) => snippets.insert(item, argumentsText)}
 	onCancelled={() => snippets.palette.dismiss()}
 	onReturnFocus={returnFocus}
-	onOpenLibrary={() => {
+	onOpenLibrary={(id) => {
 		snippets.palette.dismiss();
-		appShell.openPreamblesOverScheduledPrompts(returnFocus);
-	}}
-	onEditItem={(item) => {
-		snippets.palette.dismiss();
-		appShell.openPreamblesOverScheduledPrompts(returnFocus, item.id);
+		appShell.openPreamblesOverScheduledPrompts(returnFocus, id);
 	}}
 />

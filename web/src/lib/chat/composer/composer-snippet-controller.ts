@@ -2,7 +2,10 @@ import { ApiError } from '$lib/api/client.js';
 import type { SnippetCommandParseResult } from '$lib/chat/composer/slash-commands.js';
 import type { SnippetInsertionResult } from '$lib/chat/composer/snippet-insertion.js';
 import type { SnippetPaletteTriggerState } from '$lib/chat/composer/snippet-palette-trigger-state.svelte.js';
-import { applySnippetTriggerReplacement } from '$lib/chat/composer/snippet-trigger.js';
+import {
+	applySnippetTriggerReplacement,
+	type SnippetTrigger,
+} from '$lib/chat/composer/snippet-trigger.js';
 import {
 	isPromptSelectionStale,
 	tryExpandSelectablePromptLocally,
@@ -98,7 +101,6 @@ export class ComposerSnippetController<Prepared> {
 		item: PaletteItem,
 		argumentsText: string,
 	): Promise<SnippetInsertionResult> {
-		if (item.source !== 'prompt') return 'failed';
 		const selection = this.options.getSelection();
 		if (this.options.isTransformPending() || !selection) return 'failed';
 		const range = palette.trigger ?? { start: selection.start, end: selection.end };
@@ -111,16 +113,13 @@ export class ComposerSnippetController<Prepared> {
 		});
 	}
 
-	removeTrigger(palette: Pick<SnippetPaletteTriggerState, 'trigger' | 'complete'>): boolean {
-		if (!palette.trigger) return false;
+	removeTrigger(trigger: SnippetTrigger): Promise<void> | void {
 		const { text, caret } = applySnippetTriggerReplacement(
 			this.options.getText(),
-			palette.trigger,
-			palette.trigger.words ?? '',
+			trigger,
+			trigger.words ?? '',
 		);
-		palette.complete();
-		void this.options.onExpanded(text, caret);
-		return true;
+		return this.options.onExpanded(text, caret);
 	}
 
 	async expandInvocation(command: SnippetCommand, target: InvocationTarget): Promise<void> {
@@ -168,8 +167,7 @@ export class ComposerSnippetController<Prepared> {
 				return;
 			}
 			target.attachScript(paletteItemForPreamble(entry));
-			const remaining = command.arguments.type === 'value' ? command.arguments.value : '';
-			await this.options.onExpanded(remaining, remaining.length);
+			await this.options.onExpanded(words, words.length);
 			return;
 		}
 		await this.#executePrompt({
@@ -197,11 +195,11 @@ export class ComposerSnippetController<Prepared> {
 					kind: 'immediate',
 					getChatId: () => this.options.getLocalChatId(),
 				});
-				if (local?.kind === 'expanded') {
+				if (local.kind === 'expanded') {
 					await this.#applyExpanded(invocation, sourceText, local.expandedText);
 					return 'inserted';
 				}
-				if (local?.kind === 'error') {
+				if (local.kind === 'error') {
 					await this.#notifyAndSettle(local.message);
 					return 'failed';
 				}

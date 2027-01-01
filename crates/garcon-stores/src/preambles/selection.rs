@@ -80,27 +80,22 @@ fn resolve_entries<T>(
             seen.insert(base).then_some(())?;
             Some((by_id(base)?, group))
         });
-        let reason = match selected {
-            None => PreambleSelectionUnavailableReason::Missing,
-            Some((preamble, _)) if preamble.definition.unavailable() => {
-                PreambleSelectionUnavailableReason::Missing
+        if let Some((preamble, group)) =
+            selected.filter(|(entry, _)| !entry.definition.unavailable())
+        {
+            let role = preamble
+                .definition
+                .script
+                .as_ref()
+                .and_then(|source| source.library().ok()?.groups.get(group));
+            if role.is_some() || (preamble.definition.script.is_none() && group == "default") {
+                eligible.push(project(id, preamble, role));
+                continue;
             }
-            Some((preamble, group)) => {
-                let role = preamble
-                    .definition
-                    .script
-                    .as_ref()
-                    .and_then(|source| source.library().ok()?.groups.get(group));
-                if role.is_some() || (preamble.definition.script.is_none() && group == "default") {
-                    eligible.push(project(id, preamble, role));
-                    continue;
-                }
-                PreambleSelectionUnavailableReason::Missing
-            }
-        };
+        }
         unavailable.push(UnavailablePreambleSelectionReference {
             id: id.clone(),
-            reason,
+            reason: PreambleSelectionUnavailableReason::Missing,
         });
     }
     (eligible, unavailable)
@@ -302,15 +297,6 @@ pub fn render_selected_script_preamble(
     eligible
 }
 
-fn invalid_composition() -> DomainError {
-    DomainError::new(
-        ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
-        PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE,
-        422,
-        false,
-    )
-}
-
 pub(super) fn fill_prompt(
     prompt: &garcon_contract::preambles::PreambleDefinition,
     project_path: &str,
@@ -321,13 +307,13 @@ pub(super) fn fill_prompt(
             prompt.default_arguments.as_deref().unwrap_or_default(),
             project_path,
         )
-        .map_err(|_| invalid_composition())?,
+        .map_err(|_| invalid_selection(PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE))?,
     )
 }
 
 pub fn fill_prompt_variables(entries: &mut [Preamble], project_path: &str) -> Result<()> {
     for entry in entries {
-        if entry.definition.script.is_some() || bundled::is_script_marker(entry) {
+        if entry.is_script() {
             continue;
         }
         let prompt = &mut entry.definition;
@@ -352,7 +338,7 @@ pub fn assert_preamble_selection_composition(chat_id: &str, eligible: &[Preamble
     if prefix.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR)
         || utf16::len(&prefix) > PREAMBLE_COMBINED_MAX_LENGTH
     {
-        return Err(invalid_composition().into());
+        return Err(invalid_selection(PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE).into());
     }
     Ok(())
 }

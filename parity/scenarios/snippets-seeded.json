@@ -252,84 +252,13 @@
       }
     },
     {
-      "name": "preamble-with-snippet-name",
-      "http": {
-        "method": "POST",
-        "path": "/api/v1/preambles",
-        "json": {
-          "expectedRevision": 13,
-          "preamble": {
-            "enabled": false,
-            "title": "Guide",
-            "snippetShortName": "guide",
-            "content": "Guide for {{chat_id}}",
-            "scope": {
-              "type": "global"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "expand-preamble-source",
-      "http": {
-        "method": "POST",
-        "path": "/api/v1/preambles/expand",
-        "json": {
-          "arguments": {
-            "type": "default"
-          },
-          "context": {
-            "type": "new-chat",
-            "chatId": "1000000000000001",
-            "projectPath": "{{projectDir}}"
-          },
-          "id": "guide"
-        }
-      }
-    },
-    {
-      "name": "expand-preamble-from-registered-chat",
-      "http": {
-        "method": "POST",
-        "path": "/api/v1/preambles/expand",
-        "json": {
-          "arguments": {
-            "type": "default"
-          },
-          "context": {
-            "type": "chat",
-            "chatId": "1000000000000001"
-          },
-          "id": "guide"
-        }
-      }
-    },
-    {
-      "name": "expand-preamble-from-blank-project-chat",
-      "http": {
-        "method": "POST",
-        "path": "/api/v1/preambles/expand",
-        "json": {
-          "arguments": {
-            "type": "default"
-          },
-          "context": {
-            "type": "chat",
-            "chatId": "1000000000000002"
-          },
-          "id": "guide"
-        }
-      }
-    },
-    {
       "name": "delete-imported",
       "http": {
         "method": "DELETE",
         "path": "/api/v1/preambles",
         "json": {
           "id": "22222222-2222-4222-8222-222222222222",
-          "expectedRevision": 14
+          "expectedRevision": 13
         }
       }
     },

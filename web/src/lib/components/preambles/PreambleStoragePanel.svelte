@@ -151,7 +151,7 @@
 								/>
 								{#snippet failed()}
 									<li class="px-3 py-2.5 text-sm text-destructive">
-										{m.preamble_storage_row_error()}
+										{m.preamble_selection_row_unavailable()}
 									</li>
 								{/snippet}
 							</svelte:boundary>

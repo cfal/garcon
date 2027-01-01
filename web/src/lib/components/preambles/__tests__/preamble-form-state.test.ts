@@ -117,6 +117,22 @@ describe('PreambleFormState', () => {
 		const ownScript = new PreambleFormState({ ...scriptBase, id: 'own-script' });
 		expect(ownScript.snippetShortName).toBe('');
 		expect(ownScript.buildDefinition()).not.toHaveProperty('snippetShortName');
+
+		const freshScript = new PreambleFormState(null, true);
+		freshScript.title = 'example';
+		freshScript.snippetShortName = 'example';
+		freshScript.buffer.replaceContent('source\n');
+		expect(freshScript.canSave).toBe(true);
+		expect(freshScript.buildDefinition()).toEqual({
+			enabled: false,
+			title: 'example',
+			content: '',
+			script: 'source\n',
+			snippetShortName: 'example',
+			scope: { type: 'global' },
+			agentIds: [],
+			tagFilter: { mode: 'any', tags: [] },
+		});
 	});
 
 	it('round-trips agent and tag filters and normalizes newly entered tags', () => {
@@ -286,26 +302,6 @@ describe('PreambleFormState', () => {
 			randomUUID.mockRestore();
 		}
 	});
-});
-
-it('builds script definitions with or without an optional short name', () => {
-	const form = new PreambleFormState(null, true);
-	form.title = 'example';
-	form.snippetShortName = 'example';
-	form.buffer.replaceContent('source\n');
-	expect(form.canSave).toBe(true);
-	expect(form.buildDefinition()).toEqual({
-		enabled: false,
-		title: 'example',
-		content: '',
-		script: 'source\n',
-		snippetShortName: 'example',
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-	});
-	form.snippetShortName = '';
-	expect(form.buildDefinition()).not.toHaveProperty('snippetShortName');
 });
 
 it('measures the Python source limit in UTF-8 bytes', () => {

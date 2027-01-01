@@ -78,7 +78,6 @@ use garcon_stores::telegram_settings_store::TelegramSettingsStore;
 use garcon_stores::tickets::service::TicketServiceOptions;
 use tokio_util::sync::CancellationToken;
 
-use self::catalog_configuration::CatalogConfiguration;
 use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener, SearchRetirement};
 use self::local_executor::LocalExecutorSupervisor;
 use self::options::LocalExecutorStart;
@@ -98,6 +97,7 @@ use super::workflows::open_workflow_journal;
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
+use garcon_stores::preambles::{setup::initialize_preamble_store, store::PreambleStore};
 
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;

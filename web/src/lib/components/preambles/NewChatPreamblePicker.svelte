@@ -17,17 +17,15 @@
 	interface Props {
 		open: boolean;
 		choice: PreambleSelectionChoice;
-		defaultsIds: readonly PreambleId[];
 		previewLoading: boolean;
 		canLoadAutomaticPreview: boolean;
 		projection: PreambleSelectionProjection | null;
-		onClose: () => void;
+		onClose: (applied: boolean) => void;
 		onApplyExplicit: (ids: readonly PreambleId[]) => void;
 		onApplyDefaults: () => void;
 		onLoadAutomaticPreview: () => Promise<PreambleSelectionPreviewResponse>;
 		onRefreshPreview: () => void | Promise<void>;
-		description?: string;
-		selectionKind?: 'new-chat' | 'scheduled';
+		scheduled?: boolean;
 	}
 
 	type AutomaticPreviewState =
@@ -39,7 +37,6 @@
 	let {
 		open,
 		choice,
-		defaultsIds,
 		previewLoading,
 		canLoadAutomaticPreview,
 		projection,
@@ -48,8 +45,7 @@
 		onApplyDefaults,
 		onLoadAutomaticPreview,
 		onRefreshPreview,
-		description,
-		selectionKind = 'new-chat',
+		scheduled = false,
 	}: Props = $props();
 
 	const preamblesCatalog = getPreambles();
@@ -62,13 +58,7 @@
 	let refreshedAutomaticDraftCatalogRevision: number | null = null;
 	let wasOpen = false;
 
-	function initialDraftIds(
-		currentChoice: PreambleSelectionChoice,
-		currentDefaults: readonly PreambleId[],
-	): PreambleId[] {
-		if (currentChoice.mode === 'explicit') return [...currentChoice.orderedPreambleIds];
-		return [...currentDefaults];
-	}
+	const defaultsIds = $derived(projection?.eligiblePreambles.map((entry) => entry.id) ?? []);
 
 	$effect(() => {
 		if (!open) {
@@ -77,20 +67,15 @@
 			return;
 		}
 		if (!wasOpen) {
-			draftIds = initialDraftIds(choice, defaultsIds);
+			draftIds = choice.mode === 'explicit' ? [...choice.orderedPreambleIds] : defaultsIds;
 			draftMode = choice.mode;
 			hasManualChanges = false;
 			automaticPreview = { status: 'parent' };
 			wasOpen = true;
 			return;
 		}
-		if (
-			choice.mode === 'defaults' &&
-			draftMode === 'defaults' &&
-			!hasManualChanges &&
-			projection !== null
-		) {
-			draftIds = [...defaultsIds];
+		if (choice.mode === 'defaults' && draftMode === 'defaults' && projection !== null) {
+			draftIds = defaultsIds;
 			automaticPreview = { status: 'parent' };
 		}
 	});
@@ -159,12 +144,12 @@
 
 	function handleApply(): void {
 		if (applyDisabled) return;
-		if (draftMode === 'defaults') {
-			if (choice.mode === 'explicit') onApplyDefaults();
-		} else if (hasManualChanges) {
-			onApplyExplicit(draftIds);
+		const applied = draftMode === 'defaults' ? choice.mode === 'explicit' : hasManualChanges;
+		if (applied) {
+			if (draftMode === 'defaults') onApplyDefaults();
+			else onApplyExplicit(draftIds);
 		}
-		onClose();
+		onClose(applied);
 	}
 
 	function handleApplySubmit(event: SubmitEvent): void {
@@ -179,7 +164,7 @@
 	}
 
 	function handleOpenChange(nextOpen: boolean): void {
-		if (!nextOpen) onClose();
+		if (!nextOpen) onClose(false);
 	}
 
 	async function loadAutomaticDraft(): Promise<void> {
@@ -206,7 +191,7 @@
 		if (!canLoadAutomaticPreview) return;
 		if (choice.mode === 'defaults' && projection !== null) {
 			draftMode = 'defaults';
-			draftIds = [...defaultsIds];
+			draftIds = defaultsIds;
 			hasManualChanges = false;
 			automaticPreview = { status: 'parent' };
 			return;
@@ -236,16 +221,13 @@
 			<Dialog.Title class="text-lg font-semibold">
 				{m.preamble_selection_dialog_title()}
 			</Dialog.Title>
-			<Dialog.Description class="sr-only">
-				{description ?? m.preamble_selection_next_message_hint()}
-			</Dialog.Description>
 		</Dialog.Header>
 
 		<div
 			data-slot="new-chat-preamble-scroll-body"
 			class="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-base sm:px-6"
 		>
-			{#if automaticDefaultsUnavailable || automaticPreviewLoading}
+			{#if applyDisabled}
 				<div
 					class="mb-3 flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2"
 					role={previewLoading || automaticPreviewLoading ? 'status' : 'alert'}
@@ -274,7 +256,7 @@
 			<ChatPreambleSelectionPanel
 				{draftIds}
 				projection={displayedProjection}
-				disabled={automaticDefaultsUnavailable || automaticPreviewLoading}
+				disabled={applyDisabled}
 				onMove={move}
 				onRemove={remove}
 				onAdd={add}
@@ -285,11 +267,12 @@
 			class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3 sm:px-6"
 			onsubmit={handleApplySubmit}
 		>
-			<span class="min-w-0 flex-1 text-xs text-muted-foreground" data-slot="new-chat-preamble-hint">
-				{selectionKind === 'scheduled'
-					? m.prompts_selection_for_schedule()
-					: m.prompts_selection_first_message()}
-			</span>
+			<Dialog.Description
+				class="min-w-0 flex-1 text-xs text-muted-foreground"
+				data-slot="new-chat-preamble-hint"
+			>
+				{scheduled ? m.prompts_selection_for_schedule() : m.prompts_selection_first_message()}
+			</Dialog.Description>
 			<div class="flex shrink-0 items-center gap-2">
 				<Button
 					type="button"

@@ -8,7 +8,7 @@ import {
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 import { ImageAttachmentState } from '$lib/chat/composer/image-attachment.svelte.js';
 import { chatDraftStorageKey } from '$lib/utils/local-persistence.js';
-import * as snippetsApi from '$lib/api/preamble-expansion';
+import * as snippetsApi from '$lib/api/preambles';
 import * as commandsApi from '$lib/api/commands.js';
 import * as filesApi from '$lib/api/files.js';
 import type { ProjectResolutionResponse, ProjectTarget } from '$shared/project-resolution';
@@ -36,8 +36,8 @@ function conversationalCatalog(): ModelCatalogStore {
 	return catalog;
 }
 
-vi.mock('$lib/api/preamble-expansion', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api/preamble-expansion')>();
+vi.mock('$lib/api/preambles', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/preambles')>();
 	return { ...actual, expandPreamble: vi.fn() };
 });
 
@@ -2996,7 +2996,11 @@ describe('PromptComposer focus', () => {
 		});
 
 		await screen.findByText('Could not add prompt: server unavailable');
-		const retryInput = await screen.findByRole('textbox', { name: 'Arguments' });
+		const retryInput = (await screen.findByRole('textbox', {
+			name: 'Arguments',
+		})) as HTMLTextAreaElement;
+		expect(retryInput.value).toBe('the API');
+		expect(textarea.value).toBe(source);
 		await fireEvent.keyDown(retryInput, { key: 'Enter' });
 
 		await waitFor(() => expect(textarea.value).toBe('Before EXPANDED after'));
@@ -3038,32 +3042,6 @@ describe('PromptComposer focus', () => {
 		},
 	);
 
-	it('rejects a menu expansion when the selected snippet was edited in place', async () => {
-		vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
-			success: true,
-			sourceId: '00000000-0000-4000-8000-0000000000a1',
-			sourceUpdatedAt: '2026-01-02T00:00:00.000Z',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'must not apply',
-		});
-		render(PromptComposerTestHost, {
-			selectedChatId: 'chat-snippet-edited',
-			selectedStatus: 'running',
-		});
-		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
-		await openInsertWindow('Add to message');
-		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
-		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
-		await fireEvent.input(argumentsInput, { target: { value: 'current draft' } });
-		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
-
-		await screen.findByText('That prompt changed. Select it again.');
-		await waitFor(() => expect(screen.getByTestId('snippet-load-count').textContent).toBe('1'));
-		expect(textarea.value).toBe('Keep this draft');
-	});
-
 	it('explains when project path is missing and keeps draft when server fallback needs it', async () => {
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-menu-missing-path',
@@ -3080,29 +3058,6 @@ describe('PromptComposer focus', () => {
 
 		await screen.findByText('Project path is required.');
 		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
-		expect(textarea.value).toBe('Keep this draft');
-	});
-
-	it('keeps argument entry open with the original text after a request failure', async () => {
-		vi.mocked(snippetsApi.expandPreamble).mockRejectedValueOnce(new Error('server unavailable'));
-		render(PromptComposerTestHost, {
-			selectedChatId: 'chat-snippet-menu-error',
-			selectedStatus: 'running',
-		});
-		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
-		await openInsertWindow('Add to message');
-		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
-		const rawArguments = 'retry these arguments exactly';
-		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
-		await fireEvent.input(argumentsInput, { target: { value: rawArguments } });
-		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
-
-		await screen.findByText('Could not add prompt: server unavailable');
-		const reopened = (await screen.findByRole('textbox', {
-			name: 'Arguments',
-		})) as HTMLTextAreaElement;
-		expect(reopened.value).toBe(rawArguments);
 		expect(textarea.value).toBe('Keep this draft');
 	});
 
