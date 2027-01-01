@@ -7,7 +7,7 @@ import {
 } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
-import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
+import { forkAfterSourceSettles, forkAtMessageWhenPersisted } from '../../support/fork-test-support.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { waitForPersistedChat } from '../../support/persisted-chat.js';
@@ -215,9 +215,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expect(messagesOfType(messages, 'bash-tool-use')).toEqual([
           expect.objectContaining({ toolId: 'reload-command', command }),
         ]);
-        expect(messagesOfType(messages, 'tool-result')).toEqual([
+        const results = messagesOfType(messages, 'tool-result');
+        expect(results).toEqual([
           expect.objectContaining({ toolId: 'reload-command', isError: false }),
         ]);
+        expect(results[0]!.content.raw).toContain(output);
       }
 
       const before = await fixture.client.getMessages(chatId);
@@ -233,6 +235,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
       expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
       const reloadObservations = (await antigravityObservations(fixture)).slice(observationsBefore);
       expect(reloadObservations.map((entry) => entry.method)).toContain('session/load');
+      const answer = reloaded.messages.find(({ message }) => message.type === 'assistant-message')!;
+      const forkChatId = fixture.newChatId();
+      await forkAtMessageWhenPersisted(fixture, chatId, forkChatId, answer.ordinal);
+      expectCommandTurn((await fixture.client.getMessages(forkChatId)).messages);
       model.assertSettled();
     }, { ...antigravityLedgerProbeOptions(env), executorReadiness: 'primary-and-bulk' });
   }, TIMEOUT_MS);

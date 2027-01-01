@@ -52,7 +52,7 @@ Bắt đầu với `garcon-executor`. Dùng cùng quy ước thư mục gốc c�
 | --- | --- |
 | `CLAUDE_BINARY` | Tệp thực thi Claude Code |
 | `GARCON_CODEX_CLI` | Tệp thực thi Codex |
-| `GARCON_ANTIGRAVITY_BINARY` | CLI Google Antigravity |
+| `GARCON_ANTIGRAVITY_BINARY` | Tệp thực thi CLI Google Antigravity trên trình thực thi đã chọn (mặc định là `agy`) |
 | `GARCON_ANTIGRAVITY_AUTH_METHOD` | `oauth-personal`, `gemini-api-key` hoặc `agent-platform` (`oauth-personal` bao gồm tài khoản doanh nghiệp) |
 | `GEMINI_API_KEY` | Khóa API Antigravity |
 | `GARCON_CURSOR_BINARY` | Tệp thực thi Cursor Agent |
