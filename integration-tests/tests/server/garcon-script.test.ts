@@ -413,7 +413,12 @@ test('Stop cancels an unanswered script approval after its provider turn finishe
       chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
     });
     await initial.received;
-    expect(initial.releaseText('<garcon-script>return create_schedule(after="60m", body="Synthetic prompt")</garcon-script>')).toBe(true);
+    expect(initial.releaseText([
+      '<garcon-script>',
+      'for i in range(32): chat_id()',
+      'return create_schedule(after="60m", body="Synthetic prompt")',
+      '</garcon-script>',
+    ].join('\n'))).toBe(true);
     expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
     const { approvalId } = await waitForApproval(policy);
     const schedules = await client.getScheduledPrompts();

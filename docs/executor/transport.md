@@ -589,6 +589,8 @@ and the `workflows` permission for creating, updating and deleting saved
 workflows. A workflow report is a transcript notice with `fromRunId` linking to
 the run.
 
+Protocol revision 147 allows up to 64 calls in a script block.
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds

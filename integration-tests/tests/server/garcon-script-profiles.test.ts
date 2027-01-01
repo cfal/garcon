@@ -294,6 +294,38 @@ test('archiving the requesting chat closes its card and releases the script', as
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
 }, 60_000);
 
+test('approval at call 60 resumes once and all 64 effects survive a restart', async () => {
+  await withIntegrationFixture('script-call-budget', async fixture => {
+    const { client } = fixture;
+    const target = fixture.newChatId();
+    await startChat(fixture, target, 'Synthetic approval target');
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'call budget');
+    const source = [
+      'for i in range(64):',
+      '    if i == 59:',
+      '        add_chat_row(chat_id="' + target + '", body="Approved")',
+      '    else:',
+      '        add_row(str(i))',
+      'return i',
+    ].join('\n');
+    const result = await run(source, async () => {
+      const { approvalId } = await chatRowApproval(client, chatId);
+      expect(await rowBodies(client, chatId)).toHaveLength(59);
+      await client.post(`${chatPolicyPath}/decision`, { chatId, approvalId, decision: 'allow-once' });
+    });
+    expect(result).toMatchObject({ status: 'ok', value: 63 });
+    expect(result.effects).toHaveLength(64);
+    expect(await rowBodies(client, target)).toEqual(['Approved']);
+    expect(await rowBodies(client, chatId)).toHaveLength(63);
+    expect(await run('for i in range(65): chat_id()')).toMatchObject({
+      status: 'error', error: { message: 'A script can make at most 64 calls. Split the work into several blocks.' },
+    });
+    await fixture.restartGarcon();
+    expect((await storedScriptResults(fixture.client, chatId))[0]).toMatchObject({ status: 'ok', effectCount: 64 });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
+}, 60_000);
+
 test('a second script gets BUSY while a card waits and the next runs after its decision', async () => {
   await withIntegrationFixture('script-one-open-card', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;

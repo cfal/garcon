@@ -15,7 +15,7 @@ use tokio::{sync::mpsc::unbounded_channel, task::LocalSet, time::timeout};
 #[tokio::test]
 async fn rejects_different_release_and_protocol_revision_after_noise_authentication() {
     let revision = std::hint::black_box(EXECUTOR_PROTOCOL_REVISION);
-    assert!(revision >= 146);
+    assert!(revision >= 147);
     let manifest: Value =
         garcon_js::json::from_str(include_str!("../../../../package.json")).unwrap();
     let release = manifest["version"].as_str().unwrap();

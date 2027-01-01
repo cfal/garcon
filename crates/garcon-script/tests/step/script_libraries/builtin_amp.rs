@@ -262,8 +262,8 @@ fn invalid_batches_stop_before_a_call() {
             "expected a complete consultation ref",
         ),
         (
-            "oracle('check',specs=['inherit' for i in range(15)])",
-            "Expected a list of 1 to 14 specs for oracle.",
+            "oracle('check',specs=['inherit' for i in range(17)])",
+            "Expected a list of 1 to 16 specs for oracle.",
         ),
         (
             "amp_save('alias:x','opus:high')",
@@ -364,9 +364,9 @@ fn collection_repeats_only_the_requested_running_watch() {
 
 #[test]
 fn deletion_is_bounded() {
-    let refs: Vec<_> = (1..=16).map(|i| format!("amp-oracle-1-{i}")).collect();
+    let refs: Vec<_> = (1..=64).map(|i| format!("amp-oracle-1-{i}")).collect();
     let mut delete = listed("return amp_delete('amp-oracle-1')", &refs);
-    for _ in 0..15 {
+    for _ in 0..63 {
         answer_call(&mut delete, false);
     }
     assert_eq!(delete.done().0.as_array().unwrap().len(), 1);
@@ -421,10 +421,10 @@ fn only_one_reporter_can_share_a_consultation_ref() {
 
 #[test]
 fn collection_defers_only_watches_that_exceed_the_remaining_budget() {
-    let refs: Vec<_> = (1..=17).map(|i| format!("amp-finder-{i}-1")).collect();
+    let refs: Vec<_> = (1..=65).map(|i| format!("amp-finder-{i}-1")).collect();
     let mut script = listed("return amp_collect()", &refs);
     let mut watches = vec![];
-    for _ in 0..15 {
+    for _ in 0..63 {
         watches.push(answer_call(&mut script, false)["call"]["ref"].clone());
     }
     assert_eq!(
@@ -435,18 +435,16 @@ fn collection_defers_only_watches_that_exceed_the_remaining_budget() {
 
 #[test]
 fn a_search_that_uses_every_call_fails_instead_of_repeating_refs() {
-    for source in ["return amp_collect()", "return amp_delete('amp-oracle-1')"] {
-        let mut script = amp(source);
-        for page in 1..=16 {
-            script.answer(json!({
-                "kind":"list_child_chats","items":[child(1, "amp-oracle-1-1")],"total":17,"next_offset":page
-            }));
-        }
-        assert_eq!(
-            failure_message(&script),
-            "Too many child chats to search. Delete finished ones in Garcon."
-        );
+    let mut script = amp("return amp_collect()");
+    for page in 1..=64 {
+        script.answer(json!({
+            "kind":"list_child_chats","items":[child(1, "amp-oracle-1-1")],"total":65,"next_offset":page
+        }));
     }
+    let message = "Too many child chats to search. Delete finished ones in Garcon.";
+    assert_eq!(failure_message(&script), message);
+    script.change(|request| request.source = "return amp_delete('amp-oracle-1')".into());
+    assert_eq!(failure_message(&script), message);
 }
 
 #[test]

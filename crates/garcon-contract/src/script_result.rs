@@ -24,7 +24,7 @@ pub use watch::{
 
 const OPEN: &str = "<garcon-script-result>";
 const CLOSE: &str = "</garcon-script-result>";
-pub const SCRIPT_EFFECT_BYTES: usize = 80 << 10;
+pub const SCRIPT_EFFECT_BYTES: usize = 257 << 10;
 const MAX_ENVELOPE_BYTES: usize = 6 * (SCRIPT_MAX_VALUE_BYTES + SCRIPT_EFFECT_BYTES) + (8 << 10);
 pub(crate) const MAX_SAFE_ORDINAL: u64 = 9_007_199_254_740_991;
 pub const MAX_SCRIPT_DIAGNOSTIC_BYTES: usize = 1024;

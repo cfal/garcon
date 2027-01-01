@@ -1,5 +1,5 @@
 use super::*;
-use garcon_contract::script::ScriptFunction;
+use garcon_contract::script::{SCRIPT_MAX_CALLS, ScriptFunction};
 use garcon_contract::script_library::parse_library;
 
 const ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -87,7 +87,7 @@ fn run_example(
                     call_digest: call.digest().unwrap(),
                     outcome: ScriptOutcome::Success(answer),
                 });
-                assert!(request.answers.len() <= 16, "{source}");
+                assert!(request.answers.len() <= SCRIPT_MAX_CALLS, "{source}");
             }
             ScriptStepReply::Done { result, chat_data } => {
                 assert!(
@@ -104,7 +104,7 @@ fn run_example(
     }
 }
 
-const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.";
+const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.";
 
 #[test]
 fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples() {

@@ -348,7 +348,7 @@ impl Engine {
         }
         self.calls += 1;
         match self.profile {
-            Profile::Interactive if self.calls > 16 => {
+            Profile::Interactive if self.calls as usize > SCRIPT_MAX_CALLS => {
                 return Err(Failure {
                     code: Code::InvalidArgument,
                     detail: Some(ScriptFailureDetail::CallLimit),
