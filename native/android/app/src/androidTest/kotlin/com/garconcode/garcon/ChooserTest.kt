@@ -184,6 +184,62 @@ class ChooserTest {
         }
     }
 
+    @Test fun staleDialogSaveFailureKeepsReplacementSubmissionIntact() {
+        app.connect()
+        val live = app.ui { requireNotNull(live) }
+        app.openChooser()
+        app.clickTag("add_server")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        MainActivity.disk.execute {
+            entered.countDown()
+            release.await(30, TimeUnit.SECONDS)
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        try {
+            app.setField("address", "https://first.example.com/")
+            app.clickTag("connect")
+            app.eventually("first save pending") { app.exists("dialog") && !app.ready("connect") }
+            app.ui { onBackPressedDispatcher.onBackPressed() }
+            app.eventually("chooser closed") { app.ui { !choosing } }
+            MainActivity.disk.execute {
+                held.countDown()
+                resume.await(30, TimeUnit.SECONDS)
+            }
+            app.openChooser()
+            app.clickTag("add_server")
+            app.setField("address", "https://draft.example.com/")
+            app.setField("name", "Draft")
+            app.clickTag("connect")
+            app.eventually("second save pending") { app.exists("dialog") && !app.ready("connect") }
+            blockSettings()
+            release.countDown()
+            assertTrue(held.await(5, TimeUnit.SECONDS))
+            app.ui { }
+            assertTrue(app.exists("dialog") && !app.ready("connect"))
+            assertFalse(app.exists("form_error"))
+            assertEquals("https://draft.example.com/", app.fieldText("address"))
+            assertEquals("Draft", app.fieldText("name"))
+            resume.countDown()
+            app.status("Unable to save server settings.")
+            val drained = CountDownLatch(1)
+            MainActivity.disk.execute { drained.countDown() }
+            assertTrue(drained.await(5, TimeUnit.SECONDS))
+            app.ui { }
+            assertEquals("Unable to save server settings.", app.fieldText("form_error"))
+            assertTrue(app.exists("dialog") && app.ready("connect"))
+            assertEquals("https://draft.example.com/", app.fieldText("address"))
+            assertEquals("Draft", app.fieldText("name"))
+            assertSame(live, app.ui { requireNotNull(live) })
+            assertEquals(1, app.server.requestCount)
+        } finally {
+            release.countDown()
+            resume.countDown()
+        }
+    }
+
     @Test fun addTypingKeepsFailedRow() {
         app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
         app.submit()

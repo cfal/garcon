@@ -74,6 +74,11 @@ class GarconRule : ExternalResource() {
         return node(tag).isEnabled
     }
 
+    fun ready(tag: String): Boolean {
+        val target = node(tag)
+        return target.exists() && target.isEnabled
+    }
+
     fun fieldText(tag: String): String {
         eventually("$tag visible") { node(tag).exists() }
         return node(tag).text
