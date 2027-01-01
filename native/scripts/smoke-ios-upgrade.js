@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { bundleId, checkScreen, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
-import { artifacts, run, runUITest, simctl, withSimulator } from './ios-simulator.js';
+import { artifacts, run, runUITest, simctl, simctlWithTimeout, withSimulator } from './ios-simulator.js';
 
 const root = resolve(import.meta.dir, '..');
 const swiftApp = findSimulatorApp(root);
@@ -32,8 +32,12 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         const expected = routeColors[route];
         if (!expected) return new Response('Unknown route', { status: 400 });
         const file = resolve(artifacts, `${label}-${route}-${screenshots++}.png`);
-        await simctl('io', device, 'screenshot', file);
-        checkScreen(PNG.sync.read(await readFile(file)), expected);
+        try {
+          await simctlWithTimeout(90_000, 'io', device, 'screenshot', file);
+          checkScreen(PNG.sync.read(await readFile(file)), expected);
+        } catch (error) {
+          return new Response('Screen check failed: ' + error.message, { status: 500 });
+        }
         return new Response('Screen checked ' + route);
       }
       if (path === '/mount/') {
@@ -60,7 +64,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
           button('${phase} ${route}', host.requestServerChooser);
           button('Check screen ${route}', async () => {
             const response = await fetch('/mount/screen?route=${route}');
-            if (response.ok) document.body.append(await response.text());
+            document.body.append(await response.text());
           });
         </script>`, { headers });
     },
@@ -96,6 +100,9 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       if (hasScenes && family === 'iPad') {
         if (step === 'Seed') seedPair = checkSeedScenes(await readSceneRecords(device), oneUrl, twoUrl);
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
+      }
+      if (step === 'Seed') {
+        assert.equal(visits, hasScenes && family === 'iPad' ? 2 : 1, 'The old app must load each page exactly once');
       }
       if (step === 'Upgraded') {
         assert.equal(written, 1, 'The added page must load exactly once');

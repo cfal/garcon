@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.ClipData
 import android.content.ContentValues
 import android.net.Uri
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.webkit.WebChromeClient.FileChooserParams
 import com.garconcode.garcon.policy.Deployment
@@ -14,24 +13,34 @@ import com.garconcode.garcon.session.BrowserSession
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 class FileChooserTest {
     @get:Rule val app = GarconRule()
-    @Volatile private var uploads = 0
+
+    private data class Launched(val action: String?, val openable: Boolean, val type: String?,
+        val mimes: List<String>?, val multiple: Boolean)
 
     private class Monitor(val files: List<Uri>) : Instrumentation.ActivityMonitor() {
         @Volatile var cancel = false
         @Volatile var missing = false
         @Volatile var hold = false
+        @Volatile var outcome: List<Uri>? = null
+        @Volatile var choice = 0
         @Volatile var opened = 0
+        val launched = CopyOnWriteArrayList<Launched>()
         override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
             if (intent.action == Intent.ACTION_GET_CONTENT) {
+                val multiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                launched += Launched(intent.action, intent.hasCategory(Intent.CATEGORY_OPENABLE), intent.type,
+                    intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList(), multiple)
                 intent.component = ComponentName("com.garconcode.garcon.test",
                     if (missing) "missing.Picker" else StubPicker::class.java.name)
                 intent.putExtra("cancel", cancel)
                 intent.putExtra("hold", hold)
-                val clip = ClipData.newRawUri("one", files.first())
-                if (intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)) clip.addItem(ClipData.Item(files.last()))
+                val items = outcome ?: if (multiple) files.take(2) else listOf(files[choice])
+                val clip = ClipData.newRawUri("one", items.first())
+                items.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
                 intent.clipData = clip
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 opened++
@@ -46,7 +55,7 @@ class FileChooserTest {
         val monitor = Monitor(files)
         app.instrumentation.addMonitor(monitor)
         try {
-            for (index in 1..2) {
+            for (index in 1..3) {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, "garcon-picker-$index.txt")
                     put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
@@ -56,9 +65,7 @@ class FileChooserTest {
                 requireNotNull(resolver.openOutputStream(uri)).use { it.write(byteArrayOf(0, 10, -1, index.toByte())) }
             }
             val attribute = if (multiple) "multiple" else ""
-            app.respond = { request ->
-                if (request.path == "/mount/upload") uploads++
-                app.html("""<input type=file $attribute accept="text/plain" style="position:fixed;inset:0;width:100%;height:100%">
+            app.respond = { app.html("""<input type=file $attribute accept="text/plain" style="position:fixed;inset:0;width:100%;height:100%">
                   <script>
                     const input = document.querySelector('input');
                     input.onchange = async () => {
@@ -69,6 +76,10 @@ class FileChooserTest {
             }
             app.connectReady()
             run(monitor)
+            monitor.launched.forEach {
+                assertEquals(Intent.ACTION_GET_CONTENT, it.action)
+                assertTrue(it.openable)
+            }
         } finally {
             sendRelease()
             app.instrumentation.removeMonitor(monitor)
@@ -112,6 +123,7 @@ class FileChooserTest {
 
     private fun startHeldPicker(monitor: Monitor) {
         monitor.hold = true
+        monitor.choice = 2
         app.tapPage()
         awaitHeldPicker(monitor)
     }
@@ -121,17 +133,19 @@ class FileChooserTest {
         app.opened()
         app.awaitJs("document.readyState==='complete'")
         app.eventually("picker result") { app.ui { live?.chrome?.picking == false } }
-        SystemClock.sleep(500)
-        assertEquals(0, uploads)
+        monitor.choice = 1
+        app.tapPage()
+        uploaded(2)
+        monitor.choice = 0
         app.tapPage()
         uploaded(1)
-        SystemClock.sleep(500)
-        assertEquals(1, uploads)
+        assertEquals(3, monitor.opened)
     }
 
-    private fun fileChooserParams() = object : FileChooserParams() {
-        override fun getMode() = MODE_OPEN
-        override fun getAcceptTypes() = emptyArray<String>()
+    private fun fileChooserParams(accept: Array<String> = emptyArray<String>(),
+        mode: Int = FileChooserParams.MODE_OPEN) = object : FileChooserParams() {
+        override fun getMode() = mode
+        override fun getAcceptTypes() = accept
         override fun isCaptureEnabled() = false
         override fun getTitle(): CharSequence? = null
         override fun getFilenameHint(): String? = null
@@ -175,6 +189,58 @@ class FileChooserTest {
             assertEquals(1, answer.size)
             assertEquals(monitor.files.first(), answer.single())
         }
+    }
+
+    private fun directPick(answers: MutableList<Array<Uri>?>, params: FileChooserParams = fileChooserParams()) {
+        app.eventually("page interactive") { app.ui { live?.interactive == true } }
+        app.ui {
+            val browser = requireNotNull(live)
+            assertTrue(browser.chrome.onShowFileChooser(browser.view, { answers += it }, params))
+        }
+    }
+
+    @Test fun malformedPickerResultsAnswerNullOnceAndKeepTheNextPick() = picker { monitor ->
+        val answers = CopyOnWriteArrayList<Array<Uri>?>()
+        val outside = Uri.parse("https://example.test/garcon-picker.txt")
+        val malformed = listOf(listOf(outside) to FileChooserParams.MODE_OPEN,
+            listOf(monitor.files.first(), outside) to FileChooserParams.MODE_OPEN_MULTIPLE,
+            monitor.files.take(2) to FileChooserParams.MODE_OPEN)
+        malformed.forEachIndexed { index, (uris, mode) ->
+            monitor.outcome = uris
+            directPick(answers, fileChooserParams(arrayOf(".pdf", "image/*"), mode))
+            app.eventually("null answer $index") { answers.size == index + 1 }
+            assertNull(answers.last())
+        }
+        val filtered = listOf("application/pdf", "image/*")
+        assertEquals(listOf(false, true, false).map { multiple ->
+            Launched(Intent.ACTION_GET_CONTENT, true, "*/*", filtered, multiple)
+        }, monitor.launched.toList())
+        monitor.outcome = null
+        directPick(answers, fileChooserParams(arrayOf("text/plain")))
+        app.eventually("next pick") { answers.size == malformed.size + 1 }
+        assertEquals(listOf(monitor.files.first()), answers.last()?.toList())
+        assertEquals(Launched(Intent.ACTION_GET_CONTENT, true, "text/plain", null, false), monitor.launched.last())
+        assertEquals(4, monitor.opened)
+    }
+
+    @Test fun heldResultAfterNavigationAnswersNullOnceAndKeepsNextPick() = picker { monitor ->
+        val answers = CopyOnWriteArrayList<Array<Uri>?>()
+        monitor.hold = true
+        directPick(answers)
+        awaitHeldPicker(monitor)
+        app.evaluate("location.href='next'")
+        app.takeRequest("/mount/next")
+        app.eventually("null answer") { answers.size == 1 }
+        assertNull(answers.single())
+        releasePicker(monitor)
+        app.opened()
+        app.awaitJs("document.readyState==='complete'")
+        app.ui { }
+        assertEquals(1, answers.size)
+        directPick(answers)
+        app.eventually("next pick") { answers.size == 2 }
+        assertEquals(listOf(monitor.files.first()), answers.last()?.toList())
+        assertEquals(2, monitor.opened)
     }
 
     private fun recover(missing: Boolean) = picker { monitor ->

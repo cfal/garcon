@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { apkSignerFingerprint, apksignerArgs, buildArguments, options, signingInputs, verifySignatures } from '../scripts/android-release';
-import { parseAapt2Badging, applicationAttributes, resolveXmlResourcePath, scratch, verifyAndroidRelease, verifyNoNativeCode, verifySingleManifest } from '../scripts/verify-android-release';
+import { parseAapt2Badging, applicationAttributes, resolveXmlResourcePath, scratch, verifyAndroidRelease, verifyNoNativeCode, verifyPayload, verifySingleManifest } from '../scripts/verify-android-release';
 
 const bundle = 'com.garconcode.garcon';
 const permissions = ['android.permission.INTERNET', 'android.permission.ACCESS_LOCAL_NETWORK',
@@ -96,7 +96,7 @@ test('real aapt2 dumps resolve R8 resource paths and release metadata', () => {
 test('only the AndroidX graphics path library is allowed for each supported ABI and format', () => {
   for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']) {
     verifyNoNativeCode(['classes.dex', `lib/${abi}/libandroidx.graphics.path.so`]);
-    verifyNoNativeCode(['base/classes.dex', `base/lib/${abi}/libandroidx.graphics.path.so`], 'aab');
+    verifyNoNativeCode(['base/dex/classes.dex', `base/lib/${abi}/libandroidx.graphics.path.so`], 'aab');
   }
   for (const name of ['lib/x86_64/other.so', 'lib/riscv64/libandroidx.graphics.path.so',
     'lib/x86_64/nested/libandroidx.graphics.path.so', 'base/lib/x86_64/libandroidx.graphics.path.so']) {
@@ -111,7 +111,7 @@ test('only the AndroidX graphics path library is allowed for each supported ABI 
 
 test('archives allow exactly one manifest at the format-specific path', () => {
   verifySingleManifest(['AndroidManifest.xml', 'classes.dex']);
-  verifySingleManifest(['base/manifest/AndroidManifest.xml', 'base/classes.dex'], 'aab');
+  verifySingleManifest(['base/manifest/AndroidManifest.xml', 'base/dex/classes.dex'], 'aab');
   for (const format of ['apk', 'aab']) {
     const expected = format === 'apk' ? 'AndroidManifest.xml' : 'base/manifest/AndroidManifest.xml';
     expect(() => verifySingleManifest(['classes.dex'], format)).toThrow('AndroidManifest.xml');
@@ -141,8 +141,8 @@ function commands(overrides = {}, calls = []) {
       const format = args[2].endsWith('.aab') ? 'aab' : 'apk';
       const patch = overrides[format] ?? {};
       return Buffer.from(patch.entries ?? (format === 'aab'
-        ? 'base/manifest/AndroidManifest.xml\nbase/classes.dex\nbase/lib/x86_64/libandroidx.graphics.path.so'
-        : 'AndroidManifest.xml\nclasses.dex\nlib/arm64-v8a/libandroidx.graphics.path.so'));
+        ? 'base/manifest/AndroidManifest.xml\nbase/dex/classes.dex\nbase/assets/bridge.js\nbase/lib/x86_64/libandroidx.graphics.path.so'
+        : 'AndroidManifest.xml\nclasses.dex\nassets/bridge.js\nlib/arm64-v8a/libandroidx.graphics.path.so'));
     }
     return Buffer.alloc(0);
   };
@@ -184,11 +184,32 @@ test('unsigned gate rejects wrong metadata, permissions, backup and native code 
   expectFormatRejection({ entries: '' }, 'empty archive');
   expectFormatRejection({ entries: 'lib/arm64-v8a/other.so' }, 'native code');
   expectFormatRejection(format => ({ entries: (format === 'aab'
-    ? 'base/manifest/AndroidManifest.xml\nbase/classes.dex'
-    : 'AndroidManifest.xml\nclasses.dex') + '\nfeature/manifest/AndroidManifest.xml' }), 'AndroidManifest.xml');
+    ? 'base/manifest/AndroidManifest.xml\nbase/dex/classes.dex\nbase/assets/bridge.js'
+    : 'AndroidManifest.xml\nclasses.dex\nassets/bridge.js') + '\nfeature/manifest/AndroidManifest.xml' }), 'AndroidManifest.xml');
   expectFormatRejection({ manifest: manifest.replace('allowBackup(0x01010280)=false', 'allowBackup(0x01010280)=true') }, 'backup');
   expectFormatRejection({ manifest: manifest.replace('fullBackupContent(0x010104eb)=false', 'fullBackupContent(0x010104eb)=true') }, 'backup');
   expectFormatRejection({ manifest: manifest.replace('E: application', 'E: activity') }, 'backup');
+});
+
+const payloads = { apk: ['classes.dex', 'assets/bridge.js'], aab: ['base/dex/classes.dex', 'base/assets/bridge.js'] };
+const listing = (format, payload) => [format === 'aab' ? 'base/manifest/AndroidManifest.xml' : 'AndroidManifest.xml',
+  ...payload, (format === 'aab' ? 'base/' : '') + 'lib/x86_64/libandroidx.graphics.path.so'].join('\n');
+
+test('each format must carry its code and the bridge script at its own path', () => {
+  for (const format of ['apk', 'aab']) {
+    const entries = listing(format, payloads[format]).split('\n');
+    verifyPayload(entries, format);
+    verifyPayload([...entries, (format === 'aab' ? 'base/dex/' : '') + 'classes2.dex'], format);
+  }
+  for (const remaining of [payload => payload.slice(1), payload => payload.slice(0, 1)]) {
+    expectFormatRejection(format => ({ entries: listing(format, remaining(payloads[format])) }), 'code or bridge script');
+  }
+  const other = { apk: 'aab', aab: 'apk' };
+  for (const mutate of [format => payloads[other[format]],
+    format => payloads[format].map(name => name.replace('bridge.js', 'nested/bridge.js')),
+    format => payloads[format].map(name => name.replace('classes.dex', 'classes2.dex'))]) {
+    expectFormatRejection(format => ({ entries: listing(format, mutate(format)) }), 'code or bridge script');
+  }
 });
 
 test('application attributes require the Android namespace and accept its full URI', () => {

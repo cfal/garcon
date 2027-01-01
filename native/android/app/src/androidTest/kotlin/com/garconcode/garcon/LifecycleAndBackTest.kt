@@ -7,6 +7,7 @@ import com.garconcode.garcon.store.SelectionStore
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 class LifecycleAndBackTest {
     @get:Rule val app = GarconRule()
@@ -44,6 +45,47 @@ class LifecycleAndBackTest {
         app.scenario.recreate()
         app.opened()
         app.awaitJs("location.pathname==='/mount/saved'")
+    }
+
+    @Test fun siblingHistoryEntryRefusesBack() {
+        app.respond = {
+            app.html("""<button style='position:fixed;inset:0;width:100%;height:100%' onclick='step()'>Go</button>
+                <script>
+                  function step() {
+                    if (location.pathname === '/mount/') history.pushState({}, '', '/sibling');
+                    else history.pushState({}, '', '/mount/room');
+                  }
+                </script>""")
+        }
+        app.connectReady()
+        app.tapPage()
+        app.awaitJs("location.pathname==='/sibling'")
+        app.tapPage()
+        app.awaitJs("location.pathname==='/mount/room'")
+        app.eventually("history") { app.ui { live?.view?.canGoBack() == true } }
+        app.opened()
+        assertFalse(app.ui { requireNotNull(live).back() })
+        app.ui {
+            val list = requireNotNull(live).view.copyBackForwardList()
+            assertEquals(app.base + "room", list.getItemAtIndex(list.currentIndex).url)
+            assertEquals(app.base.replace("mount/", "sibling"), list.getItemAtIndex(list.currentIndex - 1).url)
+        }
+    }
+
+    @Test fun siblingRouteIsNeverRestored() {
+        app.respond = { request ->
+            if (request.path == "/mount/") app.html("""<button style="position:fixed;inset:0;width:100%;height:100%"
+                onclick="history.pushState({}, '', '/sibling')">Go</button>""")
+            else app.html("ready")
+        }
+        app.connectReady()
+        app.tapPage()
+        app.awaitJs("location.pathname==='/sibling'")
+        app.takeRequest("/mount/")
+        app.scenario.recreate()
+        assertEquals("/mount/", app.server.takeRequest(20, TimeUnit.SECONDS)?.path)
+        app.opened()
+        app.awaitJs("location.pathname==='/mount/'")
     }
 
     @Test fun pageSurvivesRotationWithoutReload() {

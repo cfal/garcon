@@ -47,7 +47,10 @@ keystore. Verification requires the exact package and versions, target SDK 37,
 production flags, disabled backup, complete data extraction rules, system-only
 network trust, and only Internet, local network and AndroidX private receiver
 permissions. The only permitted shared library is
-`libandroidx.graphics.path.so` in a supported ABI directory.
+`libandroidx.graphics.path.so` in a supported ABI directory. Each format
+must also carry the app code and the bridge script: `classes.dex` and
+`assets/bridge.js` in the APK, `base/dex/classes.dex` and
+`base/assets/bridge.js` in the bundle.
 
 Retain `Garcon-<version>-<code>.apk`, `Garcon-<version>-<code>.aab` and
 `receipt.json` together. The receipt records the approved commit, versions,

@@ -1,5 +1,6 @@
 package com.garconcode.garcon
 
+import android.os.SystemClock
 import okhttp3.mockwebserver.*
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -7,6 +8,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.net.ServerSocket
+import java.util.concurrent.TimeUnit
 
 class ConnectionRecoveryTest {
     @get:Rule val app = GarconRule()
@@ -48,12 +50,15 @@ class ConnectionRecoveryTest {
         app.eventually("add server enabled") { app.ui { live == null } && app.enabled("add_server") }
     }
 
-    @Test fun noResponseTimesOutAndOffersRetry() {
+    @Test fun noResponseTimesOutAfterTenSecondsAndOffersRetry() {
         app.respond = { MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) }
         app.submit()
         app.takeRequest("/mount/")
+        val submitted = SystemClock.elapsedRealtime()
+        app.eventually("timeout notice") { app.exists("retry") && app.ui { choosing } }
+        val elapsed = SystemClock.elapsedRealtime() - submitted
+        assertTrue("Timed out after $elapsed ms", elapsed in 7_000L..18_000L)
         app.status("The server did not respond in time.")
-        assertTrue(app.ui { choosing } && app.exists("retry"))
     }
 
     @Test fun selfSignedCertificateCannotCommit() {
@@ -65,7 +70,7 @@ class ConnectionRecoveryTest {
             app.submit("https://127.0.0.1:" + https.port + "/mount/")
             app.status("Unable to load the server.")
             assertTrue(app.ui { live == null })
-            assertNull(https.takeRequest(250, java.util.concurrent.TimeUnit.MILLISECONDS)?.path)
+            assertNull(https.takeRequest(250, TimeUnit.MILLISECONDS)?.path)
         }
     }
 
@@ -95,10 +100,17 @@ class ConnectionRecoveryTest {
     @Test fun inMountNavigationCannotRevealGatewayBody() =
         lost("location.href='other'", true, "/mount/other")
 
-    @Test fun bootstrapReplaceStateCommitsCurrentRoute() {
-        app.respond = { app.html("<script>history.replaceState({},'', 'room')</script>") }
+    @Test fun bootstrapReplaceStateRestoresItsRouteOnRecreation() {
+        app.respond = { request ->
+            if (request.path == "/mount/") app.html("<script>history.replaceState({},'', 'room')</script>")
+            else app.html("ready")
+        }
         app.connect()
+        app.takeRequest("/mount/")
         app.awaitJs("location.pathname==='/mount/room'")
+        app.scenario.recreate()
+        assertEquals("/mount/room", app.server.takeRequest(20, TimeUnit.SECONDS)?.path)
+        app.opened()
     }
 
     @Test fun cancelledFailedSwitchPreservesOldDocument() {

@@ -321,6 +321,46 @@ class ConnectionStateTest {
         assertTrue(state.resume(granted = true).isEmpty())
     }
 
+    @Test fun coveredCrashKeepsDifferentServerSaveAndAttachesOnce() {
+        val live = connect()
+        state.switchServer(live)
+        val save = submit(lan)
+        assertEquals(listOf(Effect.Retire(live)), state.rendererGone(live, resumed = true, granted = true))
+        assertEquals(url(lan), state.pendingDestination?.route)
+        val start = state.saved(save, true)
+        assertEquals(save, (start.first() as Effect.Create).session)
+        assertEquals(lan, (start.first() as Effect.Create).deployment.url.text)
+        assertEquals(Effect.Load(save, save, url(lan), false), start[1])
+        assertEquals(listOf(Effect.Attach(save), Effect.Chooser(false)), state.commit(save, url(lan)))
+        assertEquals(Snapshot(lan, "Name", lan, false), state.snapshot())
+    }
+
+    @Test fun firstSubmissionRestoresOnlyAfterItsSaveCompletes() {
+        val id = submit(server)
+        val unsaved = state.snapshot()
+        assertEquals(Snapshot(null, null, null, true), unsaved)
+        assertTrue(ConnectionState(37) { now }.restore(unsaved, true).none { it is Effect.Create })
+        state.saved(id, true)
+        val saved = state.snapshot()
+        assertEquals(Snapshot(server, "Name", server, false), saved)
+        assertEquals(url(server), ConnectionState(37) { now }.restore(saved, true)
+            .filterIsInstance<Effect.Load>().single().route)
+    }
+
+    @Test fun staleCompletionOfCancelledSubmissionLeavesReplacementActive() {
+        val first = submit(server)
+        assertTrue(state.cancel().isEmpty())
+        val second = submit(lan)
+        assertTrue(state.saved(first, true).isEmpty())
+        assertTrue(state.saved(first, true, "Unable to save server settings.").isEmpty())
+        assertEquals(second, state.activeAttempt)
+        assertEquals(url(lan), state.pendingDestination?.route)
+        val start = state.saved(second, true)
+        assertEquals(second, (start.first() as Effect.Create).session)
+        assertEquals(Effect.Load(second, second, url(lan), false), start[1])
+        assertEquals(listOf(Effect.Attach(second), Effect.Chooser(false)), state.commit(second, url(lan)))
+    }
+
     @Test fun clearedBrowserAttemptLeavesPostedFailureInCharge() {
         val live = connect()
         val id = state.reload(live).filterIsInstance<Effect.Load>().single().attempt

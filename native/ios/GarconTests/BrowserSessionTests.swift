@@ -273,6 +273,32 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testPushStateOutsideMountStopsSteeringAndReloadsAllowedPath() async throws {
+        let server = try await startServer()
+        let fixture = try SessionFixture(server)
+        let session = fixture.session
+        defer { session.retire() }
+        try await fixture.waitForDocument()
+        try await fixture.session.runScript("history.pushState(null, '', '/allowed/chat')")
+        try await eventually { session.lastCommitted?.text == server.base + "chat" }
+        try await fixture.session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
+        try await eventually { session.steerActive }
+        try await fixture.session.runScript("history.pushState(null, '', '/escape')")
+        try await eventually { session.webView.url?.absoluteString.hasSuffix("/escape") == true }
+        XCTAssertFalse(session.steerActive)
+        XCTAssertNil(session.currentURL)
+        XCTAssertEqual(session.lastCommitted?.text, server.base + "chat")
+        let beforeReload = server.requests.count
+        session.reload()
+        try await fixture.waitForDocument(2)
+        XCTAssertTrue(server.requests.dropFirst(beforeReload).contains("/allowed/chat"))
+        XCTAssertEqual(session.lastCommitted?.text, server.base + "chat")
+        XCTAssertFalse(session.steerActive)
+        try await fixture.session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
+        try await eventually { session.steerActive }
+    }
+
+    @MainActor
     func testMediaPlaybackConfiguration() throws {
         let session = try BrowserSession(deployment: Deployment.parse("https://example.test/"))
         defer { session.retire() }

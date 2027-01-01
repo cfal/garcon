@@ -90,6 +90,18 @@ async function openTranscript({ page, integration }: ChromiumFixture, chatId: st
     await expect(path).toBeVisible();
     const loadingPath = await path.boundingBox();
     const loadingTop = await tray.evaluate(el => el.getBoundingClientRect().top);
+    await expect(feed).toHaveAttribute('aria-busy', 'true');
+    await feed.evaluate(el => {
+      el.addEventListener('wheel', () => {
+        el.dispatchEvent(new Event('scroll', { bubbles: true }));
+        el.setAttribute('data-test-scrolled', 'true');
+      }, { once: true, passive: true });
+    });
+    await feed.hover();
+    await page.mouse.wheel(0, -200);
+    await expect(feed).toHaveAttribute('data-test-scrolled', 'true');
+    await expect(indicator).toBeVisible();
+    await expect(feed).toHaveAttribute('data-chat-pinned-to-bottom', 'true');
     history.resolve();
     await expect(indicator).toHaveCount(0);
     await expect(tray).toHaveAttribute('aria-busy', 'true');

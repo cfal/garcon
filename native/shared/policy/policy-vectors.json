@@ -78,6 +78,8 @@
     {"id": "evil", "deployment": "https://example.test/garcon/", "url": "https://example.test.evil.test/garcon/", "allow": false},
     {"id": "credentials", "deployment": "https://example.test/garcon/", "url": "https://user@example.test/garcon/", "allow": false},
     {"id": "http-chat", "deployment": "http://100.64.0.2:3001/garcon/", "url": "http://100.64.0.2:3001/garcon/chat/123", "allow": true},
+    {"id": "http-sibling-prefix", "deployment": "http://100.64.0.2:3001/garcon/", "url": "http://100.64.0.2:3001/garcon-other/", "allow": false},
+    {"id": "http-encoded", "deployment": "http://100.64.0.2:3001/garcon/", "url": "http://100.64.0.2:3001/garcon/%2fother", "allow": false},
     {"id": "http-port", "deployment": "http://100.64.0.2:3001/garcon/", "url": "http://100.64.0.2:3002/garcon/", "allow": false},
     {"id": "http-scheme", "deployment": "http://100.64.0.2:3001/garcon/", "url": "https://100.64.0.2:3001/garcon/", "allow": false}
   ],
