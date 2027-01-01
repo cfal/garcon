@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { buildPlan, githubOutput } from '../ci-plan.ts';
@@ -834,9 +834,10 @@ const plannedJobs = {
   'rust-windows': { 'windows-smoke': 'windows_smoke' },
 };
 
-const required = new Set([
-  'server-integration', 'lightpanda-e2e', 'transcript-search-scale-gate', 'chromium-e2e', 'webkit-e2e',
-  'rust-parity', 'release-checks', 'macos-smoke',
+const requiredNames = new Set([
+  'server-tests', 'web-tests', 'build-exe', 'Lightpanda E2E', 'transcript-search-scale-gate',
+  'Server protocol integration', 'rust-lint', 'Chromium E2E', 'WebKit E2E', 'rust-parity',
+  'release-checks', 'change-guards', 'macos-smoke',
 ]);
 
 const readWorkflow = name => Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows', name + '.yml'), 'utf8'));
@@ -868,7 +869,7 @@ test.each(Object.entries(plannedJobs))('%s forwards every selection and fails re
     const job = actual[id];
     expect([job.needs].flat()).toContain('plan');
     const condition = selection.split(' ').map(key => "needs.plan.outputs." + key + " != 'false'").join(' || ');
-    if (!required.has(id)) {
+    if (!requiredNames.has(job.name ?? id)) {
       const dispatch = id === 'windows-smoke'
         ? "(github.event_name != 'workflow_dispatch' || inputs.smoke == 'windows-smoke') && " : '';
       expect(job.if).toBe('${{ ' + dispatch + condition + ' }}');
@@ -909,7 +910,7 @@ test.each([
   for (const [name, jobs] of Object.entries(plannedJobs)) {
     const actual = readWorkflow(name).jobs;
     for (const [id, key] of Object.entries(jobs)) {
-      if (!required.has(id)) continue;
+      if (!requiredNames.has(actual[id].name ?? id)) continue;
       const condition = actual[id].if.slice(3, -2)
         .replace('!cancelled()', '"$CANCELLED" != true')
         .replace('needs.plan.result', '"$PLAN"')
@@ -920,4 +921,101 @@ test.each([
       expect(result.exitCode, id).toBe(run ? 0 : 1);
     }
   }
+});
+
+test('Build Executable plans distributions only on pull requests and sets up Bun independently for releases', () => {
+  const { on, jobs } = readWorkflow('build-exe');
+  expect(on.pull_request).toBeNull();
+  const [checkout, bun, plan, validate] = jobs.version.steps;
+  expect(checkout.with).toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
+  expect(bun.uses).toMatch(/^oven-sh\/setup-bun@[a-f0-9]{40}$/);
+  expect(bun.with).toEqual({ 'bun-version': '1.4.3' });
+  expect(bun.if).toBe("github.event_name != 'pull_request'");
+  expect(plan).toEqual({ uses: './.github/actions/ci-plan', id: 'plan', if: "github.event_name == 'pull_request'" });
+  expect(Object.values(jobs).flatMap(job => job.steps ?? []).filter(step => step.uses === plan.uses)).toEqual([plan]);
+  expect(validate.id).toBe('version');
+  expect(validate.if).toBeUndefined();
+  for (const event of Object.keys(on)) {
+    const runs = step => Bun.spawnSync(['bash', '-c', '[[ ' + step.if.replace('github.event_name', '"$EVENT"') + ' ]]'], {
+      env: { EVENT: event },
+    }).exitCode;
+    expect(runs(plan)).toBe(event === 'pull_request' ? 0 : 1);
+    expect(runs(bun)).toBe(event === 'pull_request' ? 1 : 0);
+  }
+  for (const key of ['linux_dist', 'darwin_dist']) {
+    expect(CHECK_IDS).toContain(key);
+    expect(jobs.version.outputs[key]).toBe('${{ steps.plan.outputs.' + key + ' }}');
+  }
+});
+
+function handlesPullRequests(on) {
+  const events = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on);
+  return events.some(event => event === 'pull_request' || event === 'pull_request_target');
+}
+
+test('the inventory recognizes all pull request trigger forms', () => {
+  for (const event of ['pull_request', 'pull_request_target']) {
+    for (const on of [event, ['push', event], { [event]: null }]) expect(handlesPullRequests(on)).toBe(true);
+  }
+  expect(handlesPullRequests(['push', 'workflow_dispatch'])).toBe(false);
+});
+
+const pullRequestWorkflows = readdirSync(resolve(root, '.github/workflows'))
+  .filter(file => /\.ya?ml$/.test(file))
+  .map(file => ({ file, ...Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows', file), 'utf8')) }))
+  .filter(({ on }) => handlesPullRequests(on));
+
+test.each([...requiredNames])('exactly one PR job can report the required check %s', name => {
+  const owners = pullRequestWorkflows.flatMap(({ file, jobs }) => Object.entries(jobs)
+    .filter(([id, job]) => (job.name ?? id) === name)
+    .map(([id]) => file + '/' + id));
+  expect(owners, owners.join(', ')).toHaveLength(1);
+});
+
+function excludesPullRequests(job, jobs) {
+  if (!job.if) return [job.needs].flat().some(id => id && excludesPullRequests(jobs[id], jobs));
+  const condition = job.if
+    .replaceAll('github.event_name', '"pull_request"')
+    .replace(/!cancelled\(\)|always\(\)|startsWith\([^)]+\)/g, 'true')
+    .replace(/(?:inputs|needs|github)\.[\w.-]+ == '[^']*'/g, 'true');
+  return Bun.spawnSync(['bash', '-c', '[[ ' + condition + ' ]]']).exitCode === 1;
+}
+
+test('every job in a pull request workflow has a coverage decision', () => {
+  const always = {
+    'code-health': ['change-guards'],
+    docs: ['site'],
+    'server-tests': ['server-tests'],
+    'native-app': ['desktop', 'android', 'ios', 'ios-device', 'ios-upgrade'],
+    'docker-publish': ['verify_pr'],
+    'build-exe': ['version'],
+  };
+  const outsidePullRequests = {
+    'rust-windows': ['linux-aarch64-musl', 'windows-x64-dist'],
+    'docker-publish': ['source', 'publish_sha', 'smoke', 'promote_main', 'promote_release'],
+    'build-exe': ['native', 'assemble', 'darwin-install', 'release', 'canary'],
+  };
+  const selected = {
+    ...Object.fromEntries(Object.entries(plannedJobs).map(([file, jobs]) => [file, ['plan', ...Object.keys(jobs)]])),
+    'web-tests': ['web-tests'],
+    'rust-lint': ['rust-lint'],
+    'build-exe': ['web', 'build-exe', 'darwin', 'rust-dist', 'canary-verify', 'build-check'],
+  };
+  const actual = [];
+  for (const { file, jobs } of pullRequestWorkflows) {
+    const name = file.split('.')[0];
+    actual.push(name);
+    const expected = [always, selected, outsidePullRequests].flatMap(group => group[name] ?? []);
+    expect(Object.keys(jobs).sort(), file).toEqual(expected.sort());
+    for (const [id, job] of Object.entries(jobs)) {
+      const label = file + '/' + id;
+      if (outsidePullRequests[name]?.includes(id)) {
+        expect(excludesPullRequests(job, jobs), label).toBe(true);
+        continue;
+      }
+      if (always[name]?.includes(id) && requiredNames.has(job.name ?? id)) expect(job.if, label).toBeUndefined();
+      for (const step of job.steps ?? []) expect(step['continue-on-error'], label).toBeUndefined();
+    }
+  }
+  expect(actual.sort()).toEqual(Object.keys({ ...always, ...selected }).sort());
 });

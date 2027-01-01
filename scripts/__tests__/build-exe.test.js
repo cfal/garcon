@@ -407,7 +407,7 @@ echo "test result: ok. $passed passed; 0 failed;"
     const permissions = { contents: 'read' };
     expect(build.jobs['rust-dist']).toEqual({
       needs: ['version', 'build-exe'], permissions, uses,
-      if: "github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') || github.event_name == 'workflow_dispatch'",
+      if: "(github.event_name == 'pull_request' && needs.version.outputs.linux_dist != 'false') || (github.event_name == 'push' && github.ref_type == 'branch') || github.event_name == 'workflow_dispatch'",
       with: { 'artifact-version': '${{ needs.version.outputs.version }}' },
     });
     expect(parity.jobs['rust-dist']).toBeUndefined();

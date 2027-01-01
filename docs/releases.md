@@ -61,17 +61,29 @@ flowchart LR
 
 The Cargo workspace and packaging commands use the repository root.
 Packaging stages artifacts under `dist/`. Build Executable shares one web build
-across three parallel Cargo jobs. Each builds all three binaries once and
+across the selected parallel Cargo jobs. Each builds all three binaries once and
 stages the standalone executor from the same build. Linux jobs verify static
 ELF linkage. The macOS job verifies arm64 Mach-O binaries, code signatures
 and system library dependencies. A second Apple Silicon job runs the installer
 against the assembled stable or Canary downloads, then exercises the CLI,
 web app, managed Local executor and standalone executor. Pull requests skip
 this second job. To run it before merging, dispatch **Build Executable** on the
-branch. On branch pushes and pull requests, the distribution suite downloads the
-glibc bundle and musl executor from that run. It compiles
-only the IPC and evaluator test probes. The separate Rust Parity workflow keeps its workspace
-tests and release-profile builds.
+branch.
+
+Every pull request validates the version and plans work against the tested merge.
+Integration Tests builds the production app for web changes. Build Executable
+builds its own copy only when a distribution needs it.
+Ordinary Rust changes run both Linux builds and the separate macOS smoke test.
+macOS-specific Rust, packaging and unclassified changes also build the Apple
+Silicon distribution. The required `build-exe` check verifies that selected builds
+succeeded and excluded builds were skipped. The `full-ci` label requests all
+planned checks on the next push or when you close and reopen the pull request.
+Adding the label alone does not start a run.
+
+On branch pushes and pull requests selected for Linux distribution, the
+distribution suite downloads the glibc bundle and musl executor from that run.
+It compiles only the IPC and evaluator test probes. The separate Rust Parity
+workflow keeps its workspace tests and release-profile builds.
 
 GitHub cancels a macOS job that waits about 15 minutes without getting a runner.
 **Rerun Unassigned Jobs** reruns such jobs, up to 20 attempts per run, while the
@@ -223,9 +235,10 @@ Pushes to `cfal/garcon`'s `main` branch update the existing
 [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary) after
 both Linux builds, the macOS build, archive and installation smoke tests and
 **Validate Linux Distribution** pass.
-New pushes cancel superseded builds. Pull requests verify the archives without
-publishing. A manual **Build Executable** run with `canary` set to `dry-run`
-checks the archives and prints the publication plan with read-only permissions.
+New pushes cancel superseded builds. Pull requests selected for both Linux and
+Apple Silicon distributions verify the archives without publishing. A manual
+**Build Executable** run with `canary` set to `dry-run` checks the archives and
+prints the publication plan with read-only permissions.
 
 The title `Canary (YYYY-MM-DD) at <hash8>` gives the UTC update date and first
 eight characters of the commit. GitHub's original publication date stays fixed.

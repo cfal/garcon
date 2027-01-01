@@ -13,6 +13,7 @@ interface FakeJob {
   name: string;
   conclusion: string;
   annotation?: string;
+  steps?: { name: string; conclusion: string }[];
 }
 
 interface Scenario {
@@ -24,7 +25,7 @@ interface Scenario {
 
 const darwinDropped: FakeJob = { name: 'darwin', conclusion: 'cancelled', annotation: DROPPED };
 const summaryFailed: FakeJob = { name: SUMMARY_JOB, conclusion: 'failure', annotation: 'Process completed with exit code 1.' };
-const linuxPassed: FakeJob = { name: 'build-exe (glibc)', conclusion: 'success' };
+const linuxPassed: FakeJob = { name: 'Linux distribution (glibc)', conclusion: 'success' };
 const pullRequest = { event: 'pull_request', head_branch: 'topic/one', head_repository: { owner: { login: 'contributor' } } };
 
 function decide(scenario: Scenario, attempt = 1) {
@@ -35,7 +36,7 @@ function decide(scenario: Scenario, attempt = 1) {
       head_repository: { owner: { login: 'example' } }, ...scenario.run,
     },
     [`repos/${REPOSITORY}/actions/runs/7/attempts/${attempt}/jobs?per_page=100`]: {
-      jobs: jobs.map(({ name, conclusion }, id) => ({ id, name, conclusion })),
+      jobs: jobs.map(({ name, conclusion, steps }, id) => ({ id, name, conclusion, steps })),
     },
     [`repos/${REPOSITORY}/commits/main`]: { sha: scenario.branchHead ?? HEAD },
     [`repos/${REPOSITORY}/commits/v1.2.3`]: { sha: HEAD },
@@ -72,8 +73,8 @@ test.each<[string, Scenario, string]>([
     { jobs: [{ name: 'darwin', conclusion: 'cancelled', annotation: 'Canceling since a higher priority waiting request exists' }] },
     'no job was dropped'],
   ['another job really failed',
-    { jobs: [darwinDropped, { name: 'build-exe (glibc)', conclusion: 'failure', annotation: 'Process completed with exit code 1.' }] },
-    'build-exe (glibc)'],
+    { jobs: [darwinDropped, { name: 'Linux distribution (glibc)', conclusion: 'failure', annotation: 'Process completed with exit code 1.' }] },
+    'Linux distribution (glibc)'],
   ['a newer attempt is running', { run: { status: 'in_progress' } }, 'newer attempt'],
   ['a newer attempt has finished', { run: { run_attempt: 2 } }, 'newer attempt'],
 ])('leaves the run alone when %s', async (_, scenario, reason) => {
@@ -128,7 +129,40 @@ test('the retry job runs only trusted code with the permissions it needs', () =>
 });
 
 test('the ignored summary check only reports the results of other build jobs', () => {
-  const summary = Object.values(load('build-exe.yml').jobs).find(job => job.name === SUMMARY_JOB);
-  expect(summary?.needs).toEqual(['build-exe', 'darwin']);
+  const { jobs } = load('build-exe.yml');
+  expect(jobs['build-exe']?.name).toBe('Linux distribution (${{ matrix.libc }})');
+  const summary = jobs['build-check'];
+  expect(summary?.name).toBe(SUMMARY_JOB);
+  expect(summary?.needs).toEqual(['version', 'web', 'build-exe', 'darwin']);
   expect(summary?.steps).toHaveLength(1);
+});
+
+test('planned exclusions neither request nor prevent a retry for an unassigned runner', async () => {
+  const linuxSkipped = { name: 'Linux distribution', conclusion: 'skipped' };
+  const darwinSkipped = { name: 'darwin', conclusion: 'skipped' };
+  const archivesSkipped = { name: 'Verify rolling archives', conclusion: 'skipped' };
+  const linuxDropped = { ...darwinDropped, name: linuxPassed.name };
+  const retry = async (...jobs: FakeJob[]) => (await decide({ run: pullRequest, jobs: [...jobs, archivesSkipped] })).rerun;
+  expect(await retry(linuxSkipped, darwinSkipped, summaryFailed)).toBe(false);
+  expect(await retry(linuxDropped, darwinSkipped, summaryFailed)).toBe(true);
+  expect(await retry(linuxSkipped, darwinDropped, summaryFailed)).toBe(true);
+  expect(await retry(linuxPassed, darwinSkipped, { ...summaryFailed, conclusion: 'success' })).toBe(false);
+  expect(await retry(linuxSkipped, darwinSkipped, { name: 'version', conclusion: 'failure' }, summaryFailed)).toBe(false);
+});
+
+test('macOS smoke retries an unassigned plan only when the prerequisite check explains its failure', async () => {
+  const guard = load('rust-macos.yml').jobs['macos-smoke']!.steps?.[0];
+  expect(guard).toMatchObject({ name: 'Require a successful plan', run: 'test "$PLAN_RESULT" = success' });
+  const plan = { ...darwinDropped, name: 'plan' };
+  const smoke = { name: 'macos-smoke', conclusion: 'failure' };
+  const blocked = { ...smoke, steps: [{ name: 'Require a successful plan', conclusion: 'failure' }] };
+  const retry = async (...jobs: FakeJob[]) => (await decide({ run: pullRequest, jobs })).rerun;
+  expect(await retry(plan, blocked)).toBe(true);
+  expect(await retry(plan, smoke)).toBe(false);
+  expect(await retry(plan, { ...blocked, steps: [...blocked.steps, { name: 'Cleanup', conclusion: 'failure' }] })).toBe(false);
+  expect(await retry(plan, { ...blocked, conclusion: 'cancelled' })).toBe(false);
+  expect(await retry({ name: 'plan', conclusion: 'failure' }, blocked)).toBe(false);
+  const passed = { name: 'plan', conclusion: 'success' };
+  expect(await retry(passed, { ...smoke, conclusion: 'skipped' })).toBe(false);
+  expect(await retry(passed, { ...darwinDropped, name: smoke.name })).toBe(true);
 });

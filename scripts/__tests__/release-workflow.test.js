@@ -46,17 +46,47 @@ test('Node 24 is pinned only for the release checks that run Vitest', () => {
   expect(web.steps.find(step => step.run === 'bun run build').if).toBeUndefined();
 });
 
-test('the required build-exe check requires the Linux matrix and Apple Silicon build', () => {
-  const check = Object.values(workflow('build-exe').jobs).find(job => job.name === 'build-exe');
-  expect(check.needs).toEqual(['build-exe', 'darwin']);
+test('build-exe requires success for every selected build and a skip for each exclusion', () => {
+  const { jobs } = workflow('build-exe');
+  const check = jobs['build-check'];
+  expect(check.name).toBe('build-exe');
+  expect(check.needs).toEqual(['version', 'web', 'build-exe', 'darwin']);
   expect(check.if).toBe("${{ !cancelled() && github.event_name == 'pull_request' }}");
+  expect(check['continue-on-error']).toBeUndefined();
   const [step] = check.steps;
-  expect(step.env).toEqual({ LINUX: '${{ needs.build-exe.result }}', DARWIN: '${{ needs.darwin.result }}' });
-  for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
-    for (const key of ['LINUX', 'DARWIN']) {
-      const env = { LINUX: 'success', DARWIN: 'success', [key]: result };
-      const run = Bun.spawnSync(['bash', '-ec', step.run], { env });
-      expect(run.exitCode === 0).toBe(result === 'success');
+  expect(step.if).toBeUndefined();
+  expect(step['continue-on-error']).toBeUndefined();
+  expect(step.env).toEqual({
+    VERSION: '${{ needs.version.result }}',
+    WEB: '${{ needs.web.result }}',
+    LINUX: '${{ needs.build-exe.result }}',
+    DARWIN: '${{ needs.darwin.result }}',
+    LINUX_SELECTED: '${{ needs.version.outputs.linux_dist }}',
+    DARWIN_SELECTED: '${{ needs.version.outputs.darwin_dist }}',
+  });
+  for (const [linux, darwin] of [
+    ['false', 'false'], ['true', 'false'], ['false', 'true'], ['true', 'true'], ['', ''], ['', 'false'], ['false', ''],
+  ]) {
+    const selection = { LINUX_SELECTED: linux, DARWIN_SELECTED: darwin };
+    const expected = {
+      VERSION: 'success',
+      WEB: linux === 'false' && darwin === 'false' ? 'skipped' : 'success',
+      LINUX: linux === 'false' ? 'skipped' : 'success',
+      DARWIN: darwin === 'false' ? 'skipped' : 'success',
+    };
+    for (const [job, key] of [['web', 'WEB'], ['build-exe', 'LINUX'], ['darwin', 'DARWIN']]) {
+      const condition = jobs[job].if.slice(3, -2)
+        .replace('needs.version.outputs.linux_dist', '"$LINUX_SELECTED"')
+        .replace('needs.version.outputs.darwin_dist', '"$DARWIN_SELECTED"');
+      const run = Bun.spawnSync(['bash', '-c', '[[ ' + condition + ' ]]'], { env: selection });
+      expect(run.exitCode, job).toBe(expected[key] === 'success' ? 0 : 1);
+    }
+    for (const [key, outcome] of Object.entries(expected)) {
+      for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
+        const env = { ...selection, ...expected, [key]: result };
+        const run = Bun.spawnSync(['bash', '-ec', step.run], { env });
+        expect(run.exitCode, JSON.stringify(env)).toBe(result === outcome ? 0 : 1);
+      }
     }
   }
 });
@@ -153,7 +183,7 @@ test('only tested canonical main pushes update Canary, separate from release tag
   });
   expect(build.jobs.native.if).toBe("(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.canary == 'none')");
   expect(verify.needs).toEqual(['version', 'build-exe', 'darwin']);
-  expect(verify.if).toBe("github.repository == 'cfal/garcon' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'))");
+  expect(verify.if).toBe("github.repository == 'cfal/garcon' && ((github.event_name == 'pull_request' && needs.version.outputs.linux_dist != 'false' && needs.version.outputs.darwin_dist != 'false') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'))");
   expect(publish.needs).toEqual(['canary-verify', 'darwin-install', 'rust-dist']);
   expect(publish.if).toBe("always() && needs.canary-verify.result == 'success' && needs.darwin-install.result == 'success' && needs.rust-dist.result == 'success' && " + push);
   expect(publish.steps.at(-2).id).toBe('assets');
@@ -409,7 +439,12 @@ test('both workflow version boundaries propagate validator failure before publis
 
 test('publication workflows pin actions, including source and artifact producers', () => {
   for (const job of [...Object.values(workflow('build-exe').jobs), ...Object.values(workflow('docker-publish').jobs)]) {
-    for (const step of (job.steps ?? []).filter(step => step.uses)) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
+    for (const step of (job.steps ?? []).filter(step => step.uses)) {
+      if (step.uses === './.github/actions/ci-plan') {
+        const action = Bun.YAML.parse(readFileSync(resolve(import.meta.dir, '../../.github/actions/ci-plan/action.yml'), 'utf8'));
+        for (const nested of action.runs.steps.filter(item => item.uses)) expect(nested.uses).toMatch(/@[a-f0-9]{40}$/);
+      } else expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
+    }
   }
 });
 
