@@ -156,3 +156,5 @@ export const MACOS_CONTENT = {
     'apple-darwin',
   ],
 } as const;
+
+export const SCENARIO_LIMIT = 6;

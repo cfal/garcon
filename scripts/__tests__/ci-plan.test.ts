@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPlan, classifyPath, githubOutput, type CiPlan } from '../ci-plan.ts';
+import { baselineScenarioId, selectScenarios } from '../../integration-tests/acceptance/catalog.ts';
+import { acceptancePlan, buildPlan, classifyPath, githubOutput, type CiPlan } from '../ci-plan.ts';
 import { CHECK_IDS, CLASSES, type ChangeClass, type CheckId } from '../ci-policy.ts';
 import { rustPathSites } from '../repository-layout-checks.ts';
 
@@ -344,6 +345,8 @@ test('tracked dependencies of lane entry points select the consuming lane', () =
     macos_smoke: workflow('rust-macos'), windows_smoke: [...workflow('rust-windows'), ...suites('windows')],
   };
   const exceptions = new Map([
+    ['chromium: integration-tests/acceptance/clip.ts', 'loaded only when recording acceptance journeys'],
+    ['webkit: integration-tests/acceptance/clip.ts', 'loaded only when recording acceptance journeys'],
     ['web: README.md', 'sample filename in web tests'],
     ['server_matrix: CLAUDE.md', 'workspace fixture in server tests'],
     ['darwin_dist: THIRD_PARTY_NOTICES.txt', 'the packaged worker probe uses runCargo, not bundle notices'],
@@ -370,4 +373,36 @@ test('tracked dependencies of lane entry points select the consuming lane', () =
     }
   }
   expect(missing).toEqual([]);
+});
+
+test('acceptance uses the catalog only for eligible changes and explains exclusions', () => {
+  const path = 'web/src/lib/api/chats.ts';
+  const result = plan(path, 'web/src/lib/api/chats.test.ts', 'docs/guide.md');
+  expect(result.acceptance).toEqual(selectScenarios([path]));
+  expect(githubOutput(result)).toContain(`scenarios=${result.acceptance.scenarios.map(entry => entry.id).join(',')}\n`);
+  expect(plan('docs/guide.md').acceptance.exclusion).toBeTruthy();
+  expect(plan('web/src/test/a.ts').acceptance.scenarios).toEqual([]);
+});
+
+test('full plans without a product and harness changes select the baseline', () => {
+  for (const result of [buildPlan([], { base: '', head: 'head', forced: 'push' }), plan('scripts/ci-plan.ts'),
+    plan('integration-tests/acceptance/catalog.ts'), plan('integration-tests/tests/acceptance/test.ts')]) {
+    expect(result.acceptance.scenarios.map(entry => entry.id)).toEqual([baselineScenarioId]);
+    expect(result.acceptance.exclusion).toBeUndefined();
+  }
+});
+
+test('harness baseline keeps its slot, catalog order, reasons and reported omissions', () => {
+  const scenarios = Array.from({ length: 7 }, (_, i) => ({ id: `case-${i}`, reasons: ['web/src/a.ts'] }));
+  const files = plan('web/src/a.ts', 'docs/readme.md', 'integration-tests/acceptance/catalog.ts').files;
+  const result = acceptancePlan(files, false, paths => {
+    expect([...paths]).toEqual(['web/src/a.ts']);
+    return { scenarios: [...scenarios, { id: baselineScenarioId, reasons: ['product'] }], gaps: ['unmapped'] };
+  });
+  expect(result.scenarios[0].reasons).toContain('product');
+  expect(result.scenarios.slice(1)).toEqual(scenarios.slice(0, 5));
+  expect(result.gaps).toEqual(['unmapped', 'Scenario limit 6 omitted case-5, case-6.']);
+  expect(() => acceptancePlan(files, false, () => ({
+    scenarios: [{ id: 'bad\noutput', reasons: [] }], gaps: [],
+  }))).toThrow('Invalid acceptance scenario ID');
 });

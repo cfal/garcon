@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { baselineScenarioId, selectScenarios } from '../integration-tests/acceptance/catalog.ts';
 import {
-  ADDING_RULES, CHECK_IDS, CLASSES, INTEGRATION_CHECKS, MACOS_CONTENT, PATH_RULES,
-  type ChangeClass, type CheckId, type PathRule,
+  ADDING_RULES, CHECK_IDS, CLASSES, INTEGRATION_CHECKS, MACOS_CONTENT, PATH_RULES, SCENARIO_LIMIT,
+  type ClassRule, type ChangeClass, type CheckId, type PathRule,
 } from './ci-policy.ts';
 
 export interface PlannedFile {
@@ -55,6 +56,30 @@ export function classifyPath(path: string): ChangeClass[] {
   return [...classes];
 }
 
+export function acceptancePlan(files: readonly PlannedFile[], forced: boolean, select = selectScenarios): CiPlan['acceptance'] {
+  const eligible = files.filter(file => file.classes.some(name => (CLASSES[name] as ClassRule).checks.includes('acceptance')));
+  if (!forced && !eligible.length) {
+    return { scenarios: [], gaps: [], exclusion: 'No changed file requires UI acceptance.' };
+  }
+  const harness = eligible.some(file => file.classes.includes('acceptance-harness'));
+  const paths = eligible.filter(file => !file.classes.includes('acceptance-harness')).map(file => file.path);
+  const selection = select(paths);
+  const scenarios = [...selection.scenarios];
+  if (harness || !scenarios.length) {
+    const reason = harness ? 'Acceptance harness changed' : 'Acceptance selected without a mapped product path';
+    const baseline = scenarios.findIndex(entry => entry.id === baselineScenarioId);
+    const reasons = baseline < 0 ? [] : scenarios.splice(baseline, 1)[0].reasons;
+    scenarios.unshift({ id: baselineScenarioId, reasons: [reason, ...reasons] });
+  }
+  const gaps = [...selection.gaps];
+  const omitted = scenarios.splice(SCENARIO_LIMIT);
+  if (omitted.length) gaps.push(`Scenario limit ${SCENARIO_LIMIT} omitted ${omitted.map(entry => entry.id).join(', ')}.`);
+  for (const { id } of scenarios) {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error('Invalid acceptance scenario ID');
+  }
+  return { scenarios, gaps };
+}
+
 export function buildPlan(files: readonly PlannedFile[], input: { base: string; head: string; forced?: string }): CiPlan {
   const counts = new Map<ChangeClass, number>();
   for (const file of files) {
@@ -80,7 +105,7 @@ export function buildPlan(files: readonly PlannedFile[], input: { base: string; 
     scope: forced ? 'full' : 'affected',
     files: [...files],
     checks: checks as CiPlan['checks'],
-    acceptance: { scenarios: [], gaps: [] },
+    acceptance: acceptancePlan(files, Boolean(forced)),
   };
 }
 
@@ -175,6 +200,9 @@ function summary(plan: CiPlan): string {
       const { run, reasons } = plan.checks[id];
       return `| ${id} | ${run ? 'run' : 'skip'} | ${reasons.join('; ')} |`;
     }),
+    '',
+    plan.acceptance.exclusion ?? `Acceptance scenarios: ${plan.acceptance.scenarios.map(entry => entry.id).join(', ')}`,
+    ...plan.acceptance.gaps.map(gap => `    ${JSON.stringify(gap)}`),
     '',
   ].join('\n');
 }
