@@ -52,7 +52,7 @@ Do not combine TLS files with `--no-tls`. A dialing worker rejects `--no-tls` wi
 | --- | --- |
 | `CLAUDE_BINARY` | Claude Code executable |
 | `GARCON_CODEX_CLI` | Codex executable |
-| `GARCON_ANTIGRAVITY_BINARY` | Google Antigravity CLI |
+| `GARCON_ANTIGRAVITY_BINARY` | Google Antigravity CLI executable on the selected executor (default `agy`) |
 | `GARCON_ANTIGRAVITY_AUTH_METHOD` | `oauth-personal`, `gemini-api-key` or `agent-platform` (`oauth-personal` covers enterprise accounts) |
 | `GEMINI_API_KEY` | Antigravity API key |
 | `GARCON_CURSOR_BINARY` | Cursor Agent executable |
