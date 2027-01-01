@@ -294,8 +294,10 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    var pasteArmed: Bool { pasteArmedAt != nil }
+
     func notePasteKey(_ code: UIKeyboardHIDUsage, modifiers: UIKeyModifierFlags) {
-        guard Self.pasteKey(code, modifiers: modifiers) else { return }
+        guard canInteract, Self.pasteKey(code, modifiers: modifiers) else { return }
         pasteArmedAt = clock()
     }
 

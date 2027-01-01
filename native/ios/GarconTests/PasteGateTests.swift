@@ -89,13 +89,37 @@ final class PasteGateTests: XCTestCase {
 
         session.notePasteKey(.keyboardV, modifiers: [.control])
         session.setLive(false)
+        XCTAssertFalse(session.pasteArmed)
         session.notePasteKey(.keyboardV, modifiers: [.control])
+        XCTAssertFalse(session.pasteArmed)
         session.requestPaste()
         XCTAssertTrue(probe.pasted.isEmpty)
 
         session.setLive(true)
         session.requestPaste()
         XCTAssertTrue(probe.pasted.isEmpty)
+    }
+
+    @MainActor
+    func testExternalPromptDropsAnArmedPaste() async throws {
+        let server = try await loopbackServer()
+        let store = try SelectionStore(file: temporaryStoreFile())
+        let deployment = try Deployment.parse(server.base)
+        try store.select(deployment, name: "Work")
+        try store.saveScene("paste-prompt", deployment: deployment, url: deployment.url)
+        let fixture = try sceneFixture(store: store, id: "paste-prompt")
+        let controller = fixture.controller
+        addTeardownBlock { await MainActor.run { controller.presentedViewController?.dismiss(animated: false) } }
+        controller.connect(.restore)
+        try await eventually { controller.live?.canInteract == true }
+        let session = try XCTUnwrap(controller.live)
+        session.notePasteKey(.keyboardV, modifiers: [.control])
+        XCTAssertTrue(session.pasteArmed)
+
+        session.onEvent?(session, .external(try XCTUnwrap(URL(string: "https://docs.example.test/guide"))))
+
+        XCTAssertFalse(session.pasteArmed)
+        try await eventually("External link prompt") { controller.presentedViewController != nil }
     }
 
     @MainActor
