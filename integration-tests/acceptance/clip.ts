@@ -5,10 +5,12 @@ import type { AcceptanceViewport } from './catalog.js';
 import { checkWebmLength } from './webm.js';
 
 export function validateClip(browser: Browser, path: string, size: AcceptanceViewport, elapsedMs: number): Promise<void> {
-  return withTimeout(decodeClip(browser, path, size, elapsedMs), 15_000, () => 'Timed out validating recorded video');
+  const playbackMs = Math.min(8000, elapsedMs / 16);
+  const decodeTimeout = Math.max(10_000, playbackMs + 6000);
+  return withTimeout(decodeClip(browser, path, size, elapsedMs, decodeTimeout), decodeTimeout + 5000, () => 'Timed out validating recorded video');
 }
 
-async function decodeClip(browser: Browser, path: string, size: AcceptanceViewport, elapsedMs: number): Promise<void> {
+async function decodeClip(browser: Browser, path: string, size: AcceptanceViewport, elapsedMs: number, decodeTimeout: number): Promise<void> {
   const bytes = await readFile(path);
   checkWebmLength(bytes);
   const probe = await browser.newPage();
@@ -49,7 +51,7 @@ async function decodeClip(browser: Browser, path: string, size: AcceptanceViewpo
         }
       }
     }, { source: 'data:video/webm;base64,' + bytes.toString('base64'), size, elapsedMs }),
-    10_000, () => 'Timed out decoding recorded video');
+    decodeTimeout, () => 'Timed out decoding recorded video');
   } finally {
     await probe.close();
   }

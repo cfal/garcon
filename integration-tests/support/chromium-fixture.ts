@@ -319,7 +319,7 @@ export async function recordChromiumActions(
     const elapsed = performance.now() - started;
     try {
       try {
-        await withTimeout(start.then(() => cast.stop()), 12_000, () => 'Timed out stopping recorded video');
+        await withTimeout(start.then(() => cast.stop()), 30_000, () => 'Timed out stopping recorded video');
       } finally {
         await withTimeout(Promise.all([cast.hideActions(), cast.hideOverlays()]), 3000,
           () => 'Timed out removing recording overlays');

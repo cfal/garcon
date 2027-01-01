@@ -45,6 +45,14 @@ try {
     await Bun.write(path, damaged);
     await assert.rejects(check);
   }
+  if (process.argv.includes('--still')) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const size = page.viewportSize()!;
+    await page.screencast.start({ path, size });
+    await Bun.sleep(60_000);
+    await page.screencast.stop();
+    await validateClip(browser, path, size, 60_000);
+  }
 } finally {
   await browser.close();
   await rm(directory, { recursive: true, force: true });
