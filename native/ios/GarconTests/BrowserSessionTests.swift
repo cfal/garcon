@@ -91,6 +91,16 @@ final class LoopbackServer {
             body = ""
         case "/allowed/committed":
             body = "<iframe src=\"/allowed/hung\"></iframe>"
+        case "/allowed/paste-frame":
+            body = "<script>window.askPaste = () => window.webkit.messageHandlers.garconKeyboard.postMessage('paste');</script>"
+        case "/allowed/paste":
+            body = """
+            <iframe src="/allowed/paste-frame"></iframe>
+            <script>
+            window.environmentEvents = 0
+            window.addEventListener('garcon-native-keyboard-env', () => window.environmentEvents++)
+            </script>
+            """
         case "/allowed/302", "/allowed/307", "/allowed/308":
             status = "\(path.suffix(3)) Redirect"
             headers = "Location: /escape\r\n"
