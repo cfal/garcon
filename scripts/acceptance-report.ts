@@ -1,0 +1,77 @@
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import type { ScenarioSelection } from '../integration-tests/acceptance/catalog.js';
+import type { AcceptanceReport } from '../integration-tests/acceptance/report.js';
+
+interface Artifact {
+  name: string;
+  id: number;
+  expired: boolean;
+}
+
+interface Revision {
+  head: string;
+  tested: string;
+  server: string;
+  repository: string;
+  run: string;
+}
+
+function plain(value: string): string {
+  return value.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim().slice(0, 500)
+    .replace(/:(?=\/\/)|\.(?=[a-z])|[&<>`*_{}\[\]()#+!|@~\\$]/gu, character => `&#${character.charCodeAt(0)};`);
+}
+
+function summary(values: string[]): string {
+  const lines = values.slice(0, 4).map(plain);
+  if (values.length > lines.length) lines.push(`and ${values.length - lines.length} more`);
+  return lines.join(', ');
+}
+
+export function renderAcceptanceReport(
+  report: AcceptanceReport, plan: ScenarioSelection, artifacts: Artifact[], revision: Revision,
+): string {
+  const { head, tested, server, repository, run } = revision;
+  if (![head, tested].every(sha => /^[0-9a-f]{40}$/i.test(sha))
+    || !/^https:\/\/[\w.-]+(?::\d+)?$/.test(server) || !/^[\w.-]+\/[\w.-]+$/.test(repository)
+    || !/^\d+$/.test(run)) throw new Error('Invalid GitHub run identity');
+  const url = `${server}/${repository}/actions/runs/${run}`;
+  const lines = ['## UI acceptance', '', `Head \`${head}\` · Tested \`${tested}\` · [Run ${run}](${url})`];
+  const missing = plan.scenarios.filter(item => !report.scenarios.some(result => result.id === item.id));
+  for (const { id, reasons } of missing) {
+    lines.push('', `### ${plain(id)} · No result · Clip missing`, '', `**Selected for**  ${summary(reasons)}`);
+  }
+  const results = [...report.scenarios].sort((a, b) => Number(b.result === 'failed') - Number(a.result === 'failed'));
+  for (const { id, title, expectation, viewport, backend, result, error, clip } of results) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('Invalid scenario id');
+    const reasons = plan.scenarios.find(scenario => scenario.id === id)?.reasons ?? [];
+    const name = `acceptance-${id}-${head.slice(0, 7)}.webm`;
+    const artifact = artifacts.find(item => item.name === name);
+    const evidence = clip !== id + '.webm' || !artifact || !Number.isSafeInteger(artifact.id) || artifact.id <= 0
+      ? 'Clip missing' : artifact.expired ? 'Clip expired' : `[Watch clip](${url}/artifacts/${artifact.id})`;
+    lines.push('', `### ${plain(title)} · ${plain(result)} · ${evidence}`, '',
+      `${plain(String(viewport.width))} × ${plain(String(viewport.height))} · ${plain(backend)}`, '');
+    if (result === 'failed') lines.push(`**Last error**  ${plain(error || 'See the test log')}`, '');
+    lines.push(`**Expected**  ${plain(expectation)}`, '',
+      `**Selected for**  ${summary(reasons) || 'Baseline coverage'}`, '',
+      `\`bun run acceptance --scenario ${id} --record\``);
+  }
+  if (plan.gaps.length) lines.push('', '### Coverage gaps', '', summary(plan.gaps));
+  return lines.join('\n');
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({ options: { plan: { type: 'string' } } });
+  if (!values.plan) throw new Error('Usage: bun scripts/acceptance-report.ts --plan FILE');
+  const report: AcceptanceReport = await Bun.file(join(import.meta.dir, '../integration-tests/artifacts/acceptance/report.json')).json();
+  const { acceptance }: { acceptance: ScenarioSelection } = await Bun.file(values.plan).json();
+  const { PR_HEAD_SHA: head, GITHUB_SHA: tested, GITHUB_SERVER_URL: server,
+    GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: run } = process.env;
+  if (!head || !tested || !server || !repository || !run) throw new Error('Missing GitHub run identity');
+  const reply = Bun.spawnSync(['gh', 'api', '--paginate', '--slurp',
+    `repos/${repository}/actions/runs/${run}/artifacts?per_page=100`]);
+  if (reply.exitCode !== 0) throw new Error('Could not list acceptance artifacts');
+  const pages: { artifacts: Artifact[] }[] = JSON.parse(reply.stdout.toString());
+  console.log(renderAcceptanceReport(report, acceptance, pages.flatMap(page => page.artifacts),
+    { head, tested, server, repository, run }));
+}
