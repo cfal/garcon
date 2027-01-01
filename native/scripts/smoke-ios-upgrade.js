@@ -92,6 +92,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       fetch(request) {
         if (new URL(request.url).pathname !== '/written/') return new Response(null, { status: 404 });
         if (phase === 'Restored') written++;
+        pageRequests++;
         return new Response(`<meta name="viewport" content="width=device-width">
           <button onclick="window.__GARCON_NATIVE__.requestServerChooser()">${phase} written</button>`, {
           headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
