@@ -348,6 +348,9 @@ describe('copy and paste shortcuts', () => {
 		return {
 			view,
 			input,
+			pastes,
+			readClipboardText,
+			execCommand,
 			async finish(): Promise<void> {
 				reading.resolve('pasted text');
 				await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -376,28 +379,30 @@ describe('copy and paste shortcuts', () => {
 	});
 
 	it.each([
-		{ key: 'c', ctrlKey: true },
-		{ key: 'v', ctrlKey: true },
-		{ key: 'c', metaKey: true },
-		{ key: 'v', metaKey: true },
-	])('leaves the system $key chord alone while Copy and Paste are unassigned', async (init) => {
-		const execCommand = stubExecCommand();
-		const readClipboardText = vi.fn(async () => 'pasted text');
-		renderShortcuts({ focusOwner: 'chat', clipboard: { readClipboardText } });
-		const input = chatInput();
-		const localKeydown = vi.fn();
-		input.addEventListener('keydown', localKeydown);
-		input.focus();
+		{ chord: 'Ctrl+C', key: 'c', ctrlKey: true },
+		{ chord: 'Ctrl+V', key: 'v', ctrlKey: true },
+		{ chord: 'Command+C', key: 'c', metaKey: true },
+		{ chord: 'Command+V', key: 'v', metaKey: true },
+		{ chord: 'Alt+C', key: 'c', altKey: true },
+		{ chord: 'Alt+V', key: 'v', altKey: true },
+	])(
+		'leaves $chord alone while Copy and Paste are unassigned',
+		async ({ chord: _chord, ...init }) => {
+			const execCommand = stubExecCommand();
+			const readClipboardText = vi.fn(async () => 'pasted text');
+			renderShortcuts({ clipboard: { readClipboardText } });
+			const { input, localKeydown } = selectedChatInput();
 
-		const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
-		input.dispatchEvent(event);
-		await Promise.resolve();
+			const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+			input.dispatchEvent(event);
+			await Promise.resolve();
 
-		expect(event.defaultPrevented).toBe(false);
-		expect(localKeydown).toHaveBeenCalledOnce();
-		expect(execCommand).not.toHaveBeenCalled();
-		expect(readClipboardText).not.toHaveBeenCalled();
-	});
+			expect(event.defaultPrevented).toBe(false);
+			expect(localKeydown).toHaveBeenCalledOnce();
+			expect(execCommand).not.toHaveBeenCalled();
+			expect(readClipboardText).not.toHaveBeenCalled();
+		},
+	);
 
 	it.each(['MacIntel', 'iPad'])(
 		'leaves Command+C and Command+V to the system on %s when they are assigned',
@@ -933,6 +938,29 @@ describe('copy and paste shortcuts', () => {
 		paste.expectPasted();
 	});
 
+	it('reads and inserts once while Paste is held, and reads again on a new press', async () => {
+		const paste = beginSlowPaste();
+		const held = [chord('v', { repeat: true }), chord('v', { repeat: true })];
+		for (const event of held) paste.input.dispatchEvent(event);
+		await paste.finish();
+
+		expect(held.map((event) => event.defaultPrevented)).toEqual([true, true]);
+		paste.expectPasted();
+
+		const stillHeld = chord('v', { repeat: true });
+		paste.input.dispatchEvent(stillHeld);
+		paste.input.dispatchEvent(chord('v'));
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+		expect(stillHeld.defaultPrevented).toBe(true);
+		expect(paste.readClipboardText).toHaveBeenCalledTimes(2);
+		expect(paste.pastes).toHaveLength(2);
+		expect(paste.execCommand.mock.calls).toEqual([
+			['insertText', false, 'pasted text'],
+			['insertText', false, 'pasted text'],
+		]);
+	});
+
 	it('still pastes when only the window lost the focus to a permission question', async () => {
 		const paste = beginSlowPaste();
 
@@ -1095,6 +1123,8 @@ describe('copy and paste shortcuts', () => {
 		const localKeydown = vi.fn();
 		pageInput.addEventListener('keydown', localKeydown);
 		pageInput.focus();
+		pageInput.value = 'selected page text';
+		pageInput.setSelectionRange(0, 8);
 
 		const copy = chord('c');
 		const paste = chord('v');
