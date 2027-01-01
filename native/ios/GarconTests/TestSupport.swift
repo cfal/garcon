@@ -51,6 +51,14 @@ extension XCTestCase {
         addTeardownBlock { await MainActor.run { fixture.stop() } }
         return fixture
     }
+
+    @MainActor
+    func loopbackServer() async throws -> LoopbackServer {
+        let server = try LoopbackServer()
+        addTeardownBlock { await MainActor.run { server.stop() } }
+        try await server.start()
+        return server
+    }
 }
 
 @MainActor

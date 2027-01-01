@@ -244,6 +244,7 @@ describe('BrowserSurface', () => {
 		const cleanup = bindIosContextMenuSuppression(true)!;
 		try {
 			expect(canvas.hasAttribute('data-owns-pointer-focus')).toBe(true);
+			expect(input.hasAttribute('data-browser-viewer-input')).toBe(true);
 			input.focus();
 			expect(document.activeElement).toBe(input);
 

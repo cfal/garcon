@@ -7,7 +7,7 @@ export interface NativeServerChooser {
 	closeWindow?(): void;
 }
 
-interface NativeHost extends NativeServerChooser {
+export interface NativeHost extends NativeServerChooser {
 	readonly version: 1;
 	readonly titlebar?: NativeTitlebar;
 	readonly lifecycle?: NativeLifecycle;

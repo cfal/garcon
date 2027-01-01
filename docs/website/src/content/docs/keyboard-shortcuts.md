@@ -23,6 +23,7 @@ Open **Settings > App > Shortcuts** to change or disable a binding. Shortcuts de
 | Toggle window fullscreen | Ctrl+Shift+F |
 | Settings | Primary+, |
 | Half page up / down | Ctrl+U / Ctrl+D |
+| Copy / Paste | Unassigned |
 
 ## File editor
 
@@ -47,3 +48,5 @@ On macOS, file back/forward defaults are Ctrl+- and Ctrl+Shift+-. Alt is labelle
 Select an action in Shortcuts and record the desired key combination. Bindings require a modifier or a function key; plain typing should remain available in text editors. Inspect any displaced binding before accepting the change. Disable an action explicitly if its browser shortcut is more useful.
 
 Preferences belong to this browser. Another browser or device can use different shortcuts. Settings search can help locate interface and keyboard controls without changing the server's agents or execution configuration.
+
+**Copy** and **Paste** start unassigned. Cmd+C, Cmd+V, Ctrl+C and Ctrl+V keep working whatever you assign. Copy copies the current selection, including in the terminal. Paste needs the iPad app or a page served over HTTPS; where neither is available, Settings says so. A file editor in Vim mode keeps Ctrl+C and Ctrl+V for itself.

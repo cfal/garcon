@@ -1,9 +1,11 @@
 import * as m from '$lib/paraglide/messages.js';
+import { canPasteByShortcut } from '$lib/native/native-keyboard.js';
 import type { GlobalShortcutId } from '$lib/workspace/global-shortcuts.js';
 
 export interface ShortcutEntry {
 	id: GlobalShortcutId;
 	label: () => string;
+	unavailableReason?(): string | null;
 }
 
 export interface SlashCommandEntry {
@@ -48,6 +50,13 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: 'editor-delete-line', label: m.editor_command_delete_line },
 	{ id: 'file-navigate-back', label: m.file_command_history_back },
 	{ id: 'file-navigate-forward', label: m.file_command_history_forward },
+	{ id: 'copy', label: m.settings_shortcut_copy },
+	{
+		id: 'paste',
+		label: m.settings_shortcut_paste,
+		unavailableReason: () =>
+			canPasteByShortcut() ? null : m.settings_shortcut_paste_unavailable(),
+	},
 ];
 
 export const CONFIGURABLE_SHORTCUTS: readonly ShortcutEntry[] = [

@@ -158,6 +158,7 @@
 		class="absolute top-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 text-base opacity-0"
 		aria-label={label}
 		aria-describedby={hintId}
+		data-browser-viewer-input
 		autocomplete="off"
 		autocapitalize="off"
 		spellcheck="false"

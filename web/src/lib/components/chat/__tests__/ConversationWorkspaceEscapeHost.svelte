@@ -57,6 +57,7 @@
 		WorkspaceShortcutDispatcher,
 		type WorkspaceShortcutDeps,
 	} from '$lib/workspace/workspace-shortcuts';
+	import { inertClipboardShortcutPorts } from '../../../../test/clipboard-shortcuts';
 	import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 	import { CANONICAL_CHAT_SURFACE_ID } from '$lib/workspace/canonical-layout.js';
 	import { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
@@ -390,6 +391,7 @@
 		navigation: {} as never,
 		commands: { execute: async () => false, isEnabled: () => false },
 		localSettings: { globalShortcuts: {} } as never,
+		clipboard: inertClipboardShortcutPorts,
 		onError: () => undefined,
 	});
 	setWorkspaceCoordinator(workspace as WorkspaceCoordinator);
