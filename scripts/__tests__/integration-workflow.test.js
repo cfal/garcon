@@ -242,32 +242,87 @@ test('scheduled exploration and endurance build and verify the native stack', ()
   }
 });
 
-test('Bombadil runner and bootstrap contracts run once apart from product campaigns', () => {
+test('Bombadil prepares once and runs contracts and every backend with isolated state', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/bombadil.yml'), 'utf8'));
-  const contracts = jobs.contracts;
-  const contractsRun = 'bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts';
-  expect(contracts.needs).toBeUndefined();
-  expect(contracts.strategy).toBeUndefined();
-  expect(contracts.env.GARCON_TEST_EXECUTION_BACKEND).toBeUndefined();
-  const contractSteps = contracts.steps.map(step => step.run);
-  expect(contractSteps.filter(run => run?.includes('tests/bombadil/'))).toEqual([contractsRun]);
-  expect(contractSteps.some(run => run?.includes('cargo build'))).toBe(false);
-  const contractUpload = contracts.steps.find(step => step.uses?.startsWith('actions/upload-artifact'));
-  expect(contractUpload.with['retention-days']).toBe(7);
-
+  expect(Object.keys(jobs)).toEqual(['explore']);
   const explore = jobs.explore;
-  expect(explore.needs).toBeUndefined();
-  const campaignRun = 'bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts';
-  const campaignSteps = explore.steps.filter(step => step.run?.includes('tests/bombadil/'));
-  expect(campaignSteps).toEqual([expect.objectContaining({
-    run: campaignRun,
+  expect(explore.strategy).toBeUndefined();
+  expect(explore['continue-on-error']).toBeUndefined();
+  expect(explore['timeout-minutes']).toBeGreaterThanOrEqual(60);
+  expect(explore.env.GARCON_TEST_CONTROLLER).toBe('rust');
+  expect(explore.env.GARCON_TEST_WORKER).toBe('rust');
+  expect(explore.env.GARCON_TEST_RUST_CONTROLLER_BINARY).toMatch(/\/target\/release\/garcon-controller$/);
+  expect(explore.env.GARCON_TEST_RUST_EXECUTOR_BINARY).toMatch(/\/target\/release\/garcon-executor$/);
+  expect(explore.env.GARCON_TEST_RUST_CLI_BINARY).toMatch(/\/target\/release\/garcon-cli$/);
+  expect(explore.env.GARCON_TEST_EXECUTION_BACKEND).toBeUndefined();
+
+  const runs = explore.steps.map(step => step.run);
+  const rustBuild = 'cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli';
+  const browserInstall = 'bash scripts/install-playwright-browser.sh chromium';
+  const webBuildStep = explore.steps.find(step => step.id === 'web-build');
+  expect(webBuildStep).toMatchObject({ run: 'bun run build' });
+  expect(runs.filter(run => run === rustBuild)).toHaveLength(1);
+  expect(runs.filter(run => run === 'bun run build')).toHaveLength(1);
+  expect(runs.filter(run => run === browserInstall)).toHaveLength(1);
+  expect(runs.some(run => run?.includes('typecheck'))).toBe(false);
+
+  const setupEnd = explore.steps.indexOf(webBuildStep);
+  const continueIf = "${{ !cancelled() && steps.web-build.outcome == 'success' }}";
+  const contractRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/leftover-check.test.ts';
+  const campaignRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts';
+  const campaignStepRun = `bun bombadil/leftover-check.ts && ${campaignRun}`;
+  expect(runs).not.toContain('bun run test:bombadil');
+
+  const contractIndex = explore.steps.findIndex(step => step.run === contractRun);
+  expect(contractIndex).toBeGreaterThan(setupEnd);
+  const contractStep = explore.steps[contractIndex];
+  expect(contractStep).toMatchObject({
     'working-directory': 'integration-tests',
-  })]);
-  const steps = explore.steps.map(step => step.run);
-  const build = steps.indexOf('cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli');
-  expect(build).toBeGreaterThanOrEqual(0);
-  expect(steps.indexOf(campaignRun)).toBeGreaterThan(build);
-  expect(steps.indexOf('bash scripts/verify-native-test-launches.sh')).toBeGreaterThan(steps.indexOf(campaignRun));
+    if: continueIf,
+  });
+  expect(typeof contractStep['timeout-minutes']).toBe('number');
+  expect(contractStep.env.GARCON_TEST_EXECUTION_BACKEND).toBeUndefined();
+  expect(explore.steps.filter(step => step.run?.includes('tests/bombadil/') && step.run !== contractRun)).toHaveLength(3);
+
+  const backends = ['local', 'remote-controller-dials', 'remote-executor-dials'];
+  const campaignSteps = backends.map(backend => explore.steps.find(step => step.env?.GARCON_TEST_EXECUTION_BACKEND === backend && step.run === campaignStepRun));
+  expect(campaignSteps.every(Boolean)).toBe(true);
+  expect(campaignSteps.map(step => explore.steps.indexOf(step))).toEqual(
+    [...campaignSteps].map(step => explore.steps.indexOf(step)).sort((left, right) => left - right),
+  );
+  const launchLogs = new Set(campaignSteps.map(step => step.env.GARCON_TEST_SUITE_LAUNCH_LOG));
+  const artifactDirs = new Set(campaignSteps.map(step => step.env.BOMBADIL_ARTIFACT_DIR));
+  expect(launchLogs.size).toBe(3);
+  expect(artifactDirs.size).toBe(3);
+  expect(artifactDirs.has(contractStep.env.BOMBADIL_ARTIFACT_DIR)).toBe(false);
+
+  for (const [index, backend] of backends.entries()) {
+    const step = campaignSteps[index];
+    const stepIndex = explore.steps.indexOf(step);
+    expect(step.if).toBe(continueIf);
+    expect(step['working-directory']).toBe('integration-tests');
+    expect(step.env.GARCON_TEST_EXECUTION_BACKEND).toBe(backend);
+    expect(typeof step.env.GARCON_TEST_SUITE_LAUNCH_LOG).toBe('string');
+    expect(step.env.BOMBADIL_ARTIFACT_DIR.endsWith(`/${backend}`)).toBe(true);
+    expect(typeof step['timeout-minutes']).toBe('number');
+    expect(step['continue-on-error']).toBeUndefined();
+    expect(stepIndex).toBeGreaterThan(contractIndex);
+
+    const verifySteps = explore.steps.filter(candidate => candidate.run === 'bash scripts/verify-native-test-launches.sh');
+    const matchingVerify = verifySteps.filter(candidate =>
+      candidate.env?.GARCON_TEST_EXECUTION_BACKEND === backend
+      && candidate.env?.GARCON_TEST_SUITE_LAUNCH_LOG === step.env.GARCON_TEST_SUITE_LAUNCH_LOG);
+    expect(matchingVerify).toHaveLength(1);
+    expect(explore.steps.indexOf(matchingVerify[0])).toBeGreaterThan(stepIndex);
+    expect(matchingVerify[0].if).toBe(continueIf);
+  }
+  expect(explore.steps.filter(candidate => candidate.run === 'bash scripts/verify-native-test-launches.sh')).toHaveLength(3);
+
+  const upload = explore.steps.find(step => step.uses?.startsWith('actions/upload-artifact'));
+  expect(upload.if).toContain('failure()');
+  expect(upload.with['retention-days']).toBe(7);
+  expect(upload.with.path).toBe('integration-tests/artifacts/bombadil/');
+
   const localScripts = JSON.parse(readFileSync(resolve(root, 'integration-tests/package.json'), 'utf8')).scripts;
   expect(localScripts['test:bombadil']).toBe('bun test --max-concurrency=1 --timeout=180000 tests/bombadil');
 });
@@ -421,7 +476,7 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   const bombadilRuns = bombadil.steps.map(step => step.run);
   expect(bombadilRuns).toContain('bash scripts/install-playwright-browser.sh chromium');
   expect(bombadilRuns.indexOf('bash scripts/install-playwright-browser.sh chromium'))
-    .toBeLessThan(bombadilRuns.indexOf('bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts'));
+    .toBeLessThan(bombadilRuns.findIndex(run => run?.endsWith('exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts')));
 
   const originalMirrors = [
     'https://azure.archive.ubuntu.com/ubuntu/',

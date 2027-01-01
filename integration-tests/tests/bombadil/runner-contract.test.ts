@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { assertBombadilNotInterrupted, runBombadil } from '../../bombadil/run.js';
+import { assertBombadilNotInterrupted, bombadilArtifactRoot, runBombadil } from '../../bombadil/run.js';
 import { OwnedBrowserProcesses } from '../../bombadil/processes.js';
 import { withTimeout } from '../../support/deferred.js';
 import { readTrace, requireCoverage } from '../../bombadil/trace.js';
@@ -45,7 +45,7 @@ async function canary(
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const specification = join(directory, 'canary.ts');
-  const artifactRoot = join(ROOT, 'artifacts/bombadil');
+  const artifactRoot = bombadilArtifactRoot();
   await mkdir(artifactRoot, { recursive: true });
   const artifacts = await mkdtemp(join(artifactRoot, 'canary-'));
   try {

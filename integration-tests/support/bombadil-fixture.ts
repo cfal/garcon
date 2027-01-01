@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect } from 'bun:test';
-import { assertBombadilNotInterrupted, runBombadil } from '../bombadil/run.js';
+import { assertBombadilNotInterrupted, bombadilArtifactRoot, runBombadil } from '../bombadil/run.js';
 import { terminalOutcomesMatch, type ExpectedTurn } from '../bombadil/settlement.js';
 import type { AcceptedTurn, BrowserConfig, Campaign } from '../bombadil/browser.js';
 import { assistantContents, userContents, userMessages } from './chat-assertions.js';
@@ -21,7 +21,7 @@ export async function runBombadilCampaign(campaign: Campaign, instrument = false
   assertBombadilNotInterrupted();
   const signal = AbortSignal.timeout(120_000);
   await requireCurrentWebBuild();
-  const artifactRoot = join(ROOT, 'integration-tests/artifacts/bombadil');
+  const artifactRoot = bombadilArtifactRoot();
   await mkdir(artifactRoot, { recursive: true });
   const artifacts = await mkdtemp(join(artifactRoot, `${campaign}-`));
   const privateDirectory = await mkdtemp(join(tmpdir(), 'garcon-bombadil-'));

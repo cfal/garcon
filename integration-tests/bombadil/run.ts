@@ -19,6 +19,10 @@ export function assertBombadilNotInterrupted(): void {
   if (interruptedSignal) throw new Error(`Bombadil lane interrupted by ${interruptedSignal}; refusing another campaign`);
 }
 
+export function bombadilArtifactRoot(): string {
+  return process.env.BOMBADIL_ARTIFACT_DIR || resolve(ROOT, 'integration-tests/artifacts/bombadil');
+}
+
 export interface RunOptions {
   origin: string;
   specification: string;
