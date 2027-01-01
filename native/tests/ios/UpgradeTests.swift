@@ -52,14 +52,25 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
+    private func legacyLoads(_ expected: XCUIElementQuery) -> Bool {
+        let timedOut = app.staticTexts["The server did not respond in time."]
+        return poll(patience) {
+            if timedOut.exists { pollMatch(button("Retry"))?.tap() }
+            return pollMatch(expected, fallback: .singleMatch) != nil
+        }
+    }
+
+    @MainActor
     func testSeed() {
         continueAfterFailure = false
         app.launch()
         enterServer(fixtureURL, named: "Synthetic")
+        XCTAssertTrue(legacyLoads(button("Seed one")))
         expectPage("Seed one")
         if isIPad && hasScenes {
             hittable(button("Seed one"), "Seed one").tap()
             submit(fixtureURL, named: "Synthetic")
+            XCTAssertTrue(legacyLoads(button("Seed two")))
             expectPage("Seed two")
         }
         backgroundAndTerminate()
@@ -104,7 +115,9 @@ final class UpgradeTests: LauncherTestCase {
     func testRollback() {
         continueAfterFailure = false
         app.launch()
-        let entry = hittable(app.buttons.matching(NSPredicate(format: "label == 'Open server' OR label BEGINSWITH 'Rollback '")), "chooser or restored page")
+        let entries = app.buttons.matching(NSPredicate(format: "label == 'Open server' OR label BEGINSWITH 'Rollback '"))
+        XCTAssertTrue(legacyLoads(entries))
+        let entry = hittable(entries, "chooser or restored page")
         if entry.label.hasPrefix("Rollback ") { entry.tap() }
         XCTAssertTrue(visibleEnabled(button("Open server")))
         XCTAssertFalse(app.staticTexts["Saved server settings are invalid."].exists)

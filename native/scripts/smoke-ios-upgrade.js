@@ -97,6 +97,9 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         if (step === 'Seed') seedPair = checkSeedScenes(await readSceneRecords(device), oneUrl, twoUrl);
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
       }
+      if (step === 'Seed') {
+        assert.equal(visits, hasScenes && family === 'iPad' ? 2 : 1, 'The old app must load each page exactly once');
+      }
       if (step === 'Upgraded') {
         assert.equal(written, 1, 'The added page must load exactly once');
         if (hasScenes && family === 'iPad') {
