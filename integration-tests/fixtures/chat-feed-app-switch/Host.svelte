@@ -11,7 +11,7 @@
   let { heights, onReady }: { heights: number[]; onReady(value: unknown): void } = $props();
   let sizes = $state.raw(untrack(() => heights));
   let revision = $state(1);
-  let pinned = $state(true);
+  const pinned = true;
   let viewportElement: HTMLDivElement | null = $state(null);
   let virtualRoot: HTMLDivElement | null = $state(null);
   const renderModel = buildConversationFeedRenderModel([]);
@@ -60,20 +60,11 @@
     });
   });
   onMount(() => {
-    let previousHeight = viewportElement!.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const height = viewportElement!.clientHeight;
-      if (height === previousHeight) return;
-      previousHeight = height;
-      if (pinned) controller.scrollToEnd();
-    });
-    observer.observe(viewportElement!);
     onReady({
       controller, viewport: viewportElement,
       async update() { revision += 1; await tick(); },
       async append(more: number[]) { sizes = [...sizes, ...more]; revision += 1; await tick(); },
     });
-    return () => observer.disconnect();
   });
   onDestroy(() => { controller.destroy(); retention.clear(); });
 </script>
