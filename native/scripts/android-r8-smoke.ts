@@ -1,5 +1,4 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AndroidReleaseError, artifact, buildTool, run, scratch } from './verify-android-release';
 
@@ -51,9 +50,10 @@ async function smoke() {
     try {
       console.log('R8 smoke: sign and install');
       try { run(['adb', 'uninstall', app]); } catch {}
-      run([buildTool('apksigner'), 'sign', '--ks', join(homedir(), '.android/debug.keystore'),
-        '--ks-key-alias', 'androiddebugkey', '--ks-pass', 'pass:android', '--key-pass', 'pass:android',
-        '--out', signed, artifact('apk')]);
+      const keystore = join(dir, 'smoke.p12');
+      run(['keytool', '-genkeypair', '-keystore', keystore, '-storepass', 'throwaway', '-alias', 'smoke',
+        '-keyalg', 'RSA', '-dname', 'CN=smoke', '-validity', '2']);
+      run([buildTool('apksigner'), 'sign', '--ks', keystore, '--ks-pass', 'pass:throwaway', '--out', signed, artifact('apk')]);
       run(['adb', 'install', signed]);
       installed = true;
       fixture = Bun.serve({
