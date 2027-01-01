@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { buildPlan, githubOutput } from '../ci-plan.ts';
+import { CHECK_IDS } from '../ci-policy.ts';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
 
 const root = resolve(import.meta.dir, '../..');
@@ -796,5 +798,23 @@ test.each(['code-health', 'docs'])('%s cancels only superseded runs of the same 
   expect(Bun.YAML.parse(readFileSync(file, 'utf8')).concurrency).toEqual({
     group: "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
     'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+  });
+});
+
+const planAction = Bun.YAML.parse(readFileSync(resolve(root, '.github/actions/ci-plan/action.yml'), 'utf8'));
+
+test('the composite action exposes every planner output and only adds coverage for full-ci', () => {
+  const plan = buildPlan([], { base: 'base', head: 'head', forced: 'full' });
+  const keys = githubOutput(plan).trim().split('\n').map(line => line.split('=')[0]);
+  expect(keys).toEqual([...CHECK_IDS, 'integration', 'scenarios']);
+  expect(Object.keys(planAction.outputs).sort()).toEqual(keys.sort());
+  for (const key of keys) expect(planAction.outputs[key].value).toBe('${{ steps.plan.outputs.' + key + ' }}');
+  const [bun, planner] = planAction.runs.steps;
+  expect(bun.uses).toMatch(/^oven-sh\/setup-bun@[a-f0-9]{40}$/);
+  expect(planner).toEqual({
+    id: 'plan',
+    shell: 'bash',
+    env: { CI_PLAN_FULL: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}" },
+    run: 'bun scripts/ci-plan.ts --github',
   });
 });

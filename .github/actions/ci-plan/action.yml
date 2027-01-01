@@ -1,0 +1,62 @@
+name: Plan CI
+description: Select checks for the tested change
+outputs:
+  web:
+    description: web selection
+    value: ${{ steps.plan.outputs.web }}
+  lightpanda:
+    description: lightpanda selection
+    value: ${{ steps.plan.outputs.lightpanda }}
+  chromium:
+    description: chromium selection
+    value: ${{ steps.plan.outputs.chromium }}
+  webkit:
+    description: webkit selection
+    value: ${{ steps.plan.outputs.webkit }}
+  acceptance:
+    description: acceptance selection
+    value: ${{ steps.plan.outputs.acceptance }}
+  server_matrix:
+    description: server matrix selection
+    value: ${{ steps.plan.outputs.server_matrix }}
+  search_scale:
+    description: search scale selection
+    value: ${{ steps.plan.outputs.search_scale }}
+  live_providers:
+    description: live providers selection
+    value: ${{ steps.plan.outputs.live_providers }}
+  rust_tests:
+    description: rust tests selection
+    value: ${{ steps.plan.outputs.rust_tests }}
+  rust_lint:
+    description: rust lint selection
+    value: ${{ steps.plan.outputs.rust_lint }}
+  linux_dist:
+    description: linux dist selection
+    value: ${{ steps.plan.outputs.linux_dist }}
+  darwin_dist:
+    description: darwin dist selection
+    value: ${{ steps.plan.outputs.darwin_dist }}
+  macos_smoke:
+    description: macos smoke selection
+    value: ${{ steps.plan.outputs.macos_smoke }}
+  windows_smoke:
+    description: windows smoke selection
+    value: ${{ steps.plan.outputs.windows_smoke }}
+  integration:
+    description: integration selection
+    value: ${{ steps.plan.outputs.integration }}
+  scenarios:
+    description: scenarios selection
+    value: ${{ steps.plan.outputs.scenarios }}
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      with:
+        bun-version: 1.4.3
+    - id: plan
+      shell: bash
+      env:
+        CI_PLAN_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+      run: bun scripts/ci-plan.ts --github
