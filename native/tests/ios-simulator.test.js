@@ -54,7 +54,7 @@ Bun.sleep = async ms => {
 `;
 
 test.skipIf(process.platform === 'win32')('a simctl command that ignores SIGTERM is killed at its limit', () => {
-  const { code, output } = withFakeTools({ xcrun: "trap '' TERM\nfor _ in {1..50}; do sleep 0.1; done\n" }, "simctlWithTimeout(200, 'openurl')");
+  const { code, output } = withFakeTools({ xcrun: "trap '' TERM\nfor _ in {1..50}; do sleep 0.1; done\n" }, "simctlWithTimeout(200, null, 'openurl')");
   expect(code).toBe(1);
   expect(output).toContain('simctl openurl killed by SIGKILL (limit 200ms)');
 }, 30_000);
@@ -175,6 +175,7 @@ console.log('OPENURL_GONE ' + !alive);`, { CALLS: 'calls', CATALOG_JSON: catalog
   expect(code, output).toBe(0);
   expect(output).toContain('EXERCISED');
   expect(output).toContain('OPENURL_GONE true');
+  expect(output).not.toContain('killed by SIGKILL (limit');
   expect(Date.now() - started).toBeLessThan(5000);
   expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(1);
 }, 30_000);
