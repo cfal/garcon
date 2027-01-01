@@ -263,10 +263,10 @@ class MainActivity : ComponentActivity() {
                         if (model.dialog === draft && draft?.saving == true) model.dialog = draft.copy(saving = false)
                         render()
                     } else if (failure != null) {
+                        render()
                         if (draft != null) model.dialog = draft.copy(saving = false, error = failure)
                         else if (model.rows.isEmpty()) model.first = model.first.copy(error = failure)
                         else model.notice = failure
-                        render()
                     } else {
                         model.dialog = null
                         model.first = ChooserDialog()

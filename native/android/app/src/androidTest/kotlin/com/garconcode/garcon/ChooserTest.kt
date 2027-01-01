@@ -14,7 +14,7 @@ class ChooserTest {
 
     private fun blockSettings() {
         val file = File(app.instrumentation.targetContext.dataDir, "servers.json")
-        assertTrue(file.delete())
+        file.delete()
         assertTrue(file.mkdir())
         File(file, "block").writeText("blocked")
     }
@@ -78,6 +78,16 @@ class ChooserTest {
 
     @Test fun submittingNewServerClearsRetry() = changeFailedTarget(false)
     @Test fun selectingCurrentClearsRetry() = changeFailedTarget(true)
+
+    @Test fun firstSaveFailureStaysInFormUntilAddressChanges() {
+        blockSettings()
+        app.submit()
+        assertEquals("Unable to publish server settings.", app.fieldText("form_error"))
+        assertFalse(app.exists("snackbar"))
+        app.setField("address", app.outside)
+        app.eventually("form error cleared") { !app.exists("form_error") }
+        assertEquals(0, app.server.requestCount)
+    }
 
     @Test fun saveFailureNoticeCanBeShownAgain() {
         app.connect()
