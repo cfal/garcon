@@ -297,8 +297,9 @@ WebSocket close codes and capture gaps are diagnostic observations, not grounds
 for suppressing failures or changing heartbeat settings.
 
 Failures retain `trace/trace.jsonl`, screenshots, bounded output, a versioned
-manifest and synthetic fixture diagnostics under `artifacts/bombadil/`. Successful
-runs print capture/action counts and remove artifacts. Never upload private
+manifest and synthetic fixture diagnostics under `artifacts/bombadil/` (or the
+step's `BOMBADIL_ARTIFACT_DIR`). Successful runs print capture/action counts,
+write their summary and remove raw traces and artifacts. Never upload private
 bootstrap files, browser profiles or arbitrary fixture directories. `bun run
 test:bombadil` runs both contracts and product campaigns locally. The nightly
 and manual workflow prepares Rust binaries, the production SPA and Chromium
@@ -306,10 +307,13 @@ once, runs runner and bootstrap contracts once, then runs
 `tests/bombadil/campaigns.test.ts` and native launch verification for each of
 Local and both remote dial directions with its own launch log, artifact
 directory and step time limit. A failing backend fails the job without stopping
-later backends, and setup failure or cancellation stops dependent steps. The
-workflow retains failed artifacts (manifests, traces, screenshots and
-diagnostics) for seven days and is deliberately not a required PR check; test
-failures still fail the job.
+later backends, and setup failure or cancellation stops dependent steps. Each
+backend appends a bounded table to the job summary covering backend, campaign,
+instrumentation, states, actions and action mix, distinct transitions,
+violations, largest capture gap, final completion, duration and pass/fail result.
+The workflow retains failed manifests, traces, screenshots and diagnostics for
+seven days and keeps successful raw traces ephemeral. It is deliberately not a
+required PR check; test failures still fail the job.
 
 Replay is manual and best-effort, against an entirely new fixture. Select only
 the matching campaign and instrumentation mode:

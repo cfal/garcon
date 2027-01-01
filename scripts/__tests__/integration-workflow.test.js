@@ -268,7 +268,7 @@ test('Bombadil prepares once and runs contracts and every backend with isolated 
 
   const setupEnd = explore.steps.indexOf(webBuildStep);
   const continueIf = "${{ !cancelled() && steps.web-build.outcome == 'success' }}";
-  const contractRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/leftover-check.test.ts';
+  const contractRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/summary.test.ts tests/bombadil/leftover-check.test.ts';
   const campaignRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts';
   const campaignStepRun = `bun bombadil/leftover-check.ts && ${campaignRun}`;
   expect(runs).not.toContain('bun run test:bombadil');
@@ -292,8 +292,10 @@ test('Bombadil prepares once and runs contracts and every backend with isolated 
   );
   const launchLogs = new Set(campaignSteps.map(step => step.env.GARCON_TEST_SUITE_LAUNCH_LOG));
   const artifactDirs = new Set(campaignSteps.map(step => step.env.BOMBADIL_ARTIFACT_DIR));
+  const summaryFiles = new Set(campaignSteps.map(step => step.env.BOMBADIL_SUMMARY_FILE));
   expect(launchLogs.size).toBe(3);
   expect(artifactDirs.size).toBe(3);
+  expect(summaryFiles.size).toBe(3);
   expect(artifactDirs.has(contractStep.env.BOMBADIL_ARTIFACT_DIR)).toBe(false);
 
   for (const [index, backend] of backends.entries()) {
@@ -315,6 +317,15 @@ test('Bombadil prepares once and runs contracts and every backend with isolated 
     expect(matchingVerify).toHaveLength(1);
     expect(explore.steps.indexOf(matchingVerify[0])).toBeGreaterThan(stepIndex);
     expect(matchingVerify[0].if).toBe(continueIf);
+
+    const summaryStep = explore.steps.find(candidate => candidate.name === `Summarize campaigns (${backend})`);
+    expect(summaryStep).toBeDefined();
+    expect(summaryStep.run).toBe('bun bombadil/summary.ts');
+    expect(summaryStep['working-directory']).toBe('integration-tests');
+    expect(summaryStep.if).toBe(continueIf);
+    expect(typeof summaryStep['timeout-minutes']).toBe('number');
+    expect(summaryStep.env.BOMBADIL_SUMMARY_FILE).toBe(step.env.BOMBADIL_SUMMARY_FILE);
+    expect(explore.steps.indexOf(summaryStep)).toBeGreaterThan(explore.steps.indexOf(matchingVerify[0]));
   }
   expect(explore.steps.filter(candidate => candidate.run === 'bash scripts/verify-native-test-launches.sh')).toHaveLength(3);
 

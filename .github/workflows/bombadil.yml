@@ -49,7 +49,7 @@ jobs:
         working-directory: integration-tests
         env:
           BOMBADIL_ARTIFACT_DIR: ${{ github.workspace }}/integration-tests/artifacts/bombadil/contracts
-        run: exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/leftover-check.test.ts
+        run: exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/summary.test.ts tests/bombadil/leftover-check.test.ts
       - name: Run Bombadil campaigns (local)
         if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
         timeout-minutes: 10
@@ -58,6 +58,7 @@ jobs:
           GARCON_TEST_EXECUTION_BACKEND: local
           GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/native-launches-local.log
           BOMBADIL_ARTIFACT_DIR: ${{ github.workspace }}/integration-tests/artifacts/bombadil/local
+          BOMBADIL_SUMMARY_FILE: ${{ runner.temp }}/bombadil-summary-local.jsonl
         run: bun bombadil/leftover-check.ts && exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts
       - name: Verify native test launches (local)
         if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
@@ -66,6 +67,14 @@ jobs:
           GARCON_TEST_EXECUTION_BACKEND: local
           GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/native-launches-local.log
         run: bash scripts/verify-native-test-launches.sh
+      - name: Summarize campaigns (local)
+        if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
+        timeout-minutes: 1
+        working-directory: integration-tests
+        env:
+          BOMBADIL_SUMMARY_FILE: ${{ runner.temp }}/bombadil-summary-local.jsonl
+          BOMBADIL_SUMMARY_TITLE: Bombadil campaigns (local)
+        run: bun bombadil/summary.ts
       - name: Run Bombadil campaigns (remote-controller-dials)
         if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
         timeout-minutes: 10
@@ -74,6 +83,7 @@ jobs:
           GARCON_TEST_EXECUTION_BACKEND: remote-controller-dials
           GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/native-launches-remote-controller-dials.log
           BOMBADIL_ARTIFACT_DIR: ${{ github.workspace }}/integration-tests/artifacts/bombadil/remote-controller-dials
+          BOMBADIL_SUMMARY_FILE: ${{ runner.temp }}/bombadil-summary-remote-controller-dials.jsonl
         run: bun bombadil/leftover-check.ts && exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts
       - name: Verify native test launches (remote-controller-dials)
         if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
@@ -82,6 +92,14 @@ jobs:
           GARCON_TEST_EXECUTION_BACKEND: remote-controller-dials
           GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/native-launches-remote-controller-dials.log
         run: bash scripts/verify-native-test-launches.sh
+      - name: Summarize campaigns (remote-controller-dials)
+        if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
+        timeout-minutes: 1
+        working-directory: integration-tests
+        env:
+          BOMBADIL_SUMMARY_FILE: ${{ runner.temp }}/bombadil-summary-remote-controller-dials.jsonl
+          BOMBADIL_SUMMARY_TITLE: Bombadil campaigns (remote-controller-dials)
+        run: bun bombadil/summary.ts
       - name: Run Bombadil campaigns (remote-executor-dials)
         if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
         timeout-minutes: 10
@@ -90,6 +108,7 @@ jobs:
           GARCON_TEST_EXECUTION_BACKEND: remote-executor-dials
           GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/native-launches-remote-executor-dials.log
           BOMBADIL_ARTIFACT_DIR: ${{ github.workspace }}/integration-tests/artifacts/bombadil/remote-executor-dials
+          BOMBADIL_SUMMARY_FILE: ${{ runner.temp }}/bombadil-summary-remote-executor-dials.jsonl
         run: bun bombadil/leftover-check.ts && exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts
       - name: Verify native test launches (remote-executor-dials)
         if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
@@ -98,6 +117,14 @@ jobs:
           GARCON_TEST_EXECUTION_BACKEND: remote-executor-dials
           GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/native-launches-remote-executor-dials.log
         run: bash scripts/verify-native-test-launches.sh
+      - name: Summarize campaigns (remote-executor-dials)
+        if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
+        timeout-minutes: 1
+        working-directory: integration-tests
+        env:
+          BOMBADIL_SUMMARY_FILE: ${{ runner.temp }}/bombadil-summary-remote-executor-dials.jsonl
+          BOMBADIL_SUMMARY_TITLE: Bombadil campaigns (remote-executor-dials)
+        run: bun bombadil/summary.ts
       - uses: actions/upload-artifact@v4
         if: ${{ failure() || cancelled() }}
         with:

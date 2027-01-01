@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { assertBombadilNotInterrupted, bombadilArtifactRoot, runBombadil } from '../../bombadil/run.js';
+import { assertBombadilNotInterrupted, BombadilRunError, bombadilArtifactRoot, runBombadil } from '../../bombadil/run.js';
 import { OwnedBrowserProcesses } from '../../bombadil/processes.js';
 import { withTimeout } from '../../support/deferred.js';
 import { readTrace, requireCoverage } from '../../bombadil/trace.js';
@@ -67,6 +67,7 @@ async function canary(
       if (!entry.isFile()) continue;
       const contents = await readFile(join(entry.parentPath, entry.name));
       expect(contents.includes('synthetic-canary-token')).toBe(false);
+      expect(contents.includes(Buffer.from(directory))).toBe(false);
     }
     await rm(artifacts, { recursive: true, force: true });
   } finally {
@@ -127,6 +128,40 @@ test('syntax errors cannot become empty successful campaigns', () => canary(
 test('a specification without actions cannot pass', () => canary(
   canarySpecification({ actions: '' }), { expectedError: /exited|Empty Bombadil trace/ },
 ), 30_000);
+
+test('a failing run carries the parsed trace summary on its error', () => canary(
+  `${base}\nexport const broken=always(()=>false);`,
+  {
+    expectedError: /exited 2/,
+    checkManifest: (manifest) => {
+      expect(manifest.exitCode).toBe(2);
+      expect(manifest.summary).toMatchObject({ violations: 1 });
+      expect(manifest.summary!.states).toBeGreaterThanOrEqual(1);
+    },
+  },
+), 30_000);
+
+test('BombadilRunError exposes the trace summary directly to callers', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bombadil-summary-err-'));
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<!doctype html><p>err summary</p>') });
+  try {
+    const specification = join(directory, 'canary.ts');
+    await writeFile(specification, `${base}\nexport const broken=always(()=>false);`, { mode: 0o600 });
+    const artifacts = join(directory, 'artifacts');
+    const error = await rejectionOf(runBombadil({
+      origin: `http://127.0.0.1:${server.port}`, specification, privateDirectory: directory, artifacts,
+      seconds: 3, startupSeconds: 15,
+    }));
+    expect(error).toBeInstanceOf(BombadilRunError);
+    const summary = (error as BombadilRunError).summary!;
+    expect(summary).toBeDefined();
+    expect(summary.violations).toBeGreaterThanOrEqual(1);
+    expect(summary.states).toBeGreaterThanOrEqual(1);
+  } finally {
+    await server.stop(true);
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test('an early exit with code 0 before the observation budget is a failure', () => canary(
   `import { eventually } from '@antithesishq/bombadil';
@@ -245,10 +280,10 @@ test('missing and truncated traces fail closed', async () => {
     expect(await throwingRejectionOf(readTrace(join(directory, 'absent')))).toThrow();
     await writeFile(join(directory, 'broken'), '{"timestamp":');
     expect(await throwingRejectionOf(readTrace(join(directory, 'broken')))).toThrow();
-    expect(() => requireCoverage({ states: 3, actions: 2, violations: 0, maxCaptureGapMs: 0, observations: [] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 1, actions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 5, actions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 3, actions: 2, violations: 0, maxCaptureGapMs: 0,
+    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 1, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 5, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0,
       observations: [{ complete: true }, { complete: false }] })).toThrow('required workflow');
   } finally {
     await rm(directory, { recursive: true, force: true });

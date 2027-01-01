@@ -23,6 +23,13 @@ export function bombadilArtifactRoot(): string {
   return process.env.BOMBADIL_ARTIFACT_DIR || resolve(ROOT, 'integration-tests/artifacts/bombadil');
 }
 
+export class BombadilRunError extends Error {
+  constructor(message: string, readonly summary?: TraceSummary) {
+    super(message);
+    this.name = 'BombadilRunError';
+  }
+}
+
 export interface RunOptions {
   origin: string;
   specification: string;
@@ -103,7 +110,8 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   let observationStartedAt: number | undefined;
   let observationEndedAt: number | undefined;
   let stoppedByObservation = false;
-  const redact = (text: string) => (options.redact ?? []).reduce((result, value) => result.replaceAll(value, '[REDACTED]'), text);
+  const secrets = [...(options.redact ?? []), options.privateDirectory].filter(value => value.length > 0);
+  const redact = (text: string) => secrets.reduce((result, value) => result.replaceAll(value, '[REDACTED]'), text);
   const child = Bun.spawn(command, { cwd: join(ROOT, 'integration-tests'), env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
   let observationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -203,6 +211,13 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   } catch (error) {
     failure = error;
   }
+  if (!summary) {
+    try {
+      summary = await readTrace(join(options.artifacts, 'trace/trace.jsonl'));
+    } catch {
+      summary = undefined;
+    }
+  }
   const revision = Bun.spawn(['git', 'rev-parse', 'HEAD'], { cwd: ROOT, stdout: 'pipe', stderr: 'ignore' });
   const garconRevision = (await new Response(revision.stdout).text()).trim();
   await revision.exited;
@@ -222,10 +237,10 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
     reproduce: options.reproduce ?? null,
     noSandbox: process.env.BOMBADIL_NO_SANDBOX === '1', exitCode, canceled, forcedCleanup, actionFailure,
     summary: summary && { ...summary, observations: summary.observations.slice(-1) },
-    failure: failure instanceof Error ? failure.message : failure,
+    failure: failure === undefined || failure === null ? failure : redact(failure instanceof Error ? failure.message : String(failure)),
   };
   await writeFile(join(options.artifacts, 'run.json'), JSON.stringify(manifest, null, 2));
   await writeFile(join(options.artifacts, 'output.log'), redact(logs.values().join('')));
-  if (failure) throw new Error(`${failure instanceof Error ? failure.message : failure}\nBombadil artifacts: ${options.artifacts}`);
+  if (failure) throw new BombadilRunError(redact(`${manifest.failure ?? 'Bombadil run failed'}\nBombadil artifacts: ${options.artifacts}`), summary);
   return summary!;
 }

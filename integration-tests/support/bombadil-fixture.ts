@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect } from 'bun:test';
-import { assertBombadilNotInterrupted, bombadilArtifactRoot, runBombadil } from '../bombadil/run.js';
+import { assertBombadilNotInterrupted, BombadilRunError, bombadilArtifactRoot, runBombadil } from '../bombadil/run.js';
+import { appendCampaignSummaryRecord, buildCampaignSummary } from '../bombadil/summary.js';
+import type { TraceSummary } from '../bombadil/trace.js';
 import { terminalOutcomesMatch, type ExpectedTurn } from '../bombadil/settlement.js';
 import type { AcceptedTurn, BrowserConfig, Campaign } from '../bombadil/browser.js';
 import { assistantContents, userContents, userMessages } from './chat-assertions.js';
@@ -25,10 +27,28 @@ export async function runBombadilCampaign(campaign: Campaign, instrument = false
   await mkdir(artifactRoot, { recursive: true });
   const artifacts = await mkdtemp(join(artifactRoot, `${campaign}-`));
   const privateDirectory = await mkdtemp(join(tmpdir(), 'garcon-bombadil-'));
+  const campaignStartedAt = performance.now();
   let fixtureDiagnostics: (() => unknown) | undefined;
+  let traceSummary: TraceSummary | undefined;
+  let failureMessage: string | undefined;
+  let failureError: unknown;
+  let summaryWriteError: unknown;
+  let cleanupError: unknown;
+  let backend = process.env.GARCON_TEST_EXECUTION_BACKEND ?? 'local';
+  let token: string | undefined;
+  const redactSecrets = (text: string): string => {
+    let result = text;
+    for (const secret of [token, privateDirectory]) {
+      if (secret) result = result.split(secret).join('[REDACTED]');
+    }
+    return result;
+  };
   try {
     await withIntegrationFixture(`bombadil-${campaign}`, async fixture => {
+      token = fixture.garcon.authToken ?? undefined;
       fixtureDiagnostics = () => fixture.diagnostics();
+      backend = fixture.diagnostics().executionBackend;
+      backend = fixture.diagnostics().executionBackend;
       const { client, executionDirs, directAgents, fakeProviders } = fixture;
       const chatA = '1700000000000001';
       const chatB = '1700000000000002';
@@ -72,10 +92,11 @@ export const invariants = specification.properties;
           origin: `${config.origin}/chat/${chatA}`,
           specification, privateDirectory, artifacts, instrument, signal,
           seconds: campaign === 'queue' ? 60 : 35,
-          redact: [config.token],
+          redact: [config.token, privateDirectory],
           reproduce: process.env.BOMBADIL_REPRODUCE,
           sources: ['browser.ts', 'properties.ts', 'specification.ts'].map(name => join(ROOT, 'integration-tests/bombadil', name)),
         });
+        traceSummary = summary;
         console.log(`Bombadil ${campaign}: ${summary.states} states, ${summary.actions} actions, largest capture gap ${Math.round(summary.maxCaptureGapMs)}ms`);
         const explorationStage = { navigation: 9, submission: 15, queue: 25 }[campaign];
         const prefix = summary.observations.filter(({ stage }) => typeof stage === 'number' && stage < explorationStage);
@@ -130,12 +151,36 @@ export const invariants = specification.properties;
     }, { projectRoots: 'separate' });
     await rm(artifacts, { recursive: true, force: true });
   } catch (error) {
-    await writeFile(join(artifacts, 'fixture-diagnostics.json'), JSON.stringify({
-      failure: error instanceof Error ? error.message.split('\nIntegration diagnostics:')[0] : String(error),
-      fixture: fixtureDiagnostics?.(),
-    }, null, 2));
-    throw error;
-  } finally {
-    await rm(privateDirectory, { recursive: true, force: true });
+    failureError = error;
+    if (error instanceof BombadilRunError && error.summary) traceSummary = error.summary;
+    failureMessage = redactSecrets((error instanceof Error ? error.message : String(error)).split('\nIntegration diagnostics:')[0]);
+    try {
+      await writeFile(join(artifacts, 'fixture-diagnostics.json'), redactSecrets(JSON.stringify({
+        failure: failureMessage,
+        fixture: fixtureDiagnostics?.(),
+      }, null, 2)));
+    } catch {
+    }
   }
+  try {
+    const summaryFile = process.env.BOMBADIL_SUMMARY_FILE;
+    if (summaryFile) {
+      appendCampaignSummaryRecord(summaryFile, buildCampaignSummary({
+        backend, campaign, instrument,
+        durationMs: performance.now() - campaignStartedAt,
+        summary: traceSummary,
+        failure: failureMessage,
+      }));
+    }
+  } catch (error) {
+    summaryWriteError = error;
+  }
+  try {
+    await rm(privateDirectory, { recursive: true, force: true });
+  } catch (error) {
+    cleanupError = error;
+  }
+  if (failureError !== undefined) throw failureError;
+  if (summaryWriteError !== undefined) throw summaryWriteError;
+  if (cleanupError !== undefined) throw cleanupError;
 }
