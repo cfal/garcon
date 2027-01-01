@@ -11,6 +11,8 @@ export const BOMBADIL_VERSION = '0.7.10';
 export const BOMBADIL_REVISION = '832faf4d953e2c56d1d901aca1bb2c3c3170221d';
 const ROOT = resolve(import.meta.dir, '../..');
 const VIEWPORT = { width: 1440, height: 900 };
+const STARTUP_MARKER = 'bombadil::runner] starting test';
+const DEFAULT_STARTUP_SECONDS = 30;
 let interruptedSignal: NodeJS.Signals | null = null;
 
 export function assertBombadilNotInterrupted(): void {
@@ -23,6 +25,7 @@ export interface RunOptions {
   privateDirectory: string;
   artifacts: string;
   seconds: number;
+  startupSeconds?: number;
   instrument?: boolean;
   signal?: AbortSignal;
   deadlineMs?: number;
@@ -66,11 +69,14 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   const bombadilVersion = await executableVersion(binary, env);
   if (bombadilVersion !== `bombadil ${BOMBADIL_VERSION}`) throw new Error(`Unexpected Bombadil version: ${bombadilVersion}`);
   const chromeVersion = await executableVersion(chrome, env);
+  const startupSeconds = options.startupSeconds ?? DEFAULT_STARTUP_SECONDS;
+  if (!Number.isFinite(startupSeconds) || startupSeconds <= 0) throw new Error('Startup allowance must be positive');
+  if (!Number.isFinite(options.seconds) || options.seconds <= 0) throw new Error('Observation budget must be positive');
   const command = [binary, 'browser', 'test', '--headless'];
   if (options.reproduce) {
     command.push('--reproduce', resolve(options.reproduce));
   } else {
-    command.push('--exit-on-violation', '--time-limit', `${options.seconds}s`);
+    command.push('--exit-on-violation');
   }
   command.push(
     '--width', String(VIEWPORT.width), '--height', String(VIEWPORT.height),
@@ -82,12 +88,49 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   const logs = new BoundedLog<string>(1_000);
   let actionFailure = false;
   let canceled = false;
+  let startupExpired = false;
+  let stopFailed = false;
+  let settled = false;
   let forcedCleanup = 0;
   let exitCode: number | null = null;
   let summary: TraceSummary | undefined;
   let failure: unknown;
+  const spawnedAt = performance.now();
+  let observationStartedAt: number | undefined;
+  let observationEndedAt: number | undefined;
+  let stoppedByObservation = false;
   const redact = (text: string) => (options.redact ?? []).reduce((result, value) => result.replaceAll(value, '[REDACTED]'), text);
   const child = Bun.spawn(command, { cwd: join(ROOT, 'integration-tests'), env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  let startupTimer: ReturnType<typeof setTimeout> | undefined;
+  let observationTimer: ReturnType<typeof setTimeout> | undefined;
+  let cancelEscalation: ReturnType<typeof setTimeout> | undefined;
+  let observationEscalation: ReturnType<typeof setTimeout> | undefined;
+  let startupEscalation: ReturnType<typeof setTimeout> | undefined;
+  const stopChild = (onEscalate: () => void) => {
+    child.kill('SIGINT');
+    return setTimeout(() => {
+      onEscalate();
+      child.kill('SIGKILL');
+    }, 5_000);
+  };
+  const cancel = () => {
+    if (canceled) return;
+    canceled = true;
+    if (startupTimer) clearTimeout(startupTimer);
+    if (observationTimer) clearTimeout(observationTimer);
+    cancelEscalation = stopChild(() => {});
+  };
+  const stopAfterObservation = () => {
+    if (canceled || settled || observationEndedAt !== undefined) return;
+    stoppedByObservation = true;
+    observationEndedAt = performance.now();
+    observationEscalation = stopChild(() => { stopFailed = true; });
+  };
+  const expireStartup = () => {
+    if (observationStartedAt !== undefined || settled || canceled) return;
+    startupExpired = true;
+    startupEscalation = stopChild(() => { stopFailed = true; });
+  };
   const drain = async (stream: ReadableStream<Uint8Array>) => {
     const decoder = new TextDecoder();
     let tail = '';
@@ -95,6 +138,11 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
       const text = decoder.decode(chunk, { stream: true });
       const combined = tail + text;
       if (combined.includes('failed to apply action')) actionFailure = true;
+      if (!options.reproduce && observationStartedAt === undefined && combined.includes(STARTUP_MARKER)) {
+        observationStartedAt = performance.now();
+        if (startupTimer) clearTimeout(startupTimer);
+        if (!settled && !canceled && !startupExpired) observationTimer = setTimeout(stopAfterObservation, options.seconds * 1_000);
+      }
       tail = combined.slice(-8_192);
       logs.push(redact(text.slice(-8_192)));
     }
@@ -102,14 +150,8 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   const outputDrained = Promise.all([drain(child.stdout), drain(child.stderr)]).catch(error => {
     failure = error;
   });
-  let escalation: ReturnType<typeof setTimeout> | undefined;
-  const cancel = () => {
-    if (canceled) return;
-    canceled = true;
-    child.kill('SIGINT');
-    escalation = setTimeout(() => child.kill('SIGKILL'), 5_000);
-  };
-  const timer = setTimeout(cancel, options.deadlineMs ?? (options.seconds + 30) * 1_000);
+  const timer = setTimeout(cancel, options.deadlineMs ?? (startupSeconds + options.seconds + 20) * 1_000);
+  if (!options.reproduce) startupTimer = setTimeout(expireStartup, startupSeconds * 1_000);
   const interrupted = (signal: NodeJS.Signals) => {
     interruptedSignal = signal;
     process.exitCode = 1;
@@ -124,8 +166,11 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   try {
     exitCode = await child.exited;
   } finally {
-    clearTimeout(timer);
-    if (escalation) clearTimeout(escalation);
+    settled = true;
+    if (observationStartedAt !== undefined && observationEndedAt === undefined) observationEndedAt = performance.now();
+    for (const active of [startupTimer, observationTimer, timer, cancelEscalation, observationEscalation, startupEscalation]) {
+      if (active) clearTimeout(active);
+    }
     options.signal?.removeEventListener('abort', cancel);
     process.off('SIGINT', onInterrupt);
     process.off('SIGTERM', onTerminate);
@@ -143,8 +188,11 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   try {
     if (failure) throw failure;
     if (canceled) throw new Error('Bombadil canceled or exceeded the outer deadline');
+    if (startupExpired) throw new Error(`Bombadil exceeded the ${startupSeconds}s startup allowance`);
+    if (stopFailed) throw new Error('Bombadil did not terminate after observation stop');
     summary = await readTrace(join(options.artifacts, 'trace/trace.jsonl'));
     if (exitCode !== 0) throw new Error(`Bombadil exited ${exitCode}`);
+    if (!options.reproduce && !stoppedByObservation) throw new Error('Bombadil exited before the observation budget completed');
     if (forcedCleanup) throw new Error(`Bombadil leaked ${forcedCleanup} owned processes`);
     if (actionFailure) throw new Error('Bombadil failed to apply action');
     requireCoverage(summary);
@@ -161,7 +209,11 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
     specificationHash: await fileHash(options.specification),
     specificationSources: Object.fromEntries(await Promise.all((options.sources ?? []).map(async path =>
       [basename(path), await fileHash(path)]))),
-    chrome, chromeVersion, seconds: options.seconds, instrument: options.instrument ?? false,
+    chrome, chromeVersion, seconds: options.seconds, startupSeconds,
+    startupMs: observationStartedAt === undefined ? null : Math.round(observationStartedAt - spawnedAt),
+    observationMs: observationStartedAt === undefined ? null
+      : Math.round((observationEndedAt ?? performance.now()) - observationStartedAt),
+    instrument: options.instrument ?? false,
     viewport: [VIEWPORT.width, VIEWPORT.height],
     reproduce: options.reproduce ?? null,
     noSandbox: process.env.BOMBADIL_NO_SANDBOX === '1', exitCode, canceled, forcedCleanup, actionFailure,

@@ -274,7 +274,11 @@ files, Git, native-history reload, deletion and executor administration are not
 explored. Source composer coverage does not establish formatted-editor parity.
 
 The wrapper rejects violations, action failures, cancellation, missing or
-malformed traces, unfinished workflows and leaked processes. Canonical
+malformed traces, unfinished workflows and leaked processes. Each run has a
+bounded startup allowance (`startupSeconds`, 15s in runner canaries) measured up
+to Bombadil's `starting test` boundary, then a separate observation budget
+(`seconds`); startup time never consumes the observation window, and exceeding
+either budget fails the run without retries. Canonical
 presentation rows, view identity, provider counts, correlated terminal outcomes,
 queue settlement and selected executor/project are independently checked after
 browser exit. Completion requires a healthy final browser observation, not an
