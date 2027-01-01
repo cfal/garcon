@@ -9,7 +9,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject
-import androidx.test.uiautomator.UiScrollable
 import androidx.test.uiautomator.UiSelector
 import okhttp3.mockwebserver.*
 import org.junit.Assert.*
@@ -105,8 +104,17 @@ class GarconRule : ExternalResource() {
     fun clickRow(url: String) = clickTag("row:$url")
 
     fun scrollToRow(url: String) {
-        assertTrue(UiScrollable(UiSelector().scrollable(true)).setAsVerticalList()
-            .scrollIntoView(UiSelector().resourceId("row:$url")))
+        val row = node("row:$url")
+        repeat(15) {
+            val found = row.exists()
+            device.swipe(device.displayWidth / 2, device.displayHeight * 70 / 100,
+                device.displayWidth / 2, device.displayHeight * 35 / 100, 40)
+            if (found) {
+                stableBounds(row)
+                return
+            }
+        }
+        fail("Row not found after 15 swipes: $url")
     }
 
     fun bounds(tag: String): Rect {
@@ -128,15 +136,15 @@ class GarconRule : ExternalResource() {
         if (longPress) {
             val row = node("row:$url")
             eventually("row long press") { row.exists() && row.isEnabled }
+            stableBounds(row)
             row.longClick()
         } else clickTag("overflow:$url")
     }
 
-    fun submit(address: String = base, name: String = "") {
+    fun submit(address: String = base) {
         eventually("server form") { exists("address") || exists("add_server") }
         if (exists("add_server")) clickTag("add_server")
         setField("address", address)
-        if (name.isNotEmpty() && exists("name")) setField("name", name)
         val startedInDialog = exists("dialog")
         clickTag("connect")
         try {

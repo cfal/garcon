@@ -1,6 +1,8 @@
 package com.garconcode.garcon
 
+import android.os.SystemClock
 import com.garconcode.garcon.policy.Deployment
+import com.garconcode.garcon.store.SavedSelection
 import com.garconcode.garcon.store.SelectionStore
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -74,6 +76,8 @@ class ChooserTest {
         }
         app.opened()
         assertEquals(1, app.server.requestCount)
+        app.openChooser()
+        app.eventually("retry cleared") { !app.exists("retry") }
     }
 
     @Test fun submittingNewServerClearsRetry() = changeFailedTarget(false)
@@ -82,7 +86,7 @@ class ChooserTest {
     @Test fun firstSaveFailureStaysInFormUntilAddressChanges() {
         blockSettings()
         app.submit()
-        assertEquals("Unable to publish server settings.", app.fieldText("form_error"))
+        assertEquals("Unable to save server settings.", app.fieldText("form_error"))
         assertFalse(app.exists("snackbar"))
         app.setField("address", app.outside)
         app.eventually("form error cleared") { !app.exists("form_error") }
@@ -98,11 +102,36 @@ class ChooserTest {
         blockSettings()
         repeat(2) {
             app.clickRow(app.base)
-            app.status("Unable to publish server settings.")
+            app.status("Unable to save server settings.")
             app.eventually("save failure snackbar") { app.exists("snackbar") }
             app.dismissNotice()
         }
         assertEquals(1, app.server.requestCount)
+    }
+
+    @Test fun noticeIsClearedWhenChooserCloses() {
+        app.connect()
+        app.openChooser()
+        app.submit(app.outside)
+        app.opened(app.outside)
+        app.openChooser()
+        blockSettings()
+        app.clickRow(app.base)
+        app.status("Unable to save server settings.")
+        app.clickTag("back")
+        app.eventually("chooser closed") { app.ui { !choosing } }
+        app.openChooser()
+        app.eventually("notice cleared") { !app.exists("snackbar") }
+    }
+
+    @Test fun malformedSavedAddressShowsNotice() {
+        val file = File(app.instrumentation.targetContext.dataDir, "servers.json")
+        file.writeText(SavedSelection(recents = listOf("file:///bad")).encode())
+        app.scenario.recreate()
+        app.clickRow("file:///bad")
+        app.status("Use an HTTP or HTTPS server URL.")
+        assertTrue(app.exists("snackbar"))
+        assertFalse(app.exists("form_error"))
     }
 
     @Test fun removeFailureNoticeCanBeShownAgain() {
@@ -112,7 +141,7 @@ class ChooserTest {
         repeat(2) {
             app.openRowMenu(app.base)
             app.clickTag("remove")
-            app.status("Unable to publish server settings.")
+            app.status("Unable to save server settings.")
             app.eventually("remove failure snackbar") { app.exists("snackbar") }
             app.dismissNotice()
             assertTrue(app.exists("row:" + app.base))
@@ -144,6 +173,7 @@ class ChooserTest {
             MainActivity.disk.execute { drained.countDown() }
             assertTrue(drained.await(5, TimeUnit.SECONDS))
             app.ui { }
+            SystemClock.sleep(500)
             assertTrue(app.exists("dialog"))
             assertEquals("https://draft.example.com/", app.fieldText("address"))
             assertEquals("Draft", app.fieldText("name"))
@@ -176,6 +206,7 @@ class ChooserTest {
         app.setField("name", "x".repeat(121))
         app.clickTag("connect")
         app.status("Use a server name of at most 120 characters without control characters.")
+        app.eventually("address keeps insecure warning") { app.exists("insecure") }
         assertTrue(app.enabled("address"))
         assertEquals(121, app.fieldText("name").length)
     }

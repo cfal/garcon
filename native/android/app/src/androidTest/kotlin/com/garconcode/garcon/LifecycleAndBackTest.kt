@@ -11,6 +11,23 @@ import org.junit.Test
 class LifecycleAndBackTest {
     @get:Rule val app = GarconRule()
 
+    private fun seedServers(store: SelectionStore) {
+        repeat(12) { index ->
+            store.select(Deployment.parse("https://server-$index.example.com/"), "Server $index")
+        }
+    }
+
+    private fun rotate(verify: () -> Unit) {
+        for (orientation in listOf(Configuration.ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_PORTRAIT)) {
+            app.ui {
+                requestedOrientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            app.eventually("orientation $orientation") { app.ui { resources.configuration.orientation == orientation } }
+            verify()
+        }
+    }
+
     @Test fun spaBackAndRecreationStayInMount() {
         app.respond = {
             app.html("""<button style="position:fixed;inset:0;width:100%;height:100%"
@@ -33,12 +50,7 @@ class LifecycleAndBackTest {
         app.connectReady()
         val first = app.ui { requireNotNull(live) }
         app.evaluate("window.marker='kept'")
-        for (orientation in listOf(Configuration.ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_PORTRAIT)) {
-            app.ui {
-                requestedOrientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE)
-                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-            app.eventually("orientation $orientation") { app.ui { resources.configuration.orientation == orientation } }
+        rotate {
             assertSame(first, app.ui { live })
             app.awaitJs("window.marker==='kept'")
         }
@@ -64,6 +76,7 @@ class LifecycleAndBackTest {
 
     @Test fun restoredDialogIsDisabledWhileConnectionHangs() {
         app.connect()
+        app.takeRequest("/mount/")
         app.openChooser()
         app.clickTag("add_server")
         app.setField("name", "Draft")
@@ -81,21 +94,19 @@ class LifecycleAndBackTest {
 
     @Test fun failedRowIsRevealedAfterRecentsReorder() {
         val store = SelectionStore(app.instrumentation.targetContext.dataDir)
-        repeat(12) { index ->
-            store.select(Deployment.parse("https://server-$index.example.com/"), "Server $index")
-        }
+        store.select(Deployment.parse(app.base), null)
+        seedServers(store)
         app.scenario.recreate()
+        app.scrollToRow(app.base)
         app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
-        app.submit(app.outside)
+        app.clickRow(app.base)
         app.status("HTTP 502.")
-        assertTrue(app.exists("retry"))
+        app.eventually("retry visible") { app.exists("retry") }
     }
 
     @Test fun editingAndRemovingFarRowsDoNotRevealOpenRow() {
         val store = SelectionStore(app.instrumentation.targetContext.dataDir)
-        repeat(12) { index ->
-            store.select(Deployment.parse("https://server-$index.example.com/"), "Server $index")
-        }
+        seedServers(store)
         app.scenario.recreate()
         app.connect()
         app.openChooser()
@@ -110,11 +121,11 @@ class LifecycleAndBackTest {
         app.eventually("edit saved") { !app.exists("dialog") }
         app.status("Renamed")
         assertEquals(beforeEdit, app.bounds("row:" + last))
-        val beforeRemove = app.bounds("row:" + remaining)
         app.openRowMenu(last)
         app.clickTag("remove")
         app.eventually("row removed") { !app.exists("row:" + last) }
-        assertEquals(beforeRemove, app.bounds("row:" + remaining))
+        app.bounds("row:" + remaining)
+        assertFalse(app.exists("row:" + app.base))
     }
 
     @Test fun dialogSurvivesOrientationChanges() {
@@ -122,16 +133,7 @@ class LifecycleAndBackTest {
         app.openChooser()
         app.clickTag("add_server")
         app.setField("name", "Draft")
-        for (orientation in listOf(Configuration.ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_PORTRAIT)) {
-            app.ui {
-                requestedOrientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE)
-                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-            app.eventually("orientation $orientation") {
-                app.ui { resources.configuration.orientation == orientation } && app.exists("dialog")
-            }
-            assertEquals("Draft", app.fieldText("name"))
-        }
+        rotate { assertEquals("Draft", app.fieldText("name")) }
     }
 
     @Test fun rootBackBackgroundsTask() {

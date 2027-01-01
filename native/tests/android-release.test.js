@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { apkSignerFingerprint, apksignerArgs, buildArguments, options, signingInputs, verifySignatures } from '../scripts/android-release';
-import { parseAapt2Badging, resolveXmlResourcePath, scratch, verifyAndroidRelease, verifyNoNativeCode, verifySingleManifest } from '../scripts/verify-android-release';
+import { parseAapt2Badging, applicationAttributes, resolveXmlResourcePath, scratch, verifyAndroidRelease, verifyNoNativeCode, verifySingleManifest } from '../scripts/verify-android-release';
 
 const bundle = 'com.garconcode.garcon';
 const permissions = ['android.permission.INTERNET', 'android.permission.ACCESS_LOCAL_NETWORK',
@@ -81,13 +81,16 @@ const bundleExtraction = extractionDump(true);
 const expectedMetadata = { package: bundle, versionName: '1.2.3', versionCode: '501', minSdkVersion: '24', targetSdkVersion: '37', debuggable: false };
 
 test('real aapt2 dumps resolve R8 resource paths and release metadata', () => {
+  const application = applicationAttributes(manifest);
+  const bundleApplication = applicationAttributes(bundleManifest);
   expect(parseAapt2Badging(badging)).toEqual(expectedMetadata);
-  expect(resolveXmlResourcePath(manifest, resources, 'networkSecurityConfig')).toBe('res/q.xml');
-  expect(resolveXmlResourcePath(manifest, resources, 'dataExtractionRules')).toBe('res/e.xml');
-  expect(resolveXmlResourcePath(bundleManifest, resources, 'networkSecurityConfig')).toBe('res/q.xml');
-  expect(resolveXmlResourcePath(bundleManifest, resources, 'dataExtractionRules')).toBe('res/e.xml');
-  expect(() => resolveXmlResourcePath(manifest, resources.replace('0x7f120003', '0x7f120004'), 'networkSecurityConfig')).toThrow();
-  expect(() => resolveXmlResourcePath(manifest.replace('A: android:dataExtractionRules(0x0101060c)=@0x7f120002', ''), resources, 'dataExtractionRules')).toThrow('Missing dataExtractionRules');
+  expect(resolveXmlResourcePath(application, resources, 'networkSecurityConfig')).toBe('res/q.xml');
+  expect(resolveXmlResourcePath(application, resources, 'dataExtractionRules')).toBe('res/e.xml');
+  expect(resolveXmlResourcePath(bundleApplication, resources, 'networkSecurityConfig')).toBe('res/q.xml');
+  expect(resolveXmlResourcePath(bundleApplication, resources, 'dataExtractionRules')).toBe('res/e.xml');
+  expect(() => resolveXmlResourcePath(application, resources.replace('0x7f120003', '0x7f120004'), 'networkSecurityConfig')).toThrow();
+  const missing = applicationAttributes(manifest.replace('A: android:dataExtractionRules(0x0101060c)=@0x7f120002', ''));
+  expect(() => resolveXmlResourcePath(missing, resources, 'dataExtractionRules')).toThrow('Missing dataExtractionRules');
 });
 
 test('only the AndroidX graphics path library is allowed for each supported ABI and format', () => {
@@ -188,6 +191,14 @@ test('unsigned gate rejects wrong metadata, permissions, backup and native code 
   expectFormatRejection({ manifest: manifest.replace('E: application', 'E: activity') }, 'backup');
 });
 
+test('application attributes require the Android namespace and accept its full URI', () => {
+  for (const name of ['allowBackup', 'fullBackupContent', 'dataExtractionRules', 'networkSecurityConfig']) {
+    expectFormatRejection({ manifest: manifest.replace(`A: android:${name}`, `A: ${name}`) }, 'Android namespace');
+  }
+  const fullUri = manifest.replaceAll('A: android:', 'A: http://schemas.android.com/apk/res/android:');
+  verifyAndroidRelease(optionsBase, commands({ apk: { manifest: fullUri }, aab: { manifest: fullUri } }));
+});
+
 test('network and extraction policies require exact element paths and attributes independently in both formats', () => {
   const misplaced = network.replace('      A: cleartextTrafficPermitted=true\n', '')
     + '\n    E: domain-config (line=6)\n      A: cleartextTrafficPermitted=true';
@@ -267,4 +278,9 @@ test.skipIf(process.platform === 'win32')('signed outputs share one pinned certi
   ]);
   expect(() => verifySignatures(args, signCommands({ pem: pem + pem }))).toThrow('one bundle certificate');
   expect(() => verifySignatures(args, signCommands({ digest: '0'.repeat(64) }))).toThrow('Wrong Android signer');
+  const otherKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey;
+  const other = Bun.spawnSync(['openssl', 'req', '-new', '-x509', '-subj', '/CN=other', '-key', '/dev/stdin'],
+    { stdin: Buffer.from(otherKey.export({ format: 'pem', type: 'pkcs8' })) });
+  expect(other.exitCode).toBe(0);
+  expect(() => verifySignatures(args, signCommands({ pem: other.stdout.toString() }))).toThrow('Wrong Android signer');
 });

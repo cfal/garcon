@@ -151,7 +151,7 @@ private fun FirstLaunch(model: ChooserModel, connect: (String, String?) -> Unit)
             Text("Connect to your Garcon server", style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(32.dp))
-            ServerFields(draft, model.saved != null && !model.busy, model.canSubmit,
+            ServerFields(draft, model.canSubmit,
                 { model.first = model.first.copy(url = it, addressError = null, error = null) }, null, { connect(model.first.url, null) })
             Spacer(Modifier.height(16.dp))
             draft.error?.let {
@@ -190,9 +190,10 @@ private fun AddServerButton(model: ChooserModel) {
 private fun SavedServers(model: ChooserModel, rows: List<ChooserRow>, connect: (String, String?) -> Unit,
     retry: () -> Unit, cancel: () -> Unit, remove: (String) -> Unit) {
     val listState = rememberLazyListState()
-    val active = rows.firstOrNull { it.status != ChooserStatus.SAVED }
-    LaunchedEffect(active?.url, active?.status) {
-        if (active != null) listState.animateScrollToItem(rows.indexOf(active))
+    val activeIndex = rows.indexOfFirst { it.status != ChooserStatus.SAVED }
+    val active = rows.getOrNull(activeIndex)
+    LaunchedEffect(active?.url, active?.status, activeIndex) {
+        if (activeIndex >= 0) listState.animateScrollToItem(activeIndex)
     }
     LazyColumn(
         state = listState,
@@ -352,17 +353,17 @@ private fun ServerDialog(model: ChooserModel, draft: ChooserDialog, connect: (St
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                ServerFields(draft, model.saved != null && !draft.saving && !model.busy, submitEnabled,
+                ServerFields(draft, submitEnabled,
                     { model.editDialogAddress(it) }, { model.editDialogName(it) }, submit)
                 draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("form_error").semantics { liveRegion = LiveRegionMode.Polite }) }
+                    modifier = Modifier.padding(top = 8.dp).testTag("form_error").semantics { liveRegion = LiveRegionMode.Polite }) }
             }
         }
     )
 }
 
 @Composable
-private fun ServerFields(draft: ChooserDialog, enabled: Boolean, submitEnabled: Boolean,
+private fun ServerFields(draft: ChooserDialog, enabled: Boolean,
     onAddress: (String) -> Unit, onName: ((String) -> Unit)?, onSubmit: () -> Unit) {
     OutlinedTextField(
         value = draft.url, onValueChange = onAddress, enabled = enabled,
@@ -373,7 +374,7 @@ private fun ServerFields(draft: ChooserDialog, enabled: Boolean, submitEnabled: 
             else -> null
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (submitEnabled) onSubmit() }),
+        keyboardActions = KeyboardActions(onGo = { if (enabled) onSubmit() }),
         modifier = Modifier.fillMaxWidth().testTag("address")
             .semantics { draft.addressError?.let { error(it) } }
     )
@@ -384,7 +385,7 @@ private fun ServerFields(draft: ChooserDialog, enabled: Boolean, submitEnabled: 
             label = { Text("Name (optional)") }, singleLine = true, isError = draft.nameError != null,
             supportingText = draft.nameError?.let { message -> { Text(message) } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { if (submitEnabled) onSubmit() }),
+            keyboardActions = KeyboardActions(onGo = { if (enabled) onSubmit() }),
             modifier = Modifier.fillMaxWidth().testTag("name")
                 .semantics { draft.nameError?.let { error(it) } }
         )

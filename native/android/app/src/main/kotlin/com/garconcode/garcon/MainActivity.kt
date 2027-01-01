@@ -141,7 +141,10 @@ class MainActivity : ComponentActivity() {
         frame.addView(chooser, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT))
         chooser.setContent {
-            ChooserScreen(model, ::connectServer, { applyEffects(connection.retry(granted)) }, ::cancel, ::editServer, ::removeServer)
+            ChooserScreen(model, ::connectServer, {
+                model.notice = null
+                applyEffects(connection.retry(granted))
+            }, ::cancel, ::editServer, ::removeServer)
         }
         render()
     }
@@ -152,7 +155,8 @@ class MainActivity : ComponentActivity() {
         } catch (e: IllegalArgumentException) {
             val open = model.dialog
             if (open != null) model.dialog = open.copy(addressError = e.message)
-            else model.first = model.first.copy(addressError = e.message)
+            else if (model.rows.isEmpty()) model.first = model.first.copy(addressError = e.message)
+            else model.notice = e.message
             return null
         }
         val serverName = if (name == null) model.saved?.names?.get(deployment.url.text) else try {
@@ -183,21 +187,23 @@ class MainActivity : ComponentActivity() {
         storage({ store.edit(original, destination.deployment, destination.name) }) { failure ->
             if (failure == null) {
                 model.dialog = null
-                if (connection.failedDestination?.deployment?.url?.text == original) {
-                    connection.draftChanged()
-                    error = null
-                }
+                model.notice = null
+                clearFailure(original)
             } else model.dialog = model.dialog?.copy(saving = false, error = failure)
             render()
         }
     }
 
+    private fun clearFailure(url: String) {
+        if (connection.failedDestination?.deployment?.url?.text == url) {
+            connection.draftChanged()
+            error = null
+        }
+    }
+
     private fun removeServer(url: String) {
         if (model.saved?.recents?.contains(url) != true) {
-            if (connection.failedDestination?.deployment?.url?.text == url) {
-                connection.draftChanged()
-                error = null
-            }
+            clearFailure(url)
             model.notice = null
             render()
             return
@@ -205,10 +211,7 @@ class MainActivity : ComponentActivity() {
         model.notice = null
         storage({ store.removeRecent(url) }) { failure ->
             model.notice = failure
-            if (failure == null && connection.failedDestination?.deployment?.url?.text == url) {
-                connection.draftChanged()
-                error = null
-            }
+            if (failure == null) clearFailure(url)
             render()
         }
     }
@@ -247,6 +250,7 @@ class MainActivity : ComponentActivity() {
     private fun cancel() {
         hideKeyboard()
         model.dialog = null
+        model.notice = null
         error = null
         applyEffects(connection.cancel())
     }
@@ -304,8 +308,10 @@ class MainActivity : ComponentActivity() {
             is Effect.Chooser -> {
                 error = effect.failure?.takeIf { connection.failedDestination != null }
                 if (effect.failure != null && connection.failedDestination == null) model.notice = effect.failure
-                if (!effect.visible) hideKeyboard()
-                else if (live != null) {
+                if (!effect.visible) {
+                    model.notice = null
+                    hideKeyboard()
+                } else if (live != null) {
                     live?.view?.clearFocus()
                     hideKeyboard()
                 }

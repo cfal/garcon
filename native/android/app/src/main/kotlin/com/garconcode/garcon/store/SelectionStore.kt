@@ -42,7 +42,7 @@ class SelectionStore(dataDir: File) {
                 it.write(bytes)
                 it.fd.sync()
             }
-            check(temporary.renameTo(file)) { "Unable to publish server settings." }
+            check(temporary.renameTo(file)) { "Unable to save server settings." }
         } catch (_: IOException) {
             error("Unable to save server settings.")
         } finally {

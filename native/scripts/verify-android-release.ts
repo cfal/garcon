@@ -70,8 +70,8 @@ function validate(meta: Metadata, options: Options) {
   check(meta.versionCode === String(options.expectedVersionCode), 'Wrong versionCode');
 }
 
-export function resolveXmlResourcePath(xml: string, resources: string, attribute: string) {
-  const reference = applicationAttributes(xml).get(attribute)?.match(/^@(0x[\da-f]+|xml\/[\w-]+)$/i)?.[1];
+export function resolveXmlResourcePath(application: ReadonlyMap<string, string>, resources: string, attribute: string) {
+  const reference = application.get(attribute)?.match(/^@(0x[\da-f]+|xml\/[\w-]+)$/i)?.[1];
   check(reference, 'Missing ' + attribute);
   const block = resources.split(/(?=^[ \t]*resource 0x)/m).find(part => {
     const header = part.trimStart().match(/^resource (0x[\da-f]+) ([\w/-]+)/i);
@@ -131,7 +131,7 @@ function normalizedElements(xml: string) {
   return normalized;
 }
 
-function applicationAttributes(xml: string) {
+export function applicationAttributes(xml: string) {
   const attributes = new Map<string, string>();
   const androidNamespace = 'http://schemas.android.com/apk/res/android:';
   for (const line of normalizedElements(xml)) {
@@ -139,7 +139,8 @@ function applicationAttributes(xml: string) {
     if (!attribute) continue;
     const raw = attribute[1]!;
     const name = raw.startsWith(androidNamespace) ? raw.slice(androidNamespace.length)
-      : raw.startsWith('android:') ? raw.slice('android:'.length) : raw;
+      : raw.startsWith('android:') ? raw.slice('android:'.length) : null;
+    check(name !== null, 'Application attribute requires the Android namespace');
     attributes.set(name, attribute[2]!);
   }
   return attributes;
@@ -182,8 +183,8 @@ function verifyPackage(apk: string, options: Options, exec: Run) {
   const application = applicationAttributes(manifest);
   check(application.get('allowBackup') === 'false' && application.get('fullBackupContent') === 'false', 'Missing backup protection');
   const resources = dump('resources');
-  const network = resolveXmlResourcePath(manifest, resources, 'networkSecurityConfig');
-  const extraction = resolveXmlResourcePath(manifest, resources, 'dataExtractionRules');
+  const network = resolveXmlResourcePath(application, resources, 'networkSecurityConfig');
+  const extraction = resolveXmlResourcePath(application, resources, 'dataExtractionRules');
   verifyPolicy(dump('xmltree', '--file', network), expectedNetworkPolicy, 'network security policy');
   verifyPolicy(dump('xmltree', '--file', extraction), expectedExtractionRules, 'data extraction rules');
 }
