@@ -80,7 +80,8 @@ async function exerciseLauncher(device, family) {
           };
           document.querySelector('#copy-fixture').onclick = () => {
             field.value = copied;
-            field.select();
+            field.focus();
+            field.setSelectionRange(0, copied.length);
             show('copy-status', document.execCommand('copy') ? 'Clipboard copied' : 'Clipboard copy refused');
             field.value = '';
           };
