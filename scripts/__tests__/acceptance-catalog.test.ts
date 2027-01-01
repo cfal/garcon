@@ -38,7 +38,8 @@ test('acceptance scenarios are unique, well-formed and select their representati
 
 test('every scenario and foundation glob matches a tracked file', () => {
   const files = trackedFiles();
-  const globs = [...scenarios.flatMap(({ paths }) => paths), ...coverage.foundationPaths];
+  const globs = [...scenarios.flatMap(({ paths }) => paths), ...coverage.foundationPaths,
+    ...scenarios.flatMap(entry => entry.gaps?.flatMap(gap => gap.paths) ?? [])];
   for (const { paths, id } of scenarios) expect(new Set(paths).size, id).toBe(paths.length);
   const stale = globs.filter(glob => !files.some(file => new Bun.Glob(glob).match(file)));
   expect(stale).toEqual([]);
@@ -137,7 +138,7 @@ test('selection follows catalog order and merges repeated paths', () => {
 });
 
 test('tracked product areas have explicit owners or shared foundation coverage', () => {
-  const files = trackedFiles().filter(file => /^(web\/(src|static)|crates)\//.test(file));
+  const files = trackedFiles().filter(file => /^(web\/(src|static|messages)|crates)\//.test(file));
   const product = files.filter(path => !coverage.nonProductPaths.some(pattern => new Bun.Glob(pattern).match(path)));
   expect(product.length).toBeGreaterThan(3000);
   const patterns = [...coverage.foundationPaths, ...scenarios.flatMap(scenario => scenario.paths)]
@@ -210,4 +211,61 @@ test('each scripted provider identifies a missing binary before setup', async ()
     }
   }
   expect(await missingPrerequisite(scenarios.find(entry => entry.id === 'chat-send')!, empty)).toBeNull();
+});
+
+test('specialized journeys own their handlers, rows and settings', () => {
+  for (const [path, id] of [
+    ['web/src/lib/chat/sync/handlers/queue.ts', 'queue-edit'],
+    ['web/src/lib/chat/sync/handlers/permissions.ts', 'permissions'],
+    ['web/src/lib/chat/conversation/queued-input-move-error.ts', 'queue-edit'],
+    ['web/src/lib/chat/conversation/conversation-permission-service.ts', 'permissions'],
+    ['web/src/lib/chat/conversation/async-question-submission.ts', 'permissions'],
+    ['web/src/lib/chat/conversation/steer-submission-policy.ts', 'steer-and-stop'],
+    ['crates/garcon-execution/src/accepted_input_handler/steer.rs', 'steer-and-stop'],
+    ['web/src/lib/components/chat/transcript/PermissionRequestRow.svelte', 'permissions'],
+    ['web/src/lib/components/chat/transcript/AskUserQuestionForm.svelte', 'permissions'],
+    ['web/src/lib/components/chat/ShareChatDialog.svelte', 'public-share'],
+    ['web/src/lib/components/settings/SettingsExecutorSections.svelte', 'remote-executor'],
+    ['web/src/lib/components/settings/ScheduledPromptSwitch.svelte', 'schedules'],
+    ['web/src/lib/components/settings/scheduled-prompt-form-state.svelte.ts', 'schedules'],
+    ['web/src/lib/components/settings/TranscriptSearchSettingsCard.svelte', 'search'],
+    ['crates/garcon-http/src/ws/primary_delivery.rs', 'reconnect'],
+    ['crates/garcon-http/src/browser_hub.rs', 'reconnect'],
+  ]) expect(selectedIds([path]), path).toEqual([id]);
+  expect(selectedIds(['crates/garcon-execution/src/accepted_input_handler.rs'])).toEqual(['queue-edit', 'steer-and-stop']);
+});
+
+test('provider changes cover the feature before the basic provider turn', () => {
+  for (const [agent, file, feature] of [
+    ['claude', 'tool_use_converter.rs', 'tool-rendering'],
+    ['codex', 'app_server/converter.rs', 'tool-rendering'],
+    ['pi', 'rpc_runtime/steering.rs', 'steer-and-stop'],
+    ['opencode', 'steering.rs', 'steer-and-stop'],
+    ['claude', 'permission_response.rs', 'permissions'],
+    ['codex', 'app_server/approvals/registry.rs', 'permissions'],
+    ['opencode', 'runtime/turn_permissions.rs', 'permissions'],
+  ]) {
+    const path = 'crates/garcon-agent-' + agent + '/src/' + file;
+    expect(selectedIds([path]), path).toEqual([feature, 'provider-' + agent]);
+  }
+  const acp = selectScenarios(['crates/garcon-agents-acp/src/agent_runtime/steering.rs']);
+  expect(acp.scenarios[0].id).toBe('steer-and-stop');
+  expect(acp.gaps.join()).toContain('ACP');
+});
+
+test('translations use representative coverage and partial journeys name their gaps', () => {
+  expect(selectedIds(['web/messages/en.json'])).toEqual(REPRESENTATIVE);
+  expect(selectScenarios(['web/messages/en.json']).gaps).toEqual([]);
+  for (const [path, id, area] of [
+    ['web/src/lib/chat-canvas/canvas-content.ts', 'chat-views', 'chat canvas'],
+    ['web/src/lib/components/chat-map/ChatMap.svelte', 'chat-views', 'chat map'],
+    ['web/src/lib/components/pr/PullRequestDetailPanel.svelte', 'git-changes', 'pull requests view'],
+    ['web/src/lib/components/browser/BrowserSurface.svelte', 'chat-send', 'browser panel'],
+    ['web/src/lib/components/rich-text/Markdown.svelte', 'chat-send', 'rich text'],
+    ['crates/garcon-agents-acp/src/client.rs', 'tool-rendering', 'garcon-agents-acp'],
+  ]) {
+    const selected = selectScenarios([path]);
+    expect(selected.scenarios[0].id, path).toBe(id);
+    expect(selected.gaps.join().toLowerCase(), path).toContain(area);
+  }
 });
