@@ -34,6 +34,14 @@ describe('KeyboardShortcutsSection', () => {
 		return within(group).getByRole('button', { name });
 	}
 
+	function row(name: string): HTMLElement {
+		return screen.getByRole('group', { name });
+	}
+
+	function rowText(name: string): string {
+		return row(name).textContent?.replace(/\s+/g, ' ').trim() ?? '';
+	}
+
 	afterEach(() => {
 		window.getSelection()?.removeAllRanges();
 		if (originalClipboard) Object.defineProperty(window.navigator, 'clipboard', originalClipboard);
@@ -318,14 +326,18 @@ describe('KeyboardShortcutsSection', () => {
 	});
 
 	it('lists Copy and Paste as unassigned until the user assigns them', () => {
+		stubPlatform('Linux x86_64');
 		stubClipboard(async () => 'text');
 		render(KeyboardShortcutsSectionTestHost);
 
+		expect(rowText('Copy')).toBe('Copy Unassigned Remove Reset');
+		expect(rowText('Paste')).toBe('Paste Unassigned Remove Reset');
+		expect(rowText('New chat')).toBe('New chat System default Ctrl+ N Remove Reset');
+		expect(rowText('Open expanded composer')).toBe(
+			'Open expanded composer System default Ctrl+ Shift+ E Remove Reset',
+		);
 		for (const name of ['Copy', 'Paste']) {
 			const group = screen.getByRole('group', { name });
-			expect(within(group).getByText('Unassigned')).toBeTruthy();
-			expect(within(group).queryByText('System default')).toBeNull();
-			expect(within(group).queryByText('Disabled')).toBeNull();
 			expect(button(group, `Change shortcut for ${name}`).disabled).toBe(false);
 			expect(button(group, 'Remove').disabled).toBe(true);
 			expect(button(group, 'Reset').disabled).toBe(true);
@@ -333,40 +345,37 @@ describe('KeyboardShortcutsSection', () => {
 	});
 
 	it('assigns, removes, and resets a shortcut that has no default', async () => {
+		stubPlatform('Linux x86_64');
 		stubClipboard(async () => 'text');
 		render(KeyboardShortcutsSectionTestHost);
-		const copy = screen.getByRole('group', { name: 'Copy' });
 
-		await fireEvent.click(button(copy, 'Change shortcut for Copy'));
-		await fireEvent.keyDown(button(copy, 'Change shortcut for Copy'), { key: 'c', altKey: true });
-		expect(within(copy).getByText('Custom')).toBeTruthy();
+		await fireEvent.click(button(row('Copy'), 'Change shortcut for Copy'));
+		await fireEvent.keyDown(button(row('Copy'), 'Change shortcut for Copy'), {
+			key: 'c',
+			altKey: true,
+		});
+		expect(rowText('Copy')).toBe('Copy Custom Alt+ C Remove Reset');
 		expect(storedShortcuts()).toEqual({ copy: { key: 'c', alt: true } });
 
-		await fireEvent.click(button(copy, 'Remove'));
-		expect(within(copy).getByText('Unassigned')).toBeTruthy();
-		expect(within(copy).getByText('Disabled')).toBeTruthy();
+		await fireEvent.click(button(row('Copy'), 'Remove'));
+		expect(rowText('Copy')).toBe('Copy Disabled Unassigned Remove Reset');
 		expect(storedShortcuts()).toEqual({ copy: null });
 
-		await fireEvent.click(button(copy, 'Reset'));
-		expect(within(copy).queryByText('Disabled')).toBeNull();
-		expect(within(copy).getByText('Unassigned')).toBeTruthy();
+		await fireEvent.click(button(row('Copy'), 'Reset'));
+		expect(rowText('Copy')).toBe('Copy Unassigned Remove Reset');
 		expect(storedShortcuts()).toEqual({});
 	});
 
 	it('does not offer Paste where the page cannot read the clipboard', () => {
+		stubPlatform('Linux x86_64');
 		stubClipboard();
 		render(KeyboardShortcutsSectionTestHost);
-		const paste = screen.getByRole('group', { name: 'Paste' });
 
-		expect(
-			within(paste).getByText(
-				'Pasting by shortcut needs the iPad app or HTTPS to read the clipboard.',
-			),
-		).toBeTruthy();
-		expect(button(paste, 'Change shortcut for Paste').disabled).toBe(true);
-		expect(
-			button(screen.getByRole('group', { name: 'Copy' }), 'Change shortcut for Copy').disabled,
-		).toBe(false);
+		expect(rowText('Paste')).toBe(
+			'Paste Pasting by shortcut needs the iPad app or HTTPS to read the clipboard. Unassigned Remove Reset',
+		);
+		expect(button(row('Paste'), 'Change shortcut for Paste').disabled).toBe(true);
+		expect(button(row('Copy'), 'Change shortcut for Copy').disabled).toBe(false);
 	});
 
 	it('records chords owned by Copy and Paste instead of acting on them', async () => {

@@ -26,7 +26,6 @@
 		assignGlobalShortcut,
 		disableGlobalShortcut,
 		formatGlobalShortcut,
-		getDefaultGlobalShortcut,
 		getEffectiveGlobalShortcut,
 		globalShortcutBindingFromEvent,
 		isSafeGlobalShortcutBinding,
@@ -179,7 +178,6 @@
 {#snippet configurableShortcutRow(entry: ShortcutEntry)}
 	{@const binding = getEffectiveGlobalShortcut(entry.id, ls.globalShortcuts)}
 	{@const hasOverride = Object.hasOwn(ls.globalShortcuts, entry.id)}
-	{@const hasDefault = getDefaultGlobalShortcut(entry.id, isMac) !== null}
 	{@const unavailable = entry.unavailableReason?.() ?? null}
 	<div
 		class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
@@ -191,11 +189,9 @@
 			<div class="mt-0.5 text-xs text-muted-foreground">
 				{#if unavailable}
 					{unavailable}
-				{:else if binding === null}
-					{hasOverride && m.settings_shortcut_disabled()}
 				{:else if hasOverride}
-					{m.settings_shortcut_custom()}
-				{:else if hasDefault}
+					{binding ? m.settings_shortcut_custom() : m.settings_shortcut_disabled()}
+				{:else if binding}
 					{m.settings_shortcut_system_default()}
 				{/if}
 			</div>
