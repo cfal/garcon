@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -428,8 +428,15 @@ test.each([
     const count = steps.filter(step => step === 'attempt').length;
     if (!outcomes[count - 1]) throw new Error(`attempt ${count}`);
   };
-  const result = startOldApp(attempt, () => reached, async () => { steps.push('reinstall'); });
-  if (failure) await expect(result).rejects.toThrow(failure);
-  else await result;
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const result = startOldApp(attempt, () => reached, async () => { steps.push('reinstall'); });
+    if (failure) await expect(result).rejects.toThrow(failure);
+    else await result;
+    expect(log.mock.calls.flat().filter(line => line.startsWith('::warning::')))
+      .toHaveLength(expected.includes('reinstall') ? 1 : 0);
+  } finally {
+    log.mockRestore();
+  }
   expect(steps).toEqual(expected);
 });
