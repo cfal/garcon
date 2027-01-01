@@ -734,6 +734,16 @@ describe('copy and paste shortcuts', () => {
 		paste.expectPasted();
 	});
 
+	it('still pastes when only the window lost the focus to a permission question', async () => {
+		const paste = beginSlowPaste();
+
+		paste.input.dispatchEvent(new FocusEvent('blur'));
+		expect(document.activeElement).toBe(paste.input);
+		await paste.finish();
+
+		paste.expectPasted();
+	});
+
 	it('does nothing when the chat changed while the clipboard was read', async () => {
 		const paste = beginSlowPaste();
 

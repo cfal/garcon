@@ -131,7 +131,10 @@ export class ClipboardShortcutHandler {
 		const surface = this.deps.surfaceIdentity(target);
 		const focus = new AbortController();
 		let lostFocus = false;
-		target.addEventListener('blur', () => (lostFocus = true), { signal: focus.signal });
+		const noteBlur = (): void => {
+			if (document.activeElement !== target) lostFocus = true;
+		};
+		target.addEventListener('blur', noteBlur, { signal: focus.signal });
 		try {
 			const text = await this.deps.readClipboardText();
 			if (
