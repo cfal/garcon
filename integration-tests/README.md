@@ -264,21 +264,28 @@ Generated source is mode 0600 and removed even when fixture retention is enabled
 Campaigns seed eight turns per chat and force authenticated A/B/A navigation,
 browser reload and measured transcript scroll movement before bounded random
 chat switching and nested scrolling. Additional campaigns exercise Send,
-Enter, held output, queue edit/removal, Stop and post-stop submission. Only these
-controls are allowlisted; clicks revalidate visibility, command ownership and
-hit testing at execution time. They invoke DOM clicks, not trusted pointer
-events. Typing and Enter use Bombadil's native actions; focus can change between
-observation and dispatch. All campaigns use a fixed 1440x900 desktop viewport,
-not mobile layouts. Settings, terminals,
-files, Git, native-history reload, deletion and executor administration are not
-explored. Source composer coverage does not establish formatted-editor parity.
+Enter, held output, queue edit/removal, Stop and post-stop submission, and the
+`active` campaign mixes chat switching, persisted composer drafts on both
+chats, queue add and edit, a reload while a held turn is running, Stop after
+reload, fresh draft persistence and paused-queue resume on both the 1440x900
+desktop viewport and a 390x844 narrow phone viewport. The phone viewport
+exercises responsive layout and mobile drawer chat switching at phone width;
+it is not device or touch emulation. Only allowlisted controls are used;
+clicks and typing revalidate visibility, disabled state, hit testing and
+command-panel ownership (the intended chat) at execution time. They invoke DOM
+clicks, not trusted pointer events. Typing and Enter use Bombadil's native
+actions; focus can change between observation and dispatch. Settings,
+terminals, files, Git, native-history reload, deletion and executor
+administration are not explored. Source composer coverage does not establish
+formatted-editor parity.
 
 The wrapper rejects violations, action failures, cancellation, missing or
 malformed traces, unfinished workflows and leaked processes. Each run has a
 bounded startup allowance (`startupSeconds`, 15s in runner canaries) measured up
 to Bombadil's `starting test` boundary, then a separate observation budget
-(`seconds`); startup time never consumes the observation window, and exceeding
-either budget fails the run without retries. Canonical
+(`seconds`); startup time never consumes the observation window, exceeding
+either budget fails the run without retries, and a non-replay exit code 0
+before the observation budget finishes fails as an early exit. Canonical
 presentation rows, view identity, provider counts, correlated terminal outcomes,
 queue settlement and selected executor/project are independently checked after
 browser exit. Completion requires a healthy final browser observation, not an
@@ -307,28 +314,130 @@ once, runs runner and bootstrap contracts once, then runs
 `tests/bombadil/campaigns.test.ts` and native launch verification for each of
 Local and both remote dial directions with its own launch log, artifact
 directory and step time limit. A failing backend fails the job without stopping
-later backends, and setup failure or cancellation stops dependent steps. Each
-backend appends a bounded table to the job summary covering backend, campaign,
-instrumentation, states, actions and action mix, distinct transitions,
-violations, largest capture gap, final completion, duration and pass/fail result.
-The workflow retains failed manifests, traces, screenshots and diagnostics for
+later backends, and setup failure or cancellation stops dependent steps.
+Campaign and contract steps start Bun with `exec bun test` so step timeout and
+cancellation signals reach the test process directly, and each campaign step
+first runs a leftover-process check that fails before starting if processes
+from earlier steps are still alive. Each backend appends a bounded table to the
+job summary covering backend, campaign, instrumentation, states, actions and
+action mix, distinct transitions, violations, largest capture gap, final
+completion, duration and pass/fail result. Failed runs carry the parsed trace
+summary counts when a trace could be read; values are `n/a` when no summary is
+available. Distinct transitions use state transition hashes when present and
+otherwise observed stage/chat transitions (`n/a` if neither exists). The
+workflow retains failed manifests, traces, screenshots and diagnostics for
 seven days and keeps successful raw traces ephemeral. It is deliberately not a
 required PR check; test failures still fail the job.
 
-Replay is manual and best-effort, against an entirely new fixture. Select only
-the matching campaign and instrumentation mode:
+### Replaying a failed campaign
+
+Use the one-command replay tool to download a nightly failure artifact with
+`gh` and replay it on a fresh isolated fixture through `BOMBADIL_REPRODUCE`:
+
+```bash
+bun run bombadil:replay --run <run-id> --backend local --campaign navigation
+bun run bombadil:replay --run <run-id> --backend remote-controller-dials --campaign active --instrument
+```
+
+`--campaign` accepts `navigation`, `submission`, `queue` or `active`. Pass
+`--instrument` to select the instrumented variant. `--backend` is `local`,
+`remote-controller-dials` or `remote-executor-dials`. `--repo owner/name`
+defaults to `cfal/garcon`. Run it from a checkout of the original failure
+commit with the production SPA built for that commit (`bun run build`) and Rust
+test binaries for that revision (for example through `GARCON_TEST_RUST_*`).
+Replay never switches your checkout or rebuilds Rust for you.
+
+The command runs `gh run view` to confirm the run's workflow is `Bombadil
+Exploration` and `gh run download <run> --repo <repo> --name bombadil --dir
+<private temp dir>` to download and unpack the artifact. It reads only
+`run.json`, `fixture.json` and `trace/trace.jsonl` of the single directory
+matching backend, campaign and instrumentation. Each file must be a regular
+non-symlink file (`lstat`) under its size limit; JSON must parse with the needed
+fields and the trace must parse cleanly and contain actions. Nothing else in
+the download is opened and nothing from it is executed. Replay runs the one
+matching campaign test from `tests/bombadil/campaigns.test.ts` in a bounded
+`bun test` subprocess on a new fixture with `BOMBADIL_REPRODUCE` pointing at the
+extracted trace, then removes its temporary directory.
+
+The recorded and replayed failures use three replayable categories:
+property violation (`exitCode` 2 or recorded violations), unfinished workflow
+(`required workflow` failure message) and campaign assertion (post-run
+assertion failure with exit 0 and no runner failure message). Any other
+recorded failure is runner-only.
+
+Standard output prints the original commit, Bombadil and Chrome versions,
+fixture recipe, web build hash and original failure, then `Reason:` and a final
+line `Outcome: <outcome>`. Every outcome exits non-zero (`bun run` also prints
+its own exit message on stderr; run `bun integration-tests/bombadil/replay.ts`
+directly to avoid that extra line):
+
+- `reproduced` (exit 1): replay failed in the same category and, for a property
+  violation, with at least one shared violated property. The failure still
+  reproduces; it is not fixed.
+- `diverged` (exit 2): everything else, including a passing replay, a timeout
+  or a replay failure in another category. Never counts as fixed and cannot
+  clear the original failure.
+- `incompatible` (exit 3): wrong workflow, a malformed, missing, symlinked or
+  oversized file, or a recorded commit, Bombadil version, Chrome version or web
+  build hash that differs from the local checkout (or run `headSha`).
+- `expired` (exit 4): GitHub has no such run or artifact any more.
+- `runner-only` (exit 5): the recorded failure is not a property violation, an
+  unfinished workflow or a campaign assertion.
+
+Replay is best-effort against pinned Bombadil **0.7.10**: `Wait` loop counts and
+asynchronous readiness can diverge even for real regressions, so `diverged`
+means inconclusive on replay, never fixed. You can also invoke
+`BOMBADIL_REPRODUCE` manually from `integration-tests/` with the exact test
+title and matching backend:
 
 ```bash
 cd integration-tests
 BOMBADIL_REPRODUCE=/absolute/path/to/retained/trace \
-  bun test --test-name-pattern='seeded navigation' tests/bombadil/campaigns.test.ts
+  bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts \
+  --test-name-pattern='^seeded navigation preserves canonical transcripts and dispatch counts$'
 ```
 
-Use the original revision, backend, production build and browser version.
-Ephemeral IDs and asynchronous timing can still diverge. Do not use `fuzz`,
-automatic `shrink`, the upstream Action, or development-main binary-trace tools
-with this release. Translate useful failures into deterministic regressions in
-the existing suites before promoting this exploratory lane to a PR gate.
+Use the original revision, backend, production build and browser version. Do
+not use `fuzz`, automatic `shrink`, the upstream Action, or development-main
+binary-trace tools with this release, and do not run code supplied in an
+artifact.
+
+### Turning a finding into a deterministic test
+
+1. Reproduce with `bun run bombadil:replay` on the original commit. Treat only
+   `reproduced` as confirmation that the failure signature came back on a fresh
+   fixture. Investigate `runner-only` failures in the runner or fixture harness
+   first, and treat `diverged` as inconclusive rather than evidence that a
+   product bug is absent or fixed.
+2. Classify ownership as a product regression (server/controller, executor or
+   UI) or a harness/runner defect. Use `run.json`, `fixture-diagnostics.json` and
+   the action sequence in `trace/trace.jsonl` to find the shortest prefix that
+   leads to the violated property. Replace every identifier and prompt with
+   deterministic synthetic values; never copy real transcripts, tokens or
+   browser profiles into fixtures.
+3. Put the smallest deterministic regression in the suite that owns the
+   behavior, using the repository's existing deterministic barriers instead of
+   sleeps or retries:
+   - Server policy, state machines, storage or prompt rules: owning Rust crate
+     tests (and `garcon-cases` tables where applicable); Rust behavior is the
+     authority for server logic.
+   - HTTP/WebSocket lifecycle, queue edits, Stop, reconnect, drafts committed on
+     the server, provider counts or terminal ordering: a black-box test under
+     `integration-tests/tests/server/` using `withIntegrationFixture` and
+     fake-provider holds or scripted responses.
+   - Composer drafts in browser storage, focus, visibility, drawer layout or
+     geometry at phone width, pointer and keyboard behavior: a Playwright test
+     under `integration-tests/tests/chromium/` (or `tests/webkit/` for
+     engine-specific behavior). Bombadil DOM clicks do not establish trusted
+     pointer behavior. User-journey acceptance coverage belongs in the owning
+     acceptance scenario suite when a PR acceptance check applies.
+4. Run the new deterministic test against the unfixed code and confirm it fails
+   for the expected assertion **before** applying the product fix, then verify
+   it passes with the fix. Keep the original test (including the original
+   Bombadil campaign) when fixing the product; never delete a failing test to
+   make the failure disappear. Confirmed product failures belong in blocking
+   deterministic suites, while random-walk Bombadil campaigns stay a nightly
+   exploratory lane.
 
 ## Provider Scope
 
