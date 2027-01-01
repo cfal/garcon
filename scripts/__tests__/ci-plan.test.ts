@@ -387,16 +387,23 @@ test('acceptance uses the catalog only for eligible changes and explains exclusi
 test('full plans without a product and harness changes select the baseline', () => {
   for (const result of [buildPlan([], { base: '', head: 'head', forced: 'push' }), plan('scripts/ci-plan.ts'),
     plan('integration-tests/acceptance/catalog.ts'), plan('integration-tests/tests/acceptance/test.ts')]) {
-    expect(result.acceptance.scenarios.map(entry => entry.id)).toEqual([baselineScenarioId]);
+    expect(result.acceptance.scenarios[0].id).toBe(baselineScenarioId);
     expect(result.acceptance.exclusion).toBeUndefined();
   }
+});
+
+test('a changed journey selects its own scenario alongside the harness baseline', () => {
+  const path = 'integration-tests/tests/acceptance/queue-edit.test.ts';
+  const result = plan(path).acceptance;
+  expect(result.scenarios.map(entry => entry.id)).toEqual([baselineScenarioId, 'queue-edit']);
+  expect(result.scenarios[1].reasons).toEqual([path]);
 });
 
 test('harness baseline keeps its slot, catalog order, reasons and reported omissions', () => {
   const scenarios = Array.from({ length: 7 }, (_, i) => ({ id: `case-${i}`, reasons: ['web/src/a.ts'] }));
   const files = plan('web/src/a.ts', 'docs/readme.md', 'integration-tests/acceptance/catalog.ts').files;
   const result = acceptancePlan(files, false, paths => {
-    expect([...paths]).toEqual(['web/src/a.ts']);
+    expect([...paths]).toEqual(['web/src/a.ts', 'integration-tests/acceptance/catalog.ts']);
     return { scenarios: [...scenarios, { id: baselineScenarioId, reasons: ['product'] }], gaps: ['unmapped'] };
   });
   expect(result.scenarios[0].reasons).toContain('product');

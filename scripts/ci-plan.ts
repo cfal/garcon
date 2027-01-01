@@ -64,7 +64,7 @@ export function acceptancePlan(files: readonly PlannedFile[], forced: boolean, s
     return { scenarios: [], gaps: [], exclusion: 'No changed file requires UI acceptance.' };
   }
   const harness = eligible.some(file => file.classes.includes('acceptance-harness'));
-  const paths = eligible.filter(file => !file.classes.includes('acceptance-harness')).map(file => file.path);
+  const paths = eligible.map(file => file.path);
   const selection = select(paths);
   const scenarios = [...selection.scenarios];
   if (harness || !scenarios.length) {
