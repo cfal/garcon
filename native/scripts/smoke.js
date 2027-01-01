@@ -132,11 +132,15 @@ async function openedRemote() {
   return current;
 }
 
-async function chooserGeneration() {
+async function serverChoices() {
   return webdriver(`/session/${session}/execute/async`, {
     script: `const done = arguments[arguments.length - 1];
-      window.__TAURI_INTERNALS__.invoke('server_choices').then(choices => done(choices.generation));`, args: [],
+      window.__TAURI_INTERNALS__.invoke('server_choices').then(done);`, args: [],
   });
+}
+
+async function chooserGeneration() {
+  return (await serverChoices()).generation;
 }
 
 async function openChooser(remote) {
@@ -563,6 +567,15 @@ try {
       await setTitlebarHidden(remote, false);
       assert.equal(await chooserGeneration(), generationBefore, 'switch-server query variant must not open the chooser');
       assert.equal(await evaluate('return window.chooserOpenCount'), chooserCountBefore, 'switch-server query variant must not present the chooser');
+      const malformedHandles = await webdriver(`/session/${session}/window/handles`);
+      const malformedConnections = remote.socketConnections();
+      await remote.run('window.malformedSentinel = "retained";');
+      await assertNavigationBlocked('garcon-host://reload-server/#x', remote.url, remote);
+      await assertNavigationBlocked('garcon-host://close-window/extra', remote.url, remote);
+      assert.equal(await chooserGeneration(), generationBefore, 'malformed reload and close sentinels must not change the chooser generation');
+      assert.deepEqual(await webdriver(`/session/${session}/window/handles`), malformedHandles, 'malformed reload and close sentinels must not close windows');
+      assert.equal(remote.socketConnections(), malformedConnections, 'malformed reload sentinel must not reload the page');
+      assert.equal(await remote.run('return window.malformedSentinel'), 'retained', 'malformed reload sentinel must retain the live document');
       await remote.run('location.assign(arguments[0]); return true;', ['garcon-host://switch-server/']);
       await until(async () => (await chooserGeneration()) === generationBefore + 1, 'exact switch-server URL opens chooser');
       await until(() => evaluate('return window.chooserOpenCount > arguments[0]', [chooserCountBefore]), 'exact switch-server URL presents chooser');
@@ -683,6 +696,9 @@ try {
     await connect(slow.url, 'Synthetic slow server');
     await until(() => slow.connected(), 'unready page transport');
     await until(() => evaluate('return !document.querySelector("#retry-connection").disabled'), 'retry stays usable while JavaScript is not ready');
+    await assertNavigationBlocked('garcon-host://page-ready/?x', slow.url, slow);
+    assert.equal(await evaluate('return document.querySelector("#connection").hidden'), false, 'malformed ready keeps the unready candidate hidden');
+    assert.equal((await serverChoices()).connection?.ready, false, 'malformed ready does not mark the candidate ready');
     await evaluate('document.querySelector("#cancel-connection").focus(); window.dispatchEvent(new Event("garcon-chooser-update"));');
     await settleLoadingPaint();
     assert.equal(await evaluate('return document.activeElement.id'), 'cancel-connection', 'status refresh must restore keyboard focus to Cancel');
