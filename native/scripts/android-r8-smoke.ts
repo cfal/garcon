@@ -1,3 +1,4 @@
+import { recordSmoke } from './smoke-recording.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { AndroidReleaseError, artifact, buildTool, run, scratch } from './verify-android-release';
@@ -30,8 +31,11 @@ export async function adb(args: string[], spawn: typeof Bun.spawn = Bun.spawn) {
 }
 
 export function checkSmokeLog(log: string) {
-  const failure = log.match(/FATAL EXCEPTION|NoClassDefFoundError|NoSuchMethodError|ClassNotFoundException|UnsatisfiedLinkError|Fatal signal/);
-  if (failure) throw new AndroidReleaseError('Android crash or linkage failure in logcat: ' + failure[0]);
+  for (const line of log.split('\n')) {
+    if (/\bpid \d+ \((?:\/system\/bin\/)?screenrecord\)/.test(line)) continue;
+    const failure = line.match(/FATAL EXCEPTION|NoClassDefFoundError|NoSuchMethodError|ClassNotFoundException|UnsatisfiedLinkError|Fatal signal/);
+    if (failure) throw new AndroidReleaseError('Android crash or linkage failure in logcat: ' + failure[0]);
+  }
 }
 
 export type SmokeUiNode = { id: string; enabled: boolean; description: string; x: number; y: number };
@@ -104,24 +108,26 @@ async function smoke() {
         }
         throw new AndroidReleaseError('R8 smoke readiness failed during ' + stage);
       };
-      console.log('R8 smoke: launch');
-      await adb(['logcat', '-c']);
-      await adb(['shell', 'am', 'start', '-W', '-n', app + '/.MainActivity']);
-      const nodes = await ready('initial', current => {
-        const address = current.find(node => node.id === 'address');
-        const connect = current.find(node => node.id === 'connect');
-        return Boolean(address?.enabled && connect?.enabled && !current.some(node => node.id.startsWith('row:')));
+      await recordSmoke('android', async () => {
+        console.log('R8 smoke: launch');
+        await adb(['logcat', '-c']);
+        await adb(['shell', 'am', 'start', '-W', '-n', app + '/.MainActivity']);
+        const nodes = await ready('initial', current => {
+          const address = current.find(node => node.id === 'address');
+          const connect = current.find(node => node.id === 'connect');
+          return Boolean(address?.enabled && connect?.enabled && !current.some(node => node.id.startsWith('row:')));
+        });
+        console.log('R8 smoke: connect and return');
+        const address = nodes.find(node => node.id === 'address')!;
+        await adb(['shell', 'input', 'tap', String(address.x), String(address.y)]);
+        await adb(['shell', 'input', 'text', url]);
+        await adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
+        await ready('returned', current => current.some(node => node.id === 'back')
+          && current.some(node => node.id === 'row:' + url)
+          && current.some(node => node.description === 'Current server'));
+        checkSmokeLog((await adb(['logcat', '-d'])).toString());
+        console.log('R8 smoke: passed');
       });
-      console.log('R8 smoke: connect and return');
-      const address = nodes.find(node => node.id === 'address')!;
-      await adb(['shell', 'input', 'tap', String(address.x), String(address.y)]);
-      await adb(['shell', 'input', 'text', url]);
-      await adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
-      await ready('returned', current => current.some(node => node.id === 'back')
-        && current.some(node => node.id === 'row:' + url)
-        && current.some(node => node.description === 'Current server'));
-      checkSmokeLog((await adb(['logcat', '-d'])).toString());
-      console.log('R8 smoke: passed');
     } catch (error) {
       const reports = 'android/app/build/reports';
       mkdirSync(reports, { recursive: true });

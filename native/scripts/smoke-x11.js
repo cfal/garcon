@@ -1,3 +1,4 @@
+import { recordSmoke } from './smoke-recording.js';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -53,8 +54,8 @@ async function runSmoke() {
         }
         assert.fail(`Openbox exited before becoming ready (${manager.signalCode ?? `status ${manager.exitCode}`})`);
       }
-      const smoke = Bun.spawn(['bun', `${import.meta.dir}/smoke.js`], { stdout: 'inherit', stderr: 'inherit' });
-      return await smoke.exited;
+      return await recordSmoke('linux', () =>
+        Bun.spawn(['bun', `${import.meta.dir}/smoke.js`], { stdout: 'inherit', stderr: 'inherit' }).exited);
     } finally {
       if (!exited.signal.aborted) manager.kill();
       await manager.exited;

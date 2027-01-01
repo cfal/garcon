@@ -1,3 +1,4 @@
+import { recordSmoke } from './smoke-recording.js';
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -17,7 +18,7 @@ try {
     await runSwiftTests(device, family);
     await simctl('uninstall', device, bundleId);
     await simctl('install', device, app);
-    await exerciseLauncher(device, family);
+    await recordSmoke(family.toLowerCase(), () => exerciseLauncher(device, family), device);
   });
 } finally {
   await rm(cwd, { recursive: true, force: true }).catch(() => {});

@@ -10,6 +10,7 @@ async function runSmoke(mode, { startupMs = 10_000 } = {}) {
   const trace = join(root, 'trace');
   try {
     await copyFile(new URL('../scripts/smoke-x11.js', import.meta.url), join(root, 'smoke-x11.js'));
+    await copyFile(new URL('../scripts/smoke-recording.js', import.meta.url), join(root, 'smoke-recording.js'));
     await writeFile(trace, '');
     await writeFile(join(root, 'smoke.js'), 'console.log("smoke ran");');
     const xdotool = `#!/bin/sh
@@ -68,7 +69,7 @@ exec cat "$HOLD"
       AbortSignal.timeout = milliseconds => timeout(milliseconds === 10_000 ? ${startupMs} : milliseconds);
     `);
     const child = Bun.spawn([process.execPath, '--preload', preload, join(root, 'smoke-x11.js')], {
-      env: { ...process.env, PATH: `${root}:${process.env.PATH}`, DISPLAY: ':fixture', TRACE: trace, HOLD: hold, MODE: mode },
+      env: { ...process.env, PATH: `${root}:${process.env.PATH}`, DISPLAY: ':fixture', GARCON_NATIVE_RECORD_DIR: '', TRACE: trace, HOLD: hold, MODE: mode },
       stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(15_000),
     });
     const [status, stdout, stderr] = await Promise.all([
