@@ -1,5 +1,9 @@
 package com.garconcode.garcon
 
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import com.garconcode.garcon.policy.Deployment
+import com.garconcode.garcon.session.BrowserSession
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.*
 import org.junit.Rule
@@ -8,6 +12,15 @@ import java.util.concurrent.TimeUnit
 
 class NavigationConfinementTest {
     @get:Rule val app = GarconRule()
+
+    private class MainFrameGet(val target: String) : WebResourceRequest {
+        override fun getUrl() = Uri.parse(target)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = false
+        override fun hasGesture() = false
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders(): Map<String, String> = emptyMap()
+    }
 
     private fun assertStayed() {
         app.takeRequest("/mount/")
@@ -52,6 +65,42 @@ class NavigationConfinementTest {
         assertNull(app.server.takeRequest(500, TimeUnit.MILLISECONDS))
         app.awaitJs("document.body.innerText.includes('ready')")
     }
+
+    @Test fun inMountRedirectCommits() {
+        app.respond = { request ->
+            if (request.path == "/mount/") MockResponse().setResponseCode(302).setHeader("Location", "room")
+            else app.html("ready")
+        }
+        app.submit()
+        app.opened()
+        app.takeRequest("/mount/room")
+        app.awaitJs("location.pathname==='/mount/room' && document.body.innerText.includes('ready')")
+        assertEquals(2, app.server.requestCount)
+        assertEquals(0, app.other.requestCount)
+    }
+
+    @Test fun siblingMainFrameGetIsRefused() {
+        val mount = app.base + "room"
+        val sibling = app.base.replace("mount/", "sibling/")
+        app.ui {
+            val candidate = BrowserSession(this, 100, Deployment.parse(app.base))
+            try {
+                assertNull(candidate.client.shouldInterceptRequest(candidate.view, MainFrameGet(mount)))
+                assertEquals(204, candidate.client.shouldInterceptRequest(candidate.view, MainFrameGet(sibling))?.statusCode)
+            } finally {
+                candidate.retire()
+            }
+        }
+    }
+
+    @Test fun retiredViewRefusesItsOwnMount() {
+        app.ui {
+            val candidate = BrowserSession(this, 100, Deployment.parse(app.base))
+            candidate.retire()
+            assertEquals(403, candidate.client.shouldInterceptRequest(candidate.view, MainFrameGet(app.base + "room"))?.statusCode)
+        }
+    }
+
 
     @Test fun automaticBlankOutsideIsBlocked() {
         app.connect()

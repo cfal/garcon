@@ -46,6 +46,34 @@ class LifecycleAndBackTest {
         app.awaitJs("location.pathname==='/mount/saved'")
     }
 
+    @Test fun siblingHistoryEntryRefusesBackAndRestore() {
+        app.respond = {
+            app.html("""<button style='position:fixed;inset:0;width:100%;height:100%' onclick='step()'>Go</button>
+                <script>
+                  function step() {
+                    if (location.pathname === '/mount/') history.pushState({}, '', '/sibling');
+                    else history.pushState({}, '', '/mount/room');
+                  }
+                </script>""")
+        }
+        app.connectReady()
+        app.tapPage()
+        app.awaitJs("location.pathname==='/sibling'")
+        app.tapPage()
+        app.awaitJs("location.pathname==='/mount/room'")
+        app.eventually("history") { app.ui { live?.view?.canGoBack() == true } }
+        assertFalse(app.ui { requireNotNull(live).back() })
+        app.ui {
+            val list = requireNotNull(live).view.copyBackForwardList()
+            assertEquals(app.base + "room", list.getItemAtIndex(list.currentIndex).url)
+            assertEquals(app.base.replace("mount/", "sibling"), list.getItemAtIndex(list.currentIndex - 1).url)
+        }
+        app.scenario.recreate()
+        app.opened()
+        app.takeRequest("/mount/room")
+        app.awaitJs("location.pathname==='/mount/room'")
+    }
+
     @Test fun pageSurvivesRotationWithoutReload() {
         app.connectReady()
         val first = app.ui { requireNotNull(live) }
