@@ -31,6 +31,12 @@ try {
   await assert.rejects(validateClip(browser, path, { ...size, width: 700 }, 2500), /dimensions/);
   await assert.rejects(validateClip(browser, path, size, 9000), /duration/);
   const complete = await readFile(path);
+  const betweenSamples = Buffer.from(complete);
+  const frameAt480ms = betweenSamples.indexOf(Buffer.from([0x81, 0x01, 0xe0, 0x00]));
+  assert.ok(frameAt480ms > 0);
+  betweenSamples.fill(0xff, frameAt480ms + 4, frameAt480ms + 12);
+  await Bun.write(path, betweenSamples);
+  await assert.rejects(check, /Recorded video decode error/);
   await Bun.write(path, complete.subarray(0, -1));
   await assert.rejects(check, /incomplete/);
   for (const start of [0.25, 0.5]) {

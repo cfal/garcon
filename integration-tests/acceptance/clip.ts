@@ -17,8 +17,13 @@ async function decodeClip(browser: Browser, path: string, size: AcceptanceViewpo
       const video = document.createElement('video');
       video.muted = true;
       video.src = source;
-      await video.play();
-      video.pause();
+      video.playbackRate = 16;
+      await new Promise<void>((resolve, reject) => {
+        video.onended = () => resolve();
+        video.onerror = () => reject(new Error('Recorded video decode error'));
+        video.play().catch(reject);
+      });
+      if (video.error || !video.ended) throw new Error('Recorded video decode error');
       const duration = video.duration;
       if (!Number.isFinite(duration) || duration <= 0.08
         || Math.abs(duration * 1000 - elapsedMs) > Math.max(1500, elapsedMs * 0.15)
