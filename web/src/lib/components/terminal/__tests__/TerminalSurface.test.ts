@@ -69,18 +69,36 @@ describe('TerminalSurface', () => {
 		expect(picker.hasAttribute('title')).toBe(false);
 	});
 
-	it('disables paste until the terminal session is attached', async () => {
-		const view = render(TerminalSurfaceTestHost, {
-			host: 'mobile',
-			attachmentState: 'connecting',
-		});
+	it.each(['connecting', 'detached', 'taken-over', 'unavailable'] as const)(
+		'disables paste while %s',
+		async (attachmentState) => {
+			const onPaste = vi.fn();
+			render(TerminalSurfaceTestHost, { host: 'mobile', attachmentState, onPaste });
+			await screen.findByRole('button', { name: 'Ctrl' });
+			const paste = screen.getByRole('button', {
+				name: 'Paste into terminal',
+			}) as HTMLButtonElement;
+
+			expect(paste.disabled).toBe(true);
+			await fireEvent.click(paste);
+			expect(onPaste).not.toHaveBeenCalled();
+		},
+	);
+
+	it('calls the runtime once when the enabled toolbar paste is clicked and disables it when detached', async () => {
+		const onPaste = vi.fn();
+		const view = render(TerminalSurfaceTestHost, { host: 'mobile', onPaste });
 		await screen.findByRole('button', { name: 'Ctrl' });
 		const paste = () =>
 			screen.getByRole('button', { name: 'Paste into terminal' }) as HTMLButtonElement;
 
-		expect(paste().disabled).toBe(true);
-		await view.rerender({ host: 'mobile', attachmentState: 'attached' });
 		expect(paste().disabled).toBe(false);
+		await fireEvent.click(paste());
+		expect(onPaste).toHaveBeenCalledOnce();
+		await view.rerender({ host: 'mobile', attachmentState: 'detached', onPaste });
+		expect(paste().disabled).toBe(true);
+		await fireEvent.click(paste());
+		expect(onPaste).toHaveBeenCalledOnce();
 	});
 
 	it('shows input helpers on a coarse-pointer desktop', async () => {

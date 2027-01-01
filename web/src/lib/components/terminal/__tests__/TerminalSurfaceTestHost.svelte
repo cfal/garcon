@@ -34,6 +34,7 @@
 		onFontPreference?: (font: FontPreference) => void;
 		onAttach?: () => void;
 		onReattach?: (terminalId: string) => void;
+		onPaste?: () => void;
 		focusRequestToken?: number;
 		runtimeDelay?: Promise<void>;
 		runtimeDelays?: Readonly<Record<string, Promise<void>>>;
@@ -60,6 +61,7 @@
 		onFontPreference = () => undefined,
 		onAttach = () => undefined,
 		onReattach = () => undefined,
+		onPaste = () => undefined,
 		focusRequestToken = 0,
 		runtimeDelay,
 		runtimeDelays,
@@ -125,7 +127,10 @@
 			terminalFocusTarget?.focus();
 			onFocus();
 		},
-		pasteFromClipboard: () => Promise.resolve(),
+		pasteFromClipboard: () => {
+			onPaste();
+			return Promise.resolve();
+		},
 		applyFontSize: (fontSize: number) => onFontSize(fontSize),
 		applyFontPreference: (font) => onFontPreference(font),
 	};
