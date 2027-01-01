@@ -69,6 +69,7 @@ journey('public-share', async (fixture, show) => {
     };
     const anonymous = await fixture.browser.newContext();
     try {
+      fixture.watchBrowserErrors(anonymous);
       await checkShare(await anonymous.newPage());
     } finally {
       await anonymous.close();

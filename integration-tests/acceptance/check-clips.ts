@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
+import { recordChromiumActions, withChromiumFixture } from '../support/chromium-fixture.js';
 import { validateClip } from './clip.js';
 
 const root = join(import.meta.dir, '../artifacts');
@@ -61,6 +62,21 @@ try {
     await Bun.write(path, damaged);
     await assert.rejects(check);
   }
+  let validated = false;
+  await assert.rejects(withChromiumFixture('damaged-clip', async fixture => {
+    const cast = fixture.page.screencast;
+    const stop = cast.stop.bind(cast);
+    cast.stop = async () => {
+      await stop();
+      await Bun.write(path, (await readFile(path)).subarray(0, -1));
+    };
+    await recordChromiumActions(fixture, {
+      title: 'Recording check', expectation: 'Reject a truncated clip.', path,
+      validated: () => { validated = true; },
+    }, () => fixture.page.setContent(content));
+  }, undefined, {}, browser), /incomplete Playwright WebM segment/);
+  assert.equal(validated, false);
+  assert.equal(await Bun.file(path).exists(), false);
   if (process.argv.includes('--still')) {
     await page.setViewportSize({ width: 1440, height: 900 });
     const size = page.viewportSize()!;
