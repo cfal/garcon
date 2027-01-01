@@ -40,27 +40,34 @@ done
   });
 });
 
-test('protocol integration typechecks on exactly one required matrix leg after building Rust', () => {
+test('server tests typecheck integration tests once independently of the Rust matrix', () => {
   const protocol = workflow.jobs['server-integration-lane'];
   const matrix = protocol.strategy.matrix;
   expect(matrix.execution_backend.filter(backend => backend === 'local')).toHaveLength(1);
   expect(matrix.suite.filter(suite => suite.name === 'server-1-of-4')).toHaveLength(1);
-  const typecheck = protocol.steps.findIndex(step => step.run === 'bun run typecheck');
-  expect(protocol.steps.slice(0, typecheck)).toContainEqual({
-    name: 'Install workspace dependencies for integration typechecking',
-    if: protocol.steps[typecheck].if,
+  const server = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/server-tests.yml'), 'utf8'));
+  const job = server.jobs['server-tests'];
+  expect(job.if).toBeUndefined();
+  expect(job.needs).toBeUndefined();
+  const typecheck = job.steps.findIndex(step => step.run === 'bun run typecheck');
+  expect(job.steps.slice(0, typecheck)).toContainEqual({
+    name: 'Install test dependencies',
     run: "bun install --frozen-lockfile --filter '!garcon-native'",
   });
-  const typechecks = Object.values(workflow.jobs).flatMap(job => job.steps)
-    .filter(step => step.run === 'bun run typecheck');
-  expect(typechecks).toEqual([
-    {
-      name: 'Type-check integration tests',
-      if: "${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}",
-      'working-directory': 'integration-tests',
-      run: 'bun run typecheck',
-    },
-  ]);
+  expect(job.steps.slice(0, typecheck)).toContainEqual({
+    name: 'Install integration-test dependencies',
+    'working-directory': 'integration-tests',
+    run: 'bun install --frozen-lockfile',
+  });
+  expect(protocol.steps.filter(step => step.run?.startsWith('bun install'))).toHaveLength(1);
+  const typechecks = [...Object.values(workflow.jobs), ...Object.values(server.jobs)]
+    .flatMap(job => job.steps).filter(step => step.run === 'bun run typecheck');
+  expect(typechecks).toEqual([{
+    name: 'Type-check integration tests',
+    'working-directory': 'integration-tests',
+    run: 'bun run typecheck',
+  }]);
+  expect(job.steps[typecheck]).toBe(typechecks[0]);
   expect(protocol.needs).toBe('build-rust');
   expect(protocol.env.GARCON_TEST_EXECUTION_BACKEND).toBe('${{ matrix.execution_backend }}');
   expect(JSON.stringify(protocol)).not.toContain('GARCON_TEST_TRACE_DIR');

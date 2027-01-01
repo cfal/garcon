@@ -29,6 +29,14 @@ jobs:
       - name: Install test dependencies
         run: bun install --frozen-lockfile --filter '!garcon-native'
 
+      - name: Install integration-test dependencies
+        working-directory: integration-tests
+        run: bun install --frozen-lockfile
+
+      - name: Type-check integration tests
+        working-directory: integration-tests
+        run: bun run typecheck
+
       - name: Type-check native replay tooling
         run: bun run typecheck:server
 

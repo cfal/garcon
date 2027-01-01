@@ -144,15 +144,6 @@ jobs:
         working-directory: integration-tests
         run: bun install --frozen-lockfile
 
-      - name: Install workspace dependencies for integration typechecking
-        if: ${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}
-        run: bun install --frozen-lockfile --filter '!garcon-native'
-
-      - name: Type-check integration tests
-        if: ${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}
-        working-directory: integration-tests
-        run: bun run typecheck
-
       - name: Ensure strace for the local Codex history test
         if: ${{ matrix.execution_backend == 'local' && matrix.suite.script }}
         run: command -v strace || (sudo apt-get update && sudo apt-get install -y --no-install-recommends strace)
