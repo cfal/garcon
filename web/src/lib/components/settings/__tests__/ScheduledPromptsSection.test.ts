@@ -566,7 +566,8 @@ it('uses a maximized mobile frame and closes through app shell state', async () 
 	const dialog = screen.getByRole('dialog');
 	expect(screen.getByRole('heading', { name: 'Scheduled Prompts' })).toBeTruthy();
 
-	expect(dialog.className).toContain('h-[var(--app-height,100dvh)]');
+	expect(dialog.className).toContain('max-sm:top-[var(--app-sheet-center-y,50%)]');
+	expect(dialog.className).toContain('max-sm:h-[var(--app-sheet-height,100dvh)]');
 	expect(dialog.className).toContain('w-[var(--app-width,100%)]');
 	expect(dialog.className).toContain('rounded-none');
 	expect(dialog.className).toContain('h-[calc(var(--app-height,100dvh)*0.86)]');
