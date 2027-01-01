@@ -109,7 +109,9 @@ final class PasteGateTests: XCTestCase {
         try store.saveScene("paste-prompt", deployment: deployment, url: deployment.url)
         let fixture = try sceneFixture(store: store, id: "paste-prompt")
         let controller = fixture.controller
-        addTeardownBlock { await MainActor.run { controller.presentedViewController?.dismiss(animated: false) } }
+        addTeardownBlock {
+            await MainActor.run { _ = controller.presentedViewController?.dismiss(animated: false) }
+        }
         controller.connect(.restore)
         try await eventually { controller.live?.canInteract == true }
         let session = try XCTUnwrap(controller.live)
