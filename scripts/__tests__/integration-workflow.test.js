@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
 
 const root = resolve(import.meta.dir, '../..');
@@ -695,4 +695,66 @@ test('Lightpanda install verifies the pinned SHA-256 on the release, image-fallb
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('only main pushes populate the exact integration binary cache', () => {
+  const { steps } = workflow.jobs['build-rust'];
+  const restore = steps.find(step => step.uses === 'actions/cache/restore@v4');
+  const save = steps.find(step => step.uses === 'actions/cache/save@v4');
+  const miss = "steps.binaries.outputs.cache-hit != 'true'";
+  expect(restore.id).toBe('binaries');
+  expect(restore.with).toEqual({ key: '${{ steps.inputs.outputs.key }}', path: steps.at(-1).with.path });
+  expect(save.with).toEqual(restore.with);
+  expect(save.if).toBe(miss + " && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  for (const step of steps.filter(step => step.run?.startsWith('cargo build') || step.uses === 'Swatinem/rust-cache@v2')) {
+    expect(steps.indexOf(step)).toBeGreaterThan(steps.indexOf(restore));
+    expect(steps.indexOf(step)).toBeLessThan(steps.indexOf(save));
+    expect(step.if).toBe(miss);
+  }
+  expect(steps.at(-1).if).toBeUndefined();
+});
+
+test('the binary cache covers Rust sources and their compile-time includes', () => {
+  const recipe = workflow.jobs['build-rust'].steps.find(step => step.id === 'inputs').run;
+  expect(recipe).toContain('integration-rust-$RUNNER_OS-$RUNNER_ARCH-$ID-$VERSION_ID-${digest%% *}');
+  const inputs = recipe.match(/digest=\$\(git ls-tree HEAD -- ([^|]+)\| sha256sum\)/)[1].split(/\s+/);
+  expect(inputs).toEqual(expect.arrayContaining([
+    '.cargo', '.gitattributes', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml', 'crates',
+    'docs/garcon_script.pyi', 'THIRD_PARTY_NOTICES.txt', '.github/workflows/integration-tests.yml',
+  ]));
+  for (const fixture of ['package.json', 'contract/fixtures/browser-preview-frame.bin', 'contract/__tests__/script-presets.json']) {
+    expect(inputs).not.toContain(fixture);
+  }
+  const probeSupport = 'crates/garcon-cli/tests/support/';
+  const sources = new Map();
+  const testModules = new Set();
+  for (const file of new Bun.Glob('crates/*/**/*.rs').scanSync({ cwd: root })) {
+    if (file.split('/')[2] === 'tests' && !file.startsWith(probeSupport)) continue;
+    const source = readFileSync(join(root, file), 'utf8');
+    const directory = /\/(lib|main|mod)\.rs$/.test(file) ? dirname(file) : file.slice(0, -3);
+    for (const [, name] of source.matchAll(/#\[cfg\(test\)\]\s+mod (\w+);/g)) {
+      testModules.add(directory + '/' + name + '.rs');
+    }
+    if (source.includes('include') || file.startsWith(probeSupport)) sources.set(file, source);
+  }
+  expect(sources.has(probeSupport + 'ipc_restart_probe.rs')).toBe(true);
+  const external = new Set();
+  for (const [file, source] of sources) {
+    if (testModules.has(file)) continue;
+    for (const match of source.matchAll(/\binclude(?:_str|_bytes)?\s*!\s*[(\[{]\s*/g)) {
+      const argument = source.slice(match.index + match[0].length);
+      if (argument.startsWith('concat!(env!("OUT_DIR"), "/abi")')) continue;
+      const literal = argument.match(/^"([^"\\]+)"\s*,?\s*[)\]}]/);
+      const manifest = argument.match(/^concat!\(\s*env!\("CARGO_MANIFEST_DIR"\),\s*"\/([^"\\]+)"\s*,?\s*\)/);
+      expect(literal ?? manifest, file + ': ' + argument.slice(0, 100)).toBeTruthy();
+      const target = literal
+        ? resolve(root, dirname(file), literal[1])
+        : resolve(root, ...file.split('/').slice(0, 2), manifest[1]);
+      const path = relative(root, target).replaceAll('\\', '/');
+      if (path.startsWith('crates/')) continue;
+      external.add(path);
+      expect(inputs.includes(path), file + ' includes ' + path).toBe(true);
+    }
+  }
+  expect(external.has('THIRD_PARTY_NOTICES.txt')).toBe(true);
 });

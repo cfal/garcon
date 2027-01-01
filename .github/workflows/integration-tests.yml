@@ -24,18 +24,42 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: rustup show
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
-      - run: cargo build --locked --release -p garcon-cli --example ipc-restart-probe
-      - uses: actions/upload-artifact@v4
+      - id: inputs
+        shell: bash
+        run: |
+          . /etc/os-release
+          digest=$(git ls-tree HEAD -- .cargo .gitattributes Cargo.toml Cargo.lock crates \
+            rust-toolchain rust-toolchain.toml docs/garcon_script.pyi THIRD_PARTY_NOTICES.txt \
+            .github/workflows/integration-tests.yml | sha256sum)
+          echo "key=integration-rust-$RUNNER_OS-$RUNNER_ARCH-$ID-$VERSION_ID-${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: binaries
         with:
-          name: rust-integration-binaries
-          path: |
+          key: ${{ steps.inputs.outputs.key }}
+          path: &binaries |
             target/release/garcon-controller
             target/release/garcon-executor
             target/release/garcon-cli
             target/release/examples/ipc-restart-probe
+      - if: steps.binaries.outputs.cache-hit != 'true'
+        run: rustup show
+      - if: steps.binaries.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: steps.binaries.outputs.cache-hit != 'true'
+        run: cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
+      - if: steps.binaries.outputs.cache-hit != 'true'
+        run: cargo build --locked --release -p garcon-cli --example ipc-restart-probe
+      - uses: actions/cache/save@v4
+        if: steps.binaries.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: *binaries
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: *binaries
           if-no-files-found: error
           retention-days: 1
 
