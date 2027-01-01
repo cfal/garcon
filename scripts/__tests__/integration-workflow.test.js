@@ -977,6 +977,18 @@ test('the inventory recognizes all pull request trigger forms', () => {
   expect(handlesPullRequests(['push', 'workflow_dispatch'])).toBe(false);
 });
 
+const nativeRecordingSteps = {
+  desktop: ['Prepare Linux screen capture', 'Find completed native clips', 'Upload Linux recording', 'Link Linux recording'],
+  android: ['Find completed native clips', 'Upload Android recording', 'Link Android recording'],
+  ios: ['Find completed native clips', 'Upload iPhone recording', 'Link iPhone recording', 'Upload iPad recording', 'Link iPad recording'],
+};
+const nativeRecordingWork = new RegExp([
+  '^if ! command -v ffmpeg; then\\n  sudo apt-get update\\n  sudo apt-get install [^\\n]* ffmpeg\\nfi\\n$',
+  '^cd "\\$RUNNER_TEMP"\\nfor platform in linux iphone ipad android; do\\n',
+  '^actions/upload-artifact@',
+  '^echo "\\[\\w+ recording\\]\\(\\$CLIP_URL\\)" >> "\\$GITHUB_STEP_SUMMARY"$',
+].join('|'));
+
 const pullRequestWorkflows = readdirSync(resolve(root, '.github/workflows'))
   .filter(file => /\.ya?ml$/.test(file))
   .map(file => ({ file, ...Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows', file), 'utf8')) }))
@@ -1034,8 +1046,11 @@ test('every job in a pull request workflow has a coverage decision', () => {
       if (always[name]?.includes(id) && requiredNames.has(job.name ?? id)) expect(job.if, label).toBeUndefined();
       if (label !== 'integration-tests.yml/acceptance-comment') expect(job['continue-on-error'], label).toBeUndefined();
       for (const step of job.steps ?? []) {
-        const recordsNativeClip = name === 'native-app' && /(recording|recording tools|screen capture|native clips)$/.test(step.name ?? '');
-        if (!recordsNativeClip) expect(step['continue-on-error'], `${label}/${step.name}`).toBeUndefined();
+        if (name === 'native-app' && nativeRecordingSteps[id]?.includes(step.name)) {
+          expect(step.uses ?? step.run, `${label}/${step.name}`).toMatch(nativeRecordingWork);
+          continue;
+        }
+        expect(step['continue-on-error'], `${label}/${step.name}`).toBeUndefined();
       }
     }
   }
