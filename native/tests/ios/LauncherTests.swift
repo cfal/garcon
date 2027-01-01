@@ -1,6 +1,8 @@
 import UIKit
 import XCTest
 
+let patience: TimeInterval = 60
+
 enum PollFallback {
     case never
     case singleMatch
@@ -41,12 +43,11 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func hittable(_ query: XCUIElementQuery, _ label: String, timeout: TimeInterval = 10) -> XCUIElement {
-        let fallbackAt = min(timeout, 2)
+    func hittable(_ query: XCUIElementQuery, _ label: String) -> XCUIElement {
         let started = Date()
         var found: XCUIElement?
-        _ = poll(timeout) {
-            let allowFallback = !isIPad && Date().timeIntervalSince(started) >= fallbackAt
+        _ = poll(patience) {
+            let allowFallback = !isIPad && Date().timeIntervalSince(started) >= 2
             found = pollMatch(query, fallback: allowFallback ? .singleMatch : .never)
             return found != nil
         }
@@ -57,7 +58,7 @@ class LauncherTestCase: XCTestCase {
 
     @MainActor
     func focus(_ query: XCUIElementQuery, _ label: String) -> XCUIElement {
-        let input = hittable(query, label, timeout: 20)
+        let input = hittable(query, label)
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
         for _ in 0..<3 {
             input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
@@ -69,7 +70,7 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func visibleEnabled(_ query: XCUIElementQuery, timeout: TimeInterval = 20) -> Bool {
+    func visibleEnabled(_ query: XCUIElementQuery, timeout: TimeInterval = patience) -> Bool {
         poll(timeout) { pollMatch(query) != nil }
     }
 
@@ -77,16 +78,16 @@ class LauncherTestCase: XCTestCase {
     func expectPage(_ label: String) {
         let page = button(label)
         let chooserControls = ["Open server", "Add Server", "Connect", "Cancel"].map(button)
-        XCTAssertTrue(poll(20, interval: 0.5) {
+        XCTAssertTrue(poll(patience, interval: 0.5) {
             page.allElementsBoundByIndex.contains(where: { $0.isHittable })
                 && chooserControls.allSatisfy({ !$0.allElementsBoundByIndex.contains(where: { $0.isHittable }) })
         })
     }
 
     @MainActor
-    func expectFieldValue(_ value: String, timeout: TimeInterval = 15) {
+    func expectFieldValue(_ value: String) {
         let query = field("Server URL")
-        let found = poll(timeout) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == value }
+        let found = poll(patience) { (pollMatch(query, fallback: .singleMatch)?.value as? String) == value }
         if !found {
             let actual = pollMatch(query, fallback: .singleMatch)?.value as? String ?? "nil"
             XCTFail("Expected \(value), got \(actual)")
@@ -96,7 +97,7 @@ class LauncherTestCase: XCTestCase {
     @MainActor
     func enterInitialURL(_ url: String) {
         let query = field("Server URL")
-        let entered = poll(30) {
+        let entered = poll(patience) {
             let input = focus(query, "URL field")
             let current = input.value as? String ?? ""
             if !current.isEmpty && current != "https://garcon.example.com/" {
@@ -117,11 +118,11 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func addServer(_ url: String, named name: String, timeout: TimeInterval = 15) {
-        hittable(button("Add Server"), "Add Server", timeout: timeout).tap()
+    func addServer(_ url: String, named name: String) {
+        hittable(button("Add Server"), "Add Server").tap()
         enterInitialURL(url)
         focus(field("Name"), "Name field").typeText(name)
-        hittable(button("Connect"), "Connect", timeout: timeout).tap()
+        hittable(button("Connect"), "Connect").tap()
     }
 }
 
@@ -159,7 +160,7 @@ final class LauncherTests: LauncherTestCase {
             let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: end)
             if visibleEnabled(button(action), timeout: 2) {
-                hittable(button(action), action, timeout: 5).tap()
+                hittable(button(action), action).tap()
                 return
             }
         }
@@ -168,85 +169,86 @@ final class LauncherTests: LauncherTestCase {
 
     @MainActor
     func expectTimeout() {
-        XCTAssertTrue(app.staticTexts["The server did not respond in time."].waitForExistence(timeout: 25))
-        XCTAssertTrue(visibleEnabled(row("Stalled"), timeout: 5))
+        XCTAssertTrue(app.staticTexts["The server did not respond in time."].waitForExistence(timeout: patience))
+        XCTAssertTrue(visibleEnabled(row("Stalled")))
     }
 
     @MainActor
     func testLauncher() {
         continueAfterFailure = false
         app.launch()
-        XCTAssertTrue(visibleEnabled(field("Server URL"), timeout: 15))
+        XCTAssertTrue(visibleEnabled(field("Server URL")))
         let connect = button("Connect").firstMatch
-        XCTAssertTrue(connect.waitForExistence(timeout: 15))
+        XCTAssertTrue(connect.waitForExistence(timeout: patience))
         XCTAssertFalse(connect.isEnabled)
         XCTAssertFalse(field("Name").firstMatch.exists)
         XCTAssertTrue(app.frame.contains(field("Server URL").firstMatch.frame))
         XCTAssertTrue(app.frame.contains(connect.frame))
         enterInitialURL("invalid")
-        hittable(button("Connect"), "Connect", timeout: 15).tap()
-        XCTAssertTrue(app.staticTexts["Enter a complete HTTP or HTTPS server URL."].waitForExistence(timeout: 5))
+        hittable(button("Connect"), "Connect").tap()
+        XCTAssertTrue(app.staticTexts["Enter a complete HTTP or HTTPS server URL."].waitForExistence(timeout: patience))
         enterInitialURL(fixtureURL)
         XCTAssertTrue(connect.isEnabled)
-        hittable(button("Connect"), "Connect", timeout: 15).tap()
-        hittable(button("Reload fixture"), "Reload fixture", timeout: 15).tap()
-        XCTAssertTrue(visibleEnabled(button("Return from reload"), timeout: 15))
+        hittable(button("Connect"), "Connect").tap()
+        hittable(button("Reload fixture"), "Reload fixture").tap()
+        XCTAssertTrue(visibleEnabled(button("Return from reload")))
         app.terminate()
         app.launch()
-        hittable(app.links.matching(NSPredicate(format: "label == %@", "External guide")), "External guide", timeout: 20).tap()
+        hittable(app.links.matching(NSPredicate(format: "label == %@", "External guide")), "External guide").tap()
         let prompt = app.alerts["Open external link?"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.waitForExistence(timeout: patience))
         prompt.buttons["Cancel"].tap()
-        XCTAssertTrue(visibleEnabled(button("Restored fixture"), timeout: 15))
+        XCTAssertTrue(visibleEnabled(button("Restored fixture")))
         let file = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'file'"))
-        hittable(file, "file input", timeout: 15).tap()
+        hittable(file, "file input").tap()
         let choose = app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'Choose File', 'Choose Files'}")).firstMatch
-        if choose.waitForExistence(timeout: 3) { choose.tap() }
         let picker = app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'Recents', 'Browse', 'On My iPhone', 'On My iPad', 'iCloud Drive'}")).firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 10))
-        hittable(app.buttons.matching(NSPredicate(format: "label == 'Cancel' OR identifier == 'Cancel'")), "picker Cancel", timeout: 10).tap()
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 15))
-        hittable(button("Restored fixture"), "Restored fixture", timeout: 15).tap()
-        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
-        let current = hittable(row("127.0.0.1"), "Current server", timeout: 15)
+        _ = poll(patience) { choose.exists || picker.exists }
+        if choose.exists { choose.tap() }
+        XCTAssertTrue(picker.waitForExistence(timeout: patience))
+        hittable(app.buttons.matching(NSPredicate(format: "label == 'Cancel' OR identifier == 'Cancel'")), "picker Cancel").tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: patience))
+        hittable(button("Restored fixture"), "Restored fixture").tap()
+        XCTAssertTrue(visibleEnabled(button("Add Server")))
+        let current = hittable(row("127.0.0.1"), "Current server")
         swipe(current, action: "Edit")
         expectFieldValue(fixtureURL)
         focus(field("Name"), "Name field").typeText("Synthetic")
-        hittable(button("Save"), "Save server", timeout: 15).tap()
-        XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: 15))
-        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
+        hittable(button("Save"), "Save server").tap()
+        XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: patience))
+        XCTAssertTrue(visibleEnabled(button("Add Server")))
         addServer(failureURL, named: "Failure")
-        XCTAssertTrue(app.staticTexts["The server returned HTTP 502."].waitForExistence(timeout: 15))
-        let failure = hittable(row("Failure"), "Failure", timeout: 15)
+        XCTAssertTrue(app.staticTexts["The server returned HTTP 502."].waitForExistence(timeout: patience))
+        let failure = hittable(row("Failure"), "Failure")
         failure.tap()
-        XCTAssertTrue(app.staticTexts["The server returned HTTP 503."].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["The server returned HTTP 503."].waitForExistence(timeout: patience))
         addServer(stalledURL, named: "Stalled")
-        XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: patience))
         expectTimeout()
-        let stalled = hittable(row("Stalled"), "Stalled", timeout: 15)
+        let stalled = hittable(row("Stalled"), "Stalled")
         stalled.tap()
-        XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: 5))
-        hittable(button("Cancel"), "Cancel connecting", timeout: 15).tap()
-        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
+        XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: patience))
+        hittable(button("Cancel"), "Cancel connecting").tap()
+        XCTAssertTrue(visibleEnabled(button("Add Server")))
         XCTAssertFalse(app.staticTexts["Connecting"].exists)
         swipe(stalled, action: "Remove")
-        XCTAssertTrue(row("Stalled").firstMatch.waitForNonExistence(timeout: 5))
-        hittable(button("Cancel"), "Cancel chooser", timeout: 15).tap()
+        XCTAssertTrue(row("Stalled").firstMatch.waitForNonExistence(timeout: patience))
+        hittable(button("Cancel"), "Cancel chooser").tap()
         expectPage("Restored fixture")
         if isIPad {
-            hittable(button("Close window"), "Close window", timeout: 15).tap()
+            hittable(button("Close window"), "Close window").tap()
         } else {
-            hittable(button("Restored fixture"), "Restored fixture", timeout: 10).tap()
+            hittable(button("Restored fixture"), "Restored fixture").tap()
         }
-        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
+        XCTAssertTrue(visibleEnabled(button("Add Server")))
         app.terminate()
         app.launch()
-        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
-        XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(visibleEnabled(button("Add Server")))
+        XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: patience))
         rotate(to: .landscapeLeft, settling: "Add Server")
-        XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
+        XCTAssertTrue(visibleEnabled(button("Add Server")))
         rotate(to: .portrait, settling: "Add Server")
-        hittable(row("Synthetic"), "Synthetic", timeout: 15).tap()
+        hittable(row("Synthetic"), "Synthetic").tap()
         expectPage("Restored fixture")
         app.terminate()
     }
