@@ -1,3 +1,4 @@
+mod expansion;
 use std::{collections::HashSet, future::Future, rc::Rc};
 
 use crate::catalog_timestamp::CatalogTimestamp;
@@ -5,7 +6,7 @@ use garcon_base::{event_loop::spawn_started, reference_retention::RetainReferenc
 use garcon_contract::{
     executors::effective_executor_id,
     preambles::{
-        PREAMBLE_MAX_COUNT, Preamble, PreambleDefinition, PreambleErrorCode,
+        PREAMBLE_CATALOG_MAX_COUNT, Preamble, PreambleDefinition, PreambleErrorCode,
         PreambleProjectPathRule, PreambleScope, PreambleUuid, PreamblesInvalidationReason,
         PreamblesSnapshot, is_preamble_id, normalize_ordered_preamble_ids,
         normalize_preamble_definition_input,
@@ -13,8 +14,6 @@ use garcon_contract::{
 };
 use garcon_js::{Clock, to_iso_string};
 use serde_json::Value;
-
-use crate::snippets::short_name_coordinator::{SnippetShortNameCoordinator, SnippetShortNameOwner};
 
 use super::{
     Result,
@@ -26,7 +25,6 @@ use super::{
 pub struct PreambleService {
     pub store: Rc<PreambleStore>,
     pub inspect_project: Rc<dyn ProjectInspector>,
-    pub short_names: Rc<SnippetShortNameCoordinator>,
     pub retain: RetainReferences,
     pub clock: Rc<dyn Clock>,
     pub new_id: Rc<dyn Fn() -> String>,
@@ -41,10 +39,10 @@ impl PreambleService {
     ) -> Result<PreamblesSnapshot> {
         let definition = validate_definition(input, None, self.inspect_project.clone()).await?;
         let now = to_iso_string(self.clock.now_ms())?;
-        let validate_name = self.check_name(definition.snippet_short_name.clone(), None);
         let service = self.clone();
-        self.short_names
-            .run_mutation(async move {
+        self.store
+            .writes
+            .run(async move {
                 let generate = service.new_id.clone();
                 service
                     .mutate(
@@ -59,7 +57,6 @@ impl PreambleService {
                                 created_at: now.clone(),
                                 updated_at: now,
                             },
-                            validate_name,
                             service.retain.clone(),
                         ),
                     )
@@ -87,11 +84,10 @@ impl PreambleService {
             self.inspect_project.clone(),
         )
         .await?;
-        let validate_name =
-            self.check_name(definition.snippet_short_name.clone(), Some(id.clone()));
         let service = self.clone();
-        self.short_names
-            .run_mutation(async move {
+        self.store
+            .writes
+            .run(async move {
                 let now = CatalogTimestamp::new(service.clock.now_ms())?;
                 service
                     .mutate(
@@ -101,7 +97,6 @@ impl PreambleService {
                             definition,
                             now,
                             expected_revision,
-                            validate_name,
                             service.retain.clone(),
                         ),
                     )
@@ -116,13 +111,16 @@ impl PreambleService {
         ids: Vec<PreambleUuid>,
     ) -> Result<PreamblesSnapshot> {
         let ids: Vec<_> = ids.into_iter().map(PreambleUuid::into_string).collect();
-        if ids.len() > PREAMBLE_MAX_COUNT || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+        if ids.len() > PREAMBLE_CATALOG_MAX_COUNT
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+        {
             return Err(validation_error().into());
         }
         let now = self.clock.now_ms();
         let service = self.clone();
-        self.short_names
-            .run_mutation(async move {
+        self.store
+            .writes
+            .run(async move {
                 service
                     .mutate(
                         PreamblesInvalidationReason::Updated,
@@ -131,7 +129,6 @@ impl PreambleService {
                             now,
                             expected_revision,
                             service.retain.clone(),
-                            service.short_names.snippet_names(),
                         ),
                     )
                     .await
@@ -146,8 +143,9 @@ impl PreambleService {
     ) -> Result<PreamblesSnapshot> {
         let id = preamble_id(id)?.to_owned();
         let service = self.clone();
-        self.short_names
-            .run_mutation(async move {
+        self.store
+            .writes
+            .run(async move {
                 service
                     .mutate(
                         PreamblesInvalidationReason::Removed,
@@ -167,8 +165,9 @@ impl PreambleService {
     ) -> Result<PreamblesSnapshot> {
         let ids = validate_order(ids)?;
         let service = self.clone();
-        self.short_names
-            .track_mutation(async move {
+        self.store
+            .writes
+            .run(async move {
                 service
                     .mutate(
                         PreamblesInvalidationReason::Reordered,
@@ -181,34 +180,17 @@ impl PreambleService {
             .await
     }
 
-    fn check_name(
-        &self,
-        name: Option<String>,
-        id: Option<String>,
-    ) -> impl FnOnce() -> Result<()> + use<> {
-        let short_names = self.short_names.clone();
-        move || {
-            if let Some(name) = name
-                && let Some(message) = short_names
-                    .conflict_message(&name, id.as_deref().map(SnippetShortNameOwner::Preamble))
-            {
-                return Err(PreambleDomainError::new(
-                    PreambleErrorCode::SNIPPET_NAME_CONFLICT,
-                    message,
-                    409,
-                )
-                .into());
-            }
-            Ok(())
-        }
-    }
-
     async fn mutate(
         &self,
         reason: PreamblesInvalidationReason,
         work: impl Future<Output = Result<()>>,
     ) -> Result<PreamblesSnapshot> {
-        match work.await {
+        match self
+            .store
+            .data_locks
+            .run_exclusive_many(&["catalog"], || work)
+            .await
+        {
             Ok(()) => {
                 let snapshot = self.store.snapshot();
                 (self.on_invalidated)(reason);
@@ -225,10 +207,6 @@ impl PreambleService {
             Err(error) => Err(error),
         }
     }
-}
-
-pub fn validate_id(id: &Value) -> Result<(), PreambleDomainError> {
-    preamble_id(id).map(|_| ())
 }
 
 fn preamble_id(value: &Value) -> Result<&str, PreambleDomainError> {

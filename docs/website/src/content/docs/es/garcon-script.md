@@ -8,7 +8,7 @@ Garcon Script permite que un asistente en vivo llame a funciones de Garcon desde
 ## Probar una solicitud de solo lectura {#try-a-read-only-request}
 
 1. Abre **Configuración > Servidor > Ejecutores** y elige **Permisos** junto al ejecutor que ejecuta el chat. Local empieza con reglas **Privilegiado**. Cualquier preajuste excepto Desactivado permite `chat_id()`.
-2. Abre un chat guardado en ese ejecutor. Cuando quieras orientación adaptada a este chat, selecciona el preámbulo opcional `Script: all calls` en **Más acciones > Configurar preámbulos**. Enumera las funciones que permiten las reglas actuales. Los demás preámbulos `Script:` incluidos ofrecen orientación específica para Captain, agentes, tareas, mensajes, programaciones, tickets, Amp, Manager y flujos de trabajo.
+2. Abre un chat guardado en ese ejecutor. Cuando quieras orientación adaptada a este chat, selecciona `All calls` en **Más acciones > Prompts y scripts de este chat**. Enumera las funciones que permiten las reglas actuales. Los demás scripts integrados ofrecen orientación específica para Captain, agentes, tareas, mensajes, programaciones, tickets, Amp, Manager y flujos de trabajo.
 3. Confirma que el ejecutor esté listo.
 4. Pide al asistente que devuelva su propio ID de chat mediante Garcon Script. Su respuesta debe contener un único bloque como este.
 
@@ -75,7 +75,7 @@ Un flujo de trabajo envía al chat que lo inició un informe cuando termina. Tam
 
 Usa Python síncrono con bucles acotados y llamadas directas a funciones. Un `chat_id` inicial puede ser posicional. Pasa los demás argumentos opcionales por palabra clave. Las importaciones, `await` y el acceso arbitrario al sistema no están disponibles. Cuando Script está activado, un asistente puede usar `return list_child_chats()` para comprobar el trabajo existente antes de solicitar otro chat hijo.
 
-Para funciones reutilizables e instrucciones específicas de cada rol, [importa un preámbulo de Python](/es/preambles/#shipped-preambles). Consulta la [referencia de funciones](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) para ver las firmas y los límites.
+Para funciones reutilizables e instrucciones específicas de cada rol, [importa un script de Python](/es/prompts-and-scripts/). Consulta la [referencia de funciones](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) para ver las firmas y los límites.
 
 ## Responder a otro chat {#respond-to-another-chat}
 

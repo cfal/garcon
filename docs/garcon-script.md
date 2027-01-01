@@ -1,6 +1,6 @@
 # Garcon Script
 
-[Script preambles and examples](garcon-script-preambles.md) · [Interactive API reference](garcon-script-reference.md) · [Operator permissions](script-permissions.md) · [Python editor stub](garcon_script.pyi)
+[Scripts and examples](garcon-script-preambles.md) · [Interactive API reference](garcon-script-reference.md) · [Operator permissions](script-permissions.md) · [Python editor stub](garcon_script.pyi)
 
 When the chat's executor allows a Script operation, a live assistant can ask
 Garcon to perform it. For example, a complete block at the end of a message
@@ -63,7 +63,7 @@ Interactive calls no longer accept an options dictionary. Move its fields
 into the call as keyword arguments, for example `list_chats(limit=10)`.
 Drop empty options dictionaries entirely, as in `list_chats()`. Keep nested
 data such as `script_permissions="off"` and ticket patches intact.
-Update installed [script preambles](garcon-script-preambles.md) and their
+Update installed [scripts](garcon-script-preambles.md) and their
 guidance as well. [Workflows](workflow-engine.md) use the same names and
 keyword arguments after `await`, as in `await wf.list_chats(limit=10)`. A
 subscribed producer keeps the positional `emit_signal(signal, key, data)`
@@ -74,8 +74,8 @@ directive.
 Each executor owns the Script rules for code that originates there. Set them
 from **Settings > Server > Executors**. Local starts with the Privileged preset
 and so does a new remote executor. For permission-aware
-examples, select `Script: all calls` as described in the
-[preamble guide](garcon-script-preambles.md#choose-a-preamble-for-a-chat). Put the opening
+examples, select `All calls` as described in the
+[script guide](garcon-script-preambles.md#choose-a-prompt-or-script-for-a-chat). Put the opening
 and closing tags on separate lines outside Markdown fences.
 Put the block at the end of the response, after the last tool call.
 A complete block runs with text before or after it. The chat shows the text in

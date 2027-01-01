@@ -39,7 +39,7 @@ Use Canvas list view for structured reading on a small screen. Layout and visual
 
 ## Keyboard and appearance
 
-Open **Settings > App > Shortcuts** to inspect, change or disable bindings. The command palette defaults to Cmd/Ctrl+P. Use **Appearance** for themes and mobile navigation and **Behavior** for file placement and snippet triggers.
+Open **Settings > App > Shortcuts** to inspect, change or disable bindings. The command palette defaults to Cmd/Ctrl+P. Use **Appearance** for themes and mobile navigation and **Behavior** for file placement and prompt triggers.
 
 For detailed tasks, continue to [chat controls](/chats/), [Git review](/git/), or [tickets](/tickets/).
 
@@ -50,7 +50,7 @@ For detailed tasks, continue to [chat controls](/chats/), [Git review](/git/), o
 <p id="first-chat"><a href="/getting-started/#start-your-first-chat">Start a first chat</a> with an explicit project and model.</p>
 <p id="control"><a href="/queues-and-steering/">Control live turns</a>: queue, steer, pause and stop.</p>
 <p id="organize"><a href="/boards/">Chat Boards</a>, <a href="/canvases/">Canvas</a> and <a href="/chat-map/">Chat Map</a> organize different aspects of work.</p>
-<p id="context"><a href="/preambles/">Preambles</a>, <a href="/snippets/">snippets</a> and <a href="/executors/handoffs/">forks and handoffs</a> manage context.</p>
+<p id="context"><a href="/prompts-and-scripts/">Prompts & scripts</a> and <a href="/executors/handoffs/">forks and handoffs</a> manage context.</p>
 <p id="search"><a href="/search/">Find chats</a> using filters and transcript search.</p>
 <p id="review"><a href="/git/">Review Git changes</a> and <a href="/pull-requests/">browse pull requests</a>.</p>
 <p id="shortcuts"><a href="/keyboard-shortcuts/">Keyboard shortcuts</a> are configurable per browser.</p>

@@ -41,7 +41,7 @@ Custom proxies use CONNECT for HTTPS destinations. Omit credentials and paths. T
 
 Direct Chat is off by default. Turn on **Settings > App > Behavior > Allow direct chats** for model-only conversations through Anthropic Messages, OpenAI Responses or Chat Completions. Direct chats keep a project binding and can receive explicitly supplied context, but have no coding-agent filesystem tools.
 
-Mentions, preambles and messages can still send project content to the model. Use an agent integration when the task needs tool execution.
+File mentions, prompts, scripts, and messages can still send project content to the model. Use an agent integration when the task needs tool execution.
 
 ## Claude context windows
 

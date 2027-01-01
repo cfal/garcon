@@ -440,7 +440,7 @@ test('direct, queued, handoff and CLI prompts can all ask for approval', async (
       await withIntegrationFixture('garcon-script-browser-origin', async (fixture) => {
         const { client } = fixture;
         const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
-        const marker = catalog.preambles.find(({ title }) => title === 'Script: all calls');
+        const marker = catalog.preambles.find(({ title }) => title === 'All calls');
         if (!marker) throw new Error('The overlap preamble was not installed');
         const target = (await client.listAgentCatalog()).agents.find(({ id }) => id === 'codex');
         if (!target) throw new Error('The scripted handoff target is unavailable');
@@ -1425,7 +1425,7 @@ async function interactivePreamble(fixture: IntegrationFixture) {
   const chatId = fixture.newChatId();
   const content = 'Synthetic readiness check.';
   const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
-  const marker = catalog.preambles.find(({ title }) => title === 'Script: all calls');
+  const marker = catalog.preambles.find(({ title }) => title === 'All calls');
   if (!marker) throw new Error('The script preamble was not installed');
   const request = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.includes(content) });
   const turn = await client.startDirectChat({

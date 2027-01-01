@@ -182,7 +182,7 @@ Las solicitudes de mutación no se reintentan automáticamente. Un tiempo de esp
 
 ## Destinos de ejecución {#execution-targets}
 
-`--executor local|<uuid>` selecciona dónde se ejecuta un chat nuevo. También limita los catálogos de `list` (excepto los preámbulos de todo el espacio de trabajo) y `lookup-native-session`. Omitirlo conserva el valor predeterminado del origen autenticado: Local a través del controlador, o el ejecutor de origen a través de su puerta de enlace. La selección requiere acceso normal de CLI al espacio de trabajo, no el permiso de gestión administrativa.
+`--executor local|<uuid>` selecciona dónde se ejecuta un chat nuevo. También limita los catálogos de `list` (excepto los prompts y scripts de todo el espacio de trabajo) y `lookup-native-session`. Omitirlo conserva el valor predeterminado del origen autenticado: Local a través del controlador, o el ejecutor de origen a través de su puerta de enlace. La selección requiere acceso normal de CLI al espacio de trabajo, no el permiso de gestión administrativa.
 
 ```bash
 garcon-cli executor list --json
@@ -269,7 +269,7 @@ Un chat único nuevo de Shell Notes (sustituye la ruta del proyecto):
 ```
 
 Los destinos de chat nuevo requieren un `executorId` explícito, ya sea `local` o un UUID de ejecutor, incluso a través de la propia puerta de enlace de ese ejecutor. No se infiere ningún valor predeterminado de ejecución.
-Descubre los valores exactos de proveedor, agente, modelo y ajustes antes de construir otros destinos. `projectPath` debe ser absoluto en el host de destino, incluso cuando se dirige a otro ejecutor. Las rutas se envían sin cambios: no hay `realpath` local, expansión de `~` ni interpretación en el controlador de una ruta del worker. El destino debe estar listo al crear o actualizar una definición de chat nuevo para que el controlador pueda validar los modos de ejecución, la existencia del proyecto y el ámbito de los preámbulos. Las lecturas, enable, disable y delete no necesitan un destino listo; un origen de puerta de enlace desconectado sigue sin poder acceder al controlador y nunca recurre a Local.
+Descubre los valores exactos de proveedor, agente, modelo y ajustes antes de construir otros destinos. `projectPath` debe ser absoluto en el host de destino, incluso cuando se dirige a otro ejecutor. Las rutas se envían sin cambios: no hay `realpath` local, expansión de `~` ni interpretación en el controlador de una ruta del worker. El destino debe estar listo al crear o actualizar una definición de chat nuevo para que el controlador pueda validar los modos de ejecución, la existencia del proyecto y las reglas de selección automática. Las lecturas, enable, disable y delete no necesitan un destino listo; un origen de puerta de enlace desconectado sigue sin poder acceder al controlador y nunca recurre a Local.
 
 Las horas deben ser cadenas UTC canónicas y alineadas al minuto que terminen en `:00.000Z`, con la primera ejecución al menos en el minuto siguiente del controlador. Los intervalos de recurrencia son minutos enteros de 1 a 5 256 000 (3650 días); `endAtUtc` es inclusivo o nulo. Las actualizaciones requieren una programación futura completa, incluso para tareas pausadas vencidas. No se aceptan fechas relativas, expresiones cron ni reglas de zona horaria. Las definiciones nuevas empiezan activadas. Pausar o eliminar afecta a las ocurrencias futuras, no al trabajo ya asignado, en ejecución o en cola. Las ocurrencias perdidas y los envíos fallidos no se reintentan. Las definiciones persisten; las entradas en cola no.
 
@@ -443,11 +443,13 @@ Las escrituras nuevas de títulos de chat están limitadas a 4 KiB de UTF-8 desp
 
 Usa `--parent <chat-id>` cuando el chat nuevo se delega desde un chat existente, por ejemplo cuando un agente inicia otro para una revisión. Garcon registra un chat principal de delegación en `parentChatId` y anida el chat hijo en la barra lateral. El chat principal debe existir en el mismo espacio de trabajo. Declararlo no copia el contenido de la transcripción, no hereda ajustes de ejecución ni hace que ninguno de los dos chats espere al otro. `--parent` es solo para la creación y no se puede usar con `resume`. Usa `set-parent` para editar la delegación más tarde.
 
-`garcon-cli list preambles` marca un preámbulo como `unavailable` cuando el controlador informa de un error de texto o de script. Con `--json`, la CLI devuelve el catálogo del controlador sin cambios. Repara el archivo o guarda un reemplazo antes de seleccionarlo en un chat nuevo.
+`garcon-cli list prompts` y `garcon-cli list scripts` marcan una entrada como `unavailable` cuando el controlador informa de un error de texto o de script. Las listas no incluyen los textos ni el código Python, tampoco con `--json`. Repara el archivo o guarda un reemplazo antes de seleccionarlo en un chat nuevo.
 
-Para `start` y `start-async`, omite ambas opciones de preámbulo para que el servidor haga coincidir los valores predeterminados usando el proyecto, el agente y las etiquetas del chat nuevo. Un inicio delegado no hereda las etiquetas ni la selección de preámbulo del chat principal.
+Para `start` y `start-async`, omite `--preamble` y `--no-preamble` para que el servidor seleccione las entradas automáticas según el proyecto, el agente y las etiquetas del chat nuevo. Los chats delegados no heredan las etiquetas ni la selección del chat principal.
 
-Usa `--no-preamble` para una selección vacía explícita. Como alternativa, repite `--preamble <uuid>` para texto o el grupo de scripts predeterminado, o `--preamble <uuid>:<group>` para un grupo de scripts con nombre. Por ejemplo, `--preamble 11111111-1111-4111-8111-111111111111:member` selecciona el grupo `member` del archivo instalado. El orden importa. Cada UUID v4 en minúsculas puede aparecer una vez. Los nombres de grupo coinciden con `[a-z][a-z0-9_]{0,63}`. Omite el sufijo para el grupo predeterminado porque `:default` no es válido. Resume conserva la selección existente del chat.
+Usa `--no-preamble` para una selección vacía explícita. Como alternativa, repite `--preamble <alias|uuid>` para texto o el grupo de scripts predeterminado, o `--preamble <alias|uuid>:<group>` para un grupo de scripts con nombre. Por ejemplo, `--preamble 11111111-1111-4111-8111-111111111111:member` selecciona el grupo `member` del archivo instalado. El orden importa. Selecciona cada entrada una sola vez, por alias o por UUID v4 en minúsculas. Los nombres de grupo coinciden con `[a-z][a-z0-9_]{0,63}`. Omite el sufijo para el grupo predeterminado porque `:default` no es válido. Resume conserva la selección existente del chat.
+
+`garcon-cli show <alias|uuid>` muestra el prompt o script guardado. Para los prompts, usa `--expand` con los argumentos predeterminados o `--arguments <text>` con los tuyos. Indica el contexto con `--chat <id>` o `--cwd <path>`. Los scripts no admiten estas opciones.
 
 ```bash
 garcon-cli \

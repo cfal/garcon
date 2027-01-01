@@ -8,7 +8,7 @@ Garcon Script cho phép một trợ lý đang hoạt động gọi các hàm c�
 ## Thử một yêu cầu chỉ đọc {#try-a-read-only-request}
 
 1. Mở **Cài đặt > Máy chủ > Trình thực thi** và chọn **Quyền** cạnh trình thực thi chạy cuộc trò chuyện. Local khởi đầu với quy tắc **Đặc quyền**. Mọi mẫu có sẵn trừ Tắt đều cho phép `chat_id()`.
-2. Mở một cuộc trò chuyện đã lưu trên trình thực thi đó. Khi bạn muốn chỉ dẫn phù hợp với cuộc trò chuyện này, hãy chọn chỉ dẫn mở đầu tùy chọn `Script: all calls` qua **Thao tác khác > Cấu hình chỉ dẫn mở đầu**. Nó liệt kê các hàm mà quy tắc hiện tại cho phép. Các chỉ dẫn mở đầu `Script:` khác được phát hành cung cấp chỉ dẫn chuyên biệt cho Captain, tác nhân, tác vụ, tin nhắn, lịch chạy, ticket, Amp, Manager và quy trình.
+2. Mở một cuộc trò chuyện đã lưu trên trình thực thi đó. Khi bạn muốn chỉ dẫn phù hợp với cuộc trò chuyện này, hãy chọn `All calls` qua **Thao tác khác > Prompt và script trong chat này**. Nó liệt kê các hàm mà quy tắc hiện tại cho phép. Các script tích hợp khác cung cấp chỉ dẫn chuyên biệt cho Captain, tác nhân, tác vụ, tin nhắn, lịch chạy, ticket, Amp, Manager và quy trình.
 3. Xác nhận trình thực thi đã sẵn sàng.
 4. Nhờ trợ lý trả về ID cuộc trò chuyện của chính nó bằng Garcon Script. Phản hồi của nó phải chứa một khối duy nhất như sau.
 
@@ -55,7 +55,7 @@ Dùng [Quy trình](/vi/workflows/) để mô phỏng và lặp lại một đán
 
 ## Làm việc với bất kỳ cuộc trò chuyện nào trong phạm vi {#work-with-any-chat-in-scope}
 
-`start_chat(prompt, **options)` tạo một cuộc trò chuyện độc lập. Việc bắt đầu, tiếp tục và dừng bất kỳ cuộc trò chuyện nào đều cần `run_chats`, kể cả với một cuộc trò chuyện con trực tiếp. Một cuộc trò chuyện độc lập không có cuộc trò chuyện mẹ, bản ghi khởi chạy hay `ref`. Bỏ qua `preambles` để áp dụng mặc định cho dự án, tác nhân và thẻ của nó. Truyền `[]` nếu không muốn dùng chỉ dẫn mở đầu nào. Theo mặc định, cuộc trò chuyện con không dùng chỉ dẫn mở đầu.
+`start_chat(prompt, **options)` tạo một cuộc trò chuyện độc lập. Việc bắt đầu, tiếp tục và dừng bất kỳ cuộc trò chuyện nào đều cần `run_chats`, kể cả với một cuộc trò chuyện con trực tiếp. Một cuộc trò chuyện độc lập không có cuộc trò chuyện mẹ, bản ghi khởi chạy hay `ref`. Bỏ qua `preambles` để áp dụng mặc định cho dự án, tác nhân và thẻ của nó. Truyền `[]` nếu không muốn dùng prompt và script nào. Theo mặc định, cuộc trò chuyện con không dùng prompt và script.
 
 `resume_chat(chat_id, prompt, **options)` bắt đầu một lượt khác trong một cuộc trò chuyện hiện có. Nó từ chối cuộc trò chuyện đang gọi. Khi đổi tác nhân, các cài đặt chế độ quyền và mức suy luận không được chỉ định sẽ được giữ nguyên nếu tác nhân mới hỗ trợ. Với mỗi cài đặt không được hỗ trợ, mặc định của tác nhân mới sẽ áp dụng. Chế độ quyền được phân giải không thể rộng hơn của bên gọi, ngay cả khi được kế thừa hay chọn theo mặc định. Cả hai lời gọi tiếp tục trả về `{chat_id, turn_id, delivery}`. Delivery là `started` hoặc `steered`. Cả hai lời gọi chấp nhận `agent_id`, `provider_id`, `endpoint_id`, `model`, `reasoning_effort` và `permission_mode`. Các cài đặt không được chỉ định vẫn giữ nguyên hiệu lực. Dùng `allow_steer=True` không kèm cài đặt để định hướng một lượt đang chạy. Bên nhận thấy ID cuộc trò chuyện của bên gửi.
 
@@ -75,7 +75,7 @@ Một quy trình gửi báo cáo cho cuộc trò chuyện khởi động nó khi
 
 Dùng Python đồng bộ với vòng lặp có giới hạn và lời gọi hàm trực tiếp. Một `chat_id` đứng đầu có thể được truyền theo vị trí. Truyền các đối số tùy chọn khác theo từ khóa. Import, `await` và truy cập hệ thống tùy ý không khả dụng. Khi Script được bật, trợ lý có thể dùng `return list_child_chats()` để kiểm tra công việc hiện có trước khi yêu cầu một cuộc trò chuyện con khác.
 
-Để có hàm dùng lại được và chỉ dẫn theo vai trò, hãy [nhập một chỉ dẫn mở đầu Python](/vi/preambles/#shipped-preambles). Xem [tham chiếu hàm](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) để biết chữ ký và giới hạn.
+Để có hàm dùng lại được và chỉ dẫn theo vai trò, hãy [nhập một script Python](/vi/prompts-and-scripts/). Xem [tham chiếu hàm](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) để biết chữ ký và giới hạn.
 
 ## Phản hồi một cuộc trò chuyện khác {#respond-to-another-chat}
 

@@ -1,60 +1,71 @@
 use std::rc::Rc;
 
-use garcon_contract::snippets::SnippetErrorCode;
+use garcon_contract::{preambles::PreambleErrorCode, project_resolution::ProjectResolution};
 use garcon_interface::execution_runtime::{
     ExecutionProjectInspectRequest, ExecutionProjectService,
 };
 use garcon_js::clock::ManualClock;
 use garcon_runtime::projects::project_service::ProjectService;
-use garcon_stores::{
-    preambles::store::PreambleStore,
-    snippets::{
-        errors::SnippetDomainError, service::SnippetService,
-        short_name_coordinator::SnippetShortNameCoordinator, store::SnippetStore,
-    },
+use garcon_stores::preambles::{
+    errors::PreambleDomainError,
+    project_path_service::{ProjectInspectOptions, ProjectInspector},
+    service::PreambleService,
+    store::PreambleStore,
 };
+
+struct Inspector(ProjectService);
+
+#[async_trait::async_trait(?Send)]
+impl ProjectInspector for Inspector {
+    async fn inspect(
+        &self,
+        project_path: String,
+        executor: garcon_js::OptionalNullable<String>,
+        _: Option<ProjectInspectOptions>,
+    ) -> Result<ProjectResolution, Box<dyn std::error::Error>> {
+        assert!(executor.as_option().is_none());
+        Ok(self
+            .0
+            .inspect(
+                ExecutionProjectInspectRequest {
+                    project_path,
+                    include_git_repository: None,
+                },
+                None,
+            )
+            .await?
+            .resolution)
+    }
+}
+
 use serde_json::json;
 use tokio::task::LocalSet;
 
 #[tokio::test]
-async fn maps_real_path_boundary_failures_to_snippet_path_errors() {
+async fn maps_real_path_boundary_failures_to_prompt_path_errors() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let projects = root.path().join("projects");
         std::fs::create_dir(&projects).unwrap();
         std::os::unix::fs::symlink("loop", projects.join("loop")).unwrap();
-        let store = SnippetStore::open(root.path().to_str().unwrap()).await.unwrap();
-        let preambles = PreambleStore::open(root.path().to_str().unwrap()).await.unwrap();
-        let snippets = Rc::new(SnippetService {
-            short_names: Rc::new(SnippetShortNameCoordinator::new(store.clone(), preambles.clone())),
-            store, preambles,
-            get_chat: Rc::new(|_| panic!("prospective expansion does not use the registry")),
-            inspect_project: Rc::new({
-                let service = Rc::new(ProjectService::new(projects.to_str().unwrap(), Rc::new(|_| Ok(()))).unwrap());
-                move |path, executor| {
-                    assert!(executor.is_none());
-                    let service = service.clone();
-                    Box::pin(async move {
-                        Ok(service.inspect(ExecutionProjectInspectRequest {
-                            project_path: path, include_git_repository: None,
-                        }, None).await?.resolution)
-                    })
-                }
-            }),
-            clock: Rc::new(ManualClock::new(0)), new_id: Rc::new(|| "path-snippet".into()),
+        let service = Rc::new(PreambleService {
+            store: PreambleStore::open(root.path()).await.unwrap(),
+            inspect_project: Rc::new(Inspector(ProjectService::new(projects.to_str().unwrap(),Rc::new(|_| Ok(()))).unwrap())),
+            retain: Rc::new(|_, _| Ok(garcon_base::reference_retention::ReferenceLease::new(|| {}))),
+            clock: Rc::new(ManualClock::new(0)), new_id: Rc::new(|| "11111111-1111-4111-8111-111111111111".into()),
             on_invalidated: Rc::new(|_| {}),
         });
-        snippets.create(0, &json!({"shortName":"path","template":"{{project_path}}","defaultArguments":""})).await.unwrap();
+        service.create(0,&json!({"title":"Path","snippetShortName":"path","content":"{{project_path}}","enabled":false,"scope":{"type":"global"}})).await.unwrap();
         for (path, code, status) in [
-            (projects.join("loop"), SnippetErrorCode::PROJECT_PATH_NOT_FOUND, 404),
-            (projects.join("missing"), SnippetErrorCode::PROJECT_PATH_NOT_FOUND, 404),
-            (root.path().to_owned(), SnippetErrorCode::PROJECT_PATH_OUTSIDE_BASE, 403),
+            (projects.join("loop"), PreambleErrorCode::PROJECT_PATH_NOT_FOUND, 404),
+            (projects.join("missing"), PreambleErrorCode::PROJECT_PATH_NOT_FOUND, 404),
+            (root.path().to_owned(), PreambleErrorCode::PROJECT_PATH_OUTSIDE_BASE, 403),
         ] {
-            let error = snippets.expand(&json!({"shortName":"path","arguments":{"type":"default"},
+            let error = service.expand(json!({"id":"path","arguments":{"type":"default"},
                 "context":{"type":"new-chat","chatId":"1787471053739200","projectPath":path.to_str().unwrap()},
-            })).await.unwrap_err();
+            }), None, |_| None).await.unwrap_err();
             let error: Box<dyn std::error::Error> = error.into();
-            let error = error.downcast_ref::<SnippetDomainError>().unwrap();
+            let error = error.downcast_ref::<PreambleDomainError>().unwrap();
             assert_eq!((error.code, error.status), (code, status), "{path:?}");
         }
     }).await;

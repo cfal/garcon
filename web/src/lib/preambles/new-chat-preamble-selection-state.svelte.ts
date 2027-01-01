@@ -39,16 +39,10 @@ export class NewChatPreambleSelectionState {
 		return !!nonblankPath && (validationStatus === 'idle' || validationStatus === 'checking' || this.previewLoading);
 	}
 
-	canonicalProjectPath = $state('');
-
 	#previewVersion = 0;
 	#previewSourceContext = '';
 
 	constructor(private readonly options: NewChatPreambleSelectionStateOptions) {}
-
-	get projectPath(): string {
-		return this.canonicalProjectPath || this.options.nonblankPath;
-	}
 
 	get executorId(): string {
 		return effectiveExecutorId(this.options.executorId);
@@ -138,7 +132,6 @@ export class NewChatPreambleSelectionState {
 			});
 			if (!this.#isCurrentPreview(version, context.key)) return;
 			this.preview = preview.projection;
-			this.canonicalProjectPath = preview.canonicalProjectPath;
 			this.#previewSourceContext = context.key;
 		} catch (error) {
 			if (!this.#isCurrentPreview(version, context.key)) return;
@@ -170,7 +163,6 @@ export class NewChatPreambleSelectionState {
 	#clearPreview(): void {
 		this.preview = null;
 		this.previewLoading = false;
-		this.canonicalProjectPath = '';
 		this.#previewSourceContext = '';
 	}
 

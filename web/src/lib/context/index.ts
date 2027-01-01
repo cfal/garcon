@@ -32,7 +32,6 @@ import type { GhCapabilityContext } from '$lib/git/pull-requests/gh-capability.s
 import type { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatPreambleSelectionInvalidationHub } from '$lib/preambles/chat-selection-invalidation-hub.js';
-import type { SnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import type { WorkspaceLayoutReader } from '$lib/workspace/surface-types';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte';
 import type { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte';
@@ -90,7 +89,6 @@ export const [getScheduledPrompts, setScheduledPrompts] = createContext<Schedule
 export const [getPreambles, setPreambles, hasPreambles] = createContext<PreamblesStore>();
 export const [getChatPreambleSelectionInvalidationHub, setChatPreambleSelectionInvalidationHub] =
 	createContext<ChatPreambleSelectionInvalidationHub>();
-export const [getSnippets, setSnippets] = createContext<SnippetsStore>();
 export const [getWorkspaceLayout, setWorkspaceLayout] = createContext<WorkspaceLayoutReader>();
 export const [getWorkspaceContext, setWorkspaceContext] = createContext<WorkspaceContextStore>();
 export const [getProjectResolution, setProjectResolution] = createContext<ProjectResolutionStore>();

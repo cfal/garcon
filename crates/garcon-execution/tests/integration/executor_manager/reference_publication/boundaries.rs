@@ -30,7 +30,6 @@ use garcon_stores::{
     },
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
     settings::{SettingsStore, SettingsStoreOptions},
-    snippets::{short_name_coordinator::SnippetShortNameCoordinator, store::SnippetStore},
 };
 use serde_json::json;
 
@@ -400,10 +399,6 @@ impl Catalog {
             Self::Preambles => {
                 let store = PreambleStore::open(root).await.unwrap();
                 let service = Rc::new(PreambleService {
-                    short_names: Rc::new(SnippetShortNameCoordinator::new(
-                        SnippetStore::open(root).await.unwrap(),
-                        store.clone(),
-                    )),
                     store,
                     clock,
                     retain,

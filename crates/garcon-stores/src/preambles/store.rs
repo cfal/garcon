@@ -15,9 +15,10 @@ use garcon_base::{
 use garcon_contract::executor_path::is_canonical_executor_path;
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::preambles::{
-    ChatPreambleSelection, PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT,
+    ChatPreambleSelection, PREAMBLE_CATALOG_MAX_COUNT, PREAMBLE_ID_LIFETIME_MAX_COUNT,
     PREAMBLES_FILE_MAX_BYTES, Preamble, PreambleDefinition, PreambleErrorCode, PreambleScope,
     PreamblesSnapshot, is_preamble_id, normalize_preamble, normalize_stored_preamble,
+    split_preamble_reference,
 };
 use garcon_contract::script_library::ScriptLibrary;
 use garcon_js::{clock::to_iso_string, json};
@@ -42,7 +43,8 @@ use super::{
 use crate::error::StoreError;
 
 mod files;
-const FILE_VERSION: u8 = 4;
+mod import;
+const FILE_VERSION: u8 = 5;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,14 +76,15 @@ impl Default for PreamblesFile {
 }
 
 impl PreamblesFile {
-    fn assign_names(&mut self, start: usize, mut taken: HashSet<String>) {
+    fn assign_names(&mut self, start: usize) {
+        let mut taken = HashSet::new();
         let (existing, added) = self.preambles.split_at_mut(start);
         taken.extend(
             existing
                 .iter()
                 .filter_map(|entry| entry.definition.snippet_short_name.clone()),
         );
-        if self.version < FILE_VERSION {
+        if self.version < 4 {
             for entry in existing {
                 let name = &mut entry.definition.snippet_short_name;
                 if entry.built_in
@@ -95,7 +98,6 @@ impl PreamblesFile {
                         .filter(|n| taken.insert(n.clone()));
                 }
             }
-            self.version = FILE_VERSION;
         }
         for entry in added {
             let name = &mut entry.definition.snippet_short_name;
@@ -157,10 +159,12 @@ impl PreamblesFile {
     }
 
     fn assert_create_bounds(&self) -> Result<()> {
-        if self.preambles.len() >= PREAMBLE_MAX_COUNT {
+        if self.preambles.len() >= PREAMBLE_CATALOG_MAX_COUNT {
             return Err(PreambleDomainError::new(
                 PreambleErrorCode::LIMIT_REACHED,
-                format!("A maximum of {PREAMBLE_MAX_COUNT} preambles is allowed"),
+                format!(
+                    "The library can hold up to {PREAMBLE_CATALOG_MAX_COUNT} prompts and scripts"
+                ),
                 409,
             )
             .into());
@@ -195,7 +199,7 @@ fn file_version(value: &Value) -> Result<u8> {
         .ok_or("preambles.json must contain an object")?;
     let version = raw.get("version");
     match version.and_then(json::as_number) {
-        Some(number @ (1.0 | 2.0 | 3.0 | 4.0)) => Ok(number as u8),
+        Some(number @ (1.0 | 2.0 | 3.0 | 4.0 | 5.0)) => Ok(number as u8),
         _ => {
             let version = js_string(version.map_or(ErrorInput::Undefined, ErrorInput::Json));
             Err(format!("Unsupported preambles.json version: {version}").into())
@@ -246,7 +250,7 @@ fn parse_file(value: &Value, version: u8) -> Result<PreamblesFile> {
         legacy_retired_count,
         read_only: None,
         broken: Default::default(),
-        version: if metadata { version } else { FILE_VERSION },
+        version,
         revision,
         preambles,
         retired_preamble_ids,
@@ -257,11 +261,31 @@ fn parse_file(value: &Value, version: u8) -> Result<PreamblesFile> {
     Ok(file)
 }
 
+fn check_automatic_count(entries: &[Preamble]) -> Result<()> {
+    use garcon_contract::preambles::PREAMBLE_MAX_COUNT;
+    if entries
+        .iter()
+        .filter(|entry| entry.definition.enabled)
+        .count()
+        > PREAMBLE_MAX_COUNT
+    {
+        return Err(PreambleDomainError::new(
+            PreambleErrorCode::LIMIT_REACHED,
+            format!(
+                "The library can have up to {PREAMBLE_MAX_COUNT} automatic prompts and scripts"
+            ),
+            409,
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn parse_active(raw: &Value, metadata: bool) -> Result<Vec<Preamble>> {
     const INVALID_PATH: &str = "preambles.json contains a non-canonical project path";
     let items = raw
         .as_array()
-        .filter(|items| items.len() <= PREAMBLE_MAX_COUNT)
+        .filter(|items| items.len() <= PREAMBLE_CATALOG_MAX_COUNT)
         .ok_or("preambles.json is invalid")?;
     let mut ids = HashSet::new();
     let mut preambles = Vec::with_capacity(items.len());
@@ -287,6 +311,7 @@ fn parse_active(raw: &Value, metadata: bool) -> Result<Vec<Preamble>> {
         ids.insert(preamble.id.clone());
         preambles.push(preamble);
     }
+    check_automatic_count(&preambles)?;
     if duplicate_short_name(&preambles).is_some() {
         return Err("preambles.json contains duplicate snippet aliases".into());
     }
@@ -406,8 +431,8 @@ impl CatalogPolicy for PreamblePolicy {
 }
 
 pub struct PreambleStore {
-    data_locks: KeyedLock,
-    data_writes: DetachedWrites,
+    pub(super) data_locks: KeyedLock,
+    pub(super) writes: DetachedWrites,
     occupied_folders: HashSet<String>,
     catalog: RevisionedCatalog<PreamblePolicy>,
     listeners: ListenerSet<dyn Fn(u64)>,
@@ -427,39 +452,11 @@ impl PreambleStore {
         writer: Rc<dyn AtomicBytesWriter>,
     ) -> Result<Rc<Self>> {
         let path = workspace_dir.as_ref().join("preambles.json");
-        let file = match fs::read(&path).await {
-            Ok(raw) => {
-                let raw = std::str::from_utf8(&raw).map_err(|_| "preambles.json is not UTF-8")?;
-                if raw.len() > PREAMBLES_FILE_MAX_BYTES {
-                    return Err("preambles.json exceeds the maximum file size".into());
-                }
-                let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
-                let version = file_version(&value)?;
-                if version >= 3 {
-                    files::restore(&path, &mut value, version, writer.as_ref()).await?
-                } else {
-                    let mut file = parse_file(&value, version)?;
-                    if composition_violation(&file.preambles)?.is_some() {
-                        return Err(
-                            "preambles.json contains an invalid combined preamble composition"
-                                .into(),
-                        );
-                    }
-                    if let Err(error) =
-                        files::convert(writer.as_ref(), &path, version, raw.as_bytes(), &file).await
-                    {
-                        file.freeze(format!("Cannot convert {}. {error}", path.display()));
-                    }
-                    file
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => PreamblesFile::default(),
-            Err(error) => return Err(error.into()),
-        };
+        let file = import::load(&path, writer.as_ref()).await?;
         let occupied_folders = files::inspect(&path, &file).await;
         Ok(Rc::new(Self {
             data_locks: KeyedLock::new(),
-            data_writes: DetachedWrites::new(),
+            writes: DetachedWrites::new(),
             occupied_folders,
             catalog: RevisionedCatalog::new(path, file, writer),
             listeners: ListenerSet::default(),
@@ -467,7 +464,7 @@ impl PreambleStore {
     }
 
     pub async fn drain(&self) {
-        self.data_writes.drain().await;
+        self.writes.drain().await;
         self.catalog.drain().await;
     }
 
@@ -482,25 +479,13 @@ impl PreambleStore {
     pub fn script_libraries(
         &self,
         selection: &ChatPreambleSelection,
-        path: &str,
-        executor: Option<&str>,
     ) -> Result<Vec<ScriptLibrary>> {
         self.catalog.with_state(|file| {
-            super::selection::script_libraries_for_entries(
-                selection,
-                &file.preambles,
-                path,
-                executor,
-            )
+            super::selection::script_libraries_for_entries(selection, &file.preambles)
         })
     }
 
-    pub fn scripts_still_selected(
-        &self,
-        libraries: &[ScriptLibrary],
-        path: &str,
-        executor: Option<&str>,
-    ) -> bool {
+    pub fn scripts_still_selected(&self, libraries: &[ScriptLibrary]) -> bool {
         if libraries.is_empty() {
             return true;
         }
@@ -508,18 +493,17 @@ impl PreambleStore {
             let by_id = super::selection::preamble_lookup(&file.preambles, libraries.len());
             libraries.iter().all(|library| {
                 by_id(&library.id).is_some_and(|entry| {
-                    super::matching::preamble_scope_matches(entry, path, executor)
-                        && entry.definition.script.as_ref().is_some_and(|source| {
-                            source
-                                .library()
-                                .is_ok_and(|current| current.groups.contains_key(&library.group))
-                        })
+                    entry.definition.script.as_ref().is_some_and(|source| {
+                        source
+                            .library()
+                            .is_ok_and(|current| current.groups.contains_key(&library.group))
+                    })
                 })
             })
         })
     }
 
-    pub(super) fn read_only_reason(&self) -> Option<String> {
+    pub fn read_only_reason(&self) -> Option<String> {
         self.catalog.with_state(|file| file.read_only.clone())
     }
 
@@ -534,21 +518,19 @@ impl PreambleStore {
         })
     }
 
-    pub fn get_by_snippet_short_name(&self, name: &str) -> Option<Preamble> {
-        self.catalog.with_state(|file| {
-            file.preambles
-                .iter()
-                .find(|preamble| preamble.definition.snippet_short_name.as_deref() == Some(name))
-                .cloned()
-        })
+    pub fn resolve_reference(&self, name: &str) -> Option<String> {
+        self.catalog
+            .with_state(|file| find_reference(&file.preambles, name).map(|entry| entry.id.clone()))
     }
 
-    pub(crate) fn expandable_snippet(&self, name: &str) -> Option<Preamble> {
-        self.get_by_snippet_short_name(name).filter(|entry| {
-            !entry.definition.unavailable()
-                && !entry.definition.content.is_empty()
-                && !super::bundled::is_script_marker(entry)
-        })
+    pub fn resolve_selection(&self, reference: &str) -> Result<String, PreambleDomainError> {
+        self.catalog
+            .with_state(|file| resolve_selection_in(&file.preambles, reference))
+    }
+
+    pub(super) fn entry(&self, id: &str) -> Option<Preamble> {
+        self.catalog
+            .with_state(|file| file.preambles.iter().find(|entry| entry.id == id).cloned())
     }
 
     pub fn lifetime_id_count(&self) -> usize {
@@ -560,7 +542,6 @@ impl PreambleStore {
         definitions: &[BundledPreambleDefinition],
         installed_at_ms: i64,
         retain: Option<RetainReferences>,
-        snippet_names: HashSet<String>,
     ) -> Result<usize> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
@@ -585,14 +566,13 @@ impl PreambleStore {
                 !known.contains(preamble.id.as_str())
                     && !self.occupied_folders.contains(&preamble.id)
             });
-            let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
+            let slots = (PREAMBLE_CATALOG_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
             let install = normalized.len().min(slots);
-            let upgrades = file.version < FILE_VERSION
-                || file
-                    .preambles
-                    .iter()
-                    .any(super::bundled::needs_builtin_upgrade);
+            let upgrades = file
+                .preambles
+                .iter()
+                .any(super::bundled::needs_builtin_upgrade);
             (file.revision, normalized.len(), install, upgrades)
         });
         normalized.truncate(install);
@@ -605,7 +585,7 @@ impl PreambleStore {
                 }
                 let start = file.preambles.len();
                 file.preambles.extend(normalized);
-                file.assign_names(start, snippet_names);
+                file.assign_names(start);
                 Ok(())
             })
             .await?;
@@ -618,7 +598,6 @@ impl PreambleStore {
         expected_revision: u64,
         generate: impl FnOnce() -> String + 'static,
         build: impl FnOnce(&str) -> Preamble + 'static,
-        validate_short_name: impl FnOnce() -> Result<()> + 'static,
         retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
@@ -642,7 +621,6 @@ impl PreambleStore {
                 )
                 .into());
             }
-            validate_short_name()?;
             file.preambles.push(preamble);
             Ok(())
         })
@@ -671,7 +649,6 @@ impl PreambleStore {
         definition: PreambleDefinition,
         updated_at: CatalogTimestamp,
         expected_revision: u64,
-        validate_short_name: impl FnOnce() -> Result<()> + 'static,
         retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
@@ -680,7 +657,6 @@ impl PreambleStore {
                 .iter_mut()
                 .find(|entry| entry.id == id)
                 .ok_or_else(not_found)?;
-            validate_short_name()?;
             current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
             current.built_in = super::bundled::matches_shipped_definition(&id, &definition);
             current.definition = definition;
@@ -699,12 +675,11 @@ impl PreambleStore {
         now_ms: i64,
         expected_revision: u64,
         retain: RetainReferences,
-        snippet_names: HashSet<String>,
     ) -> Result<()> {
         let created_at = to_iso_string(now_ms)?;
         let updated_at = CatalogTimestamp::new(now_ms)?;
         let store = self.clone();
-        self.data_writes
+        self.writes
             .run(async move {
                 let keys = ids.iter().map(String::as_str).collect::<Vec<_>>();
                 store
@@ -762,7 +737,7 @@ impl PreambleStore {
                                         file.broken.remove(&candidate.id);
                                     }
                                 }
-                                file.assign_names(start, snippet_names);
+                                file.assign_names(start);
                                 Ok(())
                             })
                             .await
@@ -779,7 +754,7 @@ impl PreambleStore {
         retain: RetainReferences,
     ) -> Result<()> {
         let store = self.clone();
-        self.data_writes
+        self.writes
             .run(async move {
                 store
                     .data_locks
@@ -840,7 +815,7 @@ impl PreambleStore {
                     if let Some(name) = duplicate_short_name(&draft.preambles) {
                         return Err(PreambleDomainError::new(
                             PreambleErrorCode::SNIPPET_NAME_CONFLICT,
-                            format!("A snippet named {name} already exists"),
+                            format!("The alias {name} is already in use"),
                             409,
                         )
                         .into());
@@ -848,6 +823,7 @@ impl PreambleStore {
                     if draft.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
                         return Err(lifetime_limit().into());
                     }
+                    check_automatic_count(&draft.preambles)?;
                     assert_catalog_composition(&draft.preambles)?;
                     Ok(())
                 },
@@ -914,6 +890,41 @@ fn lifetime_limit() -> PreambleDomainError {
         ),
         409,
     )
+}
+
+pub fn find_reference<'a>(entries: &'a [Preamble], name: &str) -> Option<&'a Preamble> {
+    entries
+        .iter()
+        .find(|entry| entry.id.eq_ignore_ascii_case(name))
+        .or_else(|| {
+            entries.iter().find(|entry| {
+                entry
+                    .definition
+                    .snippet_short_name
+                    .as_deref()
+                    .is_some_and(|alias| alias.eq_ignore_ascii_case(name))
+            })
+        })
+}
+
+pub fn resolve_selection_in(
+    entries: &[Preamble],
+    reference: &str,
+) -> Result<String, PreambleDomainError> {
+    let (name, group) = split_preamble_reference(reference).ok_or_else(|| {
+        PreambleDomainError::new(
+            PreambleErrorCode::VALIDATION_FAILED,
+            "Invalid prompt or script reference",
+            400,
+        )
+    })?;
+    let entry = find_reference(entries, name)
+        .ok_or_else(|| PreambleDomainError::unknown_reference(name))?;
+    Ok(if group == "default" {
+        entry.id.clone()
+    } else {
+        format!("{}:{group}", entry.id)
+    })
 }
 
 #[cfg(test)]

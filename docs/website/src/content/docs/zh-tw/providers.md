@@ -41,7 +41,7 @@ Claude Code、Codex 和 Google Antigravity 的登入流程位於**設定 > 伺�
 
 Direct Chat 預設為關閉。開啟**設定 > 應用程式 > 行為 > 允許直接聊天**後，即可透過 Anthropic Messages、OpenAI Responses 或 Chat Completions 進行純模型對話。Direct Chat 會保留專案綁定並可接收明確提供的上下文，但沒有程式設計代理程式的檔案系統工具。
 
-提及檔案、前置指令和訊息仍可能將專案內容傳送給模型。當任務需要執行工具時，請使用代理程式整合。
+檔案提及、提示詞、腳本和訊息仍可能將專案內容傳送給模型。當任務需要執行工具時，請使用代理程式整合。
 
 ## Claude 上下文視窗 {#claude-context-windows}
 

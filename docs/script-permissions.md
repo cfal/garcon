@@ -72,9 +72,9 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `schedules` | Create, update, enable, disable or delete schedules | Deny | Ask |
 | `read_tickets` | Read tickets | Allow | Allow |
 | `write_tickets` | Change tickets | Deny | Ask |
-| `preamble_data` | Set or delete a shared preamble key | Deny | Ask |
+| `preamble_data` | Set or delete a shared script data key | Deny | Ask |
 
-A preamble write changes settings across all chats and executors. Even with
+Writing script data changes shared settings across all chats and executors. Even with
 Allow, Garcon asks unless the agent runs its own tools in Bypass Permissions.
 A chat saved in Bypass keeps that access when a single turn runs in Default mode.
 Direct API chats always need approval. Ask requires a person for every key,

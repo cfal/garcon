@@ -3,7 +3,7 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Switch } from '$lib/components/ui/switch/index.js';
 	import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
-	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import ScissorsIcon from '@lucide/svelte/icons/scissors';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import { getAppShell, getLocalSettings, getRemoteSettings } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
@@ -215,7 +215,7 @@
 						aria-labelledby="onboarding-preambles-title"
 						aria-describedby="onboarding-preambles-description"
 					>
-						<FileTextIcon class="size-5 shrink-0 text-muted-foreground" />
+						<ScissorsIcon class="size-5 shrink-0 text-muted-foreground" />
 						<span class="min-w-0 flex-1">
 							<span id="onboarding-preambles-title" class="block text-sm font-medium"
 								>{m.preambles_title()}</span

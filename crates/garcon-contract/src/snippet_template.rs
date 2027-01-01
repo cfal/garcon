@@ -2,7 +2,7 @@ use std::fmt;
 
 use garcon_js::utf16;
 
-use crate::snippets::{SNIPPET_EXPANDED_MAX_LENGTH, SNIPPET_TEMPLATE_VARIABLES, SnippetErrorCode};
+use crate::snippets::{SNIPPET_EXPANDED_MAX_LENGTH, SNIPPET_TEMPLATE_VARIABLES};
 use crate::template_tokens::{
     RUNTIME_TEMPLATE_VARIABLES, RuntimeTemplateValues, TemplateExpansionError, expand_template,
     match_template_tokens,
@@ -30,12 +30,6 @@ impl fmt::Display for SnippetExpansionError {
 
 impl std::error::Error for SnippetExpansionError {}
 
-impl SnippetExpansionError {
-    pub fn code(self) -> SnippetErrorCode {
-        SnippetErrorCode::EXPANSION_TOO_LONG
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScheduledSnippetBoundaryError;
 
@@ -46,12 +40,6 @@ impl fmt::Display for ScheduledSnippetBoundaryError {
 }
 
 impl std::error::Error for ScheduledSnippetBoundaryError {}
-
-impl ScheduledSnippetBoundaryError {
-    pub fn code(self) -> SnippetErrorCode {
-        SnippetErrorCode::VALIDATION_FAILED
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SnippetTemplateError {
@@ -210,19 +198,17 @@ mod tests {
             project_path: "/repo",
             context: &TEMPLATE_VALIDATION_VALUES,
         };
-        let Err(SnippetTemplateError::ExpansionTooLong(error)) =
+        let Err(SnippetTemplateError::ExpansionTooLong(_)) =
             expand_snippet_template("{{arguments}}{{arguments}}", &values)
         else {
             panic!("expected a typed expansion limit error");
         };
-        assert_eq!(error.code().as_str(), "SNIPPET_EXPANSION_TOO_LONG");
 
-        let Err(SnippetTemplateError::Boundary(error)) =
+        let Err(SnippetTemplateError::Boundary(_)) =
             expand_scheduled_snippet_template("{{arguments}}{{chat_id}}", "report\\", "/repo")
         else {
             panic!("expected a typed schedule boundary error");
         };
-        assert_eq!(error.code().as_str(), "SNIPPET_VALIDATION_FAILED");
     }
 
     #[test]
@@ -240,3 +226,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod expansion_tests;

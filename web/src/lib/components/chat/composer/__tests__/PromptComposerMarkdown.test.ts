@@ -37,7 +37,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state';
 import { MarkdownManager } from '@tiptap/markdown';
 import { composerMarkdownEditorExtensions } from '../composer-markdown-extensions.js';
 import { configureComposerMarkdown } from '../composer-markdown.js';
-import * as snippetsApi from '$lib/api/snippets';
+import * as snippetsApi from '$lib/api/preamble-expansion';
 import * as commandsApi from '$lib/api/commands.js';
 import * as filesApi from '$lib/api/files.js';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
@@ -47,7 +47,11 @@ import {
 	preserveComposerFocusOnMouseDown,
 	restorePendingComposerFocusOnClick,
 } from '$lib/components/layout/preserve-composer-focus.js';
-
+async function openInsertWindow(label = 'Add to message'): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: label }));
+	const menuItem = screen.queryByRole('menuitem', { name: new RegExp(label) });
+	if (menuItem) await fireEvent.click(menuItem);
+}
 interface RouteSyncStubState {
 	sessions: ChatSessionsStore;
 	composerState: ComposerState;
@@ -97,9 +101,9 @@ vi.mock('../composer-markdown-worker.js', () => ({
 		serializeComposerMarkdownPaste(request),
 	),
 }));
-vi.mock('$lib/api/snippets', async (importOriginal) => {
+vi.mock('$lib/api/preamble-expansion', async (importOriginal) => {
 	const actual = await importOriginal<typeof snippetsApi>();
-	return { ...actual, expandSnippet: vi.fn() };
+	return { ...actual, expandPreamble: vi.fn() };
 });
 const table = '| Check | Example |\n| --- | --- |\n| **Ready** | `a  b` |';
 beforeAll(async () => {
@@ -867,9 +871,9 @@ describe('formatted composer integration', () => {
 		);
 		expect(textarea.value).toBe(source + ' ;;');
 		expect(textarea.selectionStart).toBe(source.length + 3);
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
 		await waitFor(() => expect(textarea.value).toBe(source + ' appended'));
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
 	});
 	it('keeps Formatted mode when a draft is emptied', async () => {
 		const { editor, textarea } = await formatted();
@@ -1024,13 +1028,12 @@ describe('formatted composer integration', () => {
 		expect(rich.state.selection.$head.parent.textContent).toBe('a  b');
 		expect(rich.state.selection.$head.parentOffset).toBe(4);
 		rich.commands.setTextSelection(2);
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
+		await openInsertWindow('Add to message');
 		expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
 		expect(textarea.selectionStart).toBe(source.length);
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
 		await waitFor(() => expect(textarea.value).toBe(source + ' appended'));
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
 	});
 	it.each(['Ready', 'a  b'])(
 		'escapes oversized text in table cell %s before falling back to source',

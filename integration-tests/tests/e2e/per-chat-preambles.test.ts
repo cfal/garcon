@@ -217,8 +217,8 @@ describe('Lightpanda per-chat preambles', () => {
       }).then((response) => response.snapshot);
 
       await app.clickButton('Window actions');
-      await app.waitForMenuItemEnabled('Configure preambles');
-      await app.clickMenuItem('Configure preambles');
+      await app.waitForMenuItemEnabled('Prompts & scripts in this chat');
+      await app.clickMenuItem('Prompts & scripts in this chat');
 
       await fixture.page.waitForFunction(
         () => document.querySelector('[data-slot="chat-preamble-selection-save"]') !== null,
@@ -282,13 +282,6 @@ describe('Lightpanda per-chat preambles', () => {
         providerRequestCountBeforeSave,
       );
 
-      await fixture.page.evaluate(() => {
-        const button = document.querySelector<HTMLButtonElement>(
-          '[data-slot="chat-preamble-selection-cancel"]',
-        );
-        if (!button || button.disabled) throw new Error('Missing selection close action');
-        button.click();
-      });
       await fixture.page.waitForFunction(
         () => document.querySelector('[data-slot="chat-preamble-selection-dialog"]') === null,
         { timeout: 20_000 },

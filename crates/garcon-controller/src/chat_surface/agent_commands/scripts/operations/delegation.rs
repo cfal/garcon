@@ -265,7 +265,25 @@ impl Operations {
                 },
             )
         } else {
-            start.preambles.clone().unwrap_or_default()
+            start
+                .preambles
+                .iter()
+                .flatten()
+                .map(|reference| {
+                    garcon_stores::preambles::store::resolve_selection_in(
+                        &catalog.preambles,
+                        reference,
+                    )
+                })
+                .collect::<Result<_, _>>()
+                .map_err(|missing| {
+                    error(
+                        request.index,
+                        function,
+                        "PREAMBLE_NOT_FOUND",
+                        &missing.message,
+                    )
+                })?
         };
         let (preamble_revision, requirements) = if !defaults && preambles.is_empty() {
             (None, None)
@@ -274,13 +292,9 @@ impl Operations {
                 revision: 0,
                 ordered_preamble_ids: preambles.clone(),
             };
-            let requirements = garcon_stores::preambles::selection::script_requirements(
-                &selection,
-                &catalog,
-                &project,
-                Some(target_executor),
-            )
-            .map_err(|_| refuse())?;
+            let requirements =
+                garcon_stores::preambles::selection::script_requirements(&selection, &catalog)
+                    .map_err(|_| refuse())?;
             (Some(catalog.revision), requirements)
         };
         let workspace = self.scope.policy().ok_or_else(refuse)?;
@@ -347,9 +361,26 @@ impl Operations {
             "Start without history".into()
         });
         if !preambles.is_empty() {
+            let mut titles = Vec::new();
+            for reference in &preambles {
+                let (id, group) = garcon_contract::preambles::split_preamble_selection(reference)
+                    .ok_or_else(refuse)?;
+                let entry = catalog
+                    .preambles
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(refuse)?;
+                let title = &entry.definition.title;
+                let name = entry.definition.snippet_short_name.as_deref().unwrap_or(id);
+                titles.push(if group == "default" {
+                    format!("{title} ({name})")
+                } else {
+                    format!("{title} ({name}:{group})")
+                });
+            }
             details.push(workspace::approval_preview(format!(
-                "Preambles: {}",
-                preambles.join(", ")
+                "Prompts and scripts: {}",
+                titles.join(", ")
             )));
         }
         details.push(workspace::approval_preview(start.prompt.clone()));

@@ -79,6 +79,7 @@ impl InputPreambleSelection for Preambles {
                 enabled: false,
                 title: "Synthetic preamble".into(),
                 snippet_short_name: None,
+                default_arguments: None,
                 content: "synthetic body".into(),
                 scope: PreambleScope::Global,
                 agent_ids: vec![],

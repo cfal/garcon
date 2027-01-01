@@ -4,7 +4,6 @@ import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import type { ChatPreambleSelectionInvalidationHub } from '$lib/preambles/chat-selection-invalidation-hub.js';
 import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
 import type { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
-import type { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 import type { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
@@ -19,7 +18,6 @@ interface WorkspaceEventTargets {
 	preambleSelections: Pick<ChatPreambleSelectionInvalidationHub, 'publish'>;
 	remoteSettings: Pick<RemoteSettingsStore, 'applySnapshot'>;
 	scheduledPrompts: Pick<ScheduledPromptsStore, 'refreshIfLoaded'>;
-	snippets: Pick<SnippetsStore, 'refreshIfLoaded'>;
 	ticketsInvalidations: Pick<TicketsInvalidationHub, 'publish'>;
 	chatSessions: Pick<ChatSessionsStore, 'quietRefreshChats'>;
 	workflows: Pick<WorkflowWorkspace, 'invalidate'>;
@@ -48,7 +46,6 @@ export function subscribeWorkspaceEvents(
 			'scheduled-prompts-invalidated',
 			() => void targets.scheduledPrompts.refreshIfLoaded(),
 		),
-		ws.onMessageType('snippets-invalidated', () => void targets.snippets.refreshIfLoaded()),
 		ws.onMessageType('tickets-invalidated', ({ revision }) =>
 			targets.ticketsInvalidations.publish({ kind: 'collection', revision }),
 		),

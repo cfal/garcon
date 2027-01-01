@@ -11,7 +11,7 @@ struct Record {
 fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
     let rows = value["preambles"]
         .as_array_mut()
-        .filter(|rows| rows.len() <= PREAMBLE_MAX_COUNT)
+        .filter(|rows| rows.len() <= PREAMBLE_CATALOG_MAX_COUNT)
         .ok_or("Invalid preambles")?;
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
@@ -66,7 +66,7 @@ async fn resolve(
 ) -> Result<(Loaded, Option<PathBuf>)> {
     let dir = folder(path, id, false)
         .await?
-        .ok_or("Missing preamble folder")?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Missing preamble folder"))?;
     let body = Body::new(&dir, if record.script { "script" } else { "text" });
     if metadata(&body.other).await?.is_some()
         || metadata(&body.other.with_added_extension("new"))
@@ -94,6 +94,7 @@ fn disable(file: &mut PreamblesFile, index: usize, record: &Record, reason: Stri
     if record.script {
         let source = definition.script.as_deref().unwrap_or_default();
         definition.script = Some(ScriptSource::unavailable(source, reason));
+        definition.default_arguments = None;
     } else {
         definition.text_error = Some(reason);
     }
@@ -107,8 +108,7 @@ fn load_entry(row: &mut Value, record: &Record, text: String) -> Result<Preamble
     } else {
         row["content"] = text.into();
     }
-    let entry = normalize_stored_preamble(row)
-        .ok_or("The preamble file is empty, too long or contains a reserved separator.")?;
+    let entry = normalize_stored_preamble(row).ok_or("The preamble file is empty or too long.")?;
     crate::preambles::scripts::validate_definition(&entry.definition)?;
     Ok(entry)
 }
@@ -118,10 +118,13 @@ pub(in crate::preambles::store) async fn restore(
     value: &mut Value,
     version: u8,
     writer: &dyn AtomicBytesWriter,
+    failure: Option<String>,
 ) -> Result<PreamblesFile> {
     let mut records = metadata_rows(value)?;
     let mut file = parse_file(value, version)?;
-    if let Err(error) = sync_directory(containing_dir(path)).await {
+    if let Some(reason) = failure {
+        file.freeze(reason);
+    } else if let Err(error) = sync_directory(containing_dir(path)).await {
         file.freeze(format!(
             "Cannot flush the folder containing {}. {error}",
             path.display()
@@ -163,11 +166,27 @@ pub(in crate::preambles::store) async fn restore(
             Ok(entry) => file.preambles[index] = entry,
             Err(e) => {
                 create_logger("preambles").warn(&format!("Preamble {id} is unavailable. {e}"));
+                if version < FILE_VERSION
+                    && !record.script
+                    && !matches!(&e, StoreError::Io(err) if err.kind() == io::ErrorKind::NotFound)
+                {
+                    file.freeze(format!("Cannot read prompt {id}. {e}"));
+                }
                 disable(&mut file, index, record, e.to_string());
             }
         }
     }
-    check_composition(&mut file, &records);
+    if version < FILE_VERSION {
+        if changed {
+            if file.revision == crate::revisioned_catalog::MAX_REVISION {
+                file.freeze(PreamblePolicy::revision_exhausted_error().to_string());
+            } else {
+                file.revision += 1;
+            }
+        }
+        return Ok(file);
+    }
+    check_composition(&mut file);
     if file.read_only.is_none() {
         if changed && let Err(error) = save_edits(path, writer, &mut file).await {
             file.freeze(format!("Cannot save edits to {}. {error}", path.display()));
@@ -180,16 +199,18 @@ pub(in crate::preambles::store) async fn restore(
     Ok(file)
 }
 
-fn check_composition(file: &mut PreamblesFile, records: &[Record]) {
+pub(in crate::preambles::store) fn check_composition(file: &mut PreamblesFile) {
     if matches!(composition_violation(&file.preambles), Ok(None)) {
         return;
     }
-    for (index, record) in records.iter().enumerate() {
+    for index in 0..file.preambles.len() {
         if !file.preambles[index].definition.enabled {
             continue;
         }
         let reason = match composition_violation(&file.preambles[..=index]) {
             Ok(None) => continue,
+            Ok(Some(Violation::InvalidExpansion)) =>
+                "The prompt cannot be expanded with these default arguments".into(),
             Ok(Some(Violation::CombinedLimit { .. })) =>
                 "The combined preamble text is too long. Shorten this preamble to use it immediately, or turn off other preambles and restart Garcon.".into(),
             Ok(Some(Violation::FileContextSeparator { .. })) =>
@@ -198,7 +219,6 @@ fn check_composition(file: &mut PreamblesFile, records: &[Record]) {
         };
         let entry = &mut file.preambles[index];
         entry.definition.text_error = Some(reason);
-        file.broken.insert(entry.id.clone(), record.digest.clone());
     }
 }
 

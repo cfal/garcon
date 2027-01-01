@@ -46,9 +46,9 @@ async function checkAndClose(dialog: Locator, closeName = 'Close') {
   await dialog.waitFor({ state: 'detached' });
 }
 
-for (const name of ['Scheduled prompts', 'Preambles', 'Workflows', 'Snippets']) {
+for (const name of ['Scheduled prompts', 'Prompts & scripts', 'Workflows']) {
   test(`standalone phone: ${name} stays below the status bar`, async () => {
-    await withChromiumFixture('phone-' + name.toLowerCase().replaceAll(' ', '-'), async (fixture) => {
+    await withChromiumFixture('phone-' + name.toLowerCase().replaceAll(/\W+/g, '-'), async (fixture) => {
       await phoneWithStandaloneMediaRules(fixture);
       const { page, integration } = fixture;
       await page.goto(integration.garcon.baseUrl);

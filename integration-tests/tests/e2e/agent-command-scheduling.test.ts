@@ -193,9 +193,9 @@ describe('Lightpanda minute scheduling', () => {
       await tab(fixture.page, 'Destination');
       await clickOnNextFrame(fixture.page, '[data-slot="new-chat-preambles-configure"]');
       await waitForTextSequence(fixture.page, '[data-slot="chat-preamble-selection-row-title"]', [
-        ...initialCatalog.preambles.map((preamble) => preamble.title),
         'Scheduled alpha rules',
         'Scheduled beta rules',
+        ...initialCatalog.preambles.map((preamble) => preamble.title),
       ]);
       await fixture.page.evaluate(() => {
         const betaRow = [
@@ -236,31 +236,6 @@ describe('Lightpanda minute scheduling', () => {
         { timeout: 20_000 },
       );
 
-      await app.clickButton('Manage preambles');
-      await fixture.page.waitForSelector('[data-slot="preambles-scroll-body"]');
-      expect(await fixture.page.$('#scheduled-prompt-text')).not.toBeNull();
-      await app.clickButton('Close', { last: true });
-      await fixture.page.waitForFunction(
-        () => {
-          const rows = [
-            ...document.querySelectorAll<HTMLElement>('[data-slot="chat-preamble-selection-row"]'),
-          ];
-          const betaRow = rows.find(
-            (row) =>
-              row
-                .querySelector('[data-slot="chat-preamble-selection-row-title"]')
-                ?.textContent?.trim() === 'Scheduled beta rules',
-          );
-          return (
-            betaRow?.querySelector<HTMLButtonElement>(
-              '[data-slot="chat-preamble-selection-move-up"]',
-            )?.disabled === true &&
-            document.activeElement?.matches('[data-slot="new-chat-preamble-manage-catalog"]') ===
-              true
-          );
-        },
-        { timeout: 20_000 },
-      );
       await app.clickButton('Apply');
       await waitForTextSequence(fixture.page, '[data-slot="new-chat-preamble-pill"]', [
         'Scheduled beta rules',

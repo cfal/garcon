@@ -21,7 +21,6 @@ import type { NewChatConfig, SessionAgentId } from '$lib/chat/sessions/chat-sess
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
-import type { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
@@ -45,14 +44,13 @@ export interface NewChatFormControllerOptions {
 		| 'composerInputMode'
 		| 'snippetTrigger'
 	>;
-	readonly appShell: Pick<AppShellStore, 'isMobile' | 'keyboardHeight' | 'openSnippets'>;
+	readonly appShell: Pick<AppShellStore, 'isMobile' | 'keyboardHeight' | 'openPreambles'>;
 	readonly modelCatalog: ModelCatalogStore;
 	readonly executors: ExecutorsStore;
 	readonly remoteSettings: RemoteSettingsStore;
 	readonly sessions: Pick<ChatSessionsStore, 'byId'>;
 	readonly notifications: Pick<NotificationsStore, 'error' | 'info'>;
 	readonly preambles: PreamblesStore;
-	readonly snippets: SnippetsStore;
 	readonly transientLayers: TransientLayerRegistry;
 	readonly workspaceShortcuts: WorkspaceShortcutDispatcher | null;
 	readonly promptDrafts: NewChatPromptDraftStore;
@@ -70,6 +68,7 @@ export class NewChatFormController {
 	readonly #options: NewChatFormControllerOptions;
 	readonly #promptDraft: NewChatPromptDraft;
 	#pendingPromptFocus = $state(true);
+	#startInProgress = false;
 	#observedSettings: RemoteSettingsSnapshot | null;
 
 	constructor(options: NewChatFormControllerOptions) {
@@ -169,15 +168,34 @@ export class NewChatFormController {
 			: nonDirectAgentIds(allAgentIds);
 	}
 
+	get #command() {
+		return this.composer.conversationInput
+			? parseSnippetCommand(this.form.firstMessage)
+			: { kind: 'none' as const };
+	}
+
+	get sendEnabled(): boolean {
+		if (this.composer.transformPending) return false;
+		if (this.#command.kind === 'valid') return this.form.canSubmit || this.form.preambles.summaryLoading;
+		return this.form.canSubmit && !this.scriptPreviewPendingStart;
+	}
+
+	get scriptPreviewPendingStart(): boolean {
+		const { composer, form } = this;
+		return (
+			composer.attachedScripts.length > 0 &&
+			form.preambles.choice.mode === 'defaults' &&
+			!form.preambles.preview &&
+			(form.preambles.previewLoading || form.preambles.summaryLoading)
+		);
+	}
+
 	submit(): void {
 		const { composer, form } = this;
-		if (composer.transformPending) return;
-		const command = composer.conversationInput
-			? parseSnippetCommand(form.firstMessage)
-			: { kind: 'none' as const };
-		if (!form.canSubmit && !(command.kind === 'valid' && form.preambles.summaryLoading)) return;
+		if (!this.sendEnabled) return;
+		const command = this.#command;
 		if (command.kind === 'invalid') {
-			this.#options.notifications.error(m.snippets_command_name_required());
+			this.#options.notifications.error(m.prompts_command_alias_required());
 			return;
 		}
 		if (command.kind === 'valid') {
@@ -185,15 +203,39 @@ export class NewChatFormController {
 			void composer.expandCommand(command);
 			return;
 		}
-		const config = form.buildConfig();
-		if (!config) return;
-		const chatId = this.#promptDraft.ensureProspectiveChatId();
-		if (this.#options.sessions.byId[chatId]) {
-			form.error = m.chat_new_chat_errors_chat_id_in_use();
+		const start = (config: NewChatConfig): void => {
+			const chatId = this.#promptDraft.ensureProspectiveChatId();
+			if (this.#options.sessions.byId[chatId]) {
+				form.error = m.chat_new_chat_errors_chat_id_in_use();
+				return;
+			}
+			if (this.#startInProgress) return;
+			this.#startInProgress = true;
+			queueMicrotask(() => {
+				this.#startInProgress = false;
+			});
+			this.#options.onStartChat(config, chatId);
+			composer.clearDraftScripts();
+			this.#promptDraft.discardSubmitted();
+		};
+		const baseConfig = form.buildConfig();
+		if (!baseConfig) return;
+		const scripts = composer.attachedScripts;
+		if (scripts.length && form.preambles.choice.mode === 'defaults' && !form.preambles.preview) {
+			void form.preambles.refreshPreview();
 			return;
 		}
-		this.#options.onStartChat(config, chatId);
-		this.#promptDraft.discardSubmitted();
+		const config = scripts.length
+			? {
+					...baseConfig,
+					orderedPreambleIds: composer.mergeDraftScriptIds(
+						baseConfig.orderedPreambleIds ??
+							form.preambles.preview?.eligiblePreambles.map((entry) => entry.id) ??
+							[],
+					),
+				}
+			: baseConfig;
+		start(config);
 	}
 
 	pressPromptKey(event: KeyboardEvent): void {

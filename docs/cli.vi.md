@@ -169,7 +169,7 @@ Các yêu cầu thao tác thay đổi không được thử lại tự động. 
 
 ## Đích thực thi {#execution-targets}
 
-`--executor local|<uuid>` chọn nơi một cuộc trò chuyện mới chạy. Nó cũng giới hạn phạm vi các danh mục `list` (trừ chỉ dẫn mở đầu toàn không gian làm việc) và `lookup-native-session`. Việc bỏ qua giữ mặc định của nguồn gốc đã xác thực: Local qua bộ điều khiển, hoặc trình thực thi gốc qua gateway của nó. Việc chọn cần quyền truy cập CLI thông thường của không gian làm việc, không cần quyền quản trị trình thực thi.
+`--executor local|<uuid>` chọn nơi một cuộc trò chuyện mới chạy. Nó cũng giới hạn phạm vi các danh mục `list` (trừ prompt và script của toàn không gian làm việc) và `lookup-native-session`. Việc bỏ qua giữ mặc định của nguồn gốc đã xác thực: Local qua bộ điều khiển, hoặc trình thực thi gốc qua gateway của nó. Việc chọn cần quyền truy cập CLI thông thường của không gian làm việc, không cần quyền quản trị trình thực thi.
 
 ```bash
 garcon-cli executor list --json
@@ -255,7 +255,7 @@ Một cuộc trò chuyện Notes (Shell) mới chạy một lần (thay đườn
 }
 ```
 
-Các đích cuộc trò chuyện mới yêu cầu một `executorId` được chỉ định rõ, hoặc `local` hoặc một UUID trình thực thi, ngay cả qua gateway của chính trình thực thi đó. Không có mặc định thực thi nào được suy ra. Hãy khám phá chính xác các giá trị nhà cung cấp/tác nhân/mô hình/cài đặt trước khi tạo các đích khác. `projectPath` phải là tuyệt đối trên máy chủ đích, kể cả khi nhắm tới một trình thực thi khác. Đường dẫn được gửi nguyên vẹn: không có `realpath` cục bộ, mở rộng `~` hay cách hiểu đường dẫn worker ở phía bộ điều khiển. Đích phải sẵn sàng khi tạo hoặc cập nhật một định nghĩa cuộc trò chuyện mới để bộ điều khiển có thể kiểm tra chế độ thực thi, sự tồn tại của dự án và phạm vi chỉ dẫn mở đầu. Các lệnh đọc, enable, disable và delete không cần đích sẵn sàng; một nguồn gốc gateway bị ngắt kết nối vẫn không thể truy cập bộ điều khiển và không bao giờ tự động chuyển về Local.
+Các đích cuộc trò chuyện mới yêu cầu một `executorId` được chỉ định rõ, hoặc `local` hoặc một UUID trình thực thi, ngay cả qua gateway của chính trình thực thi đó. Không có mặc định thực thi nào được suy ra. Hãy khám phá chính xác các giá trị nhà cung cấp/tác nhân/mô hình/cài đặt trước khi tạo các đích khác. `projectPath` phải là tuyệt đối trên máy chủ đích, kể cả khi nhắm tới một trình thực thi khác. Đường dẫn được gửi nguyên vẹn: không có `realpath` cục bộ, mở rộng `~` hay cách hiểu đường dẫn worker ở phía bộ điều khiển. Đích phải sẵn sàng khi tạo hoặc cập nhật một định nghĩa cuộc trò chuyện mới để bộ điều khiển có thể kiểm tra chế độ thực thi, sự tồn tại của dự án và quy tắc chọn tự động. Các lệnh đọc, enable, disable và delete không cần đích sẵn sàng; một nguồn gốc gateway bị ngắt kết nối vẫn không thể truy cập bộ điều khiển và không bao giờ tự động chuyển về Local.
 
 Thời gian phải là chuỗi UTC chuẩn, căn theo phút, kết thúc bằng `:00.000Z`, với lần chạy đầu tiên ít nhất là phút kế tiếp của bộ điều khiển. Khoảng lặp lại là số phút nguyên từ 1 đến 5.256.000 (3.650 ngày); `endAtUtc` bao gồm mốc đó hoặc là null. Các lần cập nhật yêu cầu một lịch tương lai đầy đủ, kể cả cho các tác vụ đã tạm dừng quá hạn. Không chấp nhận ngày tương đối, biểu thức cron hay quy tắc múi giờ. Định nghĩa mới bắt đầu ở trạng thái bật. Việc tạm dừng/xóa ảnh hưởng đến các lần chạy trong tương lai, không ảnh hưởng đến công việc đã được nhận, đang chạy hoặc đang trong hàng đợi. Các lần chạy bị lỡ và việc gửi thất bại không được thử lại. Định nghĩa được lưu bền; đầu vào trong hàng đợi thì không.
 
@@ -429,11 +429,13 @@ Các lần ghi tiêu đề cuộc trò chuyện mới bị giới hạn 4 KiB UT
 
 Dùng `--parent <chat-id>` khi cuộc trò chuyện mới được ủy quyền từ một cuộc trò chuyện hiện có, ví dụ khi một tác nhân khởi động tác nhân khác để đánh giá. Garcon ghi cuộc trò chuyện mẹ trong `parentChatId` và hiển thị cuộc trò chuyện con bên dưới cuộc trò chuyện mẹ trong thanh bên. Cuộc trò chuyện mẹ phải tồn tại trong cùng không gian làm việc. Việc khai báo nó không sao chép nội dung bản ghi hội thoại, không kế thừa cài đặt thực thi và không làm cho cuộc trò chuyện nào chờ cuộc trò chuyện kia. `--parent` chỉ dùng khi tạo và không thể dùng với `resume`. Dùng `set-parent` để sửa việc ủy quyền sau đó.
 
-`garcon-cli list preambles` đánh dấu một chỉ dẫn mở đầu là `unavailable` khi bộ điều khiển báo lỗi văn bản hoặc script. Với `--json`, CLI trả về nguyên vẹn danh mục của bộ điều khiển. Hãy sửa tệp hoặc lưu một bản thay thế trước khi chọn nó trong một cuộc trò chuyện mới.
+`garcon-cli list prompts` và `garcon-cli list scripts` đánh dấu một mục là `unavailable` khi bộ điều khiển báo lỗi văn bản hoặc script. Danh sách không kèm văn bản và mã nguồn Python, kể cả khi dùng `--json`. Hãy sửa tệp hoặc lưu một bản thay thế trước khi chọn nó trong một cuộc trò chuyện mới.
 
-Với `start` và `start-async`, hãy bỏ qua cả hai cờ chỉ dẫn mở đầu để máy chủ khớp mặc định dùng dự án, tác nhân và thẻ của cuộc trò chuyện mới. Một lệnh bắt đầu được ủy quyền không kế thừa thẻ hay lựa chọn chỉ dẫn mở đầu của cuộc trò chuyện mẹ.
+Với `start` và `start-async`, bỏ qua cả `--preamble` và `--no-preamble` để máy chủ tự chọn các mục theo dự án, tác nhân và thẻ của chat mới. Chat được ủy quyền không kế thừa thẻ hay lựa chọn của chat mẹ.
 
-Dùng `--no-preamble` cho một lựa chọn rỗng được chỉ định rõ. Thay vào đó, hãy lặp lại `--preamble <uuid>` cho văn bản hoặc nhóm script mặc định, hoặc `--preamble <uuid>:<group>` cho một nhóm script có tên. Ví dụ, `--preamble 11111111-1111-4111-8111-111111111111:member` chọn nhóm `member` của tệp đã cài. Thứ tự quan trọng. Mỗi UUID v4 chữ thường có thể xuất hiện một lần. Tên nhóm khớp `[a-z][a-z0-9_]{0,63}`. Hãy bỏ hậu tố cho nhóm mặc định vì `:default` không hợp lệ. Resume giữ lựa chọn hiện có của cuộc trò chuyện.
+Dùng `--no-preamble` cho một lựa chọn rỗng được chỉ định rõ. Thay vào đó, hãy lặp lại `--preamble <alias|uuid>` cho văn bản hoặc nhóm script mặc định, hoặc `--preamble <alias|uuid>:<group>` cho một nhóm script có tên. Ví dụ, `--preamble 11111111-1111-4111-8111-111111111111:member` chọn nhóm `member` của tệp đã cài. Thứ tự quan trọng. Chỉ chọn mỗi mục một lần bằng bí danh hoặc UUID v4 viết thường. Tên nhóm khớp `[a-z][a-z0-9_]{0,63}`. Hãy bỏ hậu tố cho nhóm mặc định vì `:default` không hợp lệ. Resume giữ lựa chọn hiện có của cuộc trò chuyện.
+
+`garcon-cli show <alias|uuid>` hiển thị prompt hoặc script đã lưu. Với prompt, dùng `--expand` để dùng đối số mặc định hoặc `--arguments <text>` để nhập đối số riêng. Cung cấp ngữ cảnh bằng `--chat <id>` hoặc `--cwd <path>`. Script không hỗ trợ các tùy chọn này.
 
 ```bash
 garcon-cli \

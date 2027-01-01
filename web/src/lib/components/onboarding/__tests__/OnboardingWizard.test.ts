@@ -394,7 +394,7 @@ describe('OnboardingWizard', () => {
 
 	it.each([
 		['Scheduled Tasks', 'showScheduledPrompts', 'Send prompts later or on a recurring schedule.'],
-		['Preambles', 'showPreambles', 'Reuse instructions across chats.'],
+		['Prompts & scripts', 'showPreambles', 'Reuse text and give agents new abilities.'],
 	] as const)(
 		'opens %s from the final page and persists preferences',
 		async (name, property, description) => {

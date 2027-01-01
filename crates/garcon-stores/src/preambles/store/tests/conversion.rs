@@ -43,7 +43,7 @@ async fn conversion_survives_each_interrupted_write() {
     }
     let case = std::thread::current().name().unwrap().to_owned();
     for version in [1, 2] {
-        for step in 1..=4 {
+        for step in 1..=5 {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("preambles.json");
             let mut file = json!({"version":version,"revision":17,"preambles":entries()});
@@ -52,6 +52,11 @@ async fn conversion_survives_each_interrupted_write() {
             }
             let bytes = serde_json::to_vec(&file).unwrap();
             fs::write(&path, &bytes).await.unwrap();
+            super::import::seed(
+                root.path(),
+                vec![super::import::snippet("invalid", "review")],
+            )
+            .await;
             let child = tokio::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", &case, "--nocapture"])
                 .env(ROOT, root.path())
@@ -60,14 +65,21 @@ async fn conversion_survives_each_interrupted_write() {
                 .await
                 .unwrap();
             assert_eq!(child.status.code(), Some(71), "{child:?}");
-            if step < 4 {
+            if step < 5 {
                 assert_eq!(fs::read(&path).await.unwrap(), bytes);
             }
             for _ in 0..2 {
                 let store = PreambleStore::open(root.path()).await.unwrap();
                 assert_eq!(store.revision(), 17);
-                assert_eq!(store.snapshot().preambles, entries());
-                assert_eq!(store.lifetime_id_count(), version + 1);
+                assert_eq!(&store.snapshot().preambles[..2], entries());
+                assert!(store.resolve_reference("review").is_some());
+                assert_eq!(
+                    std::fs::read_dir(root.path().join("preambles"))
+                        .unwrap()
+                        .count(),
+                    3
+                );
+                assert_eq!(store.lifetime_id_count(), version + 2);
                 assert_eq!(
                     fs::read(root.path().join(format!("preambles.v{version}.json")))
                         .await
@@ -145,7 +157,7 @@ async fn failed_directory_flush_leaves_conversion_repeatable() {
 #[tokio::test]
 async fn converts_full_catalog_with_maximum_length_text() {
     let root = tempfile::tempdir().unwrap();
-    let mut rows: Vec<_> = (0..PREAMBLE_MAX_COUNT)
+    let mut rows: Vec<_> = (0..PREAMBLE_CATALOG_MAX_COUNT)
         .map(|i| {
             let mut entry = preamble(&format!("00000000-0000-4000-8000-{i:012}"));
             entry.definition.enabled = false;

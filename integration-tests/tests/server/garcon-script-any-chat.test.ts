@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
-import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { PreamblesSnapshot, PreamblesMutationResponse } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -261,7 +261,13 @@ test('direct API callers need one approval for each outside project even in bypa
       return completeScript(fixture, caller, turn.turnId, request, source, pending);
     };
     const source = `return start_chat("Outside project", project_path=${JSON.stringify(outside)})`;
-    expect(await run(source, decide(fixture, caller, 'deny'))).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    const withScript = `return start_chat("Outside project", project_path=${JSON.stringify(outside)}, preambles=["AmP:oracle"])`;
+    expect(await run(withScript, async () => {
+      const route = '/api/v1/chats/script-permissions';
+      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
+      expect(approval.operation.details.join(' ')).toContain('garcon-amp (amp:oracle)');
+      await client.post(`${route}/decision`, { chatId: caller, approvalId: approval.approvalId, decision: 'deny' });
+    })).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
     const approved = accepted(await run(source, decide(fixture, caller, 'allow-once')));
     expect((await client.getChatSnapshot(approved.chat_id)).chat.projectPath).toBe(outside);
     const update = `return resume_chat("${approved.chat_id}", "Outside update", reasoning_effort="high")`;
@@ -349,7 +355,7 @@ test('only independent starts inherit matching preambles and an explicit empty s
     const { snapshot } = await client.post<{ snapshot: PreamblesSnapshot }>('/api/v1/preambles', {
       expectedRevision: catalog.revision,
       preamble: {
-        title: 'Review instructions', content: 'Synthetic review preamble', enabled: true, scope: { type: 'global' },
+        title: 'Review instructions', snippetShortName: 'review', content: 'Synthetic review preamble', enabled: true, scope: { type: 'global' },
         agentIds: [directAgents.openAi.agentId], tagFilter: { mode: 'all', tags: ['review'] },
       },
     });
@@ -359,6 +365,7 @@ test('only independent starts inherit matching preambles and an explicit empty s
     for (const [call, expected] of [
       ['start_chat("With defaults", tags=["Review"])', true],
       ['start_chat("No defaults", tags=["review"], preambles=[])', false],
+      ['start_chat("By alias", preambles=["REVIEW"])', true],
       ['start_child_chat("Child", tags=["review"])', false],
     ] as const) {
       const turn = accepted(await run(`return ${call}`));
@@ -641,3 +648,32 @@ test('ordinary Ask cannot deliver after the sender loses permission to give work
     expect(resultFromModelInput(answer.lastUserText)).toMatchObject({ error: { code: 'DELIVERY_REFUSED' }, effects: [] });
   });
 }, 90_000);
+
+test('approvals distinguish two selected prompts with the same title', async () => {
+  await withCliFixture('cli-alias-approval', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'approval');
+    const route = '/api/v1/chats/script-permissions';
+    const details: string[] = [];
+    for (const alias of ['security', 'coverage']) {
+      const { revision } = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+      await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: revision,
+        preamble: {
+          title: 'Review', content: `Focus on ${alias}.`, enabled: false,
+          scope: { type: 'global' }, snippetShortName: alias,
+        },
+      });
+    }
+    for (const alias of ['security', 'coverage']) {
+      const result = await run(`return start_chat("Check", preambles=["${alias}"])`, async () => {
+        const card = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+        details.push(card.operation.details.join('\n'));
+        await client.post(`${route}/decision`, { chatId, approvalId: card.approvalId, decision: 'deny' });
+      });
+      expect(result).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    }
+    expect(details[0]).not.toBe(details[1]);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ read_chats: 'allow', run_chats: 'ask' }) });
+});

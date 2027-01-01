@@ -34,9 +34,10 @@ pub fn applicable_preambles(
 }
 
 pub fn preamble_scope_matches(preamble: &Preamble, path: &str, executor_id: Option<&str>) -> bool {
-    if preamble.definition.text_error.is_some() {
-        return false;
-    }
+    preamble.definition.text_error.is_none() && project_matches(preamble, path, executor_id)
+}
+
+pub(super) fn project_matches(preamble: &Preamble, path: &str, executor_id: Option<&str>) -> bool {
     match &preamble.definition.scope {
         PreambleScope::Global => true,
         PreambleScope::ProjectPaths { rules } => rules

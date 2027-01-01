@@ -219,6 +219,13 @@ pub struct ScriptModelItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptPreambleItem {
+    pub kind: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub alias: Option<String>,
     pub id: String,
     pub title: String,
     #[serde(
@@ -293,6 +300,11 @@ impl ScriptListPreamblesResult {
         self.items.len() <= 100
             && self.items.iter().all(|item| {
                 !item.id.is_empty()
+                    && matches!(item.kind.as_str(), "prompt" | "script")
+                    && item
+                        .alias
+                        .as_deref()
+                        .is_none_or(crate::snippets::valid_alias)
                     && item.groups.as_ref().is_none_or(|groups| {
                         !groups.is_empty() && groups.iter().all(|group| !group.is_empty())
                     })
@@ -687,6 +699,7 @@ mod tests {
         );
         let result = ScriptListPreamblesResult {
             items: vec![ScriptPreambleItem {
+                alias:Some("example".into()),kind:"script".into(),
                 id: "11111111-1111-4111-8111-111111111111".into(),
                 title: "Scope".into(),
                 description: None,

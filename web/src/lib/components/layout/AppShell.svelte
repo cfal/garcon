@@ -30,7 +30,6 @@
 	const lazyScheduledPrompts = () => import('../scheduled-prompts/ScheduledPromptsDialog.svelte');
 	const lazyPreambles = () => import('../preambles/PreamblesSection.svelte');
 	const lazyChatPreambleSelection = () => import('../preambles/ChatPreambleSelectionDialog.svelte');
-	const lazySnippets = () => import('../snippets/SnippetsDialog.svelte');
 	const lazyOnboardingWizard = () => import('../onboarding/OnboardingWizard.svelte');
 	import {
 		getWorkbenchCommands,
@@ -632,7 +631,6 @@
 		onTileWorkingChats: (chatIds) => workspace.tileChats(chatIds),
 		onShowScheduledPrompts: () => appShell.openScheduledPrompts(),
 		onShowPreambles: () => appShell.openPreambles(),
-		onShowSnippets: () => appShell.openSnippets(),
 		onShowWorkflows: () => void openWorkflows(),
 		onShowUsage: () => void handleShowUsage(),
 		onShowSettings: () => appShell.openSettings(),
@@ -891,18 +889,6 @@
 	>
 		{#snippet children({ default: ChatPreambleSelectionDialog })}
 			<ChatPreambleSelectionDialog />
-		{/snippet}
-	</LazyDialog>
-{/if}
-
-{#if appShell.showSnippets}
-	<LazyDialog
-		load={lazySnippets}
-		label={m.snippets_title()}
-		onClose={() => appShell.closeSnippets()}
-	>
-		{#snippet children({ default: SnippetsDialog })}
-			<SnippetsDialog />
 		{/snippet}
 	</LazyDialog>
 {/if}

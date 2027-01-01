@@ -6,8 +6,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123241,
-          "sha256": "dcdcc87d36359b8a4a7e6c48f519b9c2073b0dd332884b3d9199cafe85914964"
+          "length": 123208,
+          "sha256": "6c041d778f8de3932f20e562074cb3ab95fdae2d1be6c09e07f241f4a7a9e4ed"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -80,8 +80,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123269,
-          "sha256": "ce53d8af1f3199e487104401e32a1d68aec4448447af1efd26caec2ab004289c"
+          "length": 123236,
+          "sha256": "478910cd64d7b6794944b4065bf4750d67da4aca3d41c680d53896aaf799acfb"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -128,8 +128,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123257,
-          "sha256": "3a4810dbfb97089b17a8236c3aea291f1165505629dee50e60f4aa32f8a4ce6b"
+          "length": 123224,
+          "sha256": "048fa4d4591869c1314c13de432137ca9ff9b8b9bc1d8e0bc5f9a6a20118ff35"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -228,8 +228,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123257,
-          "sha256": "0f51576c8749573e5e14bf45482693dad6f313705f2d2028bc6211edd181459e"
+          "length": 123224,
+          "sha256": "2612db1c95eecf8ebc986a4dd2cbd1660cca862549b41d4c02390d7d0a722aad"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -250,8 +250,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123112,
-          "sha256": "9de3155dcc06fa82e49cec21a11f56706f93e9b5ed9ec9de9b15d55b8bc6f552"
+          "length": 123079,
+          "sha256": "275ed3bed3b049810ba52cdaa599aa334d519c9435cacf1648b83f91b60a5164"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -298,8 +298,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123126,
-          "sha256": "ac60603c4f027c8490a020affe3fcfecb53f57e1fdbc1d4f30e0e08b99718f55"
+          "length": 123093,
+          "sha256": "2e6cd0effc70ba108fca77e430b71bbeafd376122989c34b56dc1383d12df45c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -320,8 +320,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123098,
-          "sha256": "939c3e71e3190d92d56ad0310d9f5fb3a0a2bced288836932d08c20ad0da5e0d"
+          "length": 123065,
+          "sha256": "a369729c5481c7e4595393768c24aef68f0b504cf82937aafd460bebe5db3d5d"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -342,8 +342,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122878,
-          "sha256": "185287b545a49161de6e7b334b898f7a098a808e8984f9f9aea599925c5c0df9"
+          "length": 122845,
+          "sha256": "3de03ab9dbbf8b5c0d41e72a4c9401b4c792cf2625919135d5e4c6278bbce228"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -416,8 +416,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122850,
-          "sha256": "a5f8d1e8f063b088aad9d5b4617d3386a333782d95d04df881c1b621538e3840"
+          "length": 122817,
+          "sha256": "779c1bc965d337709e12062d86a9fac0fa4ee651a29071a2aea50f8607c4fba8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -492,7 +492,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "123394",
+          "content-length": "123361",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -529,8 +529,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122850,
-          "sha256": "a5f8d1e8f063b088aad9d5b4617d3386a333782d95d04df881c1b621538e3840"
+          "length": 122817,
+          "sha256": "779c1bc965d337709e12062d86a9fac0fa4ee651a29071a2aea50f8607c4fba8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -591,8 +591,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122850,
-          "sha256": "a5f8d1e8f063b088aad9d5b4617d3386a333782d95d04df881c1b621538e3840"
+          "length": 122817,
+          "sha256": "779c1bc965d337709e12062d86a9fac0fa4ee651a29071a2aea50f8607c4fba8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -1915,7 +1915,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "123394",
+          "content-length": "123361",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -1952,8 +1952,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122850,
-          "sha256": "a5f8d1e8f063b088aad9d5b4617d3386a333782d95d04df881c1b621538e3840"
+          "length": 122817,
+          "sha256": "779c1bc965d337709e12062d86a9fac0fa4ee651a29071a2aea50f8607c4fba8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2014,8 +2014,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122850,
-          "sha256": "a5f8d1e8f063b088aad9d5b4617d3386a333782d95d04df881c1b621538e3840"
+          "length": 122817,
+          "sha256": "779c1bc965d337709e12062d86a9fac0fa4ee651a29071a2aea50f8607c4fba8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2402,7 +2402,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "123394",
+          "content-length": "123361",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2439,8 +2439,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122850,
-          "sha256": "a5f8d1e8f063b088aad9d5b4617d3386a333782d95d04df881c1b621538e3840"
+          "length": 122817,
+          "sha256": "779c1bc965d337709e12062d86a9fac0fa4ee651a29071a2aea50f8607c4fba8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2501,8 +2501,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122850,
-          "sha256": "a5f8d1e8f063b088aad9d5b4617d3386a333782d95d04df881c1b621538e3840"
+          "length": 122817,
+          "sha256": "779c1bc965d337709e12062d86a9fac0fa4ee651a29071a2aea50f8607c4fba8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2633,7 +2633,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2668,7 +2668,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2686,7 +2686,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
+                  "title": "garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2704,7 +2704,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-message",
+                  "title": "garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2722,7 +2722,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-schedule",
+                  "title": "garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2740,7 +2740,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-ticket",
+                  "title": "garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2758,7 +2758,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-amp",
+                  "title": "garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2776,7 +2776,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-manager",
+                  "title": "garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2794,7 +2794,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-workflow",
+                  "title": "garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2811,7 +2811,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: all calls",
+                  "title": "All calls",
                   "updatedAt": "{{timestamp}}"
                 }
               ],
@@ -2820,7 +2820,7 @@
                 "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
               ],
               "revision": 19,
-              "version": 4
+              "version": 5
             }
           },
           "workspace/preambles.v2.json": {

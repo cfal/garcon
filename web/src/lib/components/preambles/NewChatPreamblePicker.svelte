@@ -2,7 +2,7 @@
 	import { selectPreambleGroup } from '$lib/preambles/selection-projection.js';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import { getAppShell, getPreambles } from '$lib/context';
+	import { getPreambles } from '$lib/context';
 	import type { PreambleSelectionPreviewResponse } from '$lib/api/chat-preambles.js';
 	import ChatPreambleSelectionPanel from './ChatPreambleSelectionPanel.svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -12,7 +12,7 @@
 		type PreambleSelectionChoice,
 		type PreambleSelectionProjection,
 	} from '$shared/preambles';
-	import { tick, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 
 	interface Props {
 		open: boolean;
@@ -20,8 +20,6 @@
 		defaultsIds: readonly PreambleId[];
 		previewLoading: boolean;
 		canLoadAutomaticPreview: boolean;
-		executorId: string;
-		canonicalProjectPath: string;
 		projection: PreambleSelectionProjection | null;
 		onClose: () => void;
 		onApplyExplicit: (ids: readonly PreambleId[]) => void;
@@ -29,7 +27,7 @@
 		onLoadAutomaticPreview: () => Promise<PreambleSelectionPreviewResponse>;
 		onRefreshPreview: () => void | Promise<void>;
 		description?: string;
-		onOpenCatalog?: (returnFocus: () => void) => void;
+		selectionKind?: 'new-chat' | 'scheduled';
 	}
 
 	type AutomaticPreviewState =
@@ -44,8 +42,6 @@
 		defaultsIds,
 		previewLoading,
 		canLoadAutomaticPreview,
-		executorId,
-		canonicalProjectPath,
 		projection,
 		onClose,
 		onApplyExplicit,
@@ -53,10 +49,9 @@
 		onLoadAutomaticPreview,
 		onRefreshPreview,
 		description,
-		onOpenCatalog,
+		selectionKind = 'new-chat',
 	}: Props = $props();
 
-	const appShell = getAppShell();
 	const preamblesCatalog = getPreambles();
 	let draftIds = $state<PreambleId[]>([]);
 	let draftMode = $state<PreambleSelectionChoice['mode']>('defaults');
@@ -66,7 +61,6 @@
 	let observedPreambleCatalogRevision: number | null = null;
 	let refreshedAutomaticDraftCatalogRevision: number | null = null;
 	let wasOpen = false;
-	let manageCatalogButton: HTMLButtonElement | null = $state(null);
 
 	function initialDraftIds(
 		currentChoice: PreambleSelectionChoice,
@@ -132,12 +126,6 @@
 				return null;
 		}
 	});
-	const displayedCanonicalProjectPath = $derived.by(() => {
-		if (automaticPreview.status === 'ready') {
-			return automaticPreview.preview.canonicalProjectPath;
-		}
-		return canonicalProjectPath;
-	});
 	const automaticPreviewLoading = $derived(automaticPreview.status === 'loading');
 	const automaticDefaultsUnavailable = $derived(
 		draftMode === 'defaults' && displayedProjection === null,
@@ -191,20 +179,7 @@
 	}
 
 	function handleOpenChange(nextOpen: boolean): void {
-		if (!nextOpen && !appShell.showPreambles) onClose();
-	}
-
-	function openCatalog(): void {
-		const returnFocus = () => {
-			void restorePickerAfterCatalog();
-		};
-		if (onOpenCatalog) onOpenCatalog(returnFocus);
-		else appShell.openPreambles(returnFocus);
-	}
-
-	async function restorePickerAfterCatalog(): Promise<void> {
-		await tick();
-		manageCatalogButton?.focus({ preventScroll: true });
+		if (!nextOpen) onClose();
 	}
 
 	async function loadAutomaticDraft(): Promise<void> {
@@ -249,7 +224,7 @@
 	}
 </script>
 
-<Dialog.Root open={open && !appShell.showPreambles} onOpenChange={handleOpenChange}>
+<Dialog.Root {open} onOpenChange={handleOpenChange}>
 	<Dialog.Content
 		data-slot="new-chat-preamble-selection-dialog"
 		layout="sheet"
@@ -299,8 +274,6 @@
 			<ChatPreambleSelectionPanel
 				{draftIds}
 				projection={displayedProjection}
-				{executorId}
-				canonicalProjectPath={displayedCanonicalProjectPath}
 				disabled={automaticDefaultsUnavailable || automaticPreviewLoading}
 				onMove={move}
 				onRemove={remove}
@@ -309,30 +282,24 @@
 		</div>
 
 		<form
-			class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 sm:px-6"
+			class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3 sm:px-6"
 			onsubmit={handleApplySubmit}
 		>
-			<Button
-				bind:ref={manageCatalogButton}
-				variant="ghost"
-				size="sm"
-				data-slot="new-chat-preamble-manage-catalog"
-				onclick={openCatalog}
-			>
-				{m.preamble_selection_manage_preambles()}
-			</Button>
-			<div class="flex items-center gap-2">
+			<span class="min-w-0 flex-1 text-xs text-muted-foreground" data-slot="new-chat-preamble-hint">
+				{selectionKind === 'scheduled'
+					? m.prompts_selection_for_schedule()
+					: m.prompts_selection_first_message()}
+			</span>
+			<div class="flex shrink-0 items-center gap-2">
 				<Button
+					type="button"
 					variant="ghost"
 					size="sm"
 					data-slot="new-chat-preamble-reset-defaults"
-					disabled={draftMode === 'defaults' || automaticPreviewLoading || !canLoadAutomaticPreview}
+					disabled={automaticPreviewLoading || !canLoadAutomaticPreview}
 					onclick={handleReset}
 				>
 					{m.preamble_selection_reset_defaults()}
-				</Button>
-				<Button variant="outline" data-slot="new-chat-preamble-cancel" onclick={onClose}>
-					{m.preambles_cancel()}
 				</Button>
 				<Button type="submit" data-slot="new-chat-preamble-apply" disabled={applyDisabled}>
 					{m.preamble_selection_apply()}

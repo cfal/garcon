@@ -15,7 +15,7 @@ El proyecto es una etiqueta editable de agrupación, no una frontera del sistema
 
 ## Iniciar un chat desde un ticket {#start-a-chat-from-a-ticket}
 
-**Nuevo chat desde ticket** abre el cuadro de diálogo normal de Nuevo chat con un prompt editable. **Crear y abrir chat** guarda primero el ticket nuevo y luego abre ese cuadro de diálogo. Elige el ejecutor, el directorio o worktree, el agente, el modelo, los permisos y los preámbulos antes de iniciar.
+**Nuevo chat desde ticket** abre el cuadro de diálogo normal de Nuevo chat con un prompt editable. **Crear y abrir chat** guarda primero el ticket nuevo y luego abre ese cuadro de diálogo. Elige el ejecutor, el directorio o worktree, el agente, el modelo, los permisos, los prompts y los scripts antes de iniciar.
 
 Abrir o iniciar un chat no asigna el ticket ni cambia su estado. Cancelar Nuevo chat deja el ticket sin cambios. Con [Garcon Script](/es/garcon-script/), un asistente puede llamar a `tickets.read(ticket_id)` y pasar la revisión devuelta a `tickets.claim(ticket_id, expected_revision)`. La lectura y la escritura tienen reglas separadas. Si la revisión cambió, vuelve a leer antes de decidir si reclamarlo.
 

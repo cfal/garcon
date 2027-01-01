@@ -1,3 +1,4 @@
+import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fixtures.js';
 import ScriptGroupPicker from '../ScriptGroupPicker.svelte';
 import * as client from '$lib/api/client.js';
 import * as chatApi from '$lib/api/chat-preambles.js';
@@ -7,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte';
 import type { PreambleSelectionPreviewResponse } from '$lib/api/chat-preambles.js';
 import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
+import { PREAMBLE_FILE_CONTEXT_SEPARATOR } from '$shared/preambles';
 import type {
 	Preamble,
 	PreambleId,
@@ -100,7 +102,7 @@ function automaticPreviewResponse(
 afterEach(() => cleanup());
 
 describe('ChatPreambleSelectionPanel', () => {
-	it('renders retained missing selections and counts manual-only rows as eligible', async () => {
+	it('renders retained missing selections and offers non-automatic entries without a badge', async () => {
 		const remove = vi.fn();
 		render(ChatPreambleSelectionTestHost, {
 			snapshot: snapshot(),
@@ -109,19 +111,18 @@ describe('ChatPreambleSelectionPanel', () => {
 			onRemove: remove,
 		});
 
-		expect(screen.queryByText('None applicable')).toBeNull();
 		const rows = slots('chat-preamble-selection-row');
 		expect(rows).toHaveLength(3);
-		const disabledRow = rows.find((row) => row.textContent?.includes('Disabled conventions'))!;
-		expect(within(disabledRow).getByText('Manual only')).toBeTruthy();
-		expect(disabledRow.getAttribute('title')).toBeNull();
+		const nonAutoRow = rows.find((row) => row.textContent?.includes('Disabled conventions'))!;
+		expect(nonAutoRow.textContent).not.toContain('Manual only');
+		expect((within(nonAutoRow).getByRole('switch') as HTMLButtonElement).disabled).toBe(false);
 		const missingRow = slot('chat-preamble-selection-missing-row');
 		expect(within(missingRow).getByText('Deleted or unavailable')).toBeTruthy();
 		await fireEvent.click(within(missingRow).getByRole('switch', { name: /Remove/ }));
 		expect(remove).toHaveBeenCalledWith(ID_MISSING);
 	});
 
-	it('allows manual-only candidates while blocking out-of-scope candidates', async () => {
+	it('allows manual-only and project-scoped candidates when picked by hand', async () => {
 		const add = vi.fn();
 		render(ChatPreambleSelectionTestHost, {
 			snapshot: snapshot(),
@@ -135,40 +136,61 @@ describe('ChatPreambleSelectionPanel', () => {
 		});
 
 		const candidates = slots('chat-preamble-selection-row');
-		const disabled = candidates.find((row) => row.textContent?.includes('Disabled conventions'))!;
+		const manualOnly = candidates.find((row) => row.textContent?.includes('Disabled conventions'))!;
 		const scoped = candidates.find((row) => row.textContent?.includes('Scoped conventions'))!;
-		expect(within(disabled).getByText('Manual only')).toBeTruthy();
-		expect(within(scoped).getByText('Scoped conventions').getAttribute('title')).toBe(
-			'Outside this project',
-		);
-		expect(document.querySelector('[data-slot="chat-preamble-selection-row-status"]')).toBeNull();
-		expect((within(disabled).getByRole('switch') as HTMLButtonElement).disabled).toBe(false);
-		await fireEvent.click(within(disabled).getByRole('switch'));
-		expect(add).toHaveBeenCalledWith(ID_DISABLED);
-		expect((within(scoped).getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.queryByText('Manual only')).toBeNull();
+		expect(screen.queryByText('Outside this project')).toBeNull();
+		expect((within(manualOnly).getByRole('switch') as HTMLButtonElement).disabled).toBe(false);
+		expect((within(scoped).getByRole('switch') as HTMLButtonElement).disabled).toBe(false);
+		await fireEvent.click(within(scoped).getByRole('switch'));
+		expect(add).toHaveBeenCalledWith(ID_SCOPED);
 	});
 
-	it('scopes unavailable reason descriptions to each panel instance', () => {
+	it('disables switches and gives per-instance described messages for reserved separator texts', () => {
+		const separatorPreamble = preamble(ID_SCOPED, 'Separator text', {
+			content: 'Body' + PREAMBLE_FILE_CONTEXT_SEPARATOR + 'context',
+		});
 		for (let index = 0; index < 2; index += 1) {
 			render(ChatPreambleSelectionTestHost, {
-				snapshot: snapshot(),
-				draftIds: [ID_ELIGIBLE],
-				projection: resolvedProjection([ID_ELIGIBLE]),
+				snapshot: { revision: 4, preambles: [separatorPreamble] },
+				draftIds: [],
+				projection: resolvedProjection([]),
 			});
 		}
 
-		const reasonIds = slots('chat-preamble-selection-row')
-			.filter((row) => row.textContent?.includes('Scoped conventions'))
-			.map((row) => within(row).getByRole('switch').getAttribute('aria-describedby'));
-		expect(reasonIds).toHaveLength(2);
-		expect(new Set(reasonIds).size).toBe(2);
-		for (const reasonId of reasonIds) {
-			if (!reasonId) throw new Error('Unavailable switch is missing its reason description');
-			expect(document.getElementById(reasonId)?.textContent?.trim()).toBe('Outside this project');
+		const switches = slots('chat-preamble-selection-row').map((row) =>
+			within(row).getByRole('switch'),
+		);
+		expect(switches).toHaveLength(2);
+		const described = switches.map((sw) => sw.getAttribute('aria-describedby'));
+		expect(new Set(described).size).toBe(2);
+		for (const sw of switches) {
+			expect((sw as HTMLButtonElement).disabled).toBe(true);
+		}
+		for (const id of described) {
+			if (!id) throw new Error('Reserved separator switch missing description');
+			expect(document.getElementById(id)?.textContent).toContain('reserved file-context separator');
 		}
 	});
 
-	it('keeps catalog row order while exposing selected order and switch membership', async () => {
+	it('allows removing an already-selected entry containing the reserved separator', async () => {
+		const remove = vi.fn();
+		const separatorPreamble = preamble(ID_SCOPED, 'Separator text', {
+			content: 'Body' + PREAMBLE_FILE_CONTEXT_SEPARATOR + 'context',
+		});
+		render(ChatPreambleSelectionTestHost, {
+			snapshot: { revision: 4, preambles: [separatorPreamble] },
+			draftIds: [ID_SCOPED],
+			projection: resolvedProjection([ID_SCOPED]),
+			onRemove: remove,
+		});
+		const sw = within(slots('chat-preamble-selection-row')[0]!).getByRole('switch') as HTMLButtonElement;
+		expect(sw.disabled).toBe(false);
+		await fireEvent.click(sw);
+		expect(remove).toHaveBeenCalledWith(ID_SCOPED);
+	});
+
+	it('orders selected entries first then Add and hides move buttons while searching', async () => {
 		const move = vi.fn();
 		const remove = vi.fn();
 		render(ChatPreambleSelectionTestHost, {
@@ -186,18 +208,33 @@ describe('ChatPreambleSelectionPanel', () => {
 			onRemove: remove,
 		});
 
-		const rows = slots('chat-preamble-selection-row');
-		expect(rows.map((row) => slotText(row, 'chat-preamble-selection-row-title'))).toEqual([
-			'Eligible conventions',
+		const titles = () =>
+			slots('chat-preamble-selection-row').map((row) =>
+				slotText(row, 'chat-preamble-selection-row-title'),
+			);
+		expect(titles()).toEqual([
 			'Disabled conventions',
+			'Eligible conventions',
 			'Scoped conventions',
 		]);
-		expect(document.querySelector('[data-slot="chat-preamble-selection-row-position"]')).toBeNull();
-		await fireEvent.click(within(rows[0]!).getByRole('button', { name: /Move Eligible.*up/ }));
+		expect(screen.getByRole('heading', { name: 'Add' })).toBeTruthy();
+		expect(screen.queryByText('Manual only')).toBeNull();
+
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Move up' })[1]!);
 		expect(move).toHaveBeenCalledWith(ID_ELIGIBLE, 'up');
-		const disabledSwitch = within(rows[1]!).getByRole('switch') as HTMLButtonElement;
-		expect(disabledSwitch.disabled).toBe(false);
-		await fireEvent.click(disabledSwitch);
+
+		await fireEvent.input(screen.getByRole('searchbox', { name: 'Search' }), {
+			target: { value: 'Disabled' },
+		});
+		expect(titles()).toEqual(['Disabled conventions']);
+		expect(screen.queryByRole('button', { name: 'Move up' })).toBeNull();
+		await fireEvent.input(screen.getByRole('searchbox', { name: 'Search' }), {
+			target: { value: '' },
+		});
+
+		const firstSwitch = within(slots('chat-preamble-selection-row')[0]!).getByRole('switch');
+		expect((firstSwitch as HTMLButtonElement).disabled).toBe(false);
+		await fireEvent.click(firstSwitch);
 		expect(remove).toHaveBeenCalledWith(ID_DISABLED);
 	});
 
@@ -211,27 +248,26 @@ describe('ChatPreambleSelectionPanel', () => {
 		render(ChatPreambleSelectionTestHost, {
 			snapshot: {
 				revision: 4,
-				preambles: catalogIds.map((id, index) => preamble(id, `Preamble ${index + 1}`)),
+				preambles: catalogIds.map((id, index) => preamble(id, `Prompt ${index + 1}`)),
 			},
 			draftIds: selectedIds,
 			projection: {
 				catalogRevision: 4,
 				eligiblePreambles: selectedIds.map((id, index) => ({
 					id,
-					title: `Preamble ${index + 1}`,
+					title: `Prompt ${index + 1}`,
 				})),
 				unavailable: [],
 			},
 		});
 
-		expect(
-			screen.getByText('Maximum of 100 preambles selected. Remove one to add another.'),
-		).toBeTruthy();
+		const message = 'Maximum of 100 selected. Remove one to add another.';
+		expect(screen.getByText(message)).toBeTruthy();
 		const candidate = within(slots('chat-preamble-selection-row').at(-1)!).getByRole('switch');
 		expect((candidate as HTMLButtonElement).disabled).toBe(true);
 		expect(
 			document.getElementById(candidate.getAttribute('aria-describedby')!)?.textContent?.trim(),
-		).toBe('Maximum of 100 preambles selected. Remove one to add another.');
+		).toBe(message);
 	});
 });
 
@@ -327,7 +363,7 @@ describe('NewChatPreamblePicker', () => {
 		expect(document.querySelector('[data-slot="new-chat-preamble-preview-retry"]')).toBeNull();
 	});
 
-	it('discards a local Reset to defaults on Cancel', async () => {
+	it('discards a local Reset to defaults on Close', async () => {
 		const applyDefaults = vi.fn();
 		const close = vi.fn();
 		render(ChatPreambleSelectionTestHost, {
@@ -345,7 +381,7 @@ describe('NewChatPreamblePicker', () => {
 		await waitFor(() => {
 			expect((slot('new-chat-preamble-apply') as HTMLButtonElement).disabled).toBe(false);
 		});
-		await fireEvent.click(slot('new-chat-preamble-cancel'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
 		expect(applyDefaults).not.toHaveBeenCalled();
 		expect(close).toHaveBeenCalledOnce();
@@ -513,28 +549,21 @@ describe('NewChatPreamblePicker', () => {
 		expect(loadAutomaticPreview).toHaveBeenCalledOnce();
 	});
 
-	it('follows refreshed defaults through catalog management while untouched', async () => {
-		let appShell!: AppShellStore;
+	it('follows refreshed defaults while untouched', async () => {
 		const apply = vi.fn();
 		const rendered = render(ChatPreambleSelectionTestHost, {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
 			defaultsIds: [ID_ELIGIBLE],
-			canonicalProjectPath: '/workspace/other',
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
-			onAppShell: (value) => {
-				appShell = value;
-			},
 		});
 
-		await fireEvent.click(slot('new-chat-preamble-manage-catalog'));
 		await rendered.rerender({
 			defaultsIds: [ID_ELIGIBLE, ID_SCOPED],
 			projection: resolvedProjection([ID_ELIGIBLE, ID_SCOPED]),
 		});
-		appShell.closePreambles();
 
 		await waitFor(() => {
 			const scopedRow = slots('chat-preamble-selection-row').find((row) =>
@@ -553,7 +582,6 @@ describe('NewChatPreamblePicker', () => {
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
 			defaultsIds: [ID_ELIGIBLE],
-			canonicalProjectPath: '/workspace/other',
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
 		});
@@ -599,7 +627,6 @@ describe('NewChatPreamblePicker', () => {
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
 			defaultsIds: [ID_ELIGIBLE],
-			canonicalProjectPath: '/workspace/other',
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
 			onRefreshPreview: refresh,
@@ -625,48 +652,37 @@ describe('NewChatPreamblePicker', () => {
 		expect(apply).not.toHaveBeenCalled();
 	});
 
-	it('suspends for catalog management, preserves the draft, and restores focus', async () => {
-		let appShell!: AppShellStore;
+	it('filters rows by search and preserves draft changes when search clears', async () => {
 		const close = vi.fn();
 		render(ChatPreambleSelectionTestHost, {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE, ID_DISABLED],
 			defaultsIds: [ID_ELIGIBLE, ID_DISABLED],
-			projection: resolvedProjection([ID_ELIGIBLE]),
+			projection: resolvedProjection([ID_ELIGIBLE, ID_DISABLED]),
 			onClose: close,
-			onAppShell: (value) => {
-				appShell = value;
-			},
 		});
 
-		const selectedRows = slots('chat-preamble-selection-row');
-		const eligibleRow = selectedRows.find((row) =>
-			row.textContent?.includes('Eligible conventions'),
-		)!;
-		await fireEvent.click(within(eligibleRow).getByRole('switch', { name: /Remove/ }));
-		await fireEvent.click(slot('new-chat-preamble-manage-catalog'));
-		expect(appShell.showPreambles).toBe(true);
-		await waitFor(() => {
-			expect(document.querySelector('[data-slot="new-chat-preamble-selection-dialog"]')).toBeNull();
-		});
+		const findRow = (text: string) =>
+			slots('chat-preamble-selection-row').find((row) => row.textContent?.includes(text));
+		await fireEvent.click(within(findRow('Eligible conventions')!).getByRole('switch'));
+		expect(
+			within(findRow('Eligible conventions')!).getByRole('switch').getAttribute('aria-checked'),
+		).toBe('false');
+
+		const search = screen.getByRole('searchbox', { name: 'Search' });
+		await fireEvent.input(search, { target: { value: 'Scoped' } });
+		expect(findRow('Eligible conventions')).toBeUndefined();
+		expect(findRow('Scoped conventions')).toBeTruthy();
+
+		await fireEvent.input(search, { target: { value: '' } });
+		expect(
+			within(findRow('Eligible conventions')!).getByRole('switch').getAttribute('aria-checked'),
+		).toBe('false');
 		expect(close).not.toHaveBeenCalled();
-
-		appShell.closePreambles();
-		await waitFor(() => {
-			expect(slot('new-chat-preamble-selection-dialog')).toBeTruthy();
-			const returnedEligibleRow = slots('chat-preamble-selection-row').find((row) =>
-				row.textContent?.includes('Eligible conventions'),
-			)!;
-			expect(within(returnedEligibleRow).getByRole('switch').getAttribute('aria-checked')).toBe(
-				'false',
-			);
-			expect(document.activeElement).toBe(slot('new-chat-preamble-manage-catalog'));
-		});
 	});
 
-	it('refreshes a local defaults draft and restores focus before it settles', async () => {
-		let appShell!: AppShellStore;
+	it('refreshes a local defaults draft when the catalog updates in flight', async () => {
 		let preambles!: PreamblesStore;
 		let resolveRefresh!: (preview: PreambleSelectionPreviewResponse) => void;
 		const loadAutomaticPreview = vi
@@ -684,9 +700,6 @@ describe('NewChatPreamblePicker', () => {
 			choice: { mode: 'explicit', orderedPreambleIds: [ID_DISABLED] },
 			projection: unavailableProjection,
 			onLoadAutomaticPreview: loadAutomaticPreview,
-			onAppShell: (value) => {
-				appShell = value;
-			},
 			onPreambles: (value) => {
 				preambles = value;
 			},
@@ -696,14 +709,8 @@ describe('NewChatPreamblePicker', () => {
 		await waitFor(() => {
 			expect((slot('new-chat-preamble-apply') as HTMLButtonElement).disabled).toBe(false);
 		});
-		await fireEvent.click(slot('new-chat-preamble-manage-catalog'));
 		preambles.applySnapshot({ ...snapshot(), revision: 5 });
 		await waitFor(() => expect(loadAutomaticPreview).toHaveBeenCalledTimes(2));
-		appShell.closePreambles();
-
-		await waitFor(() => {
-			expect(document.activeElement).toBe(slot('new-chat-preamble-manage-catalog'));
-		});
 		resolveRefresh(automaticPreviewResponse([]));
 		await waitFor(() => {
 			const eligibleRow = slots('chat-preamble-selection-row').find((row) =>
@@ -803,19 +810,21 @@ describe('script group transitions', () => {
 		expect(latest.aborted).toBe(true);
 	});
 
-	it('retains a local named entry on a remote new chat but prevents adding it again', async () => {
-		const post = vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+	it('retains and allows selecting a local named script entry on a remote new chat', async () => {
+		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
 		render(ChatPreambleSelectionTestHost, {
-			mode: 'new-chat', executorId: remote,
+			mode: 'new-chat',
 			snapshot: { revision: 4, preambles: [{ ...catalog.preambles[0]!, scope: localScope }] },
 			draftIds: [member], choice: { mode: 'explicit', orderedPreambleIds: [member] },
 		});
-		expect(await screen.findByText('Outside this project')).toBeTruthy();
-		expect(screen.getByText('member')).toBeTruthy();
-		expect(post).not.toHaveBeenCalled();
+		expect(screen.queryByText('Outside this project')).toBeNull();
+		const groupSelect = (await screen.findByRole('combobox')) as HTMLSelectElement;
+		expect(groupSelect.value).toBe('member');
 		await fireEvent.click(screen.getByRole('switch', { name: /Remove Eligible conventions/ }));
-		const add = screen.getByRole('switch', { name: /Add Eligible conventions/ }) as HTMLButtonElement;
-		expect(add.disabled).toBe(true);
+		const add = screen.getByRole('switch', {
+			name: /Add Eligible conventions/,
+		}) as HTMLButtonElement;
+		expect(add.disabled).toBe(false);
 	});
 
 	it('turns automatic defaults into an explicit ordered new-chat selection', async () => {
@@ -843,8 +852,7 @@ describe('script group transitions', () => {
 		expect(apply).toHaveBeenCalledWith([ID_DISABLED, member]);
 	});
 
-	it('refreshes a saved role after fixing scope in Manage Preambles without discarding edits', async () => {
-		let appShell!: AppShellStore;
+	it('refreshes a saved role without discarding in-flight group edits', async () => {
 		let store!: PreamblesStore;
 		const chatId = '1783725900000200';
 		const transcriptViewId = '12345678-1234-4123-8123-123456789abc';
@@ -860,7 +868,7 @@ describe('script group transitions', () => {
 				...target,
 				projection: {
 					catalogRevision: 4, eligiblePreambles: [],
-					unavailable: [{ id: member, reason: 'out-of-scope' }],
+					unavailable: [{ id: member, reason: 'missing' }],
 				},
 			})
 			.mockReturnValueOnce(refreshed);
@@ -871,23 +879,23 @@ describe('script group transitions', () => {
 				revision: 4,
 				preambles: [{ ...catalog.preambles[0]!, scope: localScope }, catalog.preambles[1]!],
 			},
-			onAppShell: (shell) => {
-				appShell = shell;
-				shell.openChatPreambleSelection(chatId, transcriptViewId);
+			onAppShell: (shell) => shell.openChatPreambleSelection(chatId, transcriptViewId),
+			onPreambles: (value) => {
+				store = value;
 			},
-			onPreambles: (value) => { store = value; },
 		});
-		expect(await screen.findByText('Outside this project')).toBeTruthy();
-		expect(screen.queryByRole('combobox')).toBeNull();
+		expect(screen.queryByText('Outside this project')).toBeNull();
+		const picker = (await screen.findByRole('combobox')) as HTMLSelectElement;
+		await waitFor(() => expect(picker.value).toBe('member'));
 		await fireEvent.click(screen.getByRole('switch', { name: /Add Disabled conventions/ }));
-		await fireEvent.click(slot('chat-preamble-selection-manage-catalog'));
-		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
 		store.applySnapshot({ ...catalog, revision: 5 });
-		appShell.closePreambles();
 		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-		const picker = await screen.findByRole('combobox');
-		expect((picker as HTMLSelectElement).value).toBe('member');
-		await fireEvent.change(picker, { target: { value: 'default' } });
+
+		const livePicker = (await screen.findByRole('combobox')) as HTMLSelectElement;
+		await fireEvent.change(livePicker, { target: { value: 'default' } });
+		await tick();
+		expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('default');
 		finish({
 			...target,
 			projection: {
@@ -903,23 +911,38 @@ describe('script group transitions', () => {
 		expect(get).toHaveBeenCalledTimes(2);
 	});
 
-	it('loads a saved named group, saves default in place, then removes the named entry', async () => {
+	it('saves a changed group in place, closes, then reopens and removes the named entry', async () => {
+		let shell!: AppShellStore;
 		const chatId = '1783725900000200';
 		const transcriptViewId = '12345678-1234-4123-8123-123456789abc';
 		const namedIds = [member, ID_DISABLED];
 		const defaults = [ID_ELIGIBLE, ID_DISABLED];
-		vi.spyOn(client, 'apiGet').mockResolvedValue({
-			success: true, chatId, transcriptViewId, executorId: remote, canonicalProjectPath: '/workspace/project',
-			selection: { revision: 3, orderedPreambleIds: namedIds },
-			projection: {
-				catalogRevision: 4,
-				eligiblePreambles: [
-					{ id: member, title: 'Eligible conventions' },
-					{ id: ID_DISABLED, title: 'Disabled conventions' },
-				],
-				unavailable: [],
-			},
-		});
+		vi.spyOn(client, 'apiGet')
+			.mockResolvedValueOnce({
+				success: true,
+				chatId,
+				transcriptViewId,
+				executorId: remote,
+				canonicalProjectPath: '/workspace/project',
+				selection: { revision: 3, orderedPreambleIds: namedIds },
+				projection: {
+					catalogRevision: 4,
+					eligiblePreambles: [
+						{ id: member, title: 'Eligible conventions' },
+						{ id: ID_DISABLED, title: 'Disabled conventions' },
+					],
+					unavailable: [],
+				},
+			})
+			.mockResolvedValue({
+				success: true,
+				chatId,
+				transcriptViewId,
+				executorId: remote,
+				canonicalProjectPath: '/workspace/project',
+				selection: { revision: 4, orderedPreambleIds: defaults },
+				projection: resolvedProjection(defaults),
+			});
 		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
 		const save = vi.spyOn(chatApi, 'updateChatPreambleSelection').mockImplementation(async (request) => ({
 			kind: 'committed',
@@ -938,13 +961,17 @@ describe('script group transitions', () => {
 				revision: 4,
 				preambles: [...catalog.preambles, preamble(ID_SCOPED, 'Local only', { scope: localScope })],
 			},
-			onAppShell: (shell) => shell.openChatPreambleSelection(chatId, transcriptViewId),
+			onAppShell: (value) => {
+				shell = value;
+				shell.openChatPreambleSelection(chatId, transcriptViewId);
+			},
 		});
 		const picker = await screen.findByRole('combobox');
+		await waitFor(() => expect((picker as HTMLSelectElement).value).toBe('member'));
 		const button = slot('chat-preamble-selection-save') as HTMLButtonElement;
-		const local = screen.getByRole('switch', { name: /Add Local only/ }) as HTMLButtonElement;
-		expect(local.disabled).toBe(true);
-		expect((picker as HTMLSelectElement).value).toBe('member');
+		expect(
+			(screen.getByRole('switch', { name: /Add Local only/ }) as HTMLButtonElement).disabled,
+		).toBe(false);
 		expect(slots('chat-preamble-selection-missing-row')).toHaveLength(0);
 		expect(button.disabled).toBe(true);
 		await fireEvent.change(picker, { target: { value: 'default' } });
@@ -952,13 +979,42 @@ describe('script group transitions', () => {
 		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
 			expectedRevision: 3, orderedPreambleIds: defaults,
 		})));
-		await waitFor(() => expect(button.disabled).toBe(true));
-		await fireEvent.change(picker, { target: { value: 'member' } });
-		await fireEvent.click(screen.getByRole('switch', { name: /Remove Eligible conventions/ }));
+		await waitFor(() =>
+			expect(document.querySelector('[data-slot="chat-preamble-selection-dialog"]')).toBeNull(),
+		);
+
+		shell.openChatPreambleSelection(chatId, transcriptViewId);
+		const pickerAgain = await screen.findByRole('combobox');
+		await waitFor(() => expect((pickerAgain as HTMLSelectElement).value).toBe('default'));
+		await fireEvent.change(pickerAgain, { target: { value: 'member' } });
+		await fireEvent.click(
+			await screen.findByRole('switch', { name: /Remove Eligible conventions/ }),
+		);
 		expect(screen.queryByRole('combobox')).toBeNull();
 		await fireEvent.keyDown(slot('chat-preamble-selection-dialog'), { key: 'Enter', ctrlKey: true });
-		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({
-			expectedRevision: 4, orderedPreambleIds: [ID_DISABLED],
-		}));
+		await waitFor(() =>
+			expect(save).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					expectedRevision: 4,
+					orderedPreambleIds: [ID_DISABLED],
+				}),
+			),
+		);
+	});
+});
+
+describe('ChatPreambleSelectionPanel Add order', () => {
+	it('lists own entries before built-in ones in Add', () => {
+		const own = globalPreamble('3502b645-222b-49d2-ac39-1c91f9fb1174', 'Own note', 'Own body');
+		const builtin = { ...globalPreamble('80becfa6-c9c7-4b31-9190-fd23c0bedf9c', 'Built note', 'Built body'), builtIn: true as const };
+		render(ChatPreambleSelectionTestHost, {
+			mode: 'panel',
+			snapshot: { revision: 1, preambles: [builtin, own] },
+			draftIds: [],
+			projection: null,
+		});
+		const titles = [...document.querySelectorAll('[data-slot="chat-preamble-selection-catalog-rows"] [data-slot="chat-preamble-selection-row-title"]')]
+			.map(el => el.textContent?.trim());
+		expect(titles).toEqual(['Own note', 'Built note']);
 	});
 });

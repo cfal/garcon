@@ -26,7 +26,7 @@ test('Shell composer preserves literal commands and stable chat switching on des
     const editor = composer.locator('textarea');
     await browserExpect(editor).toBeVisible();
     phase('reading the unsupported attachment reason without a pointer');
-    const add = composer.getByRole('button', { name: 'Add to prompt', exact: true });
+    const add = composer.getByRole('button', { name: 'More composer actions', exact: true });
     await add.press('Enter');
     const image = page.getByRole('menuitem', { name: /Add image/ });
     await browserExpect(image).toBeDisabled();

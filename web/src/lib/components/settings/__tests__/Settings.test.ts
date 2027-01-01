@@ -299,12 +299,12 @@ describe('Settings', () => {
 			remoteSettings: new RemoteSettingsStore(),
 		});
 		try {
-			const trigger = screen.getByLabelText('Snippet trigger');
+			const trigger = screen.getByLabelText('Prompts & scripts shortcut');
 			await fireEvent.input(trigger, { target: { value: 'invalid draft' } });
 			const input = screen.getByRole('searchbox', { name: 'Search settings' });
 			await fireEvent.input(input, { target: { value: 'theme' } });
 			await fireEvent.input(input, { target: { value: '' } });
-			expect((screen.getByLabelText('Snippet trigger') as HTMLInputElement).value).toBe(
+			expect((screen.getByLabelText('Prompts & scripts shortcut') as HTMLInputElement).value).toBe(
 				'invalid draft',
 			);
 		} finally {
@@ -319,7 +319,7 @@ describe('Settings', () => {
 			remoteSettings: new RemoteSettingsStore(),
 		});
 		try {
-			const trigger = screen.getByLabelText('Snippet trigger');
+			const trigger = screen.getByLabelText('Prompts & scripts shortcut');
 			await fireEvent.input(trigger, { target: { value: '@a' } });
 			await fireEvent.blur(trigger);
 			const input = screen.getByRole('searchbox', { name: 'Search settings' });
@@ -327,7 +327,7 @@ describe('Settings', () => {
 			await fireEvent.click(screen.getByRole('button', { name: 'Read and search chats Executors' }));
 			expect(appShell.settingsTab).toBe('executors');
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
-			const restored = screen.getByLabelText('Snippet trigger') as HTMLInputElement;
+			const restored = screen.getByLabelText('Prompts & scripts shortcut') as HTMLInputElement;
 			expect(restored.value).toBe('@a');
 			expect(restored.getAttribute('aria-invalid')).toBe('true');
 		} finally {
@@ -936,7 +936,7 @@ describe('Settings', () => {
 			expect(screen.getByText('/tag <add|rm> <tag> [tag...]')).toBeTruthy();
 			expect(screen.getByText('/steer <prompt>')).toBeTruthy();
 			expect(screen.getByText('/st <prompt>')).toBeTruthy();
-			expect(screen.getByText('/snippet <alias> [arguments]')).toBeTruthy();
+			expect(screen.queryByText(/^\/snippet /)).toBeNull();
 			expect(screen.getByText('/s <alias> [arguments]')).toBeTruthy();
 		} finally {
 			appShell.closeSettings();

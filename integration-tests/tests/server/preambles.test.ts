@@ -26,16 +26,16 @@ import {
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const BUNDLED_PREAMBLES = [
-  { id: 'cd0161e4-f5ab-4f2e-ab25-1db7347d742b', title: 'Script: garcon-captain' },
-  { id: 'f12a27a5-3ae9-455e-acfe-058123a61a5c', title: 'Script: garcon-agent' },
-  { id: 'e553cc77-d8e1-4694-be4a-79b9eacb688e', title: 'Script: garcon-task' },
-  { id: 'c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e', title: 'Script: garcon-message' },
-  { id: '0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41', title: 'Script: garcon-schedule' },
-  { id: 'b8d27419-1996-4e4a-a339-598a0c5aae78', title: 'Script: garcon-ticket' },
-  { id: '93741e2a-fc84-47c3-a3d6-7cb9851919ad', title: 'Script: garcon-amp' },
-  { id: '02c4ff52-571d-437e-b0ce-9785b0f5918d', title: 'Script: garcon-manager' },
-  { id: 'a42f7939-4761-4aa5-8f5f-6d7ad9a28d41', title: 'Script: garcon-workflow' },
-  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Script: all calls' },
+  { id: 'cd0161e4-f5ab-4f2e-ab25-1db7347d742b', title: 'garcon-captain' },
+  { id: 'f12a27a5-3ae9-455e-acfe-058123a61a5c', title: 'garcon-agent' },
+  { id: 'e553cc77-d8e1-4694-be4a-79b9eacb688e', title: 'garcon-task' },
+  { id: 'c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e', title: 'garcon-message' },
+  { id: '0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41', title: 'garcon-schedule' },
+  { id: 'b8d27419-1996-4e4a-a339-598a0c5aae78', title: 'garcon-ticket' },
+  { id: '93741e2a-fc84-47c3-a3d6-7cb9851919ad', title: 'garcon-amp' },
+  { id: '02c4ff52-571d-437e-b0ce-9785b0f5918d', title: 'garcon-manager' },
+  { id: 'a42f7939-4761-4aa5-8f5f-6d7ad9a28d41', title: 'garcon-workflow' },
+  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'All calls' },
 ] as const;
 
 async function createPreamble(
@@ -160,7 +160,7 @@ describe('preambles', () => {
       await fixture.client.waitForTurnTerminal(automaticChatId, automatic.turnId);
       expect(applicationTitles(await fixture.client.getMessages(automaticChatId))).toEqual([]);
 
-      const messages = preambleByTitle(catalog, 'Script: garcon-message');
+      const messages = preambleByTitle(catalog, 'garcon-message');
       const explicitChatId = fixture.newChatId();
       const explicitHeld = fixture.fakeProviders.openAi.holdNext({
         model: fixture.directAgents.openAi.provider.model,
@@ -170,22 +170,23 @@ describe('preambles', () => {
         content: 'ordinary prompt with messaging instructions',
         projectPath: fixture.dirs.project,
         agent: fixture.directAgents.openAi,
-        orderedPreambleIds: [messages.id],
+        orderedPreambleIds: [messages.snippetShortName!.toUpperCase()],
       });
       const explicitRequest = await explicitHeld.received;
+      expect((await selectionApi(fixture, explicitChatId).target()).selection.orderedPreambleIds).toEqual([messages.id]);
       expect(explicitRequest.lastUserText).toContain('# Garcon Message');
       expect(explicitRequest.lastUserText).toEndWith('ordinary prompt with messaging instructions');
       expect(explicitHeld.releaseText('instructed response')).toBeTrue();
       await fixture.client.waitForTurnTerminal(explicitChatId, explicit.turnId);
       expect(applicationTitles(await fixture.client.getMessages(explicitChatId)))
-        .toEqual([['Script: garcon-message']]);
+        .toEqual([['garcon-message']]);
     });
   });
 
   test('restores a deleted built-in and revives a saved chat selection', async () => {
     await withIntegrationFixture('restore-built-in-preambles', async (fixture) => {
       const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
-      const deleted = preambleByTitle(catalog, 'Script: garcon-captain');
+      const deleted = preambleByTitle(catalog, 'garcon-captain');
       const chatId = fixture.newChatId();
       const selection = selectionApi(fixture, chatId);
       const turn = async (source: string, orderedPreambleIds?: string[]) => {
@@ -215,7 +216,7 @@ describe('preambles', () => {
       const revived = await selection.target();
       expect(revived.projection.unavailable).toEqual([]);
       expect(revived.projection.eligiblePreambles)
-        .toEqual([{ id: deleted.id, title: deleted.title }]);
+        .toEqual([{ id: deleted.id, title: deleted.title, alias: 'captain' }]);
 
       const after = await turn('return catalog()');
       expect(after.result).toMatchObject({ status: 'ok' });
@@ -357,6 +358,44 @@ describe('preambles', () => {
     });
   });
 
+  test('automatic prompts survive a broken snippets import and its repair', async () => {
+    const id = 'a8d5fb46-2c75-42bd-9efe-c0f39014fe1a';
+    const at = '2026-01-01T00:00:00.000Z';
+    const rule = {
+      id, enabled: true, scope: { type: 'global' }, title: 'Automatic rule',
+      content: 'Keep {{arguments}} literal', createdAt: at, updatedAt: at,
+    };
+    await withIntegrationFixture('broken-prompt-import', async fixture => {
+      const { client, directAgents, fakeProviders, executionDirs } = fixture;
+      const catalog = () => fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      expect((await catalog()).readOnlyReason).toContain('snippets.json');
+      const agent = directAgents.openAi;
+      const chatId = fixture.newChatId();
+      const held = fakeProviders.openAi.holdNext({ model: agent.provider.model });
+      const turn = await client.startDirectChat({
+        chatId, projectPath: executionDirs.project, agent, content: 'Opening',
+      });
+      const input = await withTimeout(held.received, 15_000, () => 'Missing opening');
+      held.releaseText('Done');
+      expect(input.lastUserText).toContain(rule.content);
+      await client.waitForTurnTerminal(chatId, turn.turnId);
+      await writeFile(join(fixture.dirs.workspace, 'snippets.json'), JSON.stringify({
+        version: 2, revision: 1, snippets: [],
+      }));
+      await fixture.restartGarcon();
+      expect((await catalog()).readOnlyReason).toBeUndefined();
+      expect((await selectionApi(fixture, chatId).target()).selection.orderedPreambleIds).toEqual([id]);
+    }, {
+      prepareControllerWorkspace: async ({ workspace }) => {
+        await seedCurrentWorkspace(workspace);
+        await writeFile(join(workspace, 'preambles.json'), JSON.stringify({
+          version: 2, revision: 1, preambles: [rule], retiredPreambleIds: [],
+        }));
+        await writeFile(join(workspace, 'snippets.json'), '{');
+      },
+    });
+  });
+
   test('unavailable text stays selected but cannot be added to a chat or schedule', async () => {
     await withIntegrationFixture('missing-preamble-text', async (fixture) => {
       const entry = preambleByTitle(await createPreamble(fixture, {
@@ -421,7 +460,8 @@ describe('preambles', () => {
         {
           enabled: true,
           title: 'Global opening',
-          content: 'SYNTHETIC_GLOBAL_OPENING_BODY',
+          content: 'SYNTHETIC_{{arguments}}_BODY',
+          defaultArguments: 'GLOBAL_OPENING',
           scope: { type: 'global' },
         },
         {
@@ -715,6 +755,55 @@ describe('preambles', () => {
     });
   }, 60_000);
 
+  test('version 5 removes skipped chat and schedule selections once', async () => {
+    await withIntegrationFixture('skipped-project-selections', async (fixture) => {
+      const project = fixture.executionDirs.project;
+      const other = join(project, 'other');
+      await mkdir(other);
+      const { id } = preambleByTitle(await createPreamble(fixture, {
+        enabled: true, title: 'Other folder', content: 'Synthetic instructions',
+        scope: { type: 'project-paths', rules: [
+          { projectPath: other, executorId: fixture.client.executorId, includeNested: false },
+        ] },
+      }), 'Other folder');
+      const chatId = fixture.newChatId();
+      const { target, save } = selectionApi(fixture, chatId);
+      const started = await fixture.client.startDirectChat({
+        chatId, agent: fixture.directAgents.openAi, projectPath: project, content: 'First turn',
+        orderedPreambleIds: [id],
+      });
+      await fixture.client.waitForTurnTerminal(chatId, started.turnId);
+      const schedule = async () => fixture.client.createScheduledPrompt({
+        expectedRevision: (await fixture.client.getScheduledPrompts()).revision,
+        scheduledPrompt: {
+          schedule: { type: 'once', runAtUtc: nextScheduledRun(Date.now() + 600_000) },
+          target: {
+            ...scheduledTarget(fixture, project), tags: [],
+            preambleChoice: { mode: 'explicit', orderedPreambleIds: [id] },
+          },
+          prompt: 'Scheduled turn',
+        },
+      });
+      await schedule();
+      const path = join(fixture.dirs.workspace, 'preambles.json');
+      await fixture.restartGarcon({ beforeStart: async () => {
+        const catalog = JSON.parse(await readFile(path, 'utf8'));
+        await writeFile(path, JSON.stringify({ ...catalog, version: 4 }));
+      } });
+      expect(JSON.parse(await readFile(path, 'utf8')).version).toBe(5);
+      expect((await target()).selection.orderedPreambleIds).toEqual([]);
+      const choices = async () => (await fixture.client.getScheduledPrompts()).prompts.map(
+        ({ target }) => target.type === 'new-chat' && target.preambleChoice,
+      );
+      expect(await choices()).toEqual([{ mode: 'explicit', orderedPreambleIds: [] }]);
+      await save([id]);
+      await schedule();
+      await fixture.restartGarcon();
+      expect((await target()).selection.orderedPreambleIds).toEqual([id]);
+      expect(await choices()).toContainEqual({ mode: 'explicit', orderedPreambleIds: [id] });
+    });
+  }, 60_000);
+
   test('[TLV5-PREAMBLE.08-SERVER-01] keeps unavailable selections without applying them or blocking slash input', async () => {
     await withIntegrationFixture('unavailable-preamble-selection', async (fixture) => {
       const { client, directAgents, fakeProviders, executionDirs } = fixture;
@@ -731,13 +820,13 @@ describe('preambles', () => {
       const manual = preambleByTitle(await createPreamble(fixture, {
         enabled: false,
         title: 'Manual preamble',
-        content: 'Synthetic explicitly selected body',
+        content: 'Advice {{arguments}} in {{project_path}} / {{chat_id}}',
+        defaultArguments: 'for {{chat_id}}',
         scope: { type: 'global' },
       }), 'Manual preamble');
       const absent = crypto.randomUUID();
       const unavailable = [
         { id: absent, reason: 'missing' },
-        { id: scoped.id, reason: 'out-of-scope' },
       ];
       const chatId = fixture.newChatId();
       const agent = directAgents.openAi;
@@ -747,7 +836,7 @@ describe('preambles', () => {
       expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
       const { target, save } = selectionApi(fixture, chatId);
 
-      const allUnavailable = [absent, scoped.id];
+      const allUnavailable = [absent];
       expect(await save(allUnavailable)).toMatchObject({
         selection: { revision: 1, orderedPreambleIds: allUnavailable },
         projection: { eligiblePreambles: [], unavailable },
@@ -764,26 +853,26 @@ describe('preambles', () => {
       const orderedPreambleIds = [absent, manual.id, scoped.id];
       expect(await save(orderedPreambleIds)).toMatchObject({
         selection: { revision: 2, orderedPreambleIds },
-        projection: { eligiblePreambles: [{ id: manual.id, title: manual.title }], unavailable },
+        projection: { eligiblePreambles: [{ id: manual.id, title: manual.title }, { id: scoped.id, title: scoped.title }], unavailable },
       });
       const opening = 'Input with a matching disabled preamble';
       const observedOpening = fakeProviders.openAi.holdNext({ model: agent.provider.model });
       const opened = await client.runDirectChat({ chatId, agent, content: opening });
       const request = await withTimeout(observedOpening.received, 15_000, () => 'Selected preamble input did not reach the model.');
       expect(request.lastUserText).toBe(
-        `<garcon-preambles version="1">\n${manual.content}\n</garcon-preambles>\n\n<!-- garcon-preamble-input --> ${opening}`,
+        `<garcon-preambles version="1">\nAdvice for {{chat_id}} in ${executionDirs.project} / ${chatId}\n\n${scoped.content}\n</garcon-preambles>\n\n<!-- garcon-preamble-input --> ${opening}`,
       );
       observedOpening.releaseText('Synthetic preamble response');
       expect((await client.waitForTurnTerminal(chatId, opened.turnId)).type).toBe('agent-run-finished');
       const history = await client.getMessages(chatId);
-      expect(applicationTitles(history)).toEqual([[manual.title]]);
-      expectApplicationImmediatelyBefore(history, opening, [manual.title]);
+      expect(applicationTitles(history)).toEqual([[manual.title, scoped.title]]);
+      expectApplicationImmediatelyBefore(history, opening, [manual.title, scoped.title]);
       expect(userContents(history.messages)).toEqual(['Baseline input', slash, opening]);
 
       await fixture.restartGarcon();
       expect(await target()).toMatchObject({
         selection: { revision: 2, orderedPreambleIds },
-        projection: { eligiblePreambles: [{ id: manual.id, title: manual.title }], unavailable },
+        projection: { eligiblePreambles: [{ id: manual.id, title: manual.title }, { id: scoped.id, title: scoped.title }], unavailable },
       });
     });
   }, 60_000);

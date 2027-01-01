@@ -39,6 +39,10 @@ const preambles = [
     title: 'Verification requirements',
     content: 'SYNTHETIC_CHROMIUM_PREAMBLE_BODY_THREE',
   },
+  {
+    title: 'Release checklist',
+    content: 'SYNTHETIC_CHROMIUM_PREAMBLE_BODY_FOUR',
+  },
 ] as const;
 
 async function dialogLayout(dialog: Locator, fieldNames: readonly string[] = []) {
@@ -211,7 +215,7 @@ describe('Chromium preambles', () => {
           20_000,
           () => 'Timed out waiting for the New Chat preamble preview request.',
         );
-        await summary.getByText('Fetching preambles…', { exact: true }).waitFor();
+        await summary.getByText('Loading prompts and scripts…', { exact: true }).waitFor();
         const loadingLayout = await newChatPreambleSummaryLayout(summary);
         expect(loadingLayout.height).toBe(44);
         expect(loadingLayout.visibleChildrenContained).toBeTrue();
@@ -224,8 +228,8 @@ describe('Chromium preambles', () => {
           height: loadingLayout.height,
           flexWrap: 'nowrap',
           whiteSpace: 'nowrap',
-          visiblePills: preambles.slice(0, 2).map((preamble) => preamble.title),
-          visibleOverflow: ['and 1 more'],
+          visiblePills: preambles.slice(0, 3).map((preamble) => preamble.title),
+          visibleOverflow: ['+1'],
           visibleChildrenContained: true,
         });
         expect(desktopLayout.overflow).toBeLessThanOrEqual(1);
@@ -272,8 +276,8 @@ describe('Chromium preambles', () => {
           height: loadingLayout.height,
           flexWrap: 'nowrap',
           whiteSpace: 'nowrap',
-          visiblePills: preambles.slice(0, 2).map((preamble) => preamble.title),
-          visibleOverflow: ['and 1 more'],
+          visiblePills: preambles.slice(0, 3).map((preamble) => preamble.title),
+          visibleOverflow: ['+1'],
           visibleChildrenContained: true,
         });
         expect(compactLayout.overflow).toBeLessThanOrEqual(1);
@@ -288,7 +292,7 @@ describe('Chromium preambles', () => {
           flexWrap: 'nowrap',
           whiteSpace: 'nowrap',
           visiblePills: [preambles[0].title],
-          visibleOverflow: ['and 2 more'],
+          visibleOverflow: ['+3'],
           visibleChildrenContained: true,
         });
         expect(narrowLayout.overflow).toBeLessThanOrEqual(1);
@@ -304,7 +308,7 @@ describe('Chromium preambles', () => {
     await withChromiumFixture('preamble-save-focus', async ({ page, integration }) => {
       const { dialog, trigger } = await openPreambles(page, integration.garcon.baseUrl);
       await dialog.getByRole('button', { name: 'New', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Markdown' }).click();
+      await page.getByRole('menuitem', { name: 'Prompt' }).click();
       await page.getByRole('textbox', { name: 'Title' }).fill('Draft');
       const content = page.locator('.cm-content');
       await content.click();
@@ -323,7 +327,7 @@ describe('Chromium preambles', () => {
       } finally {
         release.resolve(undefined);
       }
-      await page.getByRole('heading', { name: 'Edit Preamble' }).waitFor();
+      await page.getByRole('heading', { name: 'Edit prompt or script' }).waitFor();
       await page.getByText('Unsaved changes', { exact: true }).waitFor();
       expect(await content.textContent()).toBe('onetwo');
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -335,7 +339,7 @@ describe('Chromium preambles', () => {
       await page.waitForFunction(() => (document.querySelector('.cm-scroller')?.scrollTop ?? 0) > 0);
       const top = await scroll.evaluate(el => el.scrollTop);
       await page.getByRole('tab', { name: 'Settings' }).click();
-      await page.getByRole('tab', { name: 'Editor' }).click();
+      await page.getByRole('tab', { name: 'Text' }).click();
       expect(Math.abs(await scroll.evaluate(el => el.scrollTop) - top)).toBeLessThanOrEqual(1);
       await page.getByRole('button', { name: 'Insert variable' }).click();
       await page.getByRole('menuitem', { name: '{{chat_id}}' }).click();
@@ -348,20 +352,47 @@ describe('Chromium preambles', () => {
       await page.keyboard.press('Control+a');
       await page.keyboard.insertText('one');
       await page.getByText('Saved', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Back to preambles' }).click();
+      await page.getByRole('button', { name: 'Back to prompts and scripts' }).click();
       await dialog.getByRole('button', { name: 'New', exact: true }).click();
       const picking = page.waitForEvent('filechooser');
-      await page.getByRole('menuitem', { name: 'Import .py' }).click();
+      await page.getByRole('menuitem', { name: 'Import' }).click();
       await (await picking).setFiles({
         name: 'team.py', mimeType: 'text/x-python',
         buffer: Buffer.from('# team\r\npreamble(name="Team", groups={"default":{"guidance":"Hello"}})\n'),
       });
       await page.getByText('No problems', { exact: true }).waitFor();
       expect(await page.getByRole('textbox', { name: 'Title' }).inputValue()).toBe('team');
-      expect(await page.getByRole('textbox', { name: 'Python' }).isEditable()).toBeTrue();
+      expect(await page.getByRole('textbox', { name: 'Script' }).isEditable()).toBeTrue();
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Discard', exact: true }).click();
       await expectFocused(page, trigger);
+    });
+  });
+
+  test('truncates long previews and shows only populated footers on a tablet', async () => {
+    await withChromiumFixture('preambles-tablet', async ({ page, context, integration }) => {
+      const cdp = await context.newCDPSession(page);
+      await setViewport(page, cdp, { name: 'tablet', width: 820, height: 1180, touch: true });
+      const { revision } = await integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      const content = 'Write down what is done, what is open and what I should know about this project.';
+      await integration.client.post('/api/v1/preambles', {
+        expectedRevision: revision,
+        preamble: { title: 'Hand over', content, enabled: false, scope: { type: 'global' } },
+      });
+      const { dialog } = await openPreambles(page, integration.garcon.baseUrl);
+      const edit = dialog.getByRole('button', { name: 'Edit Hand over' });
+      const preview = edit.getByText(content, { exact: true }).filter({ visible: true });
+      const ellipsis = await preview.evaluate((element) => {
+        const line = getComputedStyle(element).display === 'inline' ? element.parentElement! : element;
+        return line.scrollWidth > line.clientWidth && getComputedStyle(line).textOverflow === 'ellipsis';
+      });
+      const count = await dialog.locator('footer').innerText();
+      await edit.click();
+      await page.getByRole('tab', { name: 'Settings' }).click();
+      await page.getByRole('textbox', { name: 'Alias' }).waitFor();
+      const emptyFooter = await page.locator('[role="dialog"] footer:visible').count();
+      expect({ ellipsis, count: /Prompts & scripts ·\s+\d+/.test(count), emptyFooter })
+        .toEqual({ ellipsis: true, count: true, emptyFooter: 0 });
     });
   });
 
@@ -392,9 +423,9 @@ describe('Chromium preambles', () => {
         }
         const addPreamble = manager.getByRole('button', { name: 'New', exact: true });
         await addPreamble.click();
-        await fixture.page.getByRole('menuitem', { name: 'Markdown' }).click();
+        await fixture.page.getByRole('menuitem', { name: 'Prompt' }).click();
         const form = fixture.page.getByRole('dialog', {
-          name: 'Add Preamble',
+          name: 'New prompt or script',
           exact: true,
         });
         await form.waitFor();
@@ -406,9 +437,12 @@ describe('Chromium preambles', () => {
         await title.fill('Chromium layout preamble');
         await content.click();
         if (scenario.touch) expect(await content.evaluate(el => getComputedStyle(el).fontSize)).toBe('16px');
-        await fixture.page.keyboard.insertText('Preamble instructions');
+        await fixture.page.keyboard.insertText('Preamble instructions {{arguments}}');
         const settings = form.getByRole('tab', { name: 'Settings' });
         await settings.click();
+        await form.getByRole('textbox', { name: 'Alias' }).fill('review');
+        await form.getByRole('textbox', { name: 'Default arguments' }).fill('staged changes');
+        await form.getByRole('switch', { name: 'Automatic in new chats' }).click();
         const formLayout = await dialogLayout(form, ['Title']);
         expectContainedDialog(formLayout, scenario);
         if (scenario.name === 'mobile keyboard') {
@@ -417,7 +451,7 @@ describe('Chromium preambles', () => {
         expect(formLayout.fieldFontSizes.Title).toBe(scenario.touch ? '16px' : '14px');
         expect(formLayout.rect.width).toBeGreaterThanOrEqual(scenario.width - 1);
         if (scenario.width >= 640) await form.getByRole('button', { name: 'Restore dialog' }).click();
-        await form.getByRole('tab', { name: 'Editor' }).click();
+        await form.getByRole('tab', { name: 'Text' }).click();
         expect(await content.textContent()).toContain('Preamble instructions');
         await content.focus();
         await fixture.page.keyboard.press('Control+f');
@@ -425,8 +459,8 @@ describe('Chromium preambles', () => {
         await fixture.page.keyboard.press('Escape');
         await form.locator('.cm-panel').first().waitFor({ state: 'hidden' });
         await settings.click();
-        await form.getByRole('radio', { name: /Project paths/ }).click();
-        const addPath = form.getByRole('button', { name: 'Add project path' });
+        await form.getByRole('radio', { name: /Only in these folders/ }).click();
+        const addPath = form.getByRole('button', { name: 'Add folder' });
         await addPath.click();
         const directoryBrowser = fixture.page.locator('[data-slot="directory-browser"]');
         await directoryBrowser.waitFor();
@@ -470,7 +504,7 @@ describe('Chromium preambles', () => {
         await fixture.page.keyboard.press('Escape');
         const discard = fixture.page.getByRole('dialog', { name: 'Discard unsaved changes?' });
         await discard.getByRole('button', { name: 'Keep editing' }).click();
-        await form.getByRole('button', { name: 'Back to preambles' }).click();
+        await form.getByRole('button', { name: 'Back to prompts and scripts' }).click();
         await discard.getByRole('button', { name: 'Discard', exact: true }).click();
         await form.waitFor({ state: 'detached' });
         await expectFocused(fixture.page, addPreamble);
@@ -490,8 +524,8 @@ describe('Chromium preambles', () => {
         if (!scenario) throw new Error('Missing restore viewport scenario.');
         markPhase(`restoring built-ins at ${scenario.name}`);
         const catalog = await fixture.integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
-        const deleted = catalog.preambles.find(({ title }) => title === 'Script: garcon-captain');
-        const edited = catalog.preambles.find(({ title }) => title === 'Script: garcon-agent');
+        const deleted = catalog.preambles.find(({ title }) => title === 'garcon-captain');
+        const edited = catalog.preambles.find(({ title }) => title === 'garcon-agent');
         if (!deleted || !edited?.script) throw new Error('Missing shipped restore fixtures.');
         const removed = await fixture.integration.client.delete<PreamblesMutationResponse>(
           '/api/v1/preambles',
@@ -514,16 +548,15 @@ describe('Chromium preambles', () => {
         const { dialog: manager } = await openPreambles(fixture.page, fixture.integration.garcon.baseUrl);
         const custom = manager.getByRole('button', { name: 'Edit Custom browser edit' });
         await custom.waitFor();
-        expect((await custom.innerText()).includes('Yours')).toBe(scenario.touch);
-        const builtIn = manager.getByRole('button', { name: 'Edit Script: garcon-amp' });
-        const title = await builtIn.locator('[data-slot="preamble-row-title"]').boundingBox();
-        const badge = await builtIn.locator('[data-slot="preamble-built-in"]').boundingBox();
-        if (!title || !badge) throw new Error('Missing built-in name or badge.');
-        if (scenario.touch) expect(badge.y).toBeGreaterThan(title.y);
-        else expect(badge.x - title.x - title.width).toBeCloseTo(8, 0);
-        await manager.getByRole('button', { name: 'Restore built-in preambles' }).click();
+        const yours = await manager.getByRole('heading', { name: 'Yours' }).boundingBox();
+        const builtIn = await manager.getByRole('heading', { name: 'Built in' }).boundingBox();
+        const title = await custom.boundingBox();
+        if (!title || !yours || !builtIn) throw new Error('Missing library group or title.');
+        expect(yours.y).toBeLessThan(title.y);
+        expect(builtIn.y).toBeGreaterThan(title.y);
+        await manager.getByRole('button', { name: scenario.touch ? 'Restore built-in' : 'Restore built-in scripts' }).click();
         const restore = fixture.page.getByRole('dialog', {
-          name: 'Restore built-in preambles', exact: true,
+          name: 'Restore built-in scripts', exact: true,
         });
         await restore.waitFor();
         await waitForDialogAnimations(restore);
@@ -545,9 +578,9 @@ describe('Chromium preambles', () => {
           ids: [deleted.id, edited.id],
         });
         await restore.waitFor({ state: 'detached' });
-        await manager.getByText('Script: garcon-agent', { exact: true }).waitFor();
-        expect(await manager.locator('[data-slot="preamble-built-in"]').count()).toBe(catalog.preambles.filter(entry => entry.builtIn).length);
-        expect(await manager.getByRole('button', { name: 'Restore built-in preambles' }).isDisabled()).toBeTrue();
+        await manager.getByText('garcon-agent', { exact: true }).waitFor();
+        expect(await manager.getByRole('heading', { name: 'Yours' }).count()).toBe(0);
+        expect(await manager.getByRole('button', { name: scenario.touch ? 'Restore built-in' : 'Restore built-in scripts' }).isDisabled()).toBeTrue();
         expect(bounds.left).toBeGreaterThanOrEqual(-1);
         expect(bounds.top).toBeGreaterThanOrEqual(-1);
         expect(bounds.right).toBeLessThanOrEqual(scenario.width + 1);
@@ -690,7 +723,7 @@ describe('Chromium preambles', () => {
         expect(targetHistoryRequestCount).toBeGreaterThan(0);
         const notice = fixture.page
           .locator('[data-chat-message-type="transcript-notice"]')
-          .filter({ hasText: 'Preambles applied' });
+          .filter({ hasText: 'Sent to the agent' });
         await notice.waitFor();
         const user = fixture.page.locator('[data-chat-message-type="user-message"]').filter({
           hasText: targetPrompt,
@@ -701,7 +734,7 @@ describe('Chromium preambles', () => {
             const noticeIndex = rows.findIndex(
               (row) =>
                 row.getAttribute('data-chat-message-type') === 'transcript-notice' &&
-                row.textContent?.includes('Preambles applied'),
+                row.textContent?.includes('Sent to the agent'),
             );
             const userIndex = rows.findIndex(
               (row) =>

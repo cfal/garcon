@@ -1,10 +1,47 @@
-## Script aliases
+## Prompts and scripts
 
-Script preambles can have an alias for `/s` and the picker, and the built-in
-ones get theirs at the first start if they are free. The `preambles.json` catalog
-becomes version 4, which older versions of Garcon cannot read. To go back, stop
-Garcon and put both `preambles.json` and the `preambles/` folder back from copies
-made before the update.
+The library now has one name for everything: **Prompts & scripts**. Text that
+used to be a snippet is a prompt; text and Python code that used to be a
+preamble are prompts and scripts. On the first start, snippets are imported
+with their alias as the title, their default arguments preserved, and automatic
+use switched off. `snippets.json` stays in place, and the previous
+`preambles.json` and `preambles/` folder are kept as backups before conversion.
+
+The new catalog is version 5, which older versions of Garcon cannot read. To go
+back, stop Garcon and restore the saved `preambles.json`, the entire
+`preambles/` folder, and `snippets.json` from before the update. Restoring loses
+changes made after conversion. If a backup or body file already contains
+different contents, Garcon keeps the old list read-only until you resolve the
+conflict and restart.
+
+Projects, agents and tags now control only automatic use. Picking a prompt by
+hand works in every chat. Entries that were previously skipped because of their
+project are removed once from the chats and scheduled prompts that had them.
+Agents allowed to read the library can now see former snippets as well as
+preambles.
+
+An alias is optional and unique across the library. Built-in scripts receive a
+shipped alias only when it is free; a user entry keeps its name and the script
+is found by title instead. If you clear an alias, it stays empty after
+restarts and updates. Aliases work with `/s` in any case and with the shared
+picker. `/snippet` is gone.
+
+`garcon-cli list prompts` and `garcon-cli list scripts` replace `list
+preambles`. `garcon-cli show <alias|uuid>` prints an entry. `--preamble` accepts
+an alias or UUID, with an optional script group, and `--no-preamble` still
+selects nothing. `/s` outside the app remains literal.
+
+The six original `Garcon:` XML preambles are no longer shipped. Existing copies
+stay unchanged as custom text prompts and can be deleted. Use `All calls` for
+chat identity and the `garcon-` scripts for messages, delegated tasks,
+scheduled prompts, tickets, Captain, Amp specialists, managed teams and
+workflows. XML commands and Python calls use the same Script rules.
+
+Back up `preambles.json` and `preambles/` together before updating. Version 1
+and 2 catalogs remain available as `preambles.v1.json` and `preambles.v2.json`;
+version 3 moves forward in place. Move those older backups aside before a new
+upgrade only if you edited them in the older version.
+
 
 ## Script approvals for scheduled prompts
 
@@ -12,34 +49,6 @@ A workflow prompt scheduled for an existing chat may need approval again
 after the upgrade if the chat had a Script rule set to Ask. Garcon checks
 the saved permissions before delivery. If it reports that the approved
 permissions changed, review the target and schedule the prompt again.
-
-## Replacing XML preambles
-
-Garcon no longer ships the six original `Garcon:` XML preambles, so new
-workspaces do not receive them. Existing copies stay unchanged as custom text
-preambles and can be deleted by the user. An unedited copy that a Canary build
-already marked **Built in** shows an error and is no longer applied; delete it
-and select its replacement in the chats and scheduled prompts that used it.
-
-Use `Script: all calls` for chat identity, `Script: garcon-message` for
-inter-chat messages, `Script: garcon-task` for delegated agents,
-`Script: garcon-schedule` for scheduled prompts, `Script: garcon-ticket`
-for tickets and `Script: garcon-captain` for Captain.
-
-## Preamble backups and rollback
-
-On first start Garcon keeps a version 1 or 2 catalog as `preambles.v1.json` or
-`preambles.v2.json` and converts it to version 4. A version 3 catalog moves to
-version 4 in place. If a backup or body file already exists with different
-contents, Garcon starts with the old list read-only and shows the reason.
-Keep both copies and resolve the conflict before restarting.
-
-Back up `preambles.json` and the entire `preambles/` folder together before
-updating. Older versions cannot read version 4. To roll back, stop Garcon and put
-both saved copies back before starting the older version. This loses changes made
-since conversion. Moving the `preambles/` folder and `preambles.v2.json` (or
-`preambles.v1.json`) aside before a new upgrade is only needed for version 1 and 2
-catalogs edited in the older version.
 
 ## Upgrading from the Bun server
 

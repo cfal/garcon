@@ -173,6 +173,22 @@ async fn submit_start(
             {
                 last_collision = Some(error);
             }
+            Err(GarconClientError::Http(error))
+                if matches!(
+                    error.error_code.as_deref(),
+                    Some("PREAMBLE_NOT_FOUND" | "PREAMBLE_SELECTION_COMPOSITION_INVALID")
+                ) =>
+            {
+                return Err(crate::errors::argument_error(format!(
+                    "{}. Nothing was started. See: garcon-cli list prompts, garcon-cli list scripts",
+                    error
+                        .response_error
+                        .as_deref()
+                        .unwrap_or("Unknown prompt or script")
+                        .trim_end_matches('.')
+                ))
+                .into());
+            }
             result => return result,
         }
     }

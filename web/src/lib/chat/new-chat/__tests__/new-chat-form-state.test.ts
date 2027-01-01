@@ -2277,7 +2277,6 @@ describe('NewChatFormState preamble selection', () => {
 			ID_A,
 			ID_B,
 		]);
-		expect(formState.preambles.canonicalProjectPath).toBe('/canonical/repo');
 		expect(formState.preambles.preview?.eligiblePreambles).toHaveLength(2);
 	});
 

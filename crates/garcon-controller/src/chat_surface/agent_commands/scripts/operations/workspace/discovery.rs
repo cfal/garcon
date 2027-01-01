@@ -2,7 +2,6 @@ use super::*;
 use futures::future::try_join_all;
 use garcon_contract::{
     api_providers::ApiProviderCatalogEntry,
-    preambles::{Preamble, PreambleScope},
     script::{
         SCRIPT_MAX_VALUE_BYTES, ScriptAgentItem, ScriptChatStatus, ScriptChatStatusResult,
         ScriptListAgents, ScriptListAgentsResult, ScriptListModels, ScriptListModelsResult,
@@ -112,19 +111,6 @@ fn selected_models(
             }
         })
         .collect()
-}
-
-fn preamble_selectable_on(preamble: &Preamble, executor_id: &str) -> bool {
-    if preamble.definition.unavailable() {
-        return false;
-    }
-    match &preamble.definition.scope {
-        PreambleScope::Global => true,
-        PreambleScope::ProjectPaths { rules } => rules.iter().any(|rule| {
-            garcon_contract::executors::effective_executor_id(rule.executor_id.as_deref())
-                == executor_id
-        }),
-    }
 }
 
 fn pending_question(q: &garcon_contract::chat_types::AskUserQuestionPrompt) -> ScriptQuestion {
@@ -403,7 +389,7 @@ impl Operations {
         let current_store = store.clone();
         let revision = store.revision();
         let authority = self
-            .read_authority(request, None, "List preambles", input)
+            .read_authority(request, None, "List prompts and scripts", input)
             .await?;
         authority
             .run_read(
@@ -414,7 +400,7 @@ impl Operations {
                     let items = catalog
                         .preambles
                         .into_iter()
-                        .filter(|entry| preamble_selectable_on(entry, &executor_id))
+                        .filter(|entry| !entry.definition.unavailable())
                         .filter_map(|entry| {
                             let (description, groups) = match &entry.definition.script {
                                 Some(source) => {
@@ -426,7 +412,14 @@ impl Operations {
                                 }
                                 None => (None, None),
                             };
+                            let kind = if entry.is_script() {
+                                "script"
+                            } else {
+                                "prompt"
+                            };
                             Some(ScriptPreambleItem {
+                                alias: entry.definition.snippet_short_name,
+                                kind: kind.into(),
                                 id: entry.id,
                                 title: entry.definition.title,
                                 description,
@@ -606,34 +599,6 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].model, "raw");
         assert_eq!(items[0].provider_name.as_deref(), Some("Alpha provider"));
-    }
-
-    #[test]
-    fn preamble_selectability_checks_executor_rules_not_default_flag() {
-        let global_disabled: Preamble = serde_json::from_value(serde_json::json!({
-            "id":"11111111-1111-4111-8111-111111111111","enabled":false,"title":"Off default",
-            "content":"text","scope":{"type":"global"},"createdAt":"2030-01-01T00:00:00.000Z",
-            "updatedAt":"2030-01-01T00:00:00.000Z","agentIds":[],"tagFilter":{"mode":"any","tags":[]}
-        }))
-        .unwrap();
-        assert!(preamble_selectable_on(&global_disabled, "local"));
-        assert!(!global_disabled.definition.enabled);
-        let mut broken = global_disabled.clone();
-        broken.definition.text_error = Some("Missing".into());
-        assert!(!preamble_selectable_on(&broken, "local"));
-        let remote_only: Preamble = serde_json::from_value(serde_json::json!({
-            "id":"11111111-1111-4111-8111-111111111112","enabled":true,"title":"Remote",
-            "content":"text",
-            "scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true,"executorId":"22222222-2222-4222-8222-222222222222"}]},
-            "createdAt":"2030-01-01T00:00:00.000Z","updatedAt":"2030-01-01T00:00:00.000Z",
-            "agentIds":[],"tagFilter":{"mode":"any","tags":[]}
-        }))
-        .unwrap();
-        assert!(!preamble_selectable_on(&remote_only, "local"));
-        assert!(preamble_selectable_on(
-            &remote_only,
-            "22222222-2222-4222-8222-222222222222"
-        ));
     }
 
     #[test]

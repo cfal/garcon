@@ -437,7 +437,6 @@ fn server_ws_record(message: garcon_contract::ws_events::ServerWsMessage) -> Val
         ExecutorsChanged => "ExecutorsChangedMessage",
         TranscriptSearchStatus => "TranscriptSearchStatusMessage",
         ScheduledPromptsInvalidated => "ScheduledPromptsInvalidatedMessage",
-        SnippetsInvalidated => "SnippetsInvalidatedMessage",
         PreamblesInvalidated => "PreamblesInvalidatedMessage",
         ChatPreamblesInvalidated => "ChatPreamblesInvalidatedMessage",
         ChatScriptPermissionsInvalidated => "ChatScriptPermissionsInvalidatedMessage",

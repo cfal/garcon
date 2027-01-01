@@ -355,7 +355,7 @@
         "json": {
           "expectedRevision": 1,
           "preamble": {
-            "enabled": false,
+            "enabled": true,
             "title": "X",
             "content": "Before\n\nReferenced file contents from @file mentions:\n\nAfter",
             "scope": {

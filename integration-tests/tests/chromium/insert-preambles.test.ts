@@ -20,9 +20,10 @@ async function addToNewChat({ page, integration }: ChromiumFixture) {
   await page.locator('[data-slot="new-chat-preambles-loading-icon"]').waitFor();
   await input.fill('/s amp');
   await input.press('Enter');
-  await browserExpect(page.locator('[data-slot="new-chat-composer"]')).toHaveAttribute('aria-busy', 'true');
+  await browserExpect(page.locator('[data-slot="attached-preamble"]')).toContainText(['garcon-amp']);
   gate.resolve();
-  await browserExpect(page.locator('[data-slot="new-chat-preamble-pill"]')).toContainText(['garcon-amp']);
+  await page.locator('[data-slot="new-chat-preambles-loading-icon"]').waitFor({ state: 'hidden' });
+  await browserExpect(page.locator('[data-slot="attached-preamble"]')).toContainText(['garcon-amp']);
   await browserExpect(input).toHaveValue('');
 }
 
@@ -35,7 +36,7 @@ test('adds scripts in a new chat and with run, steer and queue', async () => {
       const { client } = integration;
       const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
       const scripts = ['amp', 'task', 'ticket'].map(name => {
-        const title = 'Script: garcon-' + name;
+        const title = 'garcon-' + name;
         const script = catalog.preambles.find(entry => entry.title === title);
         if (!script) throw new Error('Missing ' + title);
         return script.id;
@@ -65,12 +66,13 @@ test('adds scripts in a new chat and with run, steer and queue', async () => {
         const send = page.getByRole('button', { name: held ? 'Queue message' : 'Send message', exact: true });
         await browserExpect(send).toBeVisible({ timeout: 20_000 });
         if (route === 'queue') {
-          await page.getByRole('button', { name: /Add to prompt|More composer actions/ }).click();
-          await page.getByRole('menuitem', { name: /Snippets/ }).click();
           for (const name of ['amp', 'task', 'ticket']) {
-            await page.getByRole('dialog', { name: 'Insert Snippet' }).getByRole('option', { name: new RegExp('^' + name + '\\b') }).click();
+            await page.getByRole('button', { name: 'More composer actions' }).click();
+            await page.getByRole('menuitem', { name: /Add to message/ }).click();
+            const palette = page.getByRole('dialog', { name: 'Add to message' });
+            await palette.getByRole('option', { name: new RegExp('^Script ' + name + '\\b') }).click();
+            await palette.waitFor({ state: 'detached' });
           }
-          await page.keyboard.press('Escape');
         } else {
           for (const [index, name] of ['amp', 'task', 'ticket'].entries()) {
             await input.fill('/s ' + name);

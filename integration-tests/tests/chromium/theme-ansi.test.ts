@@ -1,3 +1,4 @@
+import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,7 +11,6 @@ import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { AmpOracleToolUseMessage, CompactionMessage } from '../../../contract/chat-types.js';
 import type { AddChatRowRequest, ChatRowTargetResponse } from '../../../contract/chat-row-contracts.js';
 import type { ShareChatResponse } from '../../../contract/share-types.js';
-import type { SnippetsSnapshot } from '../../../contract/snippets.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { setViewportAndFit } from '../../support/viewport-fit.js';
 
@@ -19,11 +19,7 @@ const ARTIFACT_DIRECTORY = join(import.meta.dirname, '../../artifacts/chromium')
 test('Terminal UI Style squares composer surfaces without changing Standard', async () => {
   await withChromiumFixture('terminal composer surfaces', async ({ page, integration, assertNoBrowserErrors }) => {
     await initializeFixtureRepository(integration.dirs.project);
-    const snippets = await integration.client.get<SnippetsSnapshot>('/api/v1/snippets');
-    await integration.client.post('/api/v1/snippets', {
-      expectedRevision: snippets.revision,
-      snippet: { shortName: 'review', template: 'Synthetic snippet text', defaultArguments: '' },
-    });
+    await addLibraryPrompt(integration.client, 'review', 'Synthetic snippet text');
     const chatId = integration.newChatId();
     const started = await integration.client.startDirectChat({
       chatId, content: 'Synthetic composer appearance seed',
@@ -89,10 +85,10 @@ test('Terminal UI Style squares composer surfaces without changing Standard', as
         await browserExpect(input).toHaveValue(expectedInput);
       }
       await input.fill(';;');
-      const palette = page.getByRole('dialog', { name: 'Insert Snippet' });
-      const paletteSearch = palette.getByRole('combobox', { name: 'Search snippets' });
+      const palette = page.getByRole('dialog', { name: 'Add to message' });
+      const paletteSearch = palette.getByRole('combobox', { name: 'Search' });
       await paletteSearch.fill('review');
-      const option = palette.getByRole('option', { name: /^review\b/ });
+      const option = palette.getByRole('option', { name: /^(?:Prompt|Script) review\b/ });
       await browserExpect(option).toHaveAttribute('aria-selected', 'true');
       await checkCorners([option]);
       await paletteSearch.press('Enter');

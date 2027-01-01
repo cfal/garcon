@@ -46,7 +46,7 @@ Chọn **Mẫu có sẵn** để điền toàn bộ quy tắc. Sửa một quy t
 | Tiêu chuẩn | Giữ mọi quyền của Chỉ đọc, cho phép các hoạt động cộng tác thông thường và hỏi xin phép cho những thay đổi đã chọn |
 | Đặc quyền | Hỏi trước khi phản hồi yêu cầu ở các cuộc trò chuyện khác và cho phép các thao tác còn lại |
 
-Mỗi quy tắc là **Cho phép**, **Hỏi** hoặc **Từ chối**. **Cho phép** thường chạy ngay lập tức. Việc thay đổi dữ liệu chỉ dẫn mở đầu vẫn cần được phê duyệt trừ khi tác nhân tự chạy công cụ của mình ở chế độ Bỏ qua kiểm tra quyền. Cuộc trò chuyện Direct API (trực tiếp qua API) luôn cần phê duyệt cho những thay đổi này. **Hỏi** tạm dừng để chờ quyết định của bạn trong cuộc trò chuyện. **Từ chối** là quyết định cuối cùng.
+Mỗi quy tắc là **Cho phép**, **Hỏi** hoặc **Từ chối**. **Cho phép** thường chạy ngay lập tức. Việc thay đổi dữ liệu script vẫn cần được phê duyệt trừ khi tác nhân tự chạy công cụ của mình ở chế độ Bỏ qua kiểm tra quyền. Cuộc trò chuyện Direct API (trực tiếp qua API) luôn cần phê duyệt cho những thay đổi này. **Hỏi** tạm dừng để chờ quyết định của bạn trong cuộc trò chuyện. **Từ chối** là quyết định cuối cùng.
 
 `run_chats` kiểm soát việc bắt đầu, tiếp tục và dừng bất kỳ cuộc trò chuyện nào trong phạm vi. Chỉ đọc từ chối quyền này, Tiêu chuẩn hỏi và Đặc quyền cho phép. Các lệnh gọi liên quan đến cuộc trò chuyện con kiểm tra `run_child_chats` riêng. Việc theo dõi hoặc đọc một lượt bằng `watch_turns` hoặc `get_turn` yêu cầu `read_chats` ngay cả với cuộc trò chuyện con trực tiếp.
 

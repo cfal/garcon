@@ -1,3 +1,4 @@
+import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import type { Page } from 'playwright';
@@ -6,12 +7,11 @@ import type {
   PreamblesMutationResponse,
   PreamblesSnapshot,
 } from '../../../contract/preambles.js';
-import type { SnippetsMutationResponse } from '../../../contract/snippets.js';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { openPreambles, waitForDialogAnimations } from '../../support/preamble-dialog.js';
 
-const AMP_TITLE = 'Script: garcon-amp';
-const SCRIPT_SHORT_NAME_PLACEHOLDER = 'review_context';
+const AMP_TITLE = 'garcon-amp';
+const SCRIPT_SHORT_NAME_PLACEHOLDER = 'review';
 
 function pythonSource(name: string, description?: string): string {
   const desc = description ? `\ndescription="${description}",` : '';
@@ -48,29 +48,20 @@ async function addOwnScript(
   return created;
 }
 
-async function addSnippet(fixture: ChromiumFixture, shortName: string, template: string): Promise<void> {
-  const { client } = fixture.integration;
-  const snapshot = await client.get<{ revision: number }>('/api/v1/snippets');
-  await client.post<SnippetsMutationResponse>('/api/v1/snippets', {
-    expectedRevision: snapshot.revision,
-    snippet: { shortName, template, defaultArguments: '' },
-  });
-}
-
 async function fetchCatalog(fixture: ChromiumFixture): Promise<PreamblesSnapshot> {
   return fixture.integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
 }
 
-async function openEditorSettings(page: Page, title: string, expectField = true): Promise<void> {
+async function openEditorSettings(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: `Edit ${title}`, exact: true }).click();
-  await page.getByRole('heading', { name: 'Edit Preamble' }).waitFor();
+  await page.getByRole('heading', { name: 'Edit prompt or script' }).waitFor();
   await page.getByRole('tab', { name: 'Settings', exact: true }).click();
-  if (expectField) await page.locator('#preamble-snippet-short-name').waitFor();
+  await page.locator('#preamble-snippet-short-name').waitFor();
 }
 
 async function backToList(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Back to preambles' }).click();
-  await page.getByRole('button', { name: 'Restore built-in preambles' }).waitFor();
+  await page.getByRole('button', { name: 'Back to prompts and scripts' }).click();
+  await page.getByRole('button', { name: 'Restore built-in' }).waitFor();
 }
 
 async function saveEditor(page: Page): Promise<void> {
@@ -115,8 +106,7 @@ test('covers script short names end to end in one browser session', async () => 
       const { dialog } = await openPreambles(page, integration.garcon.baseUrl);
       const ampRow = dialog.getByRole('button', { name: `Edit ${AMP_TITLE}`, exact: true });
       await ampRow.waitFor();
-      await browserExpect(ampRow.locator('span.font-mono')).toHaveText('amp');
-      await browserExpect(ampRow.locator('[data-slot="preamble-built-in"]')).toBeVisible();
+      await browserExpect(ampRow.locator('..').locator('span.font-mono')).toHaveText('/s amp');
 
       await openEditorSettings(page, AMP_TITLE);
       const field = page.locator('#preamble-snippet-short-name');
@@ -124,7 +114,7 @@ test('covers script short names end to end in one browser session', async () => 
       const footer = page.locator('footer');
       await browserExpect(field).toHaveValue('amp');
       await browserExpect(field).toHaveAttribute('placeholder', SCRIPT_SHORT_NAME_PLACEHOLDER);
-      await browserExpect(help).toContainText('to add this script');
+      await browserExpect(help).toContainText('Type /s amp');
       await browserExpect(help).not.toContainText('insert this text');
       await browserExpect(footer).not.toContainText('Saving makes this yours');
 
@@ -138,11 +128,11 @@ test('covers script short names end to end in one browser session', async () => 
       expect(amp.snippetShortName).toBe('zebra_quokka');
 
       await backToList(page);
-      const filter = dialog.getByPlaceholder('Filter by title, text, or project path');
+      const filter = dialog.getByPlaceholder('Search name, text or project');
       await filter.fill('zebra_quokka');
       await browserExpect(ampRow).toBeVisible();
-      await browserExpect(ampRow.locator('span.font-mono')).toHaveText('zebra_quokka');
-      await browserExpect(dialog.getByRole('button', { name: 'Edit Script: garcon-ticket', exact: true })).toHaveCount(0);
+      await browserExpect(ampRow.locator('..').locator('span.font-mono')).toHaveText('/s zebra_quokka');
+      await browserExpect(dialog.getByRole('button', { name: 'Edit garcon-ticket', exact: true })).toHaveCount(0);
 
       await openEditorSettings(page, AMP_TITLE);
       await browserExpect(field).toHaveValue('zebra_quokka');
@@ -158,16 +148,10 @@ test('covers script short names end to end in one browser session', async () => 
       const reopened = await openPreambles(page, integration.garcon.baseUrl);
       const ampRowAfter = reopened.dialog.getByRole('button', { name: `Edit ${AMP_TITLE}`, exact: true });
       await ampRowAfter.waitFor();
-      await browserExpect(ampRowAfter.locator('span.font-mono')).toHaveCount(0);
-      await browserExpect(ampRowAfter.locator('[data-slot="preamble-built-in"]')).toBeVisible();
+      await browserExpect(ampRowAfter.locator('..').locator('span.font-mono')).toHaveCount(0);
       await openEditorSettings(page, AMP_TITLE);
       await browserExpect(field).toHaveValue('');
       await browserExpect(field).toHaveAttribute('placeholder', SCRIPT_SHORT_NAME_PLACEHOLDER);
-      await backToList(page);
-
-      await openEditorSettings(page, 'Script: all calls', false);
-      await browserExpect(page.locator('#preamble-snippet-short-name')).toHaveCount(0);
-      await browserExpect(page.locator('label[for="preamble-snippet-short-name"]')).toHaveCount(0);
       await backToList(page);
       fixture.assertNoBrowserErrors();
     }
@@ -178,15 +162,9 @@ test('covers script short names end to end in one browser session', async () => 
       await openEditorSettings(page, AMP_TITLE);
       const field = page.locator('#preamble-snippet-short-name');
       await field.fill('task');
-      await fixture.withExpectedConsoleErrors([/Failed to load resource: .* 409.*/], async () => {
-        const save = page.getByRole('button', { name: 'Save', exact: true });
-        await browserExpect(save).toBeEnabled();
-        await save.click();
-        const alert = page.getByRole('alert');
-        await browserExpect(alert).toBeVisible();
-        await browserExpect(alert).toContainText('already uses');
-        await browserExpect(alert).toContainText('Script: garcon-task');
-      });
+      await browserExpect(field).toHaveAttribute('aria-invalid', 'true');
+      await browserExpect(page.locator('#preamble-snippet-short-name-error')).toHaveText('The alias “task” is already taken.');
+      await browserExpect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
       const catalog = await fetchCatalog(fixture);
       expect(catalog.preambles.find((entry) => entry.title === AMP_TITLE)?.snippetShortName).toBeUndefined();
       await field.fill('amp');
@@ -210,12 +188,12 @@ test('covers script short names end to end in one browser session', async () => 
       await composer.fill('/s TASK');
       await composer.press('Enter');
       await browserExpect(chips).toHaveCount(2);
-      await browserExpect(chips.nth(1).locator('span.max-w-48')).toHaveText('Script: garcon-task');
-      await browserExpect(chips.nth(1).locator('span.max-w-48')).toHaveAttribute('title', 'Script: garcon-task');
+      await browserExpect(chips.nth(1).locator('span.max-w-48')).toHaveText('garcon-task');
+      await browserExpect(chips.nth(1).locator('span.max-w-48')).toHaveAttribute('title', 'garcon-task');
       await browserExpect(composer).toHaveValue('');
 
-      const palette = page.getByRole('dialog', { name: 'Insert Snippet' });
-      const search = palette.getByRole('combobox', { name: 'Search snippets' });
+      const palette = page.getByRole('dialog', { name: 'Add to message' });
+      const search = palette.getByRole('combobox', { name: 'Search' });
       await composer.fill('/s garcon-amp');
       await fixture.withExpectedConsoleErrors([/Failed to load resource: .* 404.*/], async () => {
         await composer.press('Enter');
@@ -223,10 +201,10 @@ test('covers script short names end to end in one browser session', async () => 
         await browserExpect(search).toHaveValue('garcon-amp');
       });
       await browserExpect(chips).toHaveCount(2);
-      const ampOption = palette.getByRole('option', { name: /^amp\b/ });
+      const ampOption = palette.getByRole('option', { name: /^(?:Prompt|Script) amp\b/ });
       await browserExpect(ampOption).toBeVisible();
       await browserExpect(ampOption.locator('span.block.truncate.text-xs')).toHaveText(
-        'Script: garcon-amp · Oracle, Finder, Librarian, and Reporter specialists in delegated Garcon chats.',
+        'garcon-amp · Oracle, Finder, Librarian, and Reporter specialists in delegated Garcon chats.',
       );
       await ampOption.click();
       await palette.waitFor({ state: 'detached' });
@@ -236,8 +214,8 @@ test('covers script short names end to end in one browser session', async () => 
       await browserExpect(composer).toHaveValue('');
 
       await openNewChatComposer(fixture);
-      await page.getByRole('button', { name: 'Edit preambles', exact: true }).click();
-      const picker = page.getByRole('dialog', { name: 'Chat preambles' });
+      await page.getByRole('button', { name: 'Change prompts and scripts', exact: true }).click();
+      const picker = page.getByRole('dialog', { name: 'Prompts & scripts in this chat' });
       await picker.waitFor();
       await waitForDialogAnimations(picker);
       const rowTitles = await picker.locator('[data-slot="chat-preamble-selection-row-title"]').allTextContents();
@@ -247,21 +225,21 @@ test('covers script short names end to end in one browser session', async () => 
 
     {
       const { page } = fixture;
-      await addSnippet(fixture, 'alpha_snip', 'Alpha snippet template');
-      await addSnippet(fixture, 'zulu_snip', 'Zulu snippet template');
+      await addLibraryPrompt(fixture.integration.client, 'alpha_snip', 'Alpha snippet template');
+      await addLibraryPrompt(fixture.integration.client, 'zulu_snip', 'Zulu snippet template');
       await addOwnScript(fixture, 'Beta own script', 'beta_own');
       await addOwnScript(fixture, 'Plain helper script', undefined, 'Plain description without name');
       const composer = await openDirectChat(fixture);
 
       await composer.pressSequentially(';;');
-      const palette = page.getByRole('dialog', { name: 'Insert Snippet' });
+      const palette = page.getByRole('dialog', { name: 'Add to message' });
       await palette.waitFor();
-      const search = palette.getByRole('combobox', { name: 'Search snippets' });
-      const ampOption = palette.getByRole('option', { name: /^amp\b/ });
+      const search = palette.getByRole('combobox', { name: 'Search' });
+      const ampOption = palette.getByRole('option', { name: /^(?:Prompt|Script) amp\b/ });
       await ampOption.waitFor();
 
-      await browserExpect(palette.getByRole('option', { name: /^alpha_snip\b/ })).toBeVisible();
-      await browserExpect(palette.getByRole('option', { name: /^Plain helper script\b/ })).toBeVisible();
+      await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) alpha_snip\b/ })).toBeVisible();
+      await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) Plain helper script\b/ })).toBeVisible();
       const labels = await palette.getByRole('option').evaluateAll((options) =>
         options.map((option) => option.querySelector('.font-medium')?.textContent ?? ''),
       );
@@ -270,15 +248,14 @@ test('covers script short names end to end in one browser session', async () => 
         if (index < 0) throw new Error(`Missing palette label ${label}: ${labels.join(', ')}`);
         return index;
       };
-      expect(at('alpha_snip')).toBeLessThan(at('amp'));
-      expect(at('amp')).toBeLessThan(at('beta_own'));
+      expect(at('alpha_snip')).toBeLessThan(at('beta_own'));
+      expect(at('zulu_snip')).toBeLessThan(at('amp'));
       expect(at('beta_own')).toBeLessThan(at('zulu_snip'));
       expect(at('amp')).toBeLessThan(at('captain'));
-      await browserExpect(ampOption.getByText('script', { exact: true })).toBeVisible();
-      await browserExpect(ampOption.locator('svg.lucide-code')).toHaveCount(1);
+      await browserExpect(ampOption.getByRole('img', { name: 'Script' })).toBeVisible();
       const ampDetail = ampOption.locator('span.block.truncate.text-xs');
       await browserExpect(ampDetail).toHaveText(
-        'Script: garcon-amp · Oracle, Finder, Librarian, and Reporter specialists in delegated Garcon chats.',
+        'garcon-amp · Oracle, Finder, Librarian, and Reporter specialists in delegated Garcon chats.',
       );
       const detailStyle = await ampDetail.evaluate((el) => {
         const st = getComputedStyle(el);
@@ -286,16 +263,16 @@ test('covers script short names end to end in one browser session', async () => 
       });
       expect(detailStyle).toEqual({ whiteSpace: 'nowrap', textOverflow: 'ellipsis' });
       await browserExpect(
-        palette.getByRole('option', { name: /^Plain helper script\b/ }).locator('span.block.truncate.text-xs'),
+        palette.getByRole('option', { name: /^(?:Prompt|Script) Plain helper script\b/ }).locator('span.block.truncate.text-xs'),
       ).toHaveText('Plain description without name');
 
-      const namelessOption = palette.getByRole('option', { name: /^Plain helper script\b/ });
-      await browserExpect(namelessOption.getByText('script', { exact: true })).toBeVisible();
+      const namelessOption = palette.getByRole('option', { name: /^(?:Prompt|Script) Plain helper script\b/ });
+      await browserExpect(namelessOption.getByRole('img', { name: 'Script' })).toBeVisible();
 
       await search.fill('Oracle, Finder');
       await browserExpect(ampOption).toBeVisible();
       await search.fill('Beta own');
-      await browserExpect(palette.getByRole('option', { name: /^beta_own\b/ })).toBeVisible();
+      await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) beta_own\b/ })).toBeVisible();
       await search.fill('Plain helper');
       await browserExpect(namelessOption).toBeVisible();
 

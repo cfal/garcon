@@ -71,6 +71,7 @@ fn preamble(at: &str, id: String, title: String, content: String) -> Preamble {
             enabled: true,
             title,
             snippet_short_name: None,
+            default_arguments: None,
             content,
             scope: PreambleScope::Global,
             agent_ids: Vec::new(),

@@ -31,7 +31,8 @@ use crate::{
 
 pub const LIST_RESOURCES: &[&str] = &[
     "agents",
-    "preambles",
+    "prompts",
+    "scripts",
     "providers",
     "endpoints",
     "models",
@@ -317,8 +318,10 @@ pub async fn run_catalog_query(
     output: &mut CliOutput<impl Write, impl Write>,
     signal: Option<&CancellationToken>,
 ) -> Result<(), GarconClientError> {
-    let data = if command.resource == "preambles" {
-        client.get_preambles(signal).await?
+    let data = if matches!(command.resource.as_str(), "prompts" | "scripts") {
+        client
+            .get_preambles(crate::client::LibraryQuery::List(&command.resource), signal)
+            .await?
     } else {
         let agent_id = if command.resource == "models" {
             command.agent_id.as_deref()

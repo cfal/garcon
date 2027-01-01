@@ -5,6 +5,7 @@ pub(crate) mod schedule_responses;
 
 mod browser;
 mod catalog;
+pub use catalog::LibraryQuery;
 mod chat_commands;
 mod chat_metadata;
 mod chat_reads;

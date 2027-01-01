@@ -41,7 +41,7 @@ Proxy tùy chỉnh dùng CONNECT cho đích HTTPS. Bỏ thông tin xác thực v
 
 Trò chuyện trực tiếp tắt theo mặc định. Bật **Cài đặt > Ứng dụng > Hành vi > Cho phép trò chuyện trực tiếp** để hội thoại chỉ với mô hình qua Anthropic Messages, OpenAI Responses hoặc Chat Completions. Cuộc trò chuyện trực tiếp vẫn giữ liên kết với dự án và có thể nhận ngữ cảnh được cung cấp rõ ràng, nhưng không có công cụ hệ thống tệp của tác nhân lập trình.
 
-Nhắc tệp, chỉ dẫn mở đầu và tin nhắn vẫn có thể gửi nội dung dự án đến mô hình. Hãy dùng tích hợp tác nhân khi tác vụ cần thực thi công cụ.
+Lượt nhắc tệp, prompt, script và tin nhắn vẫn có thể gửi nội dung dự án đến mô hình. Hãy dùng tích hợp tác nhân khi tác vụ cần thực thi công cụ.
 
 ## Cửa sổ ngữ cảnh Claude {#claude-context-windows}
 

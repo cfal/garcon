@@ -22,10 +22,36 @@ fn string_fields(value: &Value, fields: &[&str]) -> Vec<String> {
         .collect()
 }
 
-fn preamble_scope_label(preamble: &Value) -> String {
-    let scope = &preamble["scope"];
+fn automatic_label(entry: &Value) -> String {
+    let list = |value: &Value| {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let filter = &entry["tagFilter"];
+    let tags = list(&filter["tags"])
+        .iter()
+        .map(|tag| format!("tag:{tag}"))
+        .collect::<Vec<_>>()
+        .join(if filter["mode"] == "all" { " + " } else { ", " });
+    [
+        scope_places(&entry["scope"]),
+        list(&entry["agentIds"]).join(", "),
+        tags,
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("; ")
+}
+
+fn scope_places(scope: &Value) -> String {
     if scope["type"] == "global" {
-        return "global".into();
+        return "all projects".into();
     }
     scope["rules"]
         .as_array()
@@ -67,26 +93,49 @@ pub fn format_catalog_query_result(
                 string_fields(agent, &["id", "label", "defaultModel"])
             }),
         ),
-        "preambles" => (
-            headings(&["ID", "TITLE", "ENABLED", "SCOPE"]),
-            rows(payload, "preambles", |preamble| {
-                vec![
-                    field(preamble, "id").into(),
-                    field(preamble, "title").into(),
-                    if payload["textErrors"].get(field(preamble, "id")).is_some()
-                        || payload["scriptErrors"].get(field(preamble, "id")).is_some()
-                    {
-                        "unavailable"
-                    } else if preamble["enabled"] == true {
-                        "yes"
-                    } else {
-                        "no"
+        "prompts" | "scripts" => {
+            let scripts = resource == "scripts";
+            let headers = if scripts {
+                headings(&["ALIAS", "AUTOMATIC", "GROUPS", "TITLE", "ABOUT"])
+            } else {
+                headings(&["ALIAS", "AUTOMATIC", "TITLE", "ABOUT"])
+            };
+            (
+                headers,
+                rows(payload, resource, |entry| {
+                    let mut row = vec![
+                        entry["alias"]
+                            .as_str()
+                            .unwrap_or_else(|| field(entry, "id"))
+                            .to_owned(),
+                        if entry["automatic"] == true {
+                            automatic_label(entry)
+                        } else {
+                            "-".into()
+                        },
+                    ];
+                    if scripts {
+                        row.push(
+                            entry["groups"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .filter(|group| *group != "default")
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        );
                     }
-                    .into(),
-                    preamble_scope_label(preamble),
-                ]
-            }),
-        ),
+                    row.push(field(entry, "title").into());
+                    row.push(if entry["error"].is_null() {
+                        field(entry, "about").into()
+                    } else {
+                        "unavailable".into()
+                    });
+                    row
+                }),
+            )
+        }
         "providers" => (
             headings(&["PROVIDER", "LABEL", "ENDPOINTS"]),
             rows(payload, "providers", |provider| {
@@ -167,17 +216,28 @@ mod tests {
 
     #[test]
     fn a_preamble_whose_script_no_longer_works_is_listed_as_unavailable() {
-        let preamble = |id: &str, title: &str| json!({"id":id, "title":title, "enabled":true, "scope":{"type":"global"}});
-        let payload = json!({
-            "revision": 1,
-            "preambles": [preamble("a", "Old team"), preamble("b", "Text"),preamble("c","Broken")],
-            "textErrors":{"c":"Missing file"},
-            "scriptErrors": {"a": "Line 3: Unsupported call removed_call"},
-        });
-        let table = format_catalog_query_result("preambles", &payload, false).unwrap();
+        let payload = json!({"revision": 1, "prompts": [
+            {"id":"a","title":"Old team","error":"Line 3: Unsupported call removed_call"},
+            {"id":"b","title":"Text","automatic":true,"scope":{"type":"global"}},
+            {"id":"c","title":"Broken","error":"Missing file"}
+        ]});
+        let table = format_catalog_query_result("prompts", &payload, false).unwrap();
         let row = |title: &str| table.lines().find(|line| line.contains(title)).unwrap();
         assert!(row("Old team").contains("unavailable"), "{table}");
         assert!(row("Broken").contains("unavailable"), "{table}");
-        assert!(row("Text").contains("yes"), "{table}");
+        assert!(row("Text").contains("all projects"), "{table}");
+    }
+
+    #[test]
+    fn automatic_names_places_agents_and_tags() {
+        let entry = json!({
+            "scope":{"type":"project-paths","rules":[
+                {"projectPath":"/work/site","includeNested":true},{"projectPath":"/work/docs"}]},
+            "agentIds":["claude","codex"],"tagFilter":{"mode":"all","tags":["draft","web"]},
+        });
+        assert_eq!(
+            automatic_label(&entry),
+            "/work/site/**, /work/docs; claude, codex; tag:draft + tag:web"
+        );
     }
 }

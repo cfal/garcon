@@ -15,7 +15,7 @@ Project is an editable grouping label, not a filesystem boundary. The suggested 
 
 ## Start a chat from a ticket
 
-**New chat from ticket** opens the normal New Chat dialog with an editable prompt. **Create & open chat** saves the new ticket first, then opens that dialog. Choose the executor, directory/worktree, agent, model, permissions and preambles before starting.
+**New chat from ticket** opens the normal New Chat dialog with an editable prompt. **Create & open chat** saves the new ticket first, then opens that dialog. Choose the executor, directory/worktree, agent, model, permissions, prompts, and scripts before starting.
 
 Opening or starting a chat does not assign the ticket or change status. Canceling New Chat leaves the ticket unchanged. With [Garcon Script](/garcon-script/), an assistant can call `tickets.read(ticket_id)` and pass the returned revision to `tickets.claim(ticket_id, expected_revision)`. Reading and writing have separate rules. If the revision changed, read again before deciding whether to claim.
 

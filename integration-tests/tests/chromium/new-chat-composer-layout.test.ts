@@ -102,7 +102,7 @@ describe("Chromium New Chat composer layout", () => {
         const addTrigger = bottomBar.getByRole("button", { name: "More composer actions" });
         await addTrigger.click();
         const addMenu = fixture.page.getByRole("menu");
-        for (const name of [/Add image/, /Snippets/, /Open expanded composer/, /Refine prompt/]) {
+        for (const name of [/Add image/, /Add to message/, /Open expanded composer/, /Refine prompt/]) {
           await addMenu.getByRole("menuitem", { name }).waitFor();
         }
         const menuBox = await bounds(addMenu);

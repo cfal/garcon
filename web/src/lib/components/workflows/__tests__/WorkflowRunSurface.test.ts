@@ -667,7 +667,6 @@ describe('WorkflowRunSurface', () => {
 			preambleSelections: { publish: vi.fn() },
 			remoteSettings: { applySnapshot: vi.fn() },
 			scheduledPrompts: { refreshIfLoaded: vi.fn() },
-			snippets: { refreshIfLoaded: vi.fn() },
 			ticketsInvalidations: { publish: vi.fn() },
 			chatSessions: sessions,
 			workflows: { invalidate: vi.fn() },

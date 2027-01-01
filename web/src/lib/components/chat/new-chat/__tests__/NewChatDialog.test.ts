@@ -4,7 +4,6 @@ import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-setting
 import type { RefinePromptResponse } from '$shared/prompt-refinement';
 import * as refinementApi from '$lib/api/prompt-refinement';
 import * as settingsApi from '$lib/api/settings';
-import * as snippetsApi from '$lib/api/snippets';
 import * as navigation from '$lib/chat/actions/chat-navigation.js';
 import * as clientChatId from '$shared/client-chat-id';
 import NewChatDialogTestHost from './NewChatDialogTestHost.svelte';
@@ -47,9 +46,9 @@ vi.mock('$lib/api/prompt-refinement', async (importOriginal) => {
 	return { ...actual, refinePrompt: vi.fn() };
 });
 
-vi.mock('$lib/api/snippets', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api/snippets')>();
-	return { ...actual, expandSnippet: vi.fn() };
+vi.mock('$lib/api/preamble-expansion', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/preamble-expansion')>();
+	return { ...actual, expandPreamble: vi.fn() };
 });
 
 vi.mock('$lib/chat/actions/chat-navigation.js', () => ({ gotoChat: vi.fn() }));
@@ -91,7 +90,6 @@ describe('NewChatDialog', () => {
 		localStorage.clear();
 		resetPromptEditorStub();
 		vi.mocked(refinementApi.refinePrompt).mockReset();
-		vi.mocked(snippetsApi.expandSnippet).mockReset();
 		vi.unstubAllGlobals();
 		vi.clearAllMocks();
 	});
@@ -207,23 +205,10 @@ describe('NewChatDialog', () => {
 		expect(sessions.byId[existing.id]).toEqual(existing);
 	});
 
-	it.each([undefined, scheduledSeed])('retains one prospective ID through snippet expansion, reopen, and Start (seed: %j)', async initialSeed => {
+	it.each([undefined, scheduledSeed])('retains one prospective ID through prompt expansion, reopen, and Start (seed: %j)', async initialSeed => {
 		const onCreateDraft = vi.fn();
 		const shell = createAppShellStore();
 		const expectedId = initialSeed?.prospectiveChatId ?? '1787471053739199';
-		vi.mocked(snippetsApi.expandSnippet).mockImplementationOnce(async (request) => {
-			if (request.context.type !== 'new-chat') throw new Error('Expected new-chat context');
-			return {
-				success: true,
-				source: 'snippet',
-				sourceId: 'snippet-handoff',
-				sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-				shortName: 'handoff',
-				contextExecutorId: 'local',
-				contextProjectPath: request.context.projectPath,
-				expandedText: `Continue chat ${request.context.chatId}`,
-			};
-		});
 		render(NewChatDialogTestHost, {
 			shell, initialSeed,
 			snippetTemplate: 'Continue chat {{chat_id}}',
@@ -252,17 +237,6 @@ describe('NewChatDialog', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
 
 		await waitFor(() => expect(onCreateDraft).toHaveBeenCalledTimes(1));
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledWith(
-			expect.objectContaining({
-				context: {
-					type: 'new-chat',
-					executorId: 'local',
-					chatId: expectedId,
-					projectPath: initialSeed?.startup?.projectPath ?? '/workspace',
-				},
-			}),
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
-		);
 		expect(onCreateDraft).toHaveBeenCalledWith(
 			expect.objectContaining({
 				id: expectedId,

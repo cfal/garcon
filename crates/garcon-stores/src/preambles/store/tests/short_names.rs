@@ -1,8 +1,3 @@
-use crate::snippets::{
-    setup::initialize_snippet_and_preamble_stores,
-    short_name_coordinator::SnippetShortNameCoordinator,
-};
-
 use super::*;
 
 const AMP: &str = "93741e2a-fc84-47c3-a3d6-7cb9851919ad";
@@ -81,10 +76,10 @@ async fn full_catalog_reserves_even_disabled_and_broken_names_only_when_writable
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
         let path = root.path().join("preambles.json");
-        let mut rows: Vec<_> = (0..PREAMBLE_MAX_COUNT - bundled::definitions().len())
-            .map(|index| preamble(&format!("00000000-0000-4000-8000-{index:012}")))
+        let mut rows: Vec<_> = (0..PREAMBLE_CATALOG_MAX_COUNT - bundled::definitions().len())
+            .map(manual_preamble)
             .collect();
-        rows[0].definition.enabled = false;
+        rows[1].definition.enabled = true;
         rows[0].definition.snippet_short_name = Some("amp".into());
         rows[1].definition.snippet_short_name = Some("task".into());
         fs::write(
@@ -96,7 +91,7 @@ async fn full_catalog_reserves_even_disabled_and_broken_names_only_when_writable
         )
         .await
         .unwrap();
-        let open = || initialize_preamble_store(root.path(), &clock, None, Default::default());
+        let open = || initialize_preamble_store(root.path(), &clock, None);
         open().await.unwrap();
         as_version_three(&path).await;
         fs::remove_file(
@@ -114,13 +109,13 @@ async fn full_catalog_reserves_even_disabled_and_broken_names_only_when_writable
         assert_eq!(fs::read(&path).await.unwrap(), before);
         drop(failure);
         let store = open().await.unwrap();
-        assert_eq!(store.snapshot().preambles.len(), PREAMBLE_MAX_COUNT);
+        assert_eq!(store.snapshot().preambles.len(), PREAMBLE_CATALOG_MAX_COUNT);
         assert!(entry(&store, &rows[1].id).definition.unavailable());
         for (name, id) in [("amp", AMP), ("task", TASK)] {
             assert_eq!(entry(&store, id).definition.snippet_short_name, None);
-            assert!(!store.get_by_snippet_short_name(name).unwrap().built_in);
+            assert!(!entry(&store, &store.resolve_reference(name).unwrap()).built_in);
         }
-        assert!(store.get_by_snippet_short_name("agent").unwrap().built_in);
+        assert!(entry(&store, &store.resolve_reference("agent").unwrap()).built_in);
     })
     .await;
 }
@@ -132,15 +127,14 @@ async fn version_four_names_only_new_bundles() {
         let store = PreambleStore::open(root.path()).await.unwrap();
         let bundle = bundled::shipped_definition(AMP).unwrap();
         store
-            .install_bundled(std::slice::from_ref(bundle), 0, None, Default::default())
+            .install_bundled(std::slice::from_ref(bundle), 0, None)
             .await
             .unwrap();
         set_name(&store, None).await;
         drop(store);
-        let store =
-            initialize_preamble_store(root.path(), &ManualClock::new(0), None, Default::default())
-                .await
-                .unwrap();
+        let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
+            .await
+            .unwrap();
         assert_eq!(entry(&store, AMP).definition.snippet_short_name, None);
         assert_eq!(
             entry(&store, TASK).definition.snippet_short_name.as_deref(),
@@ -155,30 +149,29 @@ async fn old_catalog_assigns_free_names_once() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
-        let store = initialize_preamble_store(root.path(), &clock, None, Default::default())
+        let store = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
         drop(store);
         let path = root.path().join("preambles.json");
         as_version_three(&path).await;
         write_snippets(root.path(), &["task"]).await;
-        let ready = initialize_snippet_and_preamble_stores(root.path(), &clock, None)
+        let ready = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
+        assert_eq!(entry(&ready, TASK).definition.snippet_short_name, None);
         assert_eq!(
-            entry(&ready.preambles, TASK).definition.snippet_short_name,
-            None
-        );
-        assert_eq!(
-            ready.snippets.get_by_short_name("task").unwrap().id,
-            "own-task"
+            entry(&ready, &ready.resolve_reference("task").unwrap())
+                .definition
+                .title,
+            "task"
         );
         for bundle in bundled::definitions()
             .iter()
             .filter(|entry| entry.definition.script.is_some() && entry.id != TASK)
         {
             assert_eq!(
-                entry(&ready.preambles, &bundle.id)
+                entry(&ready, &bundle.id)
                     .definition
                     .snippet_short_name
                     .as_deref(),
@@ -186,10 +179,13 @@ async fn old_catalog_assigns_free_names_once() {
             );
         }
         let after = fs::read(&path).await.unwrap();
-        assert_eq!(ready.preambles.revision(), 2);
-        assert_eq!(json::from_slice::<Value>(&after).unwrap()["version"], 4);
+        assert_eq!(ready.revision(), 1);
+        assert_eq!(
+            json::from_slice::<Value>(&after).unwrap()["version"],
+            EXPECTED_VERSION
+        );
         drop(ready);
-        initialize_snippet_and_preamble_stores(root.path(), &clock, None)
+        initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
         assert_eq!(after, fs::read(path).await.unwrap());
@@ -202,26 +198,26 @@ async fn built_in_name_rename_clear_and_shipped_name_survive_restarts_and_update
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
-        let mut ready = initialize_snippet_and_preamble_stores(root.path(), &clock, None)
+        let mut ready = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
         assert_eq!(raw_entry(root.path(), AMP).await["snippetShortName"], "amp");
         for name in [Some("custom"), None, Some("amp")] {
-            set_name(&ready.preambles, name).await;
-            let saved = entry(&ready.preambles, AMP);
+            set_name(&ready, name).await;
+            let saved = entry(&ready, AMP);
             assert!(saved.built_in);
             assert_eq!(saved.definition.snippet_short_name.as_deref(), name);
             let row = raw_entry(root.path(), AMP).await;
             assert_eq!(row.get("snippetShortName"), name.map(Value::from).as_ref());
             let mut previous = saved.clone();
-            previous.definition.script = entry(&ready.preambles, TASK).definition.script;
+            previous.definition.script = entry(&ready, TASK).definition.script;
             assert!(bundled::mark_built_in(&mut previous));
             assert_eq!(previous, saved);
             drop(ready);
-            ready = initialize_snippet_and_preamble_stores(root.path(), &clock, None)
+            ready = initialize_preamble_store(root.path(), &clock, None)
                 .await
                 .unwrap();
-            assert_eq!(entry(&ready.preambles, AMP), saved);
+            assert_eq!(entry(&ready, AMP), saved);
         }
     })
     .await;
@@ -232,54 +228,38 @@ async fn restore_leaves_a_taken_name_unassigned_even_after_it_is_freed() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
-        let ready = initialize_snippet_and_preamble_stores(root.path(), &clock, None)
+        let ready = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
         ready
-            .preambles
-            .remove(AMP.into(), ready.preambles.revision(), no_references())
+            .remove(AMP.into(), ready.revision(), no_references())
             .await
             .unwrap();
-        drop(ready);
-        write_snippets(root.path(), &["amp"]).await;
-        let ready = initialize_snippet_and_preamble_stores(root.path(), &clock, None)
-            .await
-            .unwrap();
+        let mut own = preamble(LOCAL);
+        own.definition.snippet_short_name = Some("amp".into());
         ready
-            .preambles
-            .restore_bundled(
-                vec![AMP.into()],
-                0,
-                ready.preambles.revision(),
-                no_references(),
-                ready.snippets.short_names(),
-            )
+            .create(own, ready.revision(), no_references())
             .await
             .unwrap();
-        assert_eq!(
-            entry(&ready.preambles, AMP).definition.snippet_short_name,
-            None
-        );
+        restore(&ready, vec![AMP.into()], ready.revision())
+            .await
+            .unwrap();
+        assert_eq!(entry(&ready, AMP).definition.snippet_short_name, None);
         assert!(
             raw_entry(root.path(), AMP)
                 .await
                 .get("snippetShortName")
                 .is_none()
         );
-        let revision = ready.snippets.snapshot().revision;
         ready
-            .snippets
-            .remove("own-amp".into(), revision)
+            .remove(LOCAL.into(), ready.revision(), no_references())
             .await
             .unwrap();
         drop(ready);
-        let ready = initialize_snippet_and_preamble_stores(root.path(), &clock, None)
+        let ready = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
-        assert_eq!(
-            entry(&ready.preambles, AMP).definition.snippet_short_name,
-            None
-        );
+        assert_eq!(entry(&ready, AMP).definition.snippet_short_name, None);
     })
     .await;
 }
@@ -289,7 +269,7 @@ async fn own_script_name_survives_restart_and_explicit_clashes_are_refused() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
-        let store = initialize_preamble_store(root.path(), &clock, None, Default::default())
+        let store = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
         let mut own = preamble(LOCAL);
@@ -306,7 +286,7 @@ async fn own_script_name_survives_restart_and_explicit_clashes_are_refused() {
             .await
             .unwrap();
         drop(store);
-        let store = initialize_preamble_store(root.path(), &clock, None, Default::default())
+        let store = initialize_preamble_store(root.path(), &clock, None)
             .await
             .unwrap();
         assert_eq!(
@@ -325,23 +305,6 @@ async fn own_script_name_survives_restart_and_explicit_clashes_are_refused() {
             .await
             .unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::SNIPPET_NAME_CONFLICT);
-
-        let snippets = crate::snippets::store::SnippetStore::open(root.path())
-            .await
-            .unwrap();
-        let names = SnippetShortNameCoordinator::new(snippets, store.clone());
-        assert!(
-            names
-                .conflict_message("mine", None)
-                .unwrap()
-                .contains("Own script")
-        );
-        assert!(
-            names
-                .conflict_message("amp", None)
-                .unwrap()
-                .contains("Script: garcon-amp")
-        );
     })
     .await;
 }
@@ -350,10 +313,9 @@ async fn own_script_name_survives_restart_and_explicit_clashes_are_refused() {
 async fn all_calls_loses_its_name_on_update_and_restore() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let store =
-            initialize_preamble_store(root.path(), &ManualClock::new(0), None, Default::default())
-                .await
-                .unwrap();
+        let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
+            .await
+            .unwrap();
         let id = bundled::SCRIPT_PREAMBLE_ID;
         let mut definition = entry(&store, id).definition;
         definition.snippet_short_name = Some("calls".into());
@@ -366,7 +328,7 @@ async fn all_calls_loses_its_name_on_update_and_restore() {
             .await
             .unwrap();
         assert_eq!(entry(&store, id).definition.snippet_short_name, None);
-        assert!(store.expandable_snippet("calls").is_none());
+        assert!(store.resolve_reference("calls").is_none());
         definition.content = "Custom".into();
         update(&store, id, definition, 3, no_references())
             .await
@@ -375,7 +337,7 @@ async fn all_calls_loses_its_name_on_update_and_restore() {
             entry(&store, id).definition.snippet_short_name.as_deref(),
             Some("calls")
         );
-        assert!(store.expandable_snippet("calls").is_some());
+        assert!(store.resolve_reference("calls").is_some());
         restore(&store, vec![id.into()], 4).await.unwrap();
         assert_eq!(entry(&store, id).definition.snippet_short_name, None);
     })

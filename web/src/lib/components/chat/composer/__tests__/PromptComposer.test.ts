@@ -8,7 +8,7 @@ import {
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 import { ImageAttachmentState } from '$lib/chat/composer/image-attachment.svelte.js';
 import { chatDraftStorageKey } from '$lib/utils/local-persistence.js';
-import * as snippetsApi from '$lib/api/snippets';
+import * as snippetsApi from '$lib/api/preamble-expansion';
 import * as commandsApi from '$lib/api/commands.js';
 import * as filesApi from '$lib/api/files.js';
 import type { ProjectResolutionResponse, ProjectTarget } from '$shared/project-resolution';
@@ -16,7 +16,11 @@ import { ModelCatalogStore, type AgentMetadata } from '$lib/agents/model-catalog
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 import { NATIVE_KEYBOARD_EVENT } from '$lib/native/native-keyboard.js';
-
+async function openInsertWindow(label = 'Add to message'): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: label }));
+	const menuItem = screen.queryByRole('menuitem', { name: new RegExp(label) });
+	if (menuItem) await fireEvent.click(menuItem);
+}
 function conversationalCatalog(): ModelCatalogStore {
 	const catalog = new ModelCatalogStore();
 	catalog.forExecutor(remoteExecutor.id).agentMetadata.claude = {
@@ -32,9 +36,9 @@ function conversationalCatalog(): ModelCatalogStore {
 	return catalog;
 }
 
-vi.mock('$lib/api/snippets', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api/snippets')>();
-	return { ...actual, expandSnippet: vi.fn() };
+vi.mock('$lib/api/preamble-expansion', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/preamble-expansion')>();
+	return { ...actual, expandPreamble: vi.fn() };
 });
 
 vi.mock('$lib/components/prompt-editor/PromptEditor.svelte', async () => ({
@@ -429,7 +433,7 @@ describe('PromptComposer focus', () => {
 	afterEach(() => {
 		cleanup();
 		resetPromptEditorStub();
-		vi.mocked(snippetsApi.expandSnippet).mockReset();
+		vi.mocked(snippetsApi.expandPreamble).mockReset();
 		document.querySelector('[data-testid="outside-focus"]')?.remove();
 		delete window.__GARCON_NATIVE__;
 		localStorage.removeItem('composerHeight');
@@ -1013,9 +1017,9 @@ describe('PromptComposer focus', () => {
 		await fireEvent.keyDown(editor, { key: 'Escape' });
 		await waitFor(() => expect(document.activeElement).toBe(textarea));
 		expect(textarea.value).toBe(source);
-		expect(screen.queryByRole('option', { name: /^review/ })).toBeNull();
+		expect(screen.queryByRole('option', { name: /\breview\b/i })).toBeNull();
 		expect(screen.queryByRole('dialog')).toBeNull();
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
 	});
 
 	it('opens a live expanded editor and restores directional selection on Escape', async () => {
@@ -1829,8 +1833,10 @@ describe('PromptComposer focus', () => {
 		const overlay = screen.getByText('Drop files here').closest('[data-attachment-drop-overlay]');
 		expect(overlay?.classList.contains('pointer-events-none')).toBe(true);
 		expect(overlay?.getAttribute('data-slot')).toBe('composer-attachment-drop-overlay');
-		expect(screen.getByText('Drop files here').parentElement?.getAttribute('data-slot')).toBe('composer-attachment-drop-hint');
-		await fireEvent.drop(screen.getByRole('button', { name: 'Add to prompt' }), {
+		expect(screen.getByText('Drop files here').parentElement?.getAttribute('data-slot')).toBe(
+			'composer-attachment-drop-hint',
+		);
+		await fireEvent.drop(screen.getByRole('button', { name: 'Add to message' }), {
 			dataTransfer: transfer,
 		});
 		expect(screen.getByTestId('composer-attachment-count').textContent).toBe('2');
@@ -1898,7 +1904,7 @@ describe('PromptComposer focus', () => {
 
 		expect(input.disabled).toBe(false);
 		expect(screen.getByRole('button', { name: 'Queue message' })).toBeTruthy();
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Add to message' }));
 		const attachmentAction = screen.getByRole('menuitem', { name: /Add image/ });
 		expect(attachmentAction.hasAttribute('data-disabled')).toBe(false);
 
@@ -2481,12 +2487,10 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('expands /s for review and sends only on a second explicit submit', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
+		vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'Review the API in /workspace/project',
@@ -2510,9 +2514,9 @@ describe('PromptComposer focus', () => {
 		await waitFor(() => expect(textarea.value).toBe('Review the API in /workspace/project'));
 		expect(screen.getByText('notes.pdf')).toBeTruthy();
 		expect(onsubmit).not.toHaveBeenCalled();
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledWith(
+		expect(snippetsApi.expandPreamble).toHaveBeenCalledWith(
 			{
-				shortName: 'review',
+				id: expect.any(String),
 				arguments: { type: 'value', value: 'the API' },
 				context: { type: 'chat', chatId: 'chat-snippet-review' },
 			},
@@ -2523,49 +2527,28 @@ describe('PromptComposer focus', () => {
 		expect(onsubmit).toHaveBeenCalledTimes(1);
 	});
 
-	it('uses a new-chat expansion context for a local draft', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
-			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'draft expansion',
-		});
+	it('sends /snippet as literal text now that only /s is a command', async () => {
+		const onsubmit = vi.fn();
 		render(PromptComposerTestHost, {
-			selectedChatId: '1787471053739199',
-			selectedStatus: 'draft',
+			selectedChatId: 'chat-slash-snippet-gone',
+			selectedStatus: 'running',
+			onsubmit,
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/s review' } });
+		await fireEvent.input(textarea, { target: { value: '/snippet review literal words' } });
 
 		await fireEvent.keyDown(textarea, { key: 'Enter' });
 
-		await waitFor(() => expect(textarea.value).toBe('draft expansion'));
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledWith(
-			{
-				shortName: 'review',
-				arguments: { type: 'default' },
-				context: {
-					type: 'new-chat',
-					executorId: 'local',
-					chatId: '1787471053739199',
-					projectPath: '/workspace/project',
-				},
-			},
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
-		);
+		await waitFor(() => expect(onsubmit).toHaveBeenCalledOnce());
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
+		expect(textarea.value).toBe('/snippet review literal words');
 	});
 
-	it('distinguishes omitted slash arguments from an explicit empty value', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValue({
+	it('uses saved default when slash words omitted or whitespace-only and typed value otherwise', async () => {
+		vi.mocked(snippetsApi.expandPreamble).mockResolvedValue({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'expanded',
@@ -2579,33 +2562,37 @@ describe('PromptComposer focus', () => {
 		await fireEvent.input(textarea, { target: { value: '/s review' } });
 		await fireEvent.keyDown(textarea, { key: 'Enter' });
 		await waitFor(() => expect(textarea.value).toBe('expanded'));
-		await fireEvent.input(textarea, { target: { value: '/s review ' } });
+		await fireEvent.input(textarea, { target: { value: '/s review   ' } });
 		await fireEvent.keyDown(textarea, { key: 'Enter' });
 		await waitFor(() => expect(textarea.value).toBe('expanded'));
+		await fireEvent.input(textarea, { target: { value: '/s review typed words' } });
+		await fireEvent.keyDown(textarea, { key: 'Enter' });
+		await waitFor(() => expect(snippetsApi.expandPreamble).toHaveBeenCalledTimes(3));
 
-		expect(snippetsApi.expandSnippet).toHaveBeenNthCalledWith(
+		expect(snippetsApi.expandPreamble).toHaveBeenNthCalledWith(
 			1,
 			{
-				shortName: 'review',
+				id: expect.any(String),
 				arguments: { type: 'default' },
 				context: { type: 'chat', chatId: 'chat-snippet-default' },
 			},
 			expect.objectContaining({ signal: expect.any(AbortSignal) }),
 		);
-		expect(snippetsApi.expandSnippet).toHaveBeenNthCalledWith(
+		expect(snippetsApi.expandPreamble).toHaveBeenNthCalledWith(
 			2,
-			{
-				shortName: 'review',
-				arguments: { type: 'value', value: '' },
-				context: { type: 'chat', chatId: 'chat-snippet-default' },
-			},
+			expect.objectContaining({ arguments: { type: 'default' } }),
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		);
+		expect(snippetsApi.expandPreamble).toHaveBeenNthCalledWith(
+			3,
+			expect.objectContaining({ arguments: { type: 'value', value: 'typed words' } }),
 			expect.objectContaining({ signal: expect.any(AbortSignal) }),
 		);
 	});
 
 	it('keeps submission controls gated during expansion and Escape preserves the invocation', async () => {
-		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
-		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandPreamble>>>();
+		vi.mocked(snippetsApi.expandPreamble).mockReturnValueOnce(pending.promise);
 		const onsubmit = vi.fn();
 		const onSteerPreferredSubmit = vi.fn();
 		render(PromptComposerTestHost, {
@@ -2615,17 +2602,17 @@ describe('PromptComposer focus', () => {
 			onSteerPreferredSubmit,
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review cancellable' } });
+		await fireEvent.input(textarea, { target: { value: '/s review cancellable' } });
 		const send = screen.getByRole('button', { name: 'Send message' });
 		send.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 		expect(document.activeElement).toBe(textarea);
 
-		const pendingSend = await screen.findByRole('button', { name: 'Expanding snippet' });
+		const pendingSend = await screen.findByRole('button', { name: 'Adding prompt...' });
 		expect(textarea.readOnly).toBe(false);
 		expect(textarea.getAttribute('aria-busy')).toBe('true');
 		expect((pendingSend as HTMLButtonElement).disabled).toBe(true);
 		expect(
-			(screen.getByRole('button', { name: 'Add to prompt' }) as HTMLButtonElement).disabled,
+			(screen.getByRole('button', { name: 'Add to message' }) as HTMLButtonElement).disabled,
 		).toBe(true);
 		const pendingEnter = new KeyboardEvent('keydown', {
 			key: 'Enter',
@@ -2637,26 +2624,24 @@ describe('PromptComposer focus', () => {
 		await fireEvent.click(pendingSend);
 		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
 		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledOnce();
+		expect(snippetsApi.expandPreamble).toHaveBeenCalledOnce();
 
 		await fireEvent.keyDown(textarea, { key: 'Escape' });
-		expect(textarea.value).toBe('/snippet review cancellable');
+		expect(textarea.value).toBe('/s review cancellable');
 		expect(textarea.readOnly).toBe(false);
 		expect(onsubmit).not.toHaveBeenCalled();
 
 		pending.resolve({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'must not apply',
 		});
 		await pending.promise;
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(textarea.value).toBe('/snippet review cancellable');
+		expect(textarea.value).toBe('/s review cancellable');
 	});
 
 	it('does not trigger project resolution during snippet expansion or local fast-path insertion', async () => {
@@ -2664,12 +2649,10 @@ describe('PromptComposer focus', () => {
 			target,
 			resolution: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
 		}));
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
+		vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'Server expanded /workspace/project',
@@ -2680,11 +2663,11 @@ describe('PromptComposer focus', () => {
 			fetchProjectResolution,
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review fallback' } });
+		await fireEvent.input(textarea, { target: { value: '/s review fallback' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
 		await waitFor(() => expect(textarea.value).toBe('Server expanded /workspace/project'));
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledOnce();
+		expect(snippetsApi.expandPreamble).toHaveBeenCalledOnce();
 		expect(fetchProjectResolution).not.toHaveBeenCalled();
 	});
 
@@ -2702,7 +2685,7 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await inputAtCaret(textarea, 'Before ;;review after', 'Before ;;review'.length);
-		await fireEvent.click(await screen.findByRole('option', { name: /^review\b/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
 		await fireEvent.keyDown(await screen.findByRole('textbox', { name: 'Arguments' }), {
 			key: 'Enter',
 		});
@@ -2713,16 +2696,14 @@ describe('PromptComposer focus', () => {
 		await fireEvent.input(textarea, { target: { value: '/s review custom' } });
 		await fireEvent.keyDown(textarea, { key: 'Enter' });
 
-		await waitFor(() =>
-			expect(textarea.value).toBe('Review custom for chat-local-fast-path'),
-		);
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+		await waitFor(() => expect(textarea.value).toBe('Review custom for chat-local-fast-path'));
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
 		expect(fetchProjectResolution).not.toHaveBeenCalled();
 	});
 
 	it('lets another composer control cancel a pending expansion with Escape', async () => {
-		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
-		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandPreamble>>>();
+		vi.mocked(snippetsApi.expandPreamble).mockReturnValueOnce(pending.promise);
 		const onsubmit = vi.fn();
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-control-cancel',
@@ -2730,9 +2711,9 @@ describe('PromptComposer focus', () => {
 			onsubmit,
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review cancellable' } });
+		await fireEvent.input(textarea, { target: { value: '/s review cancellable' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-		await screen.findByRole('button', { name: 'Expanding snippet' });
+		await screen.findByRole('button', { name: 'Adding prompt...' });
 
 		const permissionButton = screen.getByRole('button', { name: 'Permission mode: Default' });
 		expect(permissionButton).toBeTruthy();
@@ -2740,15 +2721,13 @@ describe('PromptComposer focus', () => {
 		permissionButton.focus();
 		await fireEvent.keyDown(permissionButton, { key: 'Escape' });
 
-		expect(textarea.value).toBe('/snippet review cancellable');
+		expect(textarea.value).toBe('/s review cancellable');
 		expect(textarea.readOnly).toBe(false);
 		expect(onsubmit).not.toHaveBeenCalled();
 		pending.resolve({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'must not apply',
@@ -2756,59 +2735,57 @@ describe('PromptComposer focus', () => {
 
 		await pending.promise;
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(textarea.value).toBe('/snippet review cancellable');
+		expect(textarea.value).toBe('/s review cancellable');
 	});
 
-	it.each(['conversation', 'literal'] as const)('inserts a menu-selected snippet into a %s draft without sending', async (executionPolicy) => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
-			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'EXPANDED',
-		});
-		const onsubmit = vi.fn();
-		render(PromptComposerTestHost, {
-			selectedChatId: 'chat-snippet-insert',
-			executionPolicy,
-			selectedStatus: 'running',
-			snippetDefaultArguments: 'the API',
-			onsubmit,
-		});
-		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: 'Before replace after' } });
-		textarea.setSelectionRange(7, 14);
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await screen.findByRole('option', { name: /^review/ });
-		expect(Boolean(screen.queryByText('Tip: type ;; while composing to open this palette')))
-			.toBe(executionPolicy === 'conversation');
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
-		const argumentsInput = (await screen.findByRole('textbox', {
-			name: 'Arguments',
-		})) as HTMLTextAreaElement;
-		expect(argumentsInput.value).toBe('the API');
-		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
+	it.each(['conversation', 'literal'] as const)(
+		'inserts a menu-selected prompt into a %s draft without sending',
+		async (executionPolicy) => {
+			vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
+				success: true,
+				sourceId: '00000000-0000-4000-8000-0000000000a1',
+				sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
+				contextExecutorId: 'local',
+				contextProjectPath: '/workspace/project',
+				expandedText: 'EXPANDED',
+			});
+			const onsubmit = vi.fn();
+			render(PromptComposerTestHost, {
+				selectedChatId: 'chat-snippet-insert',
+				executionPolicy,
+				selectedStatus: 'running',
+				snippetDefaultArguments: 'the API',
+				onsubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Before replace after' } });
+			textarea.setSelectionRange(7, 14);
+			const label = executionPolicy === 'conversation' ? 'Add to message' : 'Add a prompt';
+			await openInsertWindow(label);
+			expect(screen.getByRole('dialog', { name: label })).toBeTruthy();
+			await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
+			const argumentsInput = (await screen.findByRole('textbox', {
+				name: 'Arguments',
+			})) as HTMLInputElement;
+			expect(argumentsInput.value).toBe('the API');
+			await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
 
-		await waitFor(() => expect(textarea.value).toBe('Before EXPANDED after'));
-		expect(textarea.selectionStart).toBe('Before EXPANDED'.length);
-		expect(onsubmit).not.toHaveBeenCalled();
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledWith(
-			{
-				shortName: 'review',
-				arguments: { type: 'value', value: 'the API' },
-				context: { type: 'chat', chatId: 'chat-snippet-insert' },
-			},
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
-		);
-	});
+			await waitFor(() => expect(textarea.value).toBe('Before EXPANDED after'));
+			expect(textarea.selectionStart).toBe('Before EXPANDED'.length);
+			expect(onsubmit).not.toHaveBeenCalled();
+			expect(snippetsApi.expandPreamble).toHaveBeenCalledWith(
+				expect.objectContaining({
+					id: expect.any(String),
+					arguments: { type: 'value', value: 'the API' },
+				}),
+				expect.objectContaining({ signal: expect.any(AbortSignal) }),
+			);
+		},
+	);
 
 	it('keeps focus and accepts user edits while a menu expansion is pending', async () => {
-		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
-		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandPreamble>>>();
+		vi.mocked(snippetsApi.expandPreamble).mockReturnValueOnce(pending.promise);
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-edit-during-expansion',
 			selectedStatus: 'running',
@@ -2817,22 +2794,19 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Original draft' } });
 		textarea.focus();
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		const option = await screen.findByRole('option', { name: /^review/ });
+		await openInsertWindow('Add to message');
+		const option = await screen.findByRole('option', { name: /\breview\b/i });
 
 		option.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 		expect(document.activeElement).toBe(textarea);
-		await screen.findByRole('button', { name: 'Expanding snippet' });
+		await screen.findByRole('button', { name: 'Adding prompt...' });
 		expect(textarea.readOnly).toBe(false);
 
 		await fireEvent.input(textarea, { target: { value: 'User edit wins' } });
 		pending.resolve({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'must not apply',
@@ -2844,8 +2818,8 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('accepts a dropped attachment and cancels a pending menu expansion', async () => {
-		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
-		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandPreamble>>>();
+		vi.mocked(snippetsApi.expandPreamble).mockReturnValueOnce(pending.promise);
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-attachment-during-expansion',
 			selectedStatus: 'running',
@@ -2853,11 +2827,10 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Original draft' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
-		await screen.findByRole('button', { name: 'Expanding snippet' });
-		await waitFor(() => expect(snippetsApi.expandSnippet).toHaveBeenCalledOnce());
+		await openInsertWindow('Add to message');
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
+		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await waitFor(() => expect(snippetsApi.expandPreamble).toHaveBeenCalledOnce());
 
 		const attachment = new File(['image'], 'dropped.png', { type: 'image/png' });
 		const transfer = new DataTransfer();
@@ -2867,14 +2840,12 @@ describe('PromptComposer focus', () => {
 		await fireEvent.drop(dropTarget, { dataTransfer: transfer });
 
 		expect(screen.getByTestId('composer-attachment-count').textContent).toBe('1');
-		const expansionOptions = vi.mocked(snippetsApi.expandSnippet).mock.calls[0]?.[1];
+		const expansionOptions = vi.mocked(snippetsApi.expandPreamble).mock.calls[0]?.[1];
 		expect(expansionOptions?.signal?.aborted).toBe(true);
 		pending.resolve({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'must not apply',
@@ -2885,46 +2856,7 @@ describe('PromptComposer focus', () => {
 		expect(textarea.value).toBe('Original draft');
 	});
 
-	it('opens from an inline trigger and replaces only the captured span', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
-			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'EXPANDED',
-		});
-		render(PromptComposerTestHost, {
-			selectedChatId: 'chat-inline-snippet',
-			selectedStatus: 'running',
-			snippetTemplate: 'Expanded {{project_path}}',
-		});
-		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		const source = 'Before ;;review after';
-		const triggerEnd = 'Before ;;review'.length;
-
-		await inputAtCaret(textarea, source, triggerEnd);
-		const search = (await screen.findByRole('combobox', {
-			name: 'Search snippets',
-		})) as HTMLInputElement;
-		expect(search.value).toBe('review');
-		await fireEvent.click(screen.getByRole('option', { name: /^review\b/ }));
-
-		await waitFor(() => expect(textarea.value).toBe('Before EXPANDED after'));
-		expect(textarea.selectionStart).toBe('Before EXPANDED'.length);
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledWith(
-			{
-				shortName: 'review',
-				arguments: { type: 'value', value: '' },
-				context: { type: 'chat', chatId: 'chat-inline-snippet' },
-			},
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
-		);
-	});
-
-	it('inserts a named preamble from the palette locally without collecting snippet arguments', async () => {
+	it('inserts a prompt without {{arguments}} from the palette locally without collecting arguments', async () => {
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-preamble-snippet',
 			selectedStatus: 'running',
@@ -2936,7 +2868,7 @@ describe('PromptComposer focus', () => {
 						enabled: false,
 						title: 'Manual',
 						snippetShortName: 'manual',
-						content: 'Literal {{arguments}} for {{chat_id}}',
+						content: 'Literal rules for {{chat_id}}',
 						scope: { type: 'global' },
 						agentIds: [],
 						tagFilter: { mode: 'any', tags: [] },
@@ -2948,15 +2880,18 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await inputAtCaret(textarea, 'Before ;;manual after', 'Before ;;manual'.length);
-		const option = await screen.findByRole('option', { name: /^manual\b/ });
-		expect(option.textContent).toContain('preamble');
+		const option = await screen.findByRole('option', {
+			name: /manual/,
+		});
+		expect(option.textContent).not.toContain('preamble');
+		expect(option.querySelector('svg.lucide-file-text')).not.toBeNull();
 		await fireEvent.click(option);
 
 		await waitFor(() =>
-			expect(textarea.value).toBe('Before Literal {{arguments}} for chat-preamble-snippet after'),
+			expect(textarea.value).toBe('Before Literal rules for chat-preamble-snippet after'),
 		);
 		expect(screen.queryByRole('textbox', { name: 'Arguments' })).toBeNull();
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
 	});
 
 	it('honors the configured trigger without interrupting IME composition', async () => {
@@ -2966,15 +2901,14 @@ describe('PromptComposer focus', () => {
 			snippetTrigger: '!!',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-
 		await inputAtCaret(textarea, ';;', 2);
-		expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull();
+		expect(screen.queryByRole('dialog', { name: 'Add to message' })).toBeNull();
 
 		await inputAtCaret(textarea, '!!', 2, { isComposing: true });
-		expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull();
+		expect(screen.queryByRole('dialog', { name: 'Add to message' })).toBeNull();
 
 		await inputAtCaret(textarea, '!!', 2);
-		expect(await screen.findByRole('dialog', { name: 'Insert Snippet' })).toBeTruthy();
+		expect(await screen.findByRole('dialog', { name: 'Add to message' })).toBeTruthy();
 	});
 
 	it('suppresses a dismissed trigger until that occurrence is removed', async () => {
@@ -2983,49 +2917,26 @@ describe('PromptComposer focus', () => {
 			selectedStatus: 'running',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await inputAtCaret(textarea, ';;', 2);
 
-		await fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Insert Snippet' }), {
+		await inputAtCaret(textarea, ';;', 2);
+		await fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Add to message' }), {
 			key: 'Escape',
 		});
 		await waitFor(() =>
-			expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull(),
+			expect(screen.queryByRole('dialog', { name: 'Add to message' })).toBeNull(),
 		);
 		expect(textarea.value).toBe(';;');
 
 		await inputAtCaret(textarea, ';;r', 3);
-		expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull();
+		expect(screen.queryByRole('dialog', { name: 'Add to message' })).toBeNull();
 		await inputAtCaret(textarea, ';;review ', 9);
 		await inputAtCaret(textarea, ';;review', 8);
 		await inputAtCaret(textarea, ';;', 2);
-		expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull();
+		expect(screen.queryByRole('dialog', { name: 'Add to message' })).toBeNull();
 
 		await inputAtCaret(textarea, ';', 1);
 		await inputAtCaret(textarea, ';;', 2);
-		expect(await screen.findByRole('dialog', { name: 'Insert Snippet' })).toBeTruthy();
-	});
-
-	it('clears inline-trigger dismissal when the selected chat changes', async () => {
-		const { rerender } = render(PromptComposerTestHost, {
-			selectedChatId: 'chat-dismissal-one',
-			selectedStatus: 'running',
-		});
-		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await inputAtCaret(textarea, ';;', 2);
-		await fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Insert Snippet' }), {
-			key: 'Escape',
-		});
-		await waitFor(() =>
-			expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull(),
-		);
-
-		await rerender({
-			selectedChatId: 'chat-dismissal-two',
-			selectedStatus: 'running',
-		});
-		await inputAtCaret(textarea, ';;', 2);
-
-		expect(await screen.findByRole('dialog', { name: 'Insert Snippet' })).toBeTruthy();
+		expect(await screen.findByRole('dialog', { name: 'Add to message' })).toBeTruthy();
 	});
 
 	it('dismisses the inline chain when argument entry is cancelled', async () => {
@@ -3035,31 +2946,36 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await inputAtCaret(textarea, ';;review', 8);
-		await fireEvent.click(await screen.findByRole('option', { name: /^review\b/ }));
 
-		const argumentsDialog = await screen.findByRole('dialog', {
-			name: 'Arguments for /snippet review',
-		});
-		await fireEvent.keyDown(argumentsDialog, { key: 'Escape' });
-		await waitFor(() =>
-			expect(screen.queryByRole('dialog', { name: 'Arguments for /snippet review' })).toBeNull(),
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
+
+		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
+		await fireEvent.keyDown(
+			argumentsInput
+				.closest('form')!
+				.parentElement!.querySelector('[data-slot="dialog-content"]') ?? argumentsInput,
+			{
+				key: 'Escape',
+			},
 		);
+		await fireEvent.keyDown(document.querySelector('[data-slot="dialog-content"]')!, {
+			key: 'Escape',
+		});
+		await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Arguments' })).toBeNull());
 
 		await inputAtCaret(textarea, ';;reviewx', 9);
 		await waitFor(() =>
-			expect(screen.queryByRole('dialog', { name: 'Insert Snippet' })).toBeNull(),
+			expect(screen.queryByRole('dialog', { name: 'Add to message' })).toBeNull(),
 		);
 	});
 
 	it('retries failed inline arguments against the original trigger span', async () => {
-		vi.mocked(snippetsApi.expandSnippet)
+		vi.mocked(snippetsApi.expandPreamble)
 			.mockRejectedValueOnce(new Error('server unavailable'))
 			.mockResolvedValueOnce({
 				success: true,
-				source: 'snippet',
-				sourceId: 'snippet-review',
+				sourceId: '00000000-0000-4000-8000-0000000000a1',
 				sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-				shortName: 'review',
 				contextExecutorId: 'local',
 				contextProjectPath: '/workspace/project',
 				expandedText: 'EXPANDED',
@@ -3071,7 +2987,7 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		const source = 'Before ;;review after';
 		await inputAtCaret(textarea, source, 'Before ;;review'.length);
-		await fireEvent.click(await screen.findByRole('option', { name: /^review\b/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
 		await fireEvent.input(await screen.findByRole('textbox', { name: 'Arguments' }), {
 			target: { value: 'the API' },
 		});
@@ -3079,69 +2995,54 @@ describe('PromptComposer focus', () => {
 			key: 'Enter',
 		});
 
-		await screen.findByText('Snippet expansion failed: server unavailable');
+		await screen.findByText('Could not add prompt: server unavailable');
 		const retryInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.keyDown(retryInput, { key: 'Enter' });
 
 		await waitFor(() => expect(textarea.value).toBe('Before EXPANDED after'));
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledTimes(2);
-	});
-
-	it('preserves the invocation and reports a failed expansion', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockRejectedValueOnce(new Error('server unavailable'));
-		render(PromptComposerTestHost, {
-			selectedChatId: 'chat-snippet-error',
-			selectedStatus: 'running',
-		});
-		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review keep this' } });
-
-		await fireEvent.keyDown(textarea, { key: 'Enter' });
-
-		await screen.findByText('Snippet expansion failed: server unavailable');
-		expect(textarea.value).toBe('/snippet review keep this');
-		expect(textarea.readOnly).toBe(false);
-		expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy();
+		expect(snippetsApi.expandPreamble).toHaveBeenCalledTimes(2);
 	});
 
 	it.each([
-		['source', { source: 'preamble' as const, sourceId: 'snippet-review' }],
-		['ID', { source: 'snippet' as const, sourceId: 'replacement-review' }],
-	])('rejects a menu expansion when the selected snippet %s changed', async (change, identity) => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
-			success: true,
-			...identity,
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'must not apply',
-		});
-		render(PromptComposerTestHost, {
-			selectedChatId: `chat-snippet-changed-${change}`,
-			selectedStatus: 'running',
-		});
-		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
-		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
-		await fireEvent.input(argumentsInput, { target: { value: 'current draft' } });
-		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
+		['sourceId', { sourceId: '00000000-0000-4000-8000-0000000000ff' }],
+		['sourceUpdatedAt', { sourceUpdatedAt: '2026-01-02T00:00:00.000Z' }],
+	])(
+		'rejects a menu expansion when the response %s differs from selection',
+		async (field, identity) => {
+			vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
+				success: true,
+				sourceId: '00000000-0000-4000-8000-0000000000a1',
+				sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
+				...identity,
+				contextExecutorId: 'local',
+				contextProjectPath: '/workspace/project',
+				expandedText: 'must not apply',
+			});
+			render(PromptComposerTestHost, {
+				selectedChatId: `chat-snippet-changed-${field}`,
+				selectedStatus: 'running',
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
+			await openInsertWindow('Add to message');
+			await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
+			const argumentsInput = await screen.findByRole('textbox', {
+				name: 'Arguments',
+			});
+			await fireEvent.input(argumentsInput, { target: { value: 'current draft' } });
+			await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
 
-		await screen.findByText('That snippet changed. Select it again.');
-		await waitFor(() => expect(screen.getByTestId('snippet-load-count').textContent).toBe('2'));
-		expect(textarea.value).toBe('Keep this draft');
-	});
+			await screen.findByText('That prompt changed. Select it again.');
+			await waitFor(() => expect(screen.getByTestId('snippet-load-count').textContent).toBe('1'));
+			expect(textarea.value).toBe('Keep this draft');
+		},
+	);
 
 	it('rejects a menu expansion when the selected snippet was edited in place', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
+		vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-02T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'must not apply',
@@ -3152,40 +3053,18 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
+		await openInsertWindow('Add to message');
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
 		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.input(argumentsInput, { target: { value: 'current draft' } });
 		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
 
-		await screen.findByText('That snippet changed. Select it again.');
-		await waitFor(() => expect(screen.getByTestId('snippet-load-count').textContent).toBe('2'));
+		await screen.findByText('That prompt changed. Select it again.');
+		await waitFor(() => expect(screen.getByTestId('snippet-load-count').textContent).toBe('1'));
 		expect(textarea.value).toBe('Keep this draft');
 	});
 
-	it('closes argument entry when the initiating chat changes', async () => {
-		const { rerender } = render(PromptComposerTestHost, {
-			selectedChatId: 'chat-snippet-dialog-one',
-			selectedStatus: 'running',
-		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
-		await fireEvent.input(await screen.findByRole('textbox', { name: 'Arguments' }), {
-			target: { value: 'old chat arguments' },
-		});
-
-		await rerender({
-			selectedChatId: 'chat-snippet-dialog-two',
-			selectedStatus: 'running',
-		});
-
-		await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Arguments' })).toBeNull());
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
-	});
-
-	it('explains and blocks palette insertion when the chat has no project path', async () => {
+	it('explains when project path is missing and keeps draft when server fallback needs it', async () => {
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-menu-missing-path',
 			selectedStatus: 'running',
@@ -3193,35 +3072,33 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await screen.findByText('Set a project path to insert snippets');
-		const option = screen.getByRole('option', { name: /^review/ });
-		expect(option.getAttribute('aria-disabled')).toBe('true');
-		await fireEvent.click(option);
+		await openInsertWindow('Add to message');
+		await screen.findByText('Set a project path to add prompts');
+		await fireEvent.click(screen.getByRole('option', { name: /\breview\b/i }));
+		const argsInput = await screen.findByRole('textbox', { name: 'Arguments' });
+		await fireEvent.keyDown(argsInput, { key: 'Enter' });
 
-		expect(screen.getByRole('dialog', { name: 'Insert Snippet' })).toBeTruthy();
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+		await screen.findByText('Project path is required.');
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
 		expect(textarea.value).toBe('Keep this draft');
 	});
 
-	it('reopens argument entry with the original text after a request failure', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockRejectedValueOnce(new Error('server unavailable'));
+	it('keeps argument entry open with the original text after a request failure', async () => {
+		vi.mocked(snippetsApi.expandPreamble).mockRejectedValueOnce(new Error('server unavailable'));
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-menu-error',
 			selectedStatus: 'running',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
-		const rawArguments = '  retry\nthese arguments  ';
+		await openInsertWindow('Add to message');
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
+		const rawArguments = 'retry these arguments exactly';
 		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.input(argumentsInput, { target: { value: rawArguments } });
 		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
 
-		await screen.findByText('Snippet expansion failed: server unavailable');
+		await screen.findByText('Could not add prompt: server unavailable');
 		const reopened = (await screen.findByRole('textbox', {
 			name: 'Arguments',
 		})) as HTMLTextAreaElement;
@@ -3230,12 +3107,10 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('rejects a response expanded for an intervening server project path', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
+		vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/two',
 			expandedText: 'must not apply',
@@ -3247,24 +3122,23 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
-		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
+		await openInsertWindow('Add to message');
+		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
 		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.input(argumentsInput, { target: { value: 'path race' } });
 		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
 
-		await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Arguments' })).toBeNull());
+		await waitFor(() => expect(snippetsApi.expandPreamble).toHaveBeenCalledOnce());
+		await waitFor(() => expect(argumentsInput.hasAttribute('readonly')).toBe(false));
+		expect(screen.getByDisplayValue('path race')).toBe(argumentsInput);
 		expect(textarea.value).toBe('Keep this draft');
 	});
 
 	it('rejects a slash expansion resolved for another project path', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
+		vi.mocked(snippetsApi.expandPreamble).mockResolvedValueOnce({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/two',
 			expandedText: 'must not apply',
@@ -3275,11 +3149,11 @@ describe('PromptComposer focus', () => {
 			projectPath: '/workspace/one',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review keep this' } });
+		await fireEvent.input(textarea, { target: { value: '/s review keep this' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy());
-		expect(textarea.value).toBe('/snippet review keep this');
+		expect(textarea.value).toBe('/s review keep this');
 	});
 
 	it.each(['missing', 'request-failed'])(
@@ -3473,26 +3347,26 @@ describe('PromptComposer focus', () => {
 			projectPath: '',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review this' } });
+		await fireEvent.input(textarea, { target: { value: '/s review this' } });
 
 		await fireEvent.keyDown(textarea, { key: 'Enter' });
 
-		await screen.findByText('Snippet expansion failed: Project path is required.');
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
-		expect(textarea.value).toBe('/snippet review this');
+		await screen.findByText('Project path is required.');
+		expect(snippetsApi.expandPreamble).not.toHaveBeenCalled();
+		expect(textarea.value).toBe('/s review this');
 	});
 
 	it('does not apply an expansion after switching chats', async () => {
-		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
-		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandPreamble>>>();
+		vi.mocked(snippetsApi.expandPreamble).mockReturnValueOnce(pending.promise);
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-switch-one',
 			selectedStatus: 'running',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review old chat' } });
+		await fireEvent.input(textarea, { target: { value: '/s review old chat' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-		await screen.findByRole('button', { name: 'Expanding snippet' });
+		await screen.findByRole('button', { name: 'Adding prompt...' });
 
 		await rerender({
 			selectedChatId: 'chat-snippet-switch-two',
@@ -3500,10 +3374,8 @@ describe('PromptComposer focus', () => {
 		});
 		pending.resolve({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/project',
 			expandedText: 'must not cross chats',
@@ -3515,17 +3387,17 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('does not apply an expansion after the selected chat project path changes', async () => {
-		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
-		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandPreamble>>>();
+		vi.mocked(snippetsApi.expandPreamble).mockReturnValueOnce(pending.promise);
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-path-change',
 			selectedStatus: 'running',
 			projectPath: '/workspace/one',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review old path' } });
+		await fireEvent.input(textarea, { target: { value: '/s review old path' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-		await screen.findByRole('button', { name: 'Expanding snippet' });
+		await screen.findByRole('button', { name: 'Adding prompt...' });
 
 		await rerender({
 			selectedChatId: 'chat-snippet-path-change',
@@ -3535,10 +3407,8 @@ describe('PromptComposer focus', () => {
 		await waitFor(() => expect(textarea.readOnly).toBe(false));
 		pending.resolve({
 			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
+			sourceId: '00000000-0000-4000-8000-0000000000a1',
 			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
 			contextExecutorId: 'local',
 			contextProjectPath: '/workspace/one',
 			expandedText: 'must not cross project paths',
@@ -3546,6 +3416,6 @@ describe('PromptComposer focus', () => {
 
 		await pending.promise;
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(textarea.value).toBe('/snippet review old path');
+		expect(textarea.value).toBe('/s review old path');
 	});
 });

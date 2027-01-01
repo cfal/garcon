@@ -14,55 +14,55 @@ pub(super) struct BundledPreambleDefinition {
 const PYTHON: [(&str, &str, &str, &str); 9] = [
     (
         "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
-        "Script: garcon-captain",
+        "garcon-captain",
         "captain",
         include_str!("garcon-captain.py"),
     ),
     (
         "f12a27a5-3ae9-455e-acfe-058123a61a5c",
-        "Script: garcon-agent",
+        "garcon-agent",
         "agent",
         include_str!("garcon-agent.py"),
     ),
     (
         "e553cc77-d8e1-4694-be4a-79b9eacb688e",
-        "Script: garcon-task",
+        "garcon-task",
         "task",
         include_str!("garcon-task.py"),
     ),
     (
         "c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e",
-        "Script: garcon-message",
+        "garcon-message",
         "message",
         include_str!("garcon-message.py"),
     ),
     (
         "0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41",
-        "Script: garcon-schedule",
+        "garcon-schedule",
         "schedule",
         include_str!("garcon-schedule.py"),
     ),
     (
         "b8d27419-1996-4e4a-a339-598a0c5aae78",
-        "Script: garcon-ticket",
+        "garcon-ticket",
         "ticket",
         include_str!("garcon-ticket.py"),
     ),
     (
         "93741e2a-fc84-47c3-a3d6-7cb9851919ad",
-        "Script: garcon-amp",
+        "garcon-amp",
         "amp",
         include_str!("garcon-amp.py"),
     ),
     (
         "02c4ff52-571d-437e-b0ce-9785b0f5918d",
-        "Script: garcon-manager",
+        "garcon-manager",
         "manager",
         include_str!("garcon-manager.py"),
     ),
     (
         "a42f7939-4761-4aa5-8f5f-6d7ad9a28d41",
-        "Script: garcon-workflow",
+        "garcon-workflow",
         "workflow",
         include_str!("garcon-workflow.py"),
     ),
@@ -94,6 +94,7 @@ fn definition(
             enabled: false,
             title: title.to_owned(),
             snippet_short_name: short_name.map(Into::into),
+            default_arguments: None,
             script: source.map(ScriptSource::stored),
             content: content.to_owned(),
             scope: PreambleScope::Global,
@@ -150,6 +151,7 @@ pub(super) fn mark_built_in(entry: &mut Preamble) -> bool {
         entry.definition.snippet_short_name = None;
     }
     entry.definition.text_error = None;
+    entry.definition.default_arguments = None;
     entry.definition.title.clone_from(&bundle.definition.title);
     entry
         .definition
@@ -162,13 +164,11 @@ pub(super) fn mark_built_in(entry: &mut Preamble) -> bool {
     true
 }
 
-pub(crate) const SCRIPT_PREAMBLE_ID: &str = "5bdf6aa6-6abe-4e97-8e40-be733a45c340";
-const SCRIPT_PREAMBLE_MARKER: &str = "Garcon supplies current Script capabilities when applying this explicitly selected preamble. Editing this text converts it to an ordinary custom preamble.";
-
+pub(crate) use garcon_contract::preambles::{SCRIPT_PREAMBLE_ID, SCRIPT_PREAMBLE_MARKER};
 pub(super) fn script_definition() -> BundledPreambleDefinition {
     definition(
         SCRIPT_PREAMBLE_ID,
-        "Script: all calls",
+        "All calls",
         None,
         SCRIPT_PREAMBLE_MARKER,
         None,

@@ -4,7 +4,6 @@
 	import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 	import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 	import { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
-	import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 	import { NewChatPromptDraftStore } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
@@ -16,27 +15,36 @@
 		executors: ExecutorsStore;
 		remoteSettings: RemoteSettingsStore;
 		onController: (controller: NewChatFormController) => void;
+		onStartChat?: ConstructorParameters<typeof NewChatFormController>[0]['onStartChat'];
 	}
 
-	let { catalog, executors, remoteSettings, onController, getWsLastConnectedAt }: Props = $props();
-
-	const controller = untrack(() => new NewChatFormController({
-		localSettings: {
-			allowDirectChats: false,
-			sendByShiftEnter: false,
-			mobileSendKey: 'none',
-			composerInputMode: 'source',
-			snippetTrigger: ';;',
-		},
-		appShell: { isMobile: false, keyboardHeight: 0, openSnippets: () => {} },
-		modelCatalog: catalog,
-		getWsLastConnectedAt,
+	let {
+		catalog,
 		executors,
 		remoteSettings,
+		onController,
+		onStartChat,
+		getWsLastConnectedAt,
+	}: Props = $props();
+
+	const controller = untrack(
+		() =>
+			new NewChatFormController({
+				localSettings: {
+					allowDirectChats: false,
+					sendByShiftEnter: false,
+					mobileSendKey: 'none',
+					composerInputMode: 'source',
+					snippetTrigger: ';;',
+				},
+				appShell: { isMobile: false, keyboardHeight: 0, openPreambles: () => {} },
+				modelCatalog: catalog,
+				getWsLastConnectedAt,
+				executors,
+				remoteSettings,
 		sessions: { byId: {} },
 		notifications: { error: () => '', info: () => '' },
 		preambles: new PreamblesStore({ get: async () => ({ revision: 0, preambles: [] }) }),
-		snippets: createSnippetsStore({ get: async () => ({ revision: 0, snippets: [] }) }),
 		transientLayers: new TransientLayerRegistry(new WorkspaceInteractionGate()),
 		workspaceShortcuts: null,
 		promptDrafts: new NewChatPromptDraftStore(),
@@ -44,7 +52,7 @@
 			return null;
 		},
 		get onStartChat() {
-			return () => {};
+					return onStartChat ?? (() => {});
 		},
 		get onCancel() {
 			return undefined;

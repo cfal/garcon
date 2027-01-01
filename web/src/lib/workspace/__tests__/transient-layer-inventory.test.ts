@@ -63,7 +63,7 @@ describe('transient layer inventory', () => {
 		for (const path of CUSTOM_TRANSIENT_SOURCES) {
 			const contents = source(path);
 			expect(contents, path).toContain('transientLayer');
-			expect(contents, path).toContain('registry: transientLayers');
+			expect(contents, path).toMatch(/registry: (?:this\.#)?transientLayers\b/);
 		}
 	});
 

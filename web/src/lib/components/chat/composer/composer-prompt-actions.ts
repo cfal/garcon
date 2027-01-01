@@ -24,6 +24,7 @@ export interface PromptActionOptions {
 		onSelect: () => void;
 	};
 	onOpenSnippetPalette?: () => void;
+	snippetPaletteOnlyPrompts?: boolean;
 	onOpenExpandedEditor?: () => void;
 	onRefinePrompt?: () => void;
 	canRefinePrompt?: boolean;
@@ -36,11 +37,12 @@ export function composerPromptActions(options: PromptActionOptions) {
 	const disabled = Boolean(options.editingDisabled || options.isPromptTransformPending);
 	const actions: ComposerPromptAction[] = [];
 	if (options.onOpenSnippetPalette) {
+		const onlyPrompts = options.snippetPaletteOnlyPrompts === true;
 		actions.push({
 			id: 'snippet',
-			label: m.snippets_menu_title(),
+			label: onlyPrompts ? m.prompts_add_a_prompt_title() : m.prompts_add_to_message_title(),
 			icon: Scissors,
-			description: m.snippets_menu_description(),
+			description: onlyPrompts ? undefined : m.snippets_menu_description(),
 			disabled,
 			run: options.onOpenSnippetPalette,
 		});
