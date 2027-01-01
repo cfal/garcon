@@ -3,6 +3,8 @@ import { expect } from 'playwright/test';
 import { journey, reviewPause } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 
+const minute = 60_000;
+
 journey('schedules', async (fixture, show) => {
   const { page, integration: { client } } = fixture;
   const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
@@ -10,9 +12,6 @@ journey('schedules', async (fixture, show) => {
   await page.addInitScript(seedLocalSettings, { composerStatusBarAlwaysShowScheduledTasks: true });
   await openChat(fixture, chatId);
   const prompt = 'Prepare the weekly progress report.';
-  const minute = 60_000;
-  const windowStart = Math.ceil((Date.now() + 26_000) / minute) * minute - 26_000;
-  await reviewPause(Math.max(0, windowStart - Date.now()));
   await show(async () => {
     await page.getByRole('button', { name: 'Scheduled tasks' }).describe('Scheduled tasks').click();
     await page.getByRole('button', { name: 'Create new task' }).describe('New task').click();
@@ -40,4 +39,8 @@ journey('schedules', async (fixture, show) => {
     expect(requests).toHaveLength(1);
     expect(requests[0].receivedAt).toBeGreaterThanOrEqual(due);
   });
+}, async start => {
+  const windowStart = Math.ceil((Date.now() + 31_000) / minute) * minute - 31_000;
+  await reviewPause(Math.max(0, windowStart - Date.now()));
+  await start({});
 });

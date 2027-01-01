@@ -20,11 +20,12 @@ export async function openChat({ page, integration }: ChromiumFixture, chatId: s
 
 export async function transcript(
   { integration, page }: ChromiumFixture, chatId: string, prompts: string[], replies: string[],
+  scope: import('playwright').Locator | typeof page = page,
 ) {
   const { messages } = await integration.client.getMessages(chatId);
   expect(userContents(messages)).toEqual(prompts);
   expect(assistantContents(messages)).toEqual(replies);
-  const rows = page.locator('[data-chat-row-id]');
+  const rows = scope.locator('[data-chat-row-id]');
   for (const text of [...prompts, ...replies]) {
     const item = rows.getByText(text, { exact: true }).describe('Reply');
     await visible(item).toHaveCount(1);

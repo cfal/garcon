@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { acceptancePlan, classifyPath } from '../ci-plan.js';
 import { missingPrerequisite } from '../acceptance-binaries.js';
 import { resolve } from 'node:path';
 import {
@@ -56,7 +57,7 @@ test('a file owned by scenarios selects exactly those scenarios with the path as
       { id: 'queue-edit', reasons: ['web/src/lib/api/chats.ts'] },
       { id: 'steer-and-stop', reasons: ['web/src/lib/api/chats.ts'] },
     ],
-    gaps: [],
+    gaps: ['Chat clear, export and delete need separate checks.'],
   });
 });
 
@@ -210,7 +211,7 @@ test('each scripted provider identifies a missing binary before setup', async ()
   for (const scenario of scenarios) {
     const provider = scenario.id.startsWith('provider-') ? scenario.id.slice('provider-'.length)
       : scenario.id === 'steer-and-stop' ? 'codex'
-      : ['tool-rendering', 'permissions'].includes(scenario.id) ? 'claude' : null;
+      : ['tool-rendering', 'permissions', 'fork-handoff', 'chat-maintenance'].includes(scenario.id) ? 'claude' : null;
     if (provider) {
       const reason = await missingPrerequisite(scenario, empty);
       expect(reason).toContain(scenario.id + ' requires ' + (provider === 'opencode' && process.platform !== 'linux' ? 'Linux' : provider));
@@ -274,4 +275,50 @@ test('translations use representative coverage and partial journeys name their g
     expect(selected.scenarios[0].id, path).toBe(id);
     expect(selected.gaps.join().toLowerCase(), path).toContain(area);
   }
+});
+
+test('the capped CI plan includes the providers behind each scripted helper', () => {
+  const providers = ['claude', 'codex', 'pi', 'opencode'];
+  const planned = (...paths: string[]) => acceptancePlan(
+    paths.map(path => ({ path, classes: classifyPath(path) })), false,
+  ).scenarios.map(({ id }) => id);
+  const helper = 'integration-tests/acceptance/provider.ts';
+  const expected = providers.map(id => 'provider-' + id);
+  expect(planned(helper)).toEqual(['chat-send', ...expected]);
+  for (const id of providers) {
+    expect(planned('integration-tests/support/scripted-' + id + '.ts')).toEqual(['provider-' + id]);
+  }
+  const mixed = planned(helper, 'web/src/lib/components/shared/Button.svelte');
+  expect(mixed).toHaveLength(6);
+  for (const provider of expected) expect(mixed).toContain(provider);
+});
+
+test('chat operations select the journey that demonstrates the change', () => {
+  for (const [path, id] of [
+    ['web/src/lib/components/chat/transcript/conversation-tool-group-state.svelte.ts', 'tool-rendering'],
+    ['crates/garcon-execution/src/fork_chat.rs', 'fork-handoff'],
+    ['web/src/lib/chat/actions/fork-chat-request.ts', 'fork-handoff'],
+    ['crates/garcon-stores/src/settings/chat_order_store.rs', 'chat-maintenance'],
+    ['crates/garcon-http/src/ws/chat_reload.rs', 'chat-maintenance'],
+  ]) expect(selectedIds([path])[0], path).toBe(id);
+});
+
+test('partial coverage names the missing domain across UI and server paths', () => {
+  for (const [path, domain] of [
+    ['crates/garcon-agent-direct/src/anthropic_compatible_chat_runtime.rs', 'Anthropic'],
+    ['crates/garcon-agent-direct/src/openai_compatible_responses_runtime.rs', 'Responses'],
+    ['crates/garcon-agent-pi/src/rpc_runtime/steering.rs', 'Pi'],
+    ['crates/garcon-agent-opencode/src/runtime/turn_permissions.rs', 'OpenCode'],
+    ['crates/garcon-execution/src/session_commands/delete.rs', 'delete'],
+    ['crates/garcon-http/src/routes/chat_export.rs', 'export'],
+    ['crates/garcon-ledger/src/clear.rs', 'clear'],
+    ['web/src/lib/onboarding/startup-onboarding.ts', 'Onboarding'],
+    ['crates/garcon-execution/src/usage_service.rs', 'Usage'],
+    ['crates/garcon-stores/src/telegram_settings_store.rs', 'Telegram'],
+    ['web/src/lib/stores/notifications.svelte.ts', 'notifications'],
+    ['crates/garcon-runtime/src/gh/gh_review_queries.rs', 'pull requests'],
+    ['web/src/lib/api/gh.ts', 'pull requests'],
+    ['crates/garcon-runtime/src/git/worktrees.rs', 'Worktree'],
+    ['web/src/lib/workspace/window-tree.ts', 'window management'],
+  ]) expect(selectScenarios([path]).gaps.join(), path).toContain(domain);
 });

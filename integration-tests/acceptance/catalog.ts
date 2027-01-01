@@ -40,6 +40,23 @@ export const scenarios: readonly AcceptanceScenario[] = [
     viewport: DESKTOP,
     gaps: [
       {
+        paths: [
+          'web/src/lib/components/chat/{ChatActionDialogs.svelte,chat-action*.ts}',
+          'web/src/lib/components/{sidebar/SidebarChatMenu,layout/CurrentChatMenuItems}.svelte',
+          'web/src/lib/api/{chats,chat-clear}.ts', 'web/src/lib/chat/conversation/*clear*',
+          'web/src/lib/components/chat/*Clear*', 'web/src/lib/components/sidebar/*delete*',
+          'crates/garcon-http/src/routes/{chat_commands/control,chat_export}.rs',
+          'crates/garcon-execution/src/session_commands/delete.rs', ...rustModule('ledger', 'clear'),
+          'crates/garcon-contract/src/chat_{clear,export*}.rs',
+          'contract/chat-{clear,export*}.ts', 'crates/garcon-cli/src/commands/chat_export.rs',
+        ],
+        message: 'Chat clear, export and delete need separate checks.',
+      },
+      {
+        paths: ['web/src/lib/{workspace,components/workspace}/**'],
+        message: 'Workspace window management needs a separate check.',
+      },
+      {
         paths: ['web/src/lib/components/rich-text/**'],
         message: 'Rich text formatting needs a separate check. Chat send shows plain messages.',
       },
@@ -111,6 +128,12 @@ export const scenarios: readonly AcceptanceScenario[] = [
     expectation:
       'Steer the active turn. Stop should return the chat to idle and keep both messages.',
     viewport: DESKTOP,
+    gaps: [
+      {
+        paths: ['crates/garcon-agent-{pi,opencode}/src/**/*steer*.rs'],
+        message: 'Steering uses Codex. Verify Pi and OpenCode steering separately.',
+      },
+    ],
     paths: [
       'web/src/lib/chat/composer/composer-shortcuts.ts',
       'web/src/lib/chat/composer/preference-definitions.ts',
@@ -151,6 +174,24 @@ export const scenarios: readonly AcceptanceScenario[] = [
       'web/src/lib/chat/composer/chat-draft-store.svelte.ts',
       'web/src/lib/chat/sync/handlers/sidebar.ts',
       'web/src/lib/components/sidebar/*',
+    ],
+  },
+  {
+    id: 'chat-maintenance',
+    title: 'Reload and archive a chat',
+    expectation: 'Recover the conversation from native history and reopen it in Archived.',
+    viewport: DESKTOP,
+    binaries: ['claude'],
+    paths: [
+      'integration-tests/acceptance/native-chat.ts',
+      'web/src/lib/components/chat/chat-action-controller.svelte.ts',
+      'web/src/lib/components/layout/CurrentChatMenuItems.svelte',
+      'web/src/lib/chat/**/*{archive,reload}*.ts',
+      'web/src/lib/components/chat/*{Reload,reload}*',
+      'crates/garcon-http/src/ws/chat_reload.rs',
+      'crates/garcon-ledger/src/reload.rs',
+      'crates/garcon-stores/src/settings/chat_order_store.rs',
+      'crates/garcon-http/src/routes/chat_order.rs',
     ],
   },
   {
@@ -215,8 +256,16 @@ export const scenarios: readonly AcceptanceScenario[] = [
     binaries: ['git'],
     gaps: [
       {
-        paths: ['web/src/lib/components/pr/**', 'web/src/lib/api/pull-requests*.ts'],
+        paths: [
+          'web/src/lib/components/pr/**', 'web/src/lib/api/pull-requests*.ts',
+          'web/src/lib/git/pull-requests/**', 'web/src/lib/api/gh.ts',
+          'crates/garcon-http/src/routes/gh.rs', ...rustModule('runtime', 'gh'),
+        ],
         message: 'The pull requests view needs a separate check. The clip shows a local commit.',
+      },
+      {
+        paths: ['web/src/lib/**/*{Worktree,worktree}*', 'crates/garcon-runtime/src/git/worktree*.rs'],
+        message: 'Worktree creation and switching need a separate check.',
       },
     ],
     paths: [
@@ -259,6 +308,24 @@ export const scenarios: readonly AcceptanceScenario[] = [
     title: 'Remember a preference',
     expectation: 'Enable transcript search and Shift+Enter to send. Both should survive a reload.',
     viewport: DESKTOP,
+    gaps: [
+      {
+        paths: [
+          'contract/usage.ts', 'web/src/lib/{usage,components/usage}/**', 'web/src/lib/api/usage*.ts',
+          'crates/garcon-*/src/usage*.rs', 'crates/garcon-agents-common/src/usage/**',
+          'crates/garcon-http/src/routes/usage.rs',
+        ],
+        message: 'Usage reports and pricing need a separate check.',
+      },
+      {
+        paths: [
+          'web/src/lib/notifications/**', 'web/src/lib/components/settings/*{Notification,Telegram,telegram}*',
+          'web/src/lib/{events,stores,ws,native}/*notification*', 'crates/garcon-http/src/routes/telegram.rs',
+          'crates/garcon-stores/src/telegram*.rs', ...rustModule('controller', 'telegram'),
+        ],
+        message: 'Telegram and other notifications need a separate delivery check.',
+      },
+    ],
     paths: [
       'crates/garcon-http/src/routes/telegram.rs',
       'web/src/lib/components/settings/**',
@@ -363,6 +430,16 @@ export const scenarios: readonly AcceptanceScenario[] = [
     title: 'Choose a model',
     expectation: 'Choose Release Writer instead of the default model and verify that it answers.',
     viewport: DESKTOP,
+    gaps: [
+      {
+        paths: ['web/src/lib/{onboarding,components/onboarding}/**'],
+        message: 'Onboarding is skipped when starting a configured chat.',
+      },
+      {
+        paths: ['crates/garcon-agent-direct/src/{anthropic*,*responses*}.rs'],
+        message: 'Only Chat Completions is shown. Verify Anthropic and Responses API turns separately.',
+      },
+    ],
     paths: [
       ...rustModule('http', 'routes/cli_updates'),
       'contract/{model,api-provider,provider-proxy,agent-auth}*.ts',
@@ -526,6 +603,12 @@ export const scenarios: readonly AcceptanceScenario[] = [
     expectation: 'Allow a draft, deny publication and choose Review. Only the draft should exist.',
     viewport: DESKTOP,
     binaries: ['claude'],
+    gaps: [
+      {
+        paths: ['crates/garcon-agent-opencode/src/**/*{permission,approval,question}*.rs'],
+        message: 'Permissions use Claude. Verify OpenCode permissions separately.',
+      },
+    ],
     paths: [
       'web/src/lib/components/chat/transcript/{Permission*,*Question*,ScriptApproval*}',
       'contract/ask-user-question*',
@@ -558,7 +641,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
       })),
     ],
     paths: [
-      'web/src/lib/components/chat/transcript/*Tool*',
+      'web/src/lib/components/chat/transcript/*{Tool,tool}*',
       'contract/tool-result*',
       'web/src/lib/chat/tools/**',
       'web/src/lib/components/chat/tools/**',
@@ -570,6 +653,39 @@ export const scenarios: readonly AcceptanceScenario[] = [
     ],
   },
   {
+    id: 'fork-handoff',
+    title: 'Fork a conversation',
+    expectation: 'Continue with the same history in a fork and leave the original chat unchanged.',
+    viewport: DESKTOP,
+    binaries: ['claude'],
+    gaps: [
+      {
+        paths: [
+          'web/src/lib/chat/**/*handoff*', 'web/src/lib/components/chat/*Handoff*', 'contract/*handoff*.ts',
+          'crates/garcon-*/src/**/*handoff*.rs', 'crates/garcon-*/src/**/*handoff*/**',
+        ],
+        message: 'The fork stays with Claude. Cross-agent handoff needs a separate check.',
+      },
+    ],
+    paths: [
+      'integration-tests/acceptance/native-chat.ts',
+      'web/src/lib/components/chat/chat-action-controller.svelte.ts',
+      'web/src/lib/chat/**/*{fork,handoff}*.ts',
+      'contract/*{fork,handoff}*.ts',
+      'crates/garcon-contract/src/**/*{fork,handoff}*.rs',
+      'crates/garcon-agent-claude/src/*fork*.rs',
+      'crates/garcon-agents-common/src/forking*',
+      'crates/garcon-agents-common/src/forking/**',
+      'crates/garcon-chats/src/**/*handoff*.rs',
+      'crates/garcon-chats/src/handoff_artifact/**',
+      'crates/garcon-execution/src/*handoff*/**',
+      'web/src/lib/components/chat/*Handoff*.svelte',
+      'crates/garcon-execution/src/**/*{fork,handoff}*.rs',
+      'crates/garcon-controller/src/chat_surface/fork_handoff.rs',
+      'crates/garcon-http/src/routes/**/*handoff*.rs',
+    ],
+  },
+  {
     id: 'provider-claude',
     title: 'Continue with Claude',
     expectation: 'Send a follow-up through the pinned Claude CLI and verify its answer.',
@@ -577,6 +693,8 @@ export const scenarios: readonly AcceptanceScenario[] = [
     binaries: ['claude'],
     paths: [
       'crates/garcon-agent-claude/**',
+      'integration-tests/acceptance/provider.ts',
+      'integration-tests/support/scripted-claude*.ts',
     ],
   },
   {
@@ -587,6 +705,8 @@ export const scenarios: readonly AcceptanceScenario[] = [
     binaries: ['codex', 'node'],
     paths: [
       'crates/garcon-agent-codex/**',
+      'integration-tests/acceptance/provider.ts',
+      'integration-tests/support/scripted-codex*.ts',
     ],
   },
   {
@@ -597,6 +717,8 @@ export const scenarios: readonly AcceptanceScenario[] = [
     binaries: ['pi', 'node'],
     paths: [
       'crates/garcon-agent-pi/**',
+      'integration-tests/acceptance/provider.ts',
+      'integration-tests/support/scripted-pi*.ts',
     ],
   },
   {
@@ -607,6 +729,8 @@ export const scenarios: readonly AcceptanceScenario[] = [
     binaries: ['opencode', 'codex', 'node'],
     paths: [
       'crates/garcon-agent-opencode/**',
+      'integration-tests/acceptance/provider.ts',
+      'integration-tests/support/scripted-opencode*.ts',
     ],
   },
 ];
@@ -683,6 +807,14 @@ const coverageGaps = scenarios.flatMap(scenario => (scenario.gaps ?? []).map(gap
   message: gap.message, matchers: compile(gap.paths),
 })));
 const generalSurfaces = compile([
+  'web/src/lib/chat/{actions,sessions}/**',
+  'crates/garcon-chats/src/{handoff_artifact*,store/mutations/handoff}.rs',
+  'crates/garcon-chats/src/handoff_artifact/**',
+  'crates/garcon-execution/src/fork*.rs',
+  'crates/garcon-execution/src/fork*/**',
+  'crates/garcon-http/src/routes/{chat_order,chat_handoff*,chat_commands/fork_handoff*}.rs',
+  'crates/garcon-stores/src/settings/chat_order_store.rs',
+  'crates/garcon-ledger/src/reload.rs',
   'web/src/lib/chat/{sync/handlers,conversation,transcript}/**',
   'web/src/lib/components/chat/*',
   'web/src/lib/components/chat/transcript/**',
