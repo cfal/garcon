@@ -23,7 +23,23 @@ try {
   };
   await record(2500);
   await assert.rejects(check, /Blank recorded frame/);
-  await page.setContent('<h1>Release checklist</h1><p>Confirm the new settings.</p>');
+  const content = '<h1>Release checklist</h1><p>Confirm the new settings.</p>';
+  await page.setContent(content);
+  const recordBlankFor = async (before: number, during: number, after: number) => {
+    await page.screencast.start({ path, size });
+    await Bun.sleep(before);
+    await page.setContent('');
+    await Bun.sleep(during);
+    if (after) await page.setContent(content);
+    await Bun.sleep(after);
+    await page.screencast.stop();
+  };
+  await recordBlankFor(2500, 900, 1200);
+  await validateClip(browser, path, size, 4600);
+  await assert.rejects(validateClip(browser, path, size, 1200), /duration/);
+  await recordBlankFor(2000, 500, 0);
+  await assert.rejects(check, /Blank recorded frame/);
+  await page.setContent(content);
   await record(40);
   await assert.rejects(validateClip(browser, path, size, 4000), /duration/);
   await record(2500);

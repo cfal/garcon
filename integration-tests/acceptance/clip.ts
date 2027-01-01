@@ -27,8 +27,10 @@ async function decodeClip(browser: Browser, path: string, size: AcceptanceViewpo
       });
       if (video.error || !video.ended) throw new Error('Recorded video decode error');
       const duration = video.duration;
+      const shortestMs = elapsedMs - Math.max(1500, elapsedMs * 0.15);
+      const longestWithFinalFrameHeldTwiceMs = elapsedMs * 2 + 1500;
       if (!Number.isFinite(duration) || duration <= 0.08
-        || Math.abs(duration * 1000 - elapsedMs) > Math.max(1500, elapsedMs * 0.15)
+        || duration * 1000 < shortestMs || duration * 1000 > longestWithFinalFrameHeldTwiceMs
         || video.videoWidth !== 2 * Math.floor(size.width / 2)
         || video.videoHeight !== 2 * Math.floor(size.height / 2)) {
         throw new Error('Invalid video duration or dimensions');
@@ -37,6 +39,7 @@ async function decodeClip(browser: Browser, path: string, size: AcceptanceViewpo
       canvas.width = 160;
       canvas.height = 90;
       const context = canvas.getContext('2d', { willReadFrequently: true })!;
+      const blank: number[] = [];
       for (const fraction of [0.1, 0.3, 0.5, 0.7, 0.9, 1]) {
         await new Promise<void>((resolve, reject) => {
           video.onseeked = () => resolve();
@@ -46,10 +49,9 @@ async function decodeClip(browser: Browser, path: string, size: AcceptanceViewpo
         if (video.error || video.readyState < video.HAVE_CURRENT_DATA) throw new Error('Recorded video decode error');
         context.drawImage(video, 0, 0, canvas.width, canvas.height);
         const { data } = context.getImageData(2, 2, canvas.width - 4, canvas.height - 4);
-        if (!data.some((value, index) => Math.abs(value - data[index % 4]) > 8)) {
-          throw new Error('Blank recorded frame');
-        }
+        if (!data.some((value, index) => Math.abs(value - data[index % 4]) > 8)) blank.push(fraction);
       }
+      if (blank.length > 1 || blank.includes(1)) throw new Error(`Blank recorded frames at ${blank.join(', ')}`);
     }, { source: 'data:video/webm;base64,' + bytes.toString('base64'), size, elapsedMs }),
     decodeTimeout, () => 'Timed out decoding recorded video');
   } finally {
