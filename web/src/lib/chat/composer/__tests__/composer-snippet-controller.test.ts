@@ -331,7 +331,7 @@ describe('ComposerSnippetController /s invocation', () => {
 		const env = setup();
 		env.setText('/s reviw please check');
 		mockExpandPreamble.mockRejectedValueOnce(
-			new ApiError(404, 'No prompt or script is called "reviw".', PREAMBLE_ERROR_CODES.notFound),
+			new ApiError(404, 'No snippet is called "reviw".', PREAMBLE_ERROR_CODES.notFound),
 		);
 		await env.controller.expandInvocation(cmd('/s reviw please check'), {
 			palette: env.palette,

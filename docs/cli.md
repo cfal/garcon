@@ -315,7 +315,7 @@ claiming rollback. An offline target remains configurable through a healthy orig
 ## Execution Targets
 
 `--executor local|<uuid>` selects where a new chat runs. It also scopes `list`
-catalogs (except workspace-wide prompts and scripts) and `lookup-native-session`. Omission
+catalogs (except workspace-wide snippets) and `lookup-native-session`. Omission
 preserves the authenticated origin's default: Local through the controller,
 or the originating executor through its gateway. Selection requires ordinary
 workspace CLI access, not the administrative management grant.
@@ -737,9 +737,9 @@ by alias or lowercase UUID v4. Group names match `[a-z][a-z0-9_]{0,63}`. Omit th
 the default group because `:default` is invalid. Resume keeps the chat's
 existing selection.
 
-`garcon-cli show <alias|uuid>` prints the saved prompt or script. For prompts,
+`garcon-cli show <alias|uuid>` prints the saved text or script snippet. For text snippets,
 use `--expand` with the default arguments or `--arguments <text>` with your own.
-Supply context with `--chat <id>` or `--cwd <path>`. Scripts accept none of these options.
+Supply context with `--chat <id>` or `--cwd <path>`. Script snippets accept none of these options.
 
 ```bash
 garcon-cli \

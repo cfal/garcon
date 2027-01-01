@@ -8,7 +8,7 @@ Garcon Script 让正在运行的助手从聊天中调用 Garcon 函数。发起�
 ## 试一个只读请求 {#try-a-read-only-request}
 
 1. 打开**设置 > 服务器 > 执行器**，在运行该聊天的执行器旁边选择**权限**。本地执行器默认使用**特权**规则。除了“关闭”以外的任何预设都允许调用 `chat_id()`。
-2. 在该执行器上打开一个已保存的聊天。如果想要针对当前聊天规则定制的说明，可以通过**更多操作 > 此聊天的提示词和脚本**选择 `All calls`。它会列出当前规则允许调用的函数。其他内置脚本则分别针对 Captain、智能体、任务、消息、定时计划、工单、Amp、Manager 和工作流提供专门的说明。
+2. 在该执行器上打开一个已保存的聊天。如果想要针对当前聊天规则定制的说明，可以通过**更多操作 > 自动片段**选择 `All calls`。它会列出当前规则允许调用的函数。其他内置脚本则分别针对 Captain、智能体、任务、消息、定时计划、工单、Amp、Manager 和工作流提供专门的说明。
 3. 确认执行器处于就绪状态。
 4. 请助手用 Garcon Script 返回它自己的聊天 ID。它的回复应该只包含一个像这样的代码块。
 
@@ -55,7 +55,7 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 ## 操作范围内的任意聊天 {#work-with-any-chat-in-scope}
 
-`start_chat(prompt, **options)` 创建一个独立的聊天。启动、恢复和停止任意聊天都需要 `run_chats` 权限，即使是针对直接子聊天也一样。独立聊天没有父聊天、启动记录或 `ref`。省略 `preambles` 参数会应用它所在项目、智能体和标签对应的默认提示词和脚本。传入 `[]` 表示一个都不用。子聊天默认不带提示词和脚本。
+`start_chat(prompt, **options)` 创建一个独立的聊天。启动、恢复和停止任意聊天都需要 `run_chats` 权限，即使是针对直接子聊天也一样。独立聊天没有父聊天、启动记录或 `ref`。省略 `preambles` 参数会应用它所在项目、智能体和标签对应的默认片段。传入 `[]` 表示一个都不用。子聊天默认不带片段。
 
 `resume_chat(chat_id, prompt, **options)` 在一个现有聊天中启动新轮次。目标聊天不能是发起调用的聊天本身。切换智能体时，省略的权限模式和推理强度设置只要新智能体支持就会沿用。不支持的设置则采用新智能体的默认值。最终生效的权限模式不能超过调用方的权限模式，即使是继承来的或按默认值选中的也一样。这两个恢复调用都会返回 `{chat_id, turn_id, delivery}`。delivery 取值是 `started` 或 `steered`。它们都接受 `agent_id`、`provider_id`、`endpoint_id`、`model`、`reasoning_effort` 和 `permission_mode` 参数。未指定的设置沿用原值。对正在运行的轮次做引导，请使用 `allow_steer=True` 且不带其他设置参数。接收方会看到发送方的聊天 ID。
 
@@ -75,7 +75,7 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 请使用带有限循环次数和直接函数调用的同步 Python。`chat_id` 参数可以按位置传入（放在第一个位置），其他可选参数请用关键字传入。不支持 import 导入、`await` 或任意的系统访问。只要 Garcon Script 开启，助手就可以用 `return list_child_chats()` 在请求再开子聊天之前先检查已有的工作。
 
-需要可复用的函数和特定角色的指令说明时，请[导入 Python 脚本](/zh-cn/prompts-and-scripts/)。函数签名和限制请参阅[函数参考](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md)。
+需要可复用的函数和特定角色的指令说明时，请[导入 Python 脚本](/zh-cn/snippets/)。函数签名和限制请参阅[函数参考](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md)。
 
 ## 回复另一个聊天 {#respond-to-another-chat}
 

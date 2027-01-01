@@ -54,14 +54,14 @@ async function fetchCatalog(fixture: ChromiumFixture): Promise<PreamblesSnapshot
 
 async function openEditorSettings(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: `Edit ${title}`, exact: true }).click();
-  await page.getByRole('heading', { name: 'Edit prompt or script' }).waitFor();
+  await page.getByRole('heading', { name: 'Edit text or script snippet' }).waitFor();
   await page.getByRole('tab', { name: 'Settings', exact: true }).click();
   await page.locator('#preamble-snippet-short-name').waitFor();
 }
 
 async function backToList(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Back to prompts and scripts' }).click();
-  await page.getByRole('button', { name: 'Restore built-in' }).waitFor();
+  await page.getByRole('button', { name: 'Back to snippets' }).click();
+  await page.getByRole('button', { name: 'Restore built-in snippets' }).waitFor();
 }
 
 async function saveEditor(page: Page): Promise<void> {
@@ -106,7 +106,7 @@ test('covers script short names end to end in one browser session', async () => 
       const { dialog } = await openPreambles(page, integration.garcon.baseUrl);
       const ampRow = dialog.getByRole('button', { name: `Edit ${AMP_TITLE}`, exact: true });
       await ampRow.waitFor();
-      await browserExpect(ampRow.locator('..').locator('span.font-mono')).toHaveText('/s amp');
+      await browserExpect(ampRow.locator('..').locator('span.font-mono')).toHaveText('amp');
 
       await openEditorSettings(page, AMP_TITLE);
       const field = page.locator('#preamble-snippet-short-name');
@@ -131,7 +131,7 @@ test('covers script short names end to end in one browser session', async () => 
       const filter = dialog.getByPlaceholder('Search name, text or project');
       await filter.fill('zebra_quokka');
       await browserExpect(ampRow).toBeVisible();
-      await browserExpect(ampRow.locator('..').locator('span.font-mono')).toHaveText('/s zebra_quokka');
+      await browserExpect(ampRow.locator('..').locator('span.font-mono')).toHaveText('zebra_quokka');
       await browserExpect(dialog.getByRole('button', { name: 'Edit garcon-ticket', exact: true })).toHaveCount(0);
 
       await openEditorSettings(page, AMP_TITLE);
@@ -201,7 +201,7 @@ test('covers script short names end to end in one browser session', async () => 
         await browserExpect(search).toHaveValue('garcon-amp');
       });
       await browserExpect(chips).toHaveCount(2);
-      const ampOption = palette.getByRole('option', { name: /^(?:Prompt|Script) amp\b/ });
+      const ampOption = palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) amp\b/ });
       await browserExpect(ampOption).toBeVisible();
       await browserExpect(ampOption.locator('span.block.truncate.text-xs')).toHaveText(
         'garcon-amp · Oracle, Finder, Librarian, and Reporter specialists in delegated Garcon chats.',
@@ -214,8 +214,8 @@ test('covers script short names end to end in one browser session', async () => 
       await browserExpect(composer).toHaveValue('');
 
       await openNewChatComposer(fixture);
-      await page.getByRole('button', { name: 'Change prompts and scripts', exact: true }).click();
-      const picker = page.getByRole('dialog', { name: 'Prompts & scripts in this chat' });
+      await page.getByRole('button', { name: 'Change automatic snippets', exact: true }).click();
+      const picker = page.getByRole('dialog', { name: 'Automatic snippets' });
       await picker.waitFor();
       await waitForDialogAnimations(picker);
       const rowTitles = await picker.locator('[data-slot="chat-preamble-selection-row-title"]').allTextContents();
@@ -235,11 +235,11 @@ test('covers script short names end to end in one browser session', async () => 
       const palette = page.getByRole('dialog', { name: 'Add to message' });
       await palette.waitFor();
       const search = palette.getByRole('combobox', { name: 'Search' });
-      const ampOption = palette.getByRole('option', { name: /^(?:Prompt|Script) amp\b/ });
+      const ampOption = palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) amp\b/ });
       await ampOption.waitFor();
 
-      await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) alpha_snip\b/ })).toBeVisible();
-      await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) Plain helper script\b/ })).toBeVisible();
+      await browserExpect(palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) alpha_snip\b/ })).toBeVisible();
+      await browserExpect(palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) Plain helper script\b/ })).toBeVisible();
       const labels = await palette.getByRole('option').evaluateAll((options) =>
         options.map((option) => option.querySelector('.font-medium')?.textContent ?? ''),
       );
@@ -252,7 +252,7 @@ test('covers script short names end to end in one browser session', async () => 
       expect(at('zulu_snip')).toBeLessThan(at('amp'));
       expect(at('beta_own')).toBeLessThan(at('zulu_snip'));
       expect(at('amp')).toBeLessThan(at('captain'));
-      await browserExpect(ampOption.getByRole('img', { name: 'Script' })).toBeVisible();
+      await browserExpect(ampOption.getByRole('img', { name: 'Script snippet' })).toBeVisible();
       const ampDetail = ampOption.locator('span.block.truncate.text-xs');
       await browserExpect(ampDetail).toHaveText(
         'garcon-amp · Oracle, Finder, Librarian, and Reporter specialists in delegated Garcon chats.',
@@ -263,16 +263,16 @@ test('covers script short names end to end in one browser session', async () => 
       });
       expect(detailStyle).toEqual({ whiteSpace: 'nowrap', textOverflow: 'ellipsis' });
       await browserExpect(
-        palette.getByRole('option', { name: /^(?:Prompt|Script) Plain helper script\b/ }).locator('span.block.truncate.text-xs'),
+        palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) Plain helper script\b/ }).locator('span.block.truncate.text-xs'),
       ).toHaveText('Plain description without name');
 
-      const namelessOption = palette.getByRole('option', { name: /^(?:Prompt|Script) Plain helper script\b/ });
-      await browserExpect(namelessOption.getByRole('img', { name: 'Script' })).toBeVisible();
+      const namelessOption = palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) Plain helper script\b/ });
+      await browserExpect(namelessOption.getByRole('img', { name: 'Script snippet' })).toBeVisible();
 
       await search.fill('Oracle, Finder');
       await browserExpect(ampOption).toBeVisible();
       await search.fill('Beta own');
-      await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) beta_own\b/ })).toBeVisible();
+      await browserExpect(palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) beta_own\b/ })).toBeVisible();
       await search.fill('Plain helper');
       await browserExpect(namelessOption).toBeVisible();
 

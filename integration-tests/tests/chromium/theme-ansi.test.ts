@@ -88,7 +88,7 @@ test('Terminal UI Style squares composer surfaces without changing Standard', as
       const palette = page.getByRole('dialog', { name: 'Add to message' });
       const paletteSearch = palette.getByRole('combobox', { name: 'Search' });
       await paletteSearch.fill('review');
-      const option = palette.getByRole('option', { name: /^(?:Prompt|Script) review\b/ });
+      const option = palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) review\b/ });
       await browserExpect(option).toHaveAttribute('aria-selected', 'true');
       await checkCorners([option]);
       await paletteSearch.press('Enter');

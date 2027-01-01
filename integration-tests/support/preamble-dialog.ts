@@ -47,8 +47,8 @@ export async function openPreambles(
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
   }
   await trigger.click();
-  await page.getByRole('menuitem', { name: 'Prompts & scripts', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Prompts & scripts', exact: true });
+  await page.getByRole('menuitem', { name: 'Snippets', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Snippets', exact: true });
   await dialog.waitFor();
   await waitForDialogAnimations(dialog);
   return { trigger, dialog };

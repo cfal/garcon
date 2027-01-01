@@ -147,7 +147,7 @@ describe('ChatScriptPicker', () => {
 		}
 		expect(
 			screen.getByText(
-				'Ask requires someone to answer. Deny blocks the operation. Allow skips approval for prompt and script changes only when the agent runs tools in Bypass Permissions.',
+				'Ask requires someone to answer. Deny blocks the operation. Allow skips approval for snippet changes only when the agent runs tools in Bypass Permissions.',
 			),
 		).toBeTruthy();
 

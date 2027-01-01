@@ -70,7 +70,7 @@ test('adds scripts in a new chat and with run, steer and queue', async () => {
             await page.getByRole('button', { name: 'More composer actions' }).click();
             await page.getByRole('menuitem', { name: /Add to message/ }).click();
             const palette = page.getByRole('dialog', { name: 'Add to message' });
-            await palette.getByRole('option', { name: new RegExp('^Script ' + name + '\\b') }).click();
+            await palette.getByRole('option', { name: new RegExp('^Script snippet ' + name + '\\b') }).click();
             await palette.waitFor({ state: 'detached' });
           }
         } else {

@@ -420,6 +420,7 @@
 	<div class="order-1 flex-shrink-0">
 		<SidebarSearchDock
 			{actionsHidden}
+			{isMobile}
 			{isLoading}
 			visibleUnreadCount={visibleUnreadChatIds.length}
 			{onShowDisplay}

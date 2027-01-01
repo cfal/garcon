@@ -639,7 +639,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		const onStartChat = vi.fn();
 		const input = await renderSubmittableForm(onStartChat, { executionPolicy: 'literal' });
-		expect(screen.queryByRole('button', { name: 'Change prompts and scripts' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Change automatic snippets' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Refine prompt' })).toBeTruthy();
 		const firstMessage = '/s untouched\n  ';
 		await fireEvent.input(input, { target: { value: firstMessage } });
@@ -676,7 +676,7 @@ describe('NewChatForm', () => {
 			expect(content.hasAttribute('inert')).toBe(false);
 			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
 		});
-		expect(screen.getByText('Loading prompts and scripts…')).toBeTruthy();
+		expect(screen.getByText('Loading automatic snippets…')).toBeTruthy();
 		expect(loadPreambles).not.toHaveBeenCalled();
 		expect(preamblesApi.preambleSelectionPreview).not.toHaveBeenCalled();
 
@@ -692,11 +692,11 @@ describe('NewChatForm', () => {
 		});
 		expect(await screen.findByText('None')).toBeTruthy();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Change prompts and scripts' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Change automatic snippets' }));
 		await waitFor(() => expect(loadPreambles).toHaveBeenCalledOnce());
-		expect(screen.getByText('Loading prompts and scripts...')).toBeTruthy();
+		expect(screen.getByText('Loading snippets...')).toBeTruthy();
 		catalog.resolve({ revision: 1, preambles: [] });
-		await waitFor(() => expect(screen.queryByText('Loading prompts and scripts...')).toBeNull());
+		await waitFor(() => expect(screen.queryByText('Loading snippets...')).toBeNull());
 		expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalledOnce();
 		expect(screen.getByText('None')).toBeTruthy();
 	});
@@ -877,7 +877,7 @@ describe('NewChatForm', () => {
 		const pathInput = screen.getByRole('textbox', { name: 'Project Path' });
 		await fireEvent.input(pathInput, { target: { value: '/workspace/missing' } });
 		await screen.findByText('Path does not exist.');
-		expect(await screen.findByText('Prompts and scripts unavailable')).toBeTruthy();
+		expect(await screen.findByText('Automatic snippets unavailable')).toBeTruthy();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
 
@@ -940,7 +940,7 @@ describe('NewChatForm', () => {
 		const wideOverflow = document.querySelector<HTMLElement>(
 			'[data-slot="new-chat-preambles-overflow-wide"]',
 		);
-		expect(label?.textContent?.trim()).toBe('Prompts & scripts');
+		expect(label?.textContent?.trim()).toBe('Automatic snippets');
 		expect(pills).toHaveLength(3);
 		expect(narrowOverflow?.textContent?.trim()).toBe('+4');
 		expect(wideOverflow?.textContent?.trim()).toBe('+2');
@@ -966,7 +966,7 @@ describe('NewChatForm', () => {
 		await fireEvent.input(messageInput, { target: { value: 'Start without preambles' } });
 		const start = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
 		await waitFor(() => expect(start.disabled).toBe(false));
-		const edit = screen.getByRole('button', { name: 'Change prompts and scripts' });
+		const edit = screen.getByRole('button', { name: 'Change automatic snippets' });
 		const clear = screen.getByRole('button', { name: 'Clear' }) as HTMLButtonElement;
 		expect(clear.type).toBe('button');
 		expect(edit.nextElementSibling).toBe(clear);
@@ -1016,11 +1016,11 @@ describe('NewChatForm', () => {
 		render(NewChatFormTestHost);
 
 		expect((await screen.findByRole('alert')).textContent?.trim()).toBe(
-			'Prompts and scripts unavailable',
+			'Automatic snippets unavailable',
 		);
 		const retry = screen.getByRole('button', { name: 'Refresh' });
 		const edit = screen.getByRole('button', {
-			name: 'Change prompts and scripts',
+			name: 'Change automatic snippets',
 		}) as HTMLButtonElement;
 		expect(edit.disabled).toBe(true);
 
@@ -1872,7 +1872,7 @@ describe('NewChatForm', () => {
 	it.each([
 		['saves', 'Apply'],
 		['closes', 'Close'],
-	])('updates the text and chips when This chat %s in a new chat', async (_name, button) => {
+	])('updates the text and chips when Automatic %s in a new chat', async (_name, button) => {
 		stubMatchMedia(false);
 		const saved = button === 'Apply';
 		const script = (suffix: string, title: string, snippetShortName: string) => ({
@@ -1892,8 +1892,8 @@ describe('NewChatForm', () => {
 			await waitFor(() => expect(input.value).toBe(''));
 		}
 		await inputAtCaret(input, 'Ship ;; now', 'Ship ;;'.length);
-		await fireEvent.click(await screen.findByRole('button', { name: /^This chat/ }));
-		const dialog = await screen.findByRole('dialog', { name: 'Prompts & scripts in this chat' });
+		await fireEvent.click(await screen.findByRole('button', { name: /^Automatic/ }));
+		const dialog = await screen.findByRole('dialog', { name: 'Automatic snippets' });
 		await fireEvent.click(within(dialog).getByRole('switch', { name: 'Add Release' }));
 		await fireEvent.click(within(dialog).getByRole('button', { name: button }));
 
@@ -2056,7 +2056,7 @@ describe('NewChatForm', () => {
 		const messageInput = await renderSubmittableForm(onStartChat);
 		await fireEvent.input(messageInput, { target: { value: '/s review stale ID' } });
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		await fireEvent.click(screen.getByTestId('reseed-new-chat'));
 		const replacementInput = screen.getByPlaceholderText<HTMLTextAreaElement>('How can I help you today?');
@@ -2188,7 +2188,7 @@ describe('NewChatForm', () => {
 			await fireEvent.input(messageInput, { target: { value: 'Before replace after' } });
 			messageInput.setSelectionRange(7, 14);
 			await openInsertWindow(
-				executionPolicy === 'conversation' ? 'Add to message' : 'Add a prompt',
+				executionPolicy === 'conversation' ? 'Add to message' : 'Add a snippet',
 			);
 			await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
 			const argumentsInput = (await screen.findByRole('textbox', {
@@ -2217,7 +2217,7 @@ describe('NewChatForm', () => {
 
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
 
-		await screen.findByText('Could not add prompt: server unavailable');
+		await screen.findByText('Could not add snippet: server unavailable');
 		expect(messageInput.value).toBe('/s review keep this');
 		expect(messageInput.readOnly).toBe(false);
 		expect(onStartChat).not.toHaveBeenCalled();
@@ -2247,7 +2247,7 @@ describe('NewChatForm', () => {
 			const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 			await fireEvent.input(argumentsInput, { target: { value: 'new chat draft' } });
 			await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
-			await screen.findByText('That prompt changed. Select it again.');
+			await screen.findByText('That snippet changed. Select it again.');
 			expect(messageInput.value).toBe('Keep this draft');
 			expect(onStartChat).not.toHaveBeenCalled();
 		},
@@ -2262,7 +2262,7 @@ describe('NewChatForm', () => {
 			target: { value: '   ' },
 		});
 		await openInsertWindow('Add to message');
-		await screen.findByText('Set a project path to add prompts');
+		await screen.findByText('Set a project path to add snippets');
 		await fireEvent.click(screen.getByRole('option', { name: /\breview\b/i }));
 		const args = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.keyDown(args, { key: 'Enter' });
@@ -2369,7 +2369,7 @@ describe('NewChatForm', () => {
 			).toBe(false);
 		});
 		await fireEvent.keyDown(input, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 		const options = vi.mocked(snippetsApi.expandPreamble).mock.calls[0]?.[1];
 
 		catalog.agentMetadata = { claude: { ...catalog.agentMetadata.claude! } };
@@ -2427,7 +2427,7 @@ describe('NewChatForm', () => {
 		const messageInput = await renderSubmittableForm(onStartChat);
 		await fireEvent.input(messageInput, { target: { value: '/s review old path' } });
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		const pathInput = screen.getByRole('textbox', { name: 'Project Path' });
 		await fireEvent.input(pathInput, { target: { value: '/workspace/other' } });
@@ -2523,7 +2523,7 @@ describe('NewChatForm', () => {
 		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.input(argumentsInput, { target: { value: 'cancellable' } });
 		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		const attachment = new File(['image'], 'pasted.png', { type: 'image/png' });
 		await fireEvent.paste(messageInput, {
@@ -2567,7 +2567,7 @@ describe('NewChatForm', () => {
 		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.input(argumentsInput, { target: { value: 'still running' } });
 		await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		const attachment = new File(['image'], 'unsupported.png', { type: 'image/png' });
 		await fireEvent.paste(messageInput, {
@@ -2601,7 +2601,7 @@ describe('NewChatForm', () => {
 		const messageInput = await renderSubmittableForm(onStartChat);
 		await fireEvent.input(messageInput, { target: { value: '/s review cancel this' } });
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		const permissionButton = screen.getByRole('button', { name: 'Permission mode: Default' });
 		expect(permissionButton).toBeTruthy();
@@ -2698,7 +2698,7 @@ describe('NewChatForm', () => {
 		await fireEvent.input(messageInput, { target: { value: '/s review keep' } });
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
 		const start = await screen.findByRole<HTMLButtonElement>('button', {
-			name: 'Adding prompt...',
+			name: 'Adding snippet...',
 		});
 		const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
 		expect(fileInput.disabled).toBe(true);

@@ -3,11 +3,11 @@ title: "Lệnh do tác nhân viết"
 description: "Hiểu các yêu cầu in-band của tác nhân trong Garcon về danh tính, tin nhắn, công việc được ủy quyền, lịch chạy và ticket lâu dài."
 ---
 
-Hãy dùng [Garcon Script](/vi/garcon-script/) cho các yêu cầu mới của trợ lý. Chọn script tích hợp phù hợp qua **Thao tác khác > Prompt và script trong chat này**, hoặc `All calls` để có hướng dẫn bám theo quy tắc hiện tại của cuộc trò chuyện. Các tích hợp hiện có vẫn có thể phát lệnh XML cũ. Lệnh bắt đầu bằng dấu gạch chéo trong ô soạn và CLI bên ngoài có điểm vào riêng.
+Hãy dùng [Garcon Script](/vi/garcon-script/) cho các yêu cầu mới của trợ lý. Chọn script tích hợp phù hợp qua **Thao tác khác > Đoạn mẫu tự động**, hoặc `All calls` để có hướng dẫn bám theo quy tắc hiện tại của cuộc trò chuyện. Các tích hợp hiện có vẫn có thể phát lệnh XML cũ. Lệnh bắt đầu bằng dấu gạch chéo trong ô soạn và CLI bên ngoài có điểm vào riêng.
 
 ## Vị trí đặt khối lệnh và điều khiển {#placement-and-controls}
 
-Hãy yêu cầu trợ lý xuất một khối `<garcon-script>` hoàn chỉnh nằm trên các dòng riêng ngoài khối mã Markdown. Khối đó phải là thứ cuối cùng trong phản hồi của trợ lý, không có lệnh gọi công cụ nào sau nó. Một số nhà cung cấp nén đoạn văn bản viết trước lệnh gọi công cụ, và một khối nằm bên trong đoạn văn bản bị nén đó sẽ không bao giờ đến được Garcon. Giữ các yêu cầu cũ trong tin nhắn riêng biệt, cũng đặt ở cuối phản hồi của trợ lý và không có lệnh gọi công cụ phía sau. Các bản cập nhật tiến độ bị nén không bao giờ chạy lệnh. Lệnh cũ và thao tác Script dùng chung [Quy tắc Script](/vi/permissions/#script-rules) của trình thực thi. Cả `chat_id()` và `garcon-get-chat-id` đều hoạt động bất cứ khi nào Script được bật. Hãy kiểm tra những quy tắc đó trước khi gỡ lỗi một prompt hoặc script cũ.
+Hãy yêu cầu trợ lý xuất một khối `<garcon-script>` hoàn chỉnh nằm trên các dòng riêng ngoài khối mã Markdown. Khối đó phải là thứ cuối cùng trong phản hồi của trợ lý, không có lệnh gọi công cụ nào sau nó. Một số nhà cung cấp nén đoạn văn bản viết trước lệnh gọi công cụ, và một khối nằm bên trong đoạn văn bản bị nén đó sẽ không bao giờ đến được Garcon. Giữ các yêu cầu cũ trong tin nhắn riêng biệt, cũng đặt ở cuối phản hồi của trợ lý và không có lệnh gọi công cụ phía sau. Các bản cập nhật tiến độ bị nén không bao giờ chạy lệnh. Lệnh cũ và thao tác Script dùng chung [Quy tắc Script](/vi/permissions/#script-rules) của trình thực thi. Cả `chat_id()` và `garcon-get-chat-id` đều hoạt động bất cứ khi nào Script được bật. Hãy kiểm tra những quy tắc đó trước khi gỡ lỗi một đoạn mẫu văn bản hoặc đoạn mẫu script cũ.
 
 ## Danh tính và tin nhắn {#identity-and-messages}
 

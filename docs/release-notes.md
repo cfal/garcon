@@ -1,8 +1,7 @@
-## Prompts and scripts
+## Snippets
 
-The library now has one name for everything: **Prompts & scripts**. Text that
-used to be a snippet is a prompt; text and Python code that used to be a
-preamble are prompts and scripts. On the first start, snippets are imported
+The library is called **Snippets** again, with text snippets for reusable text
+and script snippets for Python code. On the first start, snippets are imported
 with their alias as the title, their default arguments preserved, and automatic
 use switched off. `snippets.json` stays in place, and the previous
 `preambles.json` and `preambles/` folder are kept as backups before conversion.
@@ -14,25 +13,25 @@ changes made after conversion. If a backup or body file already contains
 different contents, Garcon keeps the old list read-only until you resolve the
 conflict and restart.
 
-Projects, agents and tags now control only automatic use. Picking a prompt by
+Projects, agents and tags now control only automatic use. Picking a snippet by
 hand works in every chat. Entries that were previously skipped because of their
 project are removed once from the chats and scheduled prompts that had them.
 Agents allowed to read the library can now see former snippets as well as
-preambles.
+earlier preamble entries.
 
-An alias is optional and unique across the library. Built-in scripts receive a
-shipped alias only when it is free; a user entry keeps its name and the script
-is found by title instead. If you clear an alias, it stays empty after
-restarts and updates. Aliases work with `/s` in any case and with the shared
-picker. `/snippet` is gone.
+An alias is optional and unique across the library. Built-in script snippets
+receive a shipped alias only when it is free; a user entry keeps its name and
+the script is found by title instead. If you clear an alias, it stays empty
+after restarts and updates. Aliases work with `/s` in any case and with the
+shared picker. `/snippet` is gone.
 
 `garcon-cli list prompts` and `garcon-cli list scripts` replace `list
 preambles`. `garcon-cli show <alias|uuid>` prints an entry. `--preamble` accepts
 an alias or UUID, with an optional script group, and `--no-preamble` still
 selects nothing. `/s` outside the app remains literal.
 
-The six original `Garcon:` XML preambles are no longer shipped. Existing copies
-stay unchanged as custom text prompts and can be deleted. Use `All calls` for
+The six original `Garcon:` XML entries are no longer shipped. Existing copies
+stay unchanged as custom text snippets and can be deleted. Use `All calls` for
 chat identity and the `garcon-` scripts for messages, delegated tasks,
 scheduled prompts, tickets, Captain, Amp specialists, managed teams and
 workflows. XML commands and Python calls use the same Script rules.

@@ -172,7 +172,7 @@ it('cancels pending scheduled snippets when the same target changes execution po
 	const pending = Promise.withResolvers<Awaited<ReturnType<typeof expandPreamble>>>();
 	vi.mocked(expandPreamble).mockReturnValueOnce(pending.promise);
 	await screen.findByRole('textbox', { name: 'Prompt' });
-	await fireEvent.click(screen.getByRole('button', { name: 'Add a prompt' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Add a snippet' }));
 	await fireEvent.click(await screen.findByRole('option', { name: /command/ }));
 	await waitFor(() => expect(expandPreamble).toHaveBeenCalledOnce());
 	deps.remoteCatalog.agentMetadata = {

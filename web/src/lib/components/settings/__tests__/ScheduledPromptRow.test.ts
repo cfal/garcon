@@ -1,10 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScheduledPrompt, ScheduledPromptSchedule } from '$shared/scheduled-prompts';
 import type { WorkflowDefinition } from '$shared/workflow-types';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
 import ScheduledPromptRow from '../../scheduled-prompts/ScheduledPromptRow.svelte';
+import { QUIET_BADGE_PILL_CLASS } from '$lib/components/shared/pill-class';
 import { SCHEDULED_PROMPT_LABEL_MAX_LENGTH } from '$shared/scheduled-prompts';
 import {
 	scheduledPromptName,
@@ -74,6 +75,8 @@ function renderRow(
 		onOpenInNewChat?: () => void;
 		index?: number;
 		onMove?: () => void;
+		byWorkflow?: boolean;
+		focal?: boolean;
 	} = {},
 ) {
 	const index = options.index ?? 0;
@@ -83,12 +86,12 @@ function renderRow(
 			title: scheduledPromptName(prompt),
 			chat: undefined,
 			lastRun: undefined,
-			byWorkflow: false,
+			byWorkflow: options.byWorkflow ?? false,
 			offlineExecutor: null,
 			problem: false,
 		},
 		currentTime,
-		focal: false,
+		focal: options.focal ?? false,
 		toggling: !!options.toggling,
 		disabled: !!options.toggling,
 		canMoveUp: index > 0,
@@ -103,6 +106,25 @@ function renderRow(
 	});
 }
 describe('ScheduledPromptRow', () => {
+	it('shares the library pill style for Workflow and keeps focal distinct from hover', () => {
+		renderRow(makePrompt({ type: 'once', nextRunAt: new Date(2030, 0, 1, 4).toISOString() }), new Date(2030, 0, 1), { byWorkflow: true, focal: false });
+		const badge = screen.getByText('Workflow');
+		expect(badge.className).toBe(QUIET_BADGE_PILL_CLASS);
+		expect(badge.getAttribute('title')?.length).toBeGreaterThan(0);
+		const article = badge.closest('article')!;
+		expect(article.className).toContain('hover:bg-sidebar-chat-item-hover-bg');
+		expect(article.className).toContain('transition-colors');
+		expect(article.className).toContain('group/row');
+		expect(article.innerHTML).not.toContain('sm:hidden');
+		expect(article.innerHTML).not.toContain('max-sm:hidden');
+		cleanup();
+		renderRow(makePrompt({ type: 'once', nextRunAt: new Date(2030, 0, 1, 4).toISOString() }), new Date(2030, 0, 1), { byWorkflow: false, focal: true });
+		const focalArticle = document.querySelector('[data-slot="scheduled-prompt-row"]')!;
+		expect(focalArticle.className).toContain('bg-accent/60');
+		expect(focalArticle.className).toContain('hover:bg-accent/60');
+		expect(focalArticle.className).not.toContain('hover:bg-sidebar-chat-item-hover-bg');
+	});
+
 	it('keeps an exhausted workflow schedule visible but cannot re-enable it', () => {
 		const onToggle = vi.fn();
 		renderRow(

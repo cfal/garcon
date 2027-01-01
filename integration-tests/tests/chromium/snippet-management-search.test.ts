@@ -24,17 +24,17 @@ test('search and edit a prompt by alias, default arguments and body across scree
       const search = dialog.getByRole('searchbox');
       for (const query of ['AUDIT_CHANGE', 'staged diff', 'Inspect permissions']) {
         await search.fill(query);
-        await dialog.getByRole('radio', { name: viewport.touch ? 'Prompts' : 'Prompts 1' }).waitFor();
+        await dialog.getByRole('radio', { name: viewport.touch ? 'Text' : 'Text 1' }).waitFor();
         expect(await dialog.getByRole('article').count()).toBe(1);
       }
       await dialog.getByRole('button', { name: 'Edit Audit change' }).click();
       await page.getByRole('tab', { name: 'Settings' }).click();
       expect(await page.getByRole('textbox', { name: 'Alias' }).inputValue()).toBe('audit_change');
       expect(await page.getByRole('textbox', { name: 'Default arguments' }).inputValue()).toBe('staged diff');
-      await page.getByRole('button', { name: 'Back to prompts and scripts' }).click();
+      await page.getByRole('button', { name: 'Back to snippets' }).click();
       expect(await search.inputValue()).toBe('Inspect permissions');
       await search.fill('nonexistent-query');
-      await dialog.getByText('No matching prompts and scripts').waitFor();
+      await dialog.getByText('No matching snippets').waitFor();
       expect(await dialog.getByRole('button', { name: 'New', exact: true }).isEnabled()).toBe(true);
     }
   });

@@ -35,6 +35,7 @@
 
 	interface SidebarControlsRowProps {
 		actionsHidden?: boolean;
+		isMobile?: boolean;
 		isLoading: boolean;
 		visibleUnreadCount?: number;
 		onShowDisplay?: (returnFocus: () => void) => void;
@@ -57,6 +58,7 @@
 
 	let {
 		actionsHidden = false,
+		isMobile = false,
 		isLoading,
 		visibleUnreadCount = 0,
 		onShowDisplay,
@@ -212,10 +214,6 @@
 					{m.sidebar_display_configure()}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuItem onclick={onShowScheduledPrompts}>
-					<CalendarClock class="h-3.5 w-3.5" />
-					{m.sidebar_actions_scheduled_prompts()}
-				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowPreambles}>
 					<Scissors class="h-3.5 w-3.5" />
 					{m.preambles_title()}
@@ -224,10 +222,14 @@
 					<Workflow class="h-3.5 w-3.5" />
 					{m.workflow_sidebar_title()}
 				</DropdownMenuItem>
-				<DropdownMenuItem onclick={onShowUsage}>
-					<ChartSpline class="h-3.5 w-3.5" />
-					{m.workspace_surface_usage()}
+				<DropdownMenuItem onclick={onShowScheduledPrompts}>
+					<CalendarClock class="h-3.5 w-3.5" />
+					{m.sidebar_actions_scheduled_prompts()}
 				</DropdownMenuItem>
+				{#if isMobile}<DropdownMenuItem onclick={onShowUsage}>
+						<ChartSpline class="h-3.5 w-3.5" />
+						{m.workspace_surface_usage()}
+					</DropdownMenuItem>{/if}
 				<DropdownMenuItem onclick={onShowSettings}>
 					<Settings class="h-3.5 w-3.5" />
 					{m.settings_title()}

@@ -205,7 +205,7 @@
 	</div>
 	{#if form.executionPolicy === 'conversation'}
 		<div class="property">
-			<span>{m.preambles_title()}</span>
+			<span>{m.preamble_selection_dialog_title()}</span>
 			<div
 				class="preambles"
 				data-slot="scheduled-new-chat-preambles"

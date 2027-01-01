@@ -51,7 +51,7 @@ Cả hai lệnh tiếp tục đều cần một cuộc trò chuyện trong phạ
 
 | Tác vụ | Lệnh |
 | --- | --- |
-| Danh mục | `list agents`, `list models`, `list providers`, khám phá prompt và script |
+| Danh mục | `list agents`, `list models`, `list providers`, khám phá đoạn mẫu |
 | Thực thi | `start`, `start-async`, `resume`, `resume-async`, `fork`, `fork-async`, `wait`, `status`, `stop` |
 | Ngữ cảnh | `chats`, `search`, `read`, `export`, `handoff`, `lookup-native-session` |
 | Tổ chức | Đổi tên, gắn thẻ, lưu trữ và các thao tác siêu dữ liệu được mô tả trong trợ giúp CLI |

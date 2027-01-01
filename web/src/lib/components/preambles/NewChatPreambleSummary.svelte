@@ -80,7 +80,7 @@
 					class="hidden shrink-0 text-xs text-muted-foreground sm:inline"
 					data-slot="new-chat-preambles-label"
 				>
-					{m.preambles_title()}
+					{m.preamble_selection_dialog_title()}
 				</span>
 			{/if}
 			{#if selectedCount === 0}

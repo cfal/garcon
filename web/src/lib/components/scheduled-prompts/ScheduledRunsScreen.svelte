@@ -102,7 +102,7 @@
 			{@const source = scheduledRunSourceLabel(run)}
 			<li
 				data-slot="scheduled-run-entry"
-				class="row min-h-12.5 border-b border-border/65 px-4 py-2 hover:bg-muted/40 sm:px-5"
+				class="row min-h-12.5 border-b border-border/65 px-4 py-2 transition-colors duration-200 hover:bg-sidebar-chat-item-hover-bg sm:px-5"
 			>
 				<div class="flex min-w-0 items-start gap-3">
 					<ScheduledRunOutcomeIcon outcome={run.outcome} class="mt-0.5 size-4" />

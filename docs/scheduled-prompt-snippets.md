@@ -1,4 +1,4 @@
-# Prompts in scheduled prompts
+# Text snippets in scheduled prompts
 
 Scheduled tasks can have an optional Task Name, used only in the task list. It
 does not change the prompt, run-log labels, or chat titles. An unnamed task keeps
@@ -10,11 +10,11 @@ and title use the same dispatch instant. Turning it off preserves normal automat
 title generation or the existing untitled fallback. Existing-chat tasks never
 rename their target. Titles must fit 4096 UTF-8 bytes before and after expansion.
 
-Use **Add a prompt** or the configured inline trigger (default `;;`) in the
-scheduled prompt editor. The picker lists saved prompts, not scripts, and offers
-saved default arguments for prompts that use them.
+Use **Add a snippet** or the configured inline trigger (default `;;`) in the
+scheduled prompt editor. The picker lists text snippets, not script snippets,
+and offers their saved default arguments when available.
 
-Insertion saves editable text rather than a reference to the prompt. Arguments
+Insertion saves editable text rather than a reference to the text snippet. Arguments
 and the authoritative project path are expanded during insertion. Active
 `{{chat_id}}` tokens resolve to the destination chat when each scheduled run
 dispatches. `{{current_date}}` resolves to the UTC date and
@@ -36,10 +36,11 @@ Existing chat expansion continues to resolve its path and executor from the
 controller registry. Closing the editor or changing its target cancels pending
 expansion, and both button and keyboard saving wait for expansion to finish.
 
-The same date tokens work in every prompt. In an ordinary message, inserting a
-prompt resolves dates immediately. Automatic prompts and scripts use the input timestamp, including enqueue time for queued
-messages. A queued scheduled body keeps its dispatch date. Native Reload uses the
-original receipt rather than re-expanding historical prompts and scripts.
+The same date tokens work in every text snippet. In an ordinary message,
+inserting a text snippet resolves dates immediately. Automatic snippets use the
+input timestamp, including enqueue time for queued messages. A queued scheduled
+body keeps its dispatch date. Native Reload uses the original receipt rather
+than re-expanding historical snippets.
 
-An ordinary prompt inserted before `/schedule in` is already text; use the
+An ordinary text snippet inserted before `/schedule in` is already text; use the
 scheduled editor to defer its date tokens. `{{current_time}}` is unsupported.

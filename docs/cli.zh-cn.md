@@ -169,7 +169,7 @@ garcon-cli executor delete <executor-id>
 
 ## 执行目标 {#execution-targets}
 
-`--executor local|<uuid>` 选择新聊天运行的执行器。它还限定 `list` 目录查询（工作区级提示词和脚本除外）和 `lookup-native-session` 的范围。省略它时保留已验证来源的默认值：通过控制器时默认是本地执行器，通过执行器网关时默认是该网关所在的执行器。目标选择只需要普通的工作区 CLI 访问权限，不需要管理授权。
+`--executor local|<uuid>` 选择新聊天运行的执行器。它还限定 `list` 目录查询（工作区级片段除外）和 `lookup-native-session` 的范围。省略它时保留已验证来源的默认值：通过控制器时默认是本地执行器，通过执行器网关时默认是该网关所在的执行器。目标选择只需要普通的工作区 CLI 访问权限，不需要管理授权。
 
 ```bash
 garcon-cli executor list --json
@@ -435,7 +435,7 @@ garcon-cli --runtime controller start-async \
 
 使用 `--no-preamble` 表示明确不做任何选择。另一种方式是可以重复传入 `--preamble <alias|uuid>` 来选择文本提示词或默认脚本分组，或传入 `--preamble <alias|uuid>:<group>` 来选择命名的脚本分组。例如，`--preamble 11111111-1111-4111-8111-111111111111:member` 选择的是已安装文件中名为 `member` 的分组。顺序很重要。每个条目只能选择一次，可使用别名或小写 UUID v4。分组名称必须匹配 `[a-z][a-z0-9_]{0,63}`。选择默认分组时请省略后缀，因为 `:default` 是非法的。`resume` 保留聊天现有的选择。
 
-`garcon-cli show <alias|uuid>` 显示保存的提示词或脚本。展开提示词时，用 `--expand` 使用默认参数，或用 `--arguments <text>` 指定参数。可用 `--chat <id>` 或 `--cwd <path>` 提供上下文。脚本不支持这些选项。
+`garcon-cli show <alias|uuid>` 显示保存的文本片段或脚本片段。展开文本片段时，用 `--expand` 使用默认参数，或用 `--arguments <text>` 指定参数。可用 `--chat <id>` 或 `--cwd <path>` 提供上下文。脚本片段不支持这些选项。
 
 ```bash
 garcon-cli \

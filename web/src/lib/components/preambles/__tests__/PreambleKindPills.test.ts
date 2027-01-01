@@ -9,12 +9,12 @@ const ALL_CALLS_ID = '5bdf6aa6-6abe-4e97-8e40-be733a45c340';
 const catalog = [
 	{ ...globalPreamble('script', 'Script rules', ''), script: 'return 1' },
 	globalPreamble('text', 'Text rules', 'Write tests first'),
-	{ ...globalPreamble(ALL_CALLS_ID, 'Script: all calls', ''), builtIn: true as const },
+	{ ...globalPreamble(ALL_CALLS_ID, 'All calls', ''), builtIn: true as const },
 ];
 const items = [
 	{ id: 'script:member', title: 'Script rules' },
 	{ id: 'text', title: 'Text rules' },
-	{ id: ALL_CALLS_ID, title: 'Script: all calls' },
+	{ id: ALL_CALLS_ID, title: 'All calls' },
 	{ id: 'deleted', title: 'Deleted rules' },
 ];
 

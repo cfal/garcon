@@ -69,7 +69,7 @@ describe('ScheduledPromptField', () => {
 		});
 		renderField();
 		const tools = () =>
-			['Add a prompt', 'Insert variable'].map(
+			['Add a snippet', 'Insert variable'].map(
 				(name) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled,
 			);
 		expect(tools()).toEqual([true, true]);

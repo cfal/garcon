@@ -70,7 +70,7 @@ describe('transcript corruption isolation', () => {
       }
       expect(corruptHistory).toBeInstanceOf(UnavailableChatHistoryError);
       expect(await runCli(fixture, ['status', corruptChatId], 'controller')).toMatchObject({
-        exitCode: 0, stdout: expect.stringContaining('prompts & scripts: unavailable'),
+        exitCode: 0, stdout: expect.stringContaining('snippets: unavailable'),
       });
       expect(corruptHistory).toMatchObject({
         chatId: corruptChatId,

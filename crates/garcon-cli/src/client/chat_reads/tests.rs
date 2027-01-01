@@ -465,7 +465,7 @@ async fn status_keeps_the_snapshot_when_the_selection_reply_is_invalid() {
         if json {
             assert!(text.contains("\"promptsAndScripts\": null"));
         } else {
-            assert!(text.contains("prompts & scripts: unavailable"));
+            assert!(text.contains("snippets: unavailable"));
         }
     }
 }

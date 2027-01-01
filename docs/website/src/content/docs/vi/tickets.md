@@ -15,7 +15,7 @@ Dự án là nhãn nhóm có thể chỉnh sửa, không phải ranh giới hệ
 
 ## Bắt đầu cuộc trò chuyện từ ticket {#start-a-chat-from-a-ticket}
 
-**Tạo cuộc trò chuyện mới từ ticket** mở hộp thoại Cuộc trò chuyện mới thông thường kèm prompt có thể sửa. **Tạo và mở cuộc trò chuyện** lưu ticket mới trước rồi mở hộp thoại đó. Hãy chọn trình thực thi, thư mục/worktree, tác nhân, mô hình, quyền, prompt và script trước khi bắt đầu.
+**Tạo cuộc trò chuyện mới từ ticket** mở hộp thoại Cuộc trò chuyện mới thông thường kèm prompt có thể sửa. **Tạo và mở cuộc trò chuyện** lưu ticket mới trước rồi mở hộp thoại đó. Hãy chọn trình thực thi, thư mục/worktree, tác nhân, mô hình, quyền, đoạn mẫu trước khi bắt đầu.
 
 Mở hoặc bắt đầu cuộc trò chuyện không gán ticket và không đổi trạng thái. Hủy hộp thoại Cuộc trò chuyện mới để ticket nguyên vẹn. Với [Garcon Script](/vi/garcon-script/), trợ lý có thể gọi `tickets.read(ticket_id)` và truyền mã bản sửa đổi nhận được cho `tickets.claim(ticket_id, expected_revision)`. Đọc và ghi có các quy tắc riêng. Nếu mã bản sửa đổi đã thay đổi, hãy đọc lại trước khi quyết định có nhận ticket hay không.
 

@@ -17,7 +17,7 @@ async function openEditor({ page, integration }: ChromiumFixture, kind: string) 
   } else {
     const { dialog } = await openPreambles(page, integration.garcon.baseUrl);
     await dialog.getByRole('button', { name: 'New', exact: true }).click();
-    await page.getByRole('menuitem', { name: kind }).click();
+    await page.getByRole('menuitem', { name: kind === 'Prompt' ? 'Text snippet' : 'Script snippet' }).click();
   }
   const editor = page.locator('.cm-content:visible').first();
   await expect(editor).toBeVisible();
@@ -204,8 +204,8 @@ test('scheduled snippets replace a trigger with empty or CRLF text in one edit',
     for (const shortName of ['empty', 'lines']) {
       await editor.press('Control+a');
       await editor.pressSequentially('Before ;;');
-      const palette = page.getByRole('dialog', { name: 'Add a prompt', exact: true });
-      await palette.getByRole('option', { name: new RegExp('^Prompt ' + shortName + '\\b') }).click();
+      const palette = page.getByRole('dialog', { name: 'Add a snippet', exact: true });
+      await palette.getByRole('option', { name: new RegExp('^Text snippet ' + shortName + '\\b') }).click();
       await page.getByRole('dialog', { name: shortName, exact: true })
         .getByRole('button', { name: 'Add', exact: true }).click();
       await expect(editor).toBeFocused();

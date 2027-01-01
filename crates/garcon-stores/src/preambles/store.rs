@@ -653,7 +653,7 @@ impl PreambleStore {
                 .iter_mut()
                 .find(|entry| entry.id == id)
                 .ok_or_else(not_found)?;
-            current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
+            update_modified_at(current, &definition, updated_at)?;
             current.built_in = super::bundled::matches_shipped_definition(&id, &definition);
             current.definition = definition;
             if super::bundled::is_script_marker(current) {
@@ -708,10 +708,9 @@ impl PreambleStore {
                             .mutate(expected_revision, Some(retain), move |file| {
                                 let start = file.preambles.len();
                                 for candidate in candidates {
+                                    let bundle = super::bundled::shipped_definition(&candidate.id)
+                                        .ok_or("Missing shipped preamble definition")?;
                                     if candidate.deleted {
-                                        let bundle =
-                                            super::bundled::shipped_definition(&candidate.id)
-                                                .ok_or("Missing shipped preamble definition")?;
                                         file.restore_id(&candidate.id);
                                         file.assert_create_bounds()?;
                                         file.preambles.push(Preamble {
@@ -727,8 +726,11 @@ impl PreambleStore {
                                             .iter_mut()
                                             .find(|entry| entry.id == candidate.id)
                                             .ok_or_else(not_found)?;
-                                        current.updated_at =
-                                            updated_at.monotonic_iso_after(&current.updated_at)?;
+                                        update_modified_at(
+                                            current,
+                                            &bundle.definition,
+                                            updated_at,
+                                        )?;
                                         super::bundled::mark_built_in(current);
                                         file.broken.remove(&candidate.id);
                                     }
@@ -858,6 +860,21 @@ async fn prepare_restore(path: &Path, id: &str, legacy: bool) -> Result<()> {
     }
     if files::folder(path, id, false).await?.is_some() {
         return Err(failure(String::new()).into());
+    }
+    Ok(())
+}
+
+fn update_modified_at(
+    current: &mut Preamble,
+    next: &PreambleDefinition,
+    timestamp: CatalogTimestamp,
+) -> Result<()> {
+    let old = &current.definition;
+    if old.content != next.content
+        || old.script != next.script
+        || old.default_arguments != next.default_arguments
+    {
+        current.updated_at = timestamp.monotonic_iso_after(&current.updated_at)?;
     }
     Ok(())
 }

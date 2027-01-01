@@ -61,6 +61,19 @@ describe('preamble filter', () => {
 		expect(filterPreambles(items, 'staged').prompt).toEqual([text]);
 	});
 
+	it('offers shipped entries under builtin and keeps own-first order elsewhere', () => {
+		const scriptBuiltIn = preamble({ id: PREAMBLE_A, builtIn: true, content: '', script: 'pass' });
+		const promptBuiltIn = preamble({ id: PREAMBLE_B, builtIn: true, content: 'Built prompt' });
+		const ownScript = preamble({ id: 'own-script', enabled: false, content: '', script: 'pass' });
+		const ownText = preamble({ id: 'own-text', enabled: false, content: 'Own body' });
+		const items = [scriptBuiltIn, promptBuiltIn, ownScript, ownText];
+		const filtered = filterPreambles(items, '');
+		expect(filtered.builtin).toEqual([scriptBuiltIn, promptBuiltIn]);
+		expect(filtered.all).toEqual([ownScript, ownText, scriptBuiltIn, promptBuiltIn]);
+		expect(filtered.prompt).toEqual([ownText, promptBuiltIn]);
+		expect(filtered.script).toEqual([ownScript, scriptBuiltIn]);
+	});
+
 	it('keeps disabled preambles searchable', () => {
 		expect(matchesPreambleFilter(preamble({ enabled: false }), 'repository')).toBe(true);
 	});

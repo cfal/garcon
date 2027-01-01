@@ -6,16 +6,16 @@ alone. A Python file can give a parent and its children different roles.
 
 Use `fail("Unknown alias: " + alias)` in a helper to stop the whole block. The agent sees your text and the line in its own block that called the script.
 
-After an update, look at your installed Python scripts under **Prompts & scripts**.
+After an update, look at your installed Python scripts under **Snippets**.
 A script that no longer fits stays in the catalog, but it is off and its row
 shows the reason. Edit that entry in place, so chats and schedules keep their
 selection. [Update existing scripts](garcon-script.md#update-existing-scripts)
 explains the changes to the calls.
 
-## Choose a prompt or script for a chat
+## Choose a text or script snippet for a chat
 
 Garcon ships Python scripts switched off by default. See the
-[script guide](https://docs.garconcode.com/prompts-and-scripts/) for the catalog and
+[script guide](https://docs.garconcode.com/snippets/) for the catalog and
 how to select, edit and restore entries. **All calls** is manual-only.
 
 Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
@@ -33,8 +33,8 @@ use the emit-only profile, which omits both
 generated examples and selected script group guidance. Literal-mode messages
 and unattended steering inputs skip the application boundary altogether.
 
-Browser sends, queue entries and steers add missing prompts and scripts in the order
-picked. Adding a script already selected keeps its group. Prompts and scripts stay
+Browser sends, queue entries and steers add missing snippets in the order
+picked. Adding a script already selected keeps its group. Snippets stay
 selected even if the message is refused. Sending again adds no duplicates.
 
 A browser steer carries pending prompt text before the person's words.
@@ -224,7 +224,7 @@ Deleting the script removes it. Export and import carry only code.
 
 ## View and change stored data
 
-In **Prompts & scripts**, choose **More actions > Script data** on the script’s row
+In **Snippets**, choose **More actions > Script data** on the script’s row
 or open the **Data** tab in the editor. To change a key from text to JSON or back,
 delete it and add it again with the new type.
 
@@ -244,11 +244,11 @@ the catalog revision even if Garcon cannot use it. If the combined text is too
 long, Garcon checks enabled entries in order and skips each one that does
 not fit. The editor keeps the text or Python source. Shorten it and save
 to use it immediately. You can also switch it off in the editor, or turn off
-other prompts and scripts and restart Garcon. Missing or invalid files leave the
+other snippets and restart Garcon. Missing or invalid files leave the
 entry's alias reserved. The editor remembers whether the entry was enabled before the error.
 
 If Garcon cannot confirm a catalog write or flush the workspace directory,
-it leaves prompt and script changes locked until restart. Check the controller log
+it leaves snippet changes locked until restart. Check the controller log
 and fix the storage problem before restarting. After an interrupted change
 of kind, the previous file may remain. Garcon uses the kind in the catalog
 and leaves the other file for you to inspect.

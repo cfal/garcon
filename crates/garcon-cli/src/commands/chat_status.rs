@@ -162,7 +162,7 @@ pub fn format_chat_status(
         ),
     ]);
     if let Some(names) = prompts_and_scripts {
-        lines.push(format!("prompts & scripts: {names}"));
+        lines.push(format!("snippets: {names}"));
     }
     lines.push(format!("queue: {}", queue.entries.len()));
     if let Some(entry) = &queue.steering_entry_id {

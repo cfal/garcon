@@ -134,7 +134,7 @@ pub fn assert_cli_grants(
         || permissions.scope != CliTargetScope::AllExecutors)
     {
         return Err(denied(
-            "Enable “Chat metadata, prompts and scripts” and choose “All executors with shared search” to read the library.",
+            "Enable “Chat metadata and snippets” and choose “All executors with shared search” to read the library.",
         ));
     }
     if request.operation.policy().management {

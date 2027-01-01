@@ -115,7 +115,7 @@ describe('snippet default argument layouts', () => {
         const listLayout = await dialogLayout(palette, 'list');
         expectContainedLayout(listLayout, scenario);
         expect(listLayout.fieldFontSize).toBe(scenario.touch ? '16px' : '14px');
-        await palette.getByRole('option', { name: /^(?:Prompt|Script) review/ }).click();
+        await palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) review/ }).click();
         const argumentsDialog = fixture.page.getByRole('dialog', {
           name: 'review',
         });

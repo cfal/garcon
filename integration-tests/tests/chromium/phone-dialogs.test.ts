@@ -64,7 +64,7 @@ async function checkAndClose(dialog: Locator, closeName = 'Close') {
   await dialog.waitFor({ state: 'detached' });
 }
 
-for (const name of ['Scheduled prompts', 'Prompts & scripts', 'Workflows']) {
+for (const name of ['Scheduled prompts', 'Snippets', 'Workflows']) {
   test(`standalone phone: ${name} stays below the status bar`, async () => {
     await withChromiumFixture('phone-' + name.toLowerCase().replaceAll(/\W+/g, '-'), async (fixture) => {
       await phoneWithStandaloneMediaRules(fixture);
@@ -86,8 +86,8 @@ test('standalone phone: full-screen dialogs fill the shell when 100dvh is shorte
     await phoneWithStandaloneMediaRules(fixture);
     const { page, integration } = fixture;
     await page.goto(integration.garcon.baseUrl);
-    await menu(page, 'Prompts & scripts');
-    const dialog = page.getByRole('dialog', { name: 'Prompts & scripts', exact: true });
+    await menu(page, 'Snippets');
+    const dialog = page.getByRole('dialog', { name: 'Snippets', exact: true });
     await waitForDialogAnimations(dialog);
     const bounds = await dialog.evaluate((element) => {
       document.documentElement.style.setProperty('--app-height', '800px');
@@ -216,7 +216,7 @@ for (const context of ['new', 'existing']) {
       }
 
       const picker = page.getByRole('dialog', { name: 'Add to message', exact: true });
-      const review = picker.getByRole('option', { name: /^Prompt review/ });
+      const review = picker.getByRole('option', { name: /^Text snippet review/ });
       await review.waitFor();
       await showKeyboard(page);
       await checkAboveKeyboard(picker);
@@ -226,9 +226,9 @@ for (const context of ['new', 'existing']) {
       await checkAboveKeyboard(args);
       await checkAndClose(args);
 
-      const title = 'Prompts & scripts in this chat';
+      const title = 'Automatic snippets';
       if (context === 'new') {
-        await page.getByRole('button', { name: 'Change prompts and scripts', exact: true }).click();
+        await page.getByRole('button', { name: 'Change automatic snippets', exact: true }).click();
       } else {
         await page.locator('[data-mobile-current-chat-menu] button').click();
         await page.getByRole('menuitem', { name: title, exact: true }).click();
