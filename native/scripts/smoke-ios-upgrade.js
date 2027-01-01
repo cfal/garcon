@@ -21,7 +21,7 @@ export async function startOldApp(attempt, reachedServer, reinstall) {
     await attempt();
   } catch (error) {
     if (reachedServer()) throw error;
-    console.log(`The old app never reached the server, starting over once: ${error.message}`);
+    console.log(`::warning::The old app never reached the server, starting over once: ${error.message}`);
     await reinstall();
     await attempt();
   }
