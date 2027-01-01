@@ -94,10 +94,16 @@ test('Linux desktop CI lints the native host after building launcher assets', ()
   const launcher = steps.findIndex(step => step.name === 'Build launcher and icons');
   expect(launcher).toBeGreaterThanOrEqual(0);
   expect(steps[launcher + 1]).toMatchObject({
-    if: "runner.os == 'Linux'",
-    'working-directory': '.',
-    run: 'cargo clippy --locked --manifest-path native/src-tauri/Cargo.toml --all-targets -- -D warnings',
+    name: 'Lint the desktop native host',
+    run: 'cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings',
   });
+  expect(steps[launcher + 1].if).toBeUndefined();
+  const packages = steps.findIndex(step => step.name === 'Build native packages');
+  expect(packages).toBeGreaterThan(launcher);
+  const check = steps[packages + 1];
+  expect(check.if).toBe("runner.os == 'macOS'");
+  expect(check.run).toContain('plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoadsInWebContent raw');
+  expect(check.run).toContain('= true');
 });
 
 test('CI builds all five platform families without distribution secrets', () => {

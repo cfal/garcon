@@ -16,7 +16,6 @@ on:
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/native-app.yml'
-      - 'scripts/check-cargo-test-names.ts'
       - 'docs/brand/garcon-jade.svg'
   pull_request:
     paths: *native-paths
@@ -80,41 +79,30 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build launcher and icons
         run: bun run build
-      - name: Lint the Linux native host
-        if: runner.os == 'Linux'
-        working-directory: .
-        run: cargo clippy --locked --manifest-path native/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Lint the desktop native host
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test launcher and scaffold
         run: bun run test
       - name: Check host formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - name: Test native host
+        if: runner.os != 'Linux'
         run: bun run test:host
-      - name: Test launcher navigation without debug assertions
+      - name: Test native host without debug assertions
         if: runner.os == 'Linux'
-        working-directory: .
-        run: |
-          set -eo pipefail
-          cargo test --locked --manifest-path native/src-tauri/Cargo.toml --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-no-debug.log"
-          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/platform-no-debug.log" \
-            platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching \
-            platform::tests::ios_main_changes_from_local_launcher_to_the_confined_deployment \
-            platform::tests::desktop_and_disabled_main_never_admit_remote_content \
-            platform::tests::accepts_only_the_local_launcher_routes \
-            platform::tests::configured_dev_origin_follows_tauri_mode_not_rust_profile \
-            platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined \
-            platform::tests::reserved_launcher_hosts_rejected_on_any_port
-          cargo test --locked --manifest-path native/src-tauri/Cargo.toml --features tauri/custom-protocol --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-custom-protocol.log"
-          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/platform-custom-protocol.log" \
-            platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching \
-            platform::tests::ios_main_changes_from_local_launcher_to_the_confined_deployment \
-            platform::tests::desktop_and_disabled_main_never_admit_remote_content \
-            platform::tests::accepts_only_the_local_launcher_routes \
-            platform::tests::configured_dev_origin_follows_tauri_mode_not_rust_profile \
-            platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined \
-            platform::tests::reserved_launcher_hosts_rejected_on_any_port
+        run: bun run test:host --config 'profile.test.package.garcon-native.debug-assertions=false'
+      - name: Test native host with custom protocol
+        if: runner.os == 'Linux'
+        run: bun run test:host --features tauri/custom-protocol
       - name: Build native packages
         run: bun scripts/bundle.js '${{ matrix.target }}' '${{ matrix.bundles }}'
+      - name: Verify macOS WebView HTTP access
+        if: runner.os == 'macOS'
+        run: |
+          shopt -s nullglob
+          plist=(src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app/Contents/Info.plist)
+          test "${#plist[@]}" -eq 1
+          test "$(plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoadsInWebContent raw "${plist[0]}")" = true
       - name: Install Linux smoke driver
         if: runner.os == 'Linux'
         run: cargo install tauri-driver --version 2.1.0 --locked

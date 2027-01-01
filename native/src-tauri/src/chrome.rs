@@ -1,14 +1,11 @@
-#[cfg(desktop)]
 use tauri::WebviewWindow;
 
-#[cfg(desktop)]
 #[derive(serde::Serialize)]
 pub(crate) struct TitlebarSnapshot {
     pub hidden: bool,
     pub failed: bool,
 }
 
-#[cfg(any(desktop, test))]
 pub(crate) fn requested_titlebar_hidden(destination: &url::Url) -> Option<bool> {
     match destination.as_str() {
         "garcon-host://hide-titlebar/" => Some(true),
@@ -17,7 +14,6 @@ pub(crate) fn requested_titlebar_hidden(destination: &url::Url) -> Option<bool> 
     }
 }
 
-#[cfg(desktop)]
 pub(crate) fn publish_titlebar_snapshot(
     window: &WebviewWindow,
     snapshot: TitlebarSnapshot,
@@ -44,7 +40,6 @@ pub(crate) fn setup() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(desktop)]
 pub(crate) fn show_initial(window: &WebviewWindow) -> tauri::Result<()> {
     let shown = window.clone();
     prepare(window, move |result| {
@@ -54,7 +49,6 @@ pub(crate) fn show_initial(window: &WebviewWindow) -> tauri::Result<()> {
     })
 }
 
-#[cfg(desktop)]
 pub(crate) fn present(window: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     {
@@ -72,7 +66,6 @@ pub(crate) fn present(window: &WebviewWindow) -> tauri::Result<()> {
     }
 }
 
-#[cfg(desktop)]
 pub(crate) fn prepare(
     window: &WebviewWindow,
     complete: impl FnOnce(tauri::Result<()>) + Send + 'static,
@@ -118,6 +111,8 @@ pub(crate) fn prepare(
     }
     #[cfg(not(target_os = "linux"))]
     {
+        #[cfg(target_os = "macos")]
+        let _ = window;
         complete(Ok(()));
         Ok(())
     }

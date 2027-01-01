@@ -890,12 +890,7 @@ dependencies = [
 name = "garcon-native"
 version = "0.5.2"
 dependencies = [
- "block2",
  "gtk",
- "objc2",
- "objc2-foundation",
- "objc2-ui-kit",
- "objc2-web-kit",
  "serde",
  "serde_json",
  "tauri",

@@ -7,7 +7,7 @@ use tauri::Manager;
 
 pub(crate) fn refresh(app: &tauri::AppHandle) {
     if let Some(chooser) = app.get_webview_window("main") {
-        crate::host::emit_chooser_update(&chooser);
+        let _ = chooser.eval("window.dispatchEvent(new Event('garcon-chooser-update'));");
     }
 }
 

@@ -1,7 +1,6 @@
 # Garcon Native Preview
 
-Desktop Tauri 2 client and a Swift iOS client with UIKit scenes and a SwiftUI chooser for the existing Garcon web
-application. Bundle identifier: `com.garconcode.garcon`.
+Desktop Tauri 2 client, a Swift iOS client and a Kotlin Android client for the existing Garcon web application. Bundle identifier: `com.garconcode.garcon`.
 
 This first milestone establishes native packaging and CI. It bundles only the
 server-entry page, not `web/build`, Bun, providers, or a local execution runtime.
@@ -382,7 +381,7 @@ On iPhone, Open server presents the chooser over the current page. Cancel
 resumes that page. On iPad, a new chooser scene can return focus to its
 originating scene. Saved scene routes are validated before restoration.
 The simulator upgrade job checks these routes and website data across an
-in-place install. Physical background and resume behavior needs device testing.
+in-place install.
 
 ## iOS Same-Document Routing
 
@@ -440,6 +439,9 @@ another server or window.
   last server scene returns to the chooser instead of closing.
 - Scope: no Tauri IPC and no general native bridge, only these actions plus
   keyboard, pointer-policy, and background-color messages from the main frame.
+
+All remote desktop IPC remains denied by the local-only `main` launcher
+capability, avoiding wildcard remote ACLs.
 
 The desktop caller model was checked against the pinned Tauri 2.12.5 source:
 [navigation callbacks are attached to the WebView](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri/src/webview/webview_window.rs#L266),
@@ -595,7 +597,6 @@ minimum-functionality review even after it is signed or its assets are bundled.
 
 ## References
 
-- [Released Tauri mobile CI](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/.github/workflows/test-api-e2e-mobile.yml)
 - [Remote-origin capability enforcement](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri/src/webview/mod.rs#L2044)
 - [Android navigation callback excludes POST](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/java/android/webkit/WebViewClient.java#L61)
 - [Android request interception excludes redirect destinations](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/java/android/webkit/WebViewClient.java#L204)

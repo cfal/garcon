@@ -16,7 +16,7 @@ parity/                    Native replay of recorded scenarios
 contract/                  Shared browser/server contracts
 web/                       SvelteKit and Svelte 5 frontend
 integration-tests/         Black-box server, provider and browser workflows
-native/                    Desktop Tauri host (src-tauri, separate Cargo workspace) and Swift iOS host (ios)
+native/                    Desktop Tauri host (src-tauri, separate Cargo workspace), Swift iOS host (ios) and Kotlin Android host (android)
 docs/rust/                 Port decisions, map, rules, benchmarks and research
 ```
 

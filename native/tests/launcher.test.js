@@ -259,7 +259,7 @@ test('failed opens retain the attempted URL and name across queued host refreshe
   expect(window.document.querySelector('#connection-error').textContent).toBe('Synthetic failure');
 }));
 
-test('SingleWebview timeout blocks duplicate submits and preserves drafts through Retry and Cancel', () => withLauncherDocument(async window => {
+test('Connection timeout blocks duplicate submits and preserves drafts through Retry and Cancel', () => withLauncherDocument(async window => {
   const attemptedUrl = 'http://attempt.test/';
   const attemptedName = 'Attempt';
   let connection = null;

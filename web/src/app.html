@@ -72,16 +72,12 @@
 					'ansi-light': { colorScheme: 'light', themeColor: '#f0f0f0' },
 					'ansi-dark': { colorScheme: 'dark', themeColor: '#0d0d0d' },
 				};
-				const defaultPreference = {
-					mode: 'system',
-					lightThemeId: 'phosphor-light',
-					darkThemeId: 'phosphor-dark',
-				};
+				const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+				let themeId = dark ? 'phosphor-dark' : 'phosphor-light';
 				const isRecord = (value) =>
 					value !== null && typeof value === 'object' && !Array.isArray(value);
 				const isThemeId = (value) =>
 					typeof value === 'string' && Object.prototype.hasOwnProperty.call(profiles, value);
-				let preference = defaultPreference;
 				let terminalAppearance = false;
 				let typography = {};
 				try {
@@ -92,7 +88,7 @@
 					}
 					const candidate = isRecord(stored) ? stored.themePreference : undefined;
 					if (isRecord(candidate) && candidate.mode === 'fixed' && isThemeId(candidate.themeId)) {
-						preference = { mode: 'fixed', themeId: candidate.themeId };
+						themeId = candidate.themeId;
 					} else if (
 						isRecord(candidate) &&
 						candidate.mode === 'system' &&
@@ -101,24 +97,11 @@
 						profiles[candidate.lightThemeId].colorScheme === 'light' &&
 						profiles[candidate.darkThemeId].colorScheme === 'dark'
 					) {
-						preference = {
-							mode: 'system',
-							lightThemeId: candidate.lightThemeId,
-							darkThemeId: candidate.darkThemeId,
-						};
+						themeId = dark ? candidate.darkThemeId : candidate.lightThemeId;
 					}
 				} catch {
 				}
 
-				const systemScheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-				let themeId;
-				if (preference.mode === 'fixed') {
-					themeId = preference.themeId;
-				} else if (systemScheme === 'dark') {
-					themeId = preference.darkThemeId;
-				} else {
-					themeId = preference.lightThemeId;
-				}
 				const profile = profiles[themeId];
 				const href = JSON.parse(document.getElementById('garcon-theme-stylesheets').textContent)[themeId];
 				if (href) {
