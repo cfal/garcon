@@ -45,6 +45,13 @@ test('native lanes share an inventory and new suites run on all backends', () =>
   }
 });
 
+test('a suite that reads the execution backend runs on every backend', async () => {
+  for (const name of Object.keys(SINGLE_RUN_SUITES)) {
+    const file = files.find(file => serverSuiteName(file) === name);
+    expect(await readFile(`${root}/${file}`, 'utf8'), name).not.toMatch(/\bexecutionBackend\(\)/);
+  }
+});
+
 test('distribution-only server suites are wired to the packaged roles, not the ordinary lanes', async () => {
   const workflow = await readFile(`${root}/../.github/workflows/rust-dist.yml`, 'utf8');
   const { jobs } = Bun.YAML.parse(workflow) as { jobs: { 'rust-dist': { steps: { run?: string }[] } } };

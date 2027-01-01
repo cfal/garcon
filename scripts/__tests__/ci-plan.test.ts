@@ -119,6 +119,9 @@ const cases: [string, ChangeClass, CheckId[]][] = [
   ['scripts/build-darwin.sh', 'packaging', all],
   ['scripts/ci-policy.ts', 'ci', all],
   ['scripts/new.ts', 'script', all],
+  ['scripts/suite-durations.json', 'server-input', ['lightpanda', 'chromium', 'webkit', 'acceptance', 'server_matrix']],
+  ['scripts/acceptance-run.ts', 'acceptance-harness', ['web', 'acceptance']],
+  ['scripts/ci-report.ts', 'script-tests', ['web']],
   ['unexpected/file', 'unknown', all],
   ['native/scripts/distribution.js', 'distribution', ['web', 'linux_dist']],
   ['native/src/launcher.js', 'chromium-input', ['web', 'chromium']],
@@ -127,10 +130,18 @@ const cases: [string, ChangeClass, CheckId[]][] = [
   ['native/tests/a.js', 'knip', ['web']],
 ];
 
+const integrationJobs: CheckId[] = ['lightpanda', 'chromium', 'webkit', 'acceptance', 'server_matrix', 'search_scale', 'live_providers'];
+
 for (const [path, name, checks] of cases) {
   test(`${path} selects ${name} checks`, () => {
     expect(classifyPath(path)).toContain(name);
     expect(selected(plan(path))).toEqual(checks);
+    const { scenarios, ...decisions } = Object.fromEntries(githubOutput(plan(path)).trimEnd().split('\n').map(line => line.split('=')));
+    expect(decisions).toEqual({
+      ...Object.fromEntries(all.map(id => [id, String(checks.includes(id))])),
+      integration: String(integrationJobs.some(id => checks.includes(id))),
+    });
+    expect(scenarios !== '').toBe(checks.includes('acceptance'));
   });
 }
 

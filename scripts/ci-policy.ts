@@ -28,7 +28,7 @@ export const CLASSES = {
   'native': { checks: [], reason: 'native shell, built by its own workflow' },
   'own-workflow': { checks: [], reason: 'covered by a workflow outside this plan' },
   'bombadil': { checks: [], reason: 'Bombadil exploration, run nightly' },
-  'script-tests': { checks: [], reason: 'script unit tests, run with the server tests' },
+  'script-tests': { checks: [], reason: 'script unit tests and maintainer tools, covered by the server tests' },
   'web': { checks: ['web', 'lightpanda', 'chromium', 'webkit', 'acceptance', 'search_scale'], reason: 'shipped web app' },
   'web-tests': { checks: ['web'], reason: 'web unit tests' },
   'web-tooling': { checks: ['web'], reason: 'configuration of the web unused-code check' },
@@ -91,11 +91,19 @@ const browserHelpers = [
   'web-build-gate', 'workflow-browser', 'workflow-browser-scenarios', 'workspace-titlebar-scenarios', 'workspace-window-add-action',
 ];
 
+const maintainerTools = [
+  'ci-report', 'protocol-review-gate', 'refresh-suite-durations', 'repository-layout-checks', 'rerun-unassigned-jobs',
+  'rust-coverage-summary', 'source-comment-checks', 'translation-review-gate',
+];
+
 export const PATH_RULES: readonly PathRule[] = [
   { glob: `.github/workflows/{${workflowsOutsidePlan.join(',')}}.yml`, class: 'own-workflow' },
   { glob: '.github/pull_request_template.md', class: 'prose' },
   { glob: '.github/**', class: 'ci' },
+  { glob: `scripts/{${maintainerTools.join(',')}}.ts`, class: 'script-tests' },
   { glob: 'scripts/ci-*.ts', class: 'ci' },
+  { glob: 'scripts/acceptance-*.ts', class: 'acceptance-harness' },
+  { glob: 'scripts/{suite-durations.json,suite-shards.ts,run-test-files.js}', class: 'server-input' },
 
   { glob: 'docs/{garcon_workflow.pyi,garcon-script-preambles.md,transcript-ledger-v5-cts.md}', class: 'rust-input' },
   { glob: 'docs/website/**', class: 'site' },
@@ -168,6 +176,7 @@ export const ADDING_RULES: readonly PathRule[] = [
   { glob: 'crates/{garcon-cli,garcon-eval-client}/tests/**', class: 'distribution' },
   { glob: 'native/{scripts/distribution.js,src-tauri/Cargo.lock,src-tauri/tauri.conf.json}', class: 'distribution' },
   { glob: 'scripts/install-{antigravity,fx}-cli.ts', class: 'rust-input' },
+  { glob: 'scripts/{suite-durations.json,suite-shards.ts,run-test-files.js}', class: 'browser-harness' },
   { glob: 'web/src/lib/workflows/simulation/workflow-presets.ts', class: 'server-input' },
   { glob: 'crates/garcon-http/tests/cases/json-boundary/**', class: 'server-input' },
   { glob: 'crates/garcon-runtime/tests/fixtures/fake-gh.js', class: 'gh-fixture' },
