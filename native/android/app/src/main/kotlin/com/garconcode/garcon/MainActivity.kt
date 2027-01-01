@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 class MainActivity : ComponentActivity() {
     companion object {
         private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
-        private val disk = Executors.newSingleThreadExecutor()
+        internal val disk = Executors.newSingleThreadExecutor()
         private var workersBlocked = false
     }
 
@@ -57,7 +57,6 @@ class MainActivity : ComponentActivity() {
     }
     private val granted get() = Build.VERSION.SDK_INT < 37 || checkSelfPermission(LAN) == PackageManager.PERMISSION_GRANTED
     private var error: String? = null
-    private var storageError: String? = null
     internal var live: BrowserSession? = null
         private set
     internal var foreground = false
@@ -93,7 +92,6 @@ class MainActivity : ComponentActivity() {
             ChooserDialog(url = saved.getString("url").orEmpty(), addressError = saved.getString("addressError"),
                 error = saved.getString("error"))
         } ?: ChooserDialog()
-        storageError = savedInstanceState?.getString("storageError")
         installChooser()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -105,7 +103,7 @@ class MainActivity : ComponentActivity() {
             Snapshot(saved.getString("deployment"), saved.getString("name"), saved.getString("route"), saved.getBoolean("chooser"))
         }
         storage({ store = SelectionStore(dataDir); store.saved }) { failure ->
-            storageError = failure
+            if (failure != null) model.first = model.first.copy(error = failure)
             val snapshot = connection.incoming
             connection.incoming = null
             if (failure == null && snapshot != null) {
@@ -173,7 +171,7 @@ class MainActivity : ComponentActivity() {
         if (effects.isEmpty()) return
         model.dialog = model.dialog?.copy(saving = true, error = null)
         model.first = model.first.copy(error = null)
-        storageError = null
+        model.notice = null
         applyEffects(effects)
     }
 
@@ -200,13 +198,13 @@ class MainActivity : ComponentActivity() {
                 connection.draftChanged()
                 error = null
             }
-            storageError = null
+            model.notice = null
             render()
             return
         }
-        storageError = null
+        model.notice = null
         storage({ store.removeRecent(url) }) { failure ->
-            storageError = failure
+            model.notice = failure
             if (failure == null && connection.failedDestination?.deployment?.url?.text == url) {
                 connection.draftChanged()
                 error = null
@@ -228,8 +226,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun render() {
-        model.present(connection.openDestination, connection.pendingDestination, connection.failedDestination,
-            error, storageError)
+        model.present(connection.openDestination, connection.pendingDestination, connection.failedDestination, error)
         paint((if (choosing) null else live?.client?.color) ?: getColor(R.color.surface))
         for (browser in sessions.values) {
             val covered = choosing || browser !== live
@@ -259,20 +256,16 @@ class MainActivity : ComponentActivity() {
         for (effect in effects) when (effect) {
             is Effect.Save -> {
                 error = null
-                storageError = null
                 val draft = model.dialog
                 storage({ store.select(effect.destination.deployment, effect.destination.name) }) { failure ->
-                    if (model.dialog !== draft) {
-                        render()
-                        return@storage
-                    }
                     val effects = connection.saved(effect.attempt, granted, failure)
                     if (effects.isEmpty()) {
-                        if (draft?.saving == true) model.dialog = draft.copy(saving = false)
+                        if (model.dialog === draft && draft?.saving == true) model.dialog = draft.copy(saving = false)
                         render()
                     } else if (failure != null) {
-                        if (draft == null) model.first = model.first.copy(error = failure)
-                        else model.dialog = draft.copy(saving = false, error = failure)
+                        if (draft != null) model.dialog = draft.copy(saving = false, error = failure)
+                        else if (model.rows.isEmpty()) model.first = model.first.copy(error = failure)
+                        else model.notice = failure
                         render()
                     } else {
                         model.dialog = null
@@ -309,7 +302,8 @@ class MainActivity : ComponentActivity() {
                 browser.retire()
             }
             is Effect.Chooser -> {
-                error = effect.failure
+                error = effect.failure?.takeIf { connection.failedDestination != null }
+                if (effect.failure != null && connection.failedDestination == null) model.notice = effect.failure
                 if (!effect.visible) hideKeyboard()
                 else if (live != null) {
                     live?.view?.clearFocus()
@@ -426,7 +420,6 @@ class MainActivity : ComponentActivity() {
         if (!::chooser.isInitialized) return
         outState.putBoolean("picking", picking)
         outState.putBoolean("permissionOutstanding", permissionOutstanding)
-        outState.putString("storageError", storageError)
         outState.putBundle("first", Bundle().apply {
             putString("url", model.first.url)
             putString("error", model.first.error)

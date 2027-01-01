@@ -1,6 +1,7 @@
 package com.garconcode.garcon
 
 import android.os.SystemClock
+import android.graphics.Rect
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.webkit.WebView
@@ -8,6 +9,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject
+import androidx.test.uiautomator.UiScrollable
 import androidx.test.uiautomator.UiSelector
 import okhttp3.mockwebserver.*
 import org.junit.Assert.*
@@ -31,7 +33,7 @@ class GarconRule : ExternalResource() {
         .setHeader("Cache-Control", "no-store").setBody("<link rel=icon href='data:,'>$body")
 
     override fun before() {
-        File(instrumentation.targetContext.dataDir, "servers.json").delete()
+        File(instrumentation.targetContext.dataDir, "servers.json").deleteRecursively()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest) = respond(request)
         }
@@ -102,6 +104,26 @@ class GarconRule : ExternalResource() {
 
     fun clickRow(url: String) = clickTag("row:$url")
 
+    fun scrollToRow(url: String) {
+        assertTrue(UiScrollable(UiSelector().scrollable(true)).setAsVerticalList()
+            .scrollIntoView(UiSelector().resourceId("row:$url")))
+    }
+
+    fun bounds(tag: String): Rect {
+        val target = node(tag)
+        eventually("$tag bounds") { target.exists() }
+        stableBounds(target)
+        return target.visibleBounds
+    }
+
+    fun dismissNotice() {
+        val dismiss = device.findObject(UiSelector().description("Dismiss"))
+        eventually("notice dismiss") { dismiss.exists() && dismiss.isEnabled }
+        stableBounds(dismiss)
+        dismiss.click()
+        eventually("notice dismissed") { !exists("snackbar") }
+    }
+
     fun openRowMenu(url: String, longPress: Boolean = false) {
         if (longPress) {
             val row = node("row:$url")
@@ -134,7 +156,9 @@ class GarconRule : ExternalResource() {
         device.findObject(UiSelector().textContains(message)).exists()
     }
 
-    fun opened() = eventually("committed page") { ui { live?.interactive == true } }
+    fun opened(url: String? = null) = eventually("committed page") {
+        ui { live?.interactive == true && (url == null || live?.deployment?.url?.text == url) }
+    }
     fun connect() { submit(); opened() }
 
     fun connectReady() {

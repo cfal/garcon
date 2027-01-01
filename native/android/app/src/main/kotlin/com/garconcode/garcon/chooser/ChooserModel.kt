@@ -41,9 +41,9 @@ class ChooserModel {
         private set
     var failure by mutableStateOf<String?>(null)
         private set
-    var storageFailure by mutableStateOf<String?>(null)
-        private set
+    var notice by mutableStateOf<String?>(null)
     val busy get() = pending != null
+    val hasOpenConnection get() = openedUrl != null || busy
     val canSubmit get() = saved != null && !busy
     val rows get(): List<ChooserRow> {
         val selection = saved ?: return emptyList()
@@ -69,13 +69,11 @@ class ChooserModel {
     private fun savedName(text: String) = runCatching { Deployment.parse(text).url.text }
         .getOrNull()?.let { saved?.names?.get(it) }
 
-    fun present(opened: Destination?, pending: Destination?, failed: Destination?, error: String?,
-        storageFailure: String? = null) {
+    fun present(opened: Destination?, pending: Destination?, failed: Destination?, error: String?) {
         openedUrl = opened?.deployment?.url?.text
         this.pending = pending
         this.failed = failed
         failure = error
-        this.storageFailure = storageFailure
     }
 
     fun openAdd() {

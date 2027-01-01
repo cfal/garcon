@@ -77,20 +77,20 @@ internal fun ChooserScreen(model: ChooserModel, connect: (String, String?) -> Un
     ChooserTheme {
         val rows = model.rows
         val snackbar = remember { SnackbarHostState() }
-        LaunchedEffect(model.failure, model.failed, model.storageFailure) {
-            val message = model.storageFailure ?: if (model.failed == null) model.failure else null
-            if (message != null) snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Indefinite)
-            else snackbar.currentSnackbarData?.dismiss()
+        LaunchedEffect(model.notice) {
+            val message = model.notice ?: return@LaunchedEffect
+            snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            model.notice = null
         }
         Scaffold(
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = { if (rows.isNotEmpty() || model.openedUrl != null || model.busy) ChooserTopBar(model.openedUrl != null || model.busy, cancel) },
-            snackbarHost = { SnackbarHost(snackbar) },
+            topBar = { if (rows.isNotEmpty() || model.hasOpenConnection) ChooserTopBar(model.hasOpenConnection, cancel) },
+            snackbarHost = { SnackbarHost(snackbar) { data -> Snackbar(data, modifier = Modifier.testTag("snackbar")) } },
             floatingActionButton = { if (rows.isNotEmpty()) AddServerButton(model) }
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-                if (model.saved != null || model.failure != null || model.storageFailure != null) {
+                if (model.saved != null || model.first.error != null) {
                     if (rows.isEmpty()) FirstLaunch(model, connect)
                     else SavedServers(model, rows, connect, retry, cancel, remove)
                 }
@@ -144,7 +144,7 @@ private fun FirstLaunch(model: ChooserModel, connect: (String, String?) -> Unit)
             modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (model.openedUrl == null && !model.busy) {
+            if (!model.hasOpenConnection) {
                 GarconLogo(48.dp)
                 Spacer(Modifier.height(24.dp))
             }
@@ -154,8 +154,11 @@ private fun FirstLaunch(model: ChooserModel, connect: (String, String?) -> Unit)
             ServerFields(draft, model.saved != null && !model.busy, model.canSubmit,
                 { model.first = model.first.copy(url = it, addressError = null, error = null) }, null, { connect(model.first.url, null) })
             Spacer(Modifier.height(16.dp))
-            draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("form_error").semantics { liveRegion = LiveRegionMode.Polite }) }
+            draft.error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("form_error").semantics { liveRegion = LiveRegionMode.Polite })
+                Spacer(Modifier.height(16.dp))
+            }
             Button(
                 onClick = { connect(model.first.url, null) }, enabled = model.canSubmit,
                 modifier = Modifier.fillMaxWidth().height(56.dp).testTag("connect")
@@ -187,9 +190,9 @@ private fun AddServerButton(model: ChooserModel) {
 private fun SavedServers(model: ChooserModel, rows: List<ChooserRow>, connect: (String, String?) -> Unit,
     retry: () -> Unit, cancel: () -> Unit, remove: (String) -> Unit) {
     val listState = rememberLazyListState()
-    LaunchedEffect(rows) {
-        val active = rows.indexOfFirst { it.status != ChooserStatus.SAVED }
-        if (active >= 0) listState.animateScrollToItem(active)
+    val active = rows.firstOrNull { it.status != ChooserStatus.SAVED }
+    LaunchedEffect(active?.url, active?.status) {
+        if (active != null) listState.animateScrollToItem(rows.indexOf(active))
     }
     LazyColumn(
         state = listState,
@@ -253,69 +256,69 @@ private fun ServerRow(model: ChooserModel, row: ChooserRow, connect: (String, St
     var open by remember(row.url) { mutableStateOf(false) }
     val enabled = !model.busy
     ListItem(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("row:" + row.url)
-                .semantics { if (row.status == ChooserStatus.CONNECTING || row.status == ChooserStatus.FAILED) {
-                    liveRegion = LiveRegionMode.Polite
-                } }
-                .combinedClickable(
-                    enabled = enabled,
-                    onClick = {
-                        open = false
-                        when {
-                            row.status == ChooserStatus.FAILED -> retry()
-                            row.status == ChooserStatus.OPEN -> cancel()
-                            else -> connect(row.url, null)
-                        }
-                    },
-                    onLongClick = { open = true }
-                ),
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            leadingContent = { ServerAvatar(row) },
-            headlineContent = { Text(row.name, style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = {
-                when {
-                    row.status == ChooserStatus.CONNECTING -> Text("Connecting", style = MaterialTheme.typography.bodyMedium)
-                    row.failure != null -> Text(row.failure, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("retry"))
-                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (row.url.startsWith("http:", ignoreCase = true)) {
-                            Icon(painterResource(R.drawable.ic_lock_open), contentDescription = "Unencrypted server",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        Text(row.url, style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("row:" + row.url)
+            .semantics { if (row.status == ChooserStatus.CONNECTING || row.status == ChooserStatus.FAILED) {
+                liveRegion = LiveRegionMode.Polite
+            } }
+            .combinedClickable(
+                enabled = enabled,
+                onClick = {
+                    open = false
+                    when {
+                        row.status == ChooserStatus.FAILED -> retry()
+                        row.status == ChooserStatus.OPEN -> cancel()
+                        else -> connect(row.url, null)
                     }
-                }
-            },
-            trailingContent = {
-                Box {
-                    IconButton(onClick = { open = true }, enabled = enabled,
-                        modifier = Modifier.size(48.dp).testTag("overflow:" + row.url)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Actions for " + row.name)
+                },
+                onLongClick = { open = true }
+            ),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        leadingContent = { ServerAvatar(row) },
+        headlineContent = { Text(row.name, style = MaterialTheme.typography.titleMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            when {
+                row.status == ChooserStatus.CONNECTING -> Text("Connecting", style = MaterialTheme.typography.bodyMedium)
+                row.failure != null -> Text(row.failure, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("retry"))
+                else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (row.url.startsWith("http:", ignoreCase = true)) {
+                        Icon(painterResource(R.drawable.ic_lock_open), contentDescription = "Unencrypted server",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
                     }
-                    DropdownMenu(
-                        expanded = open, onDismissRequest = { open = false },
-                        modifier = Modifier.semantics { testTagsAsResourceId = true },
-                        shape = RoundedCornerShape(20.dp), containerColor = dialogContainerColor()
-                    ) {
-                        DropdownMenuItem(text = { Text("Edit") }, modifier = Modifier.height(48.dp).testTag("edit"),
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                            onClick = {
-                                open = false
-                                model.openEdit(row)
-                            })
-                        DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
-                            modifier = Modifier.height(48.dp).testTag("remove"),
-                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error) }, onClick = {
-                                open = false
-                                remove(row.url)
-                            })
-                    }
+                    Text(row.url, style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        },
+        trailingContent = {
+            Box {
+                IconButton(onClick = { open = true }, enabled = enabled,
+                    modifier = Modifier.size(48.dp).testTag("overflow:" + row.url)) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Actions for " + row.name)
+                }
+                DropdownMenu(
+                    expanded = open, onDismissRequest = { open = false },
+                    modifier = Modifier.semantics { testTagsAsResourceId = true },
+                    shape = RoundedCornerShape(20.dp), containerColor = dialogContainerColor()
+                ) {
+                    DropdownMenuItem(text = { Text("Edit") }, modifier = Modifier.height(48.dp).testTag("edit"),
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                        onClick = {
+                            open = false
+                            model.openEdit(row)
+                        })
+                    DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
+                        modifier = Modifier.height(48.dp).testTag("remove"),
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error) }, onClick = {
+                            open = false
+                            remove(row.url)
+                        })
+                }
+            }
+        }
     )
 }
 

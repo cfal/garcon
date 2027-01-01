@@ -85,11 +85,36 @@ class LifecycleAndBackTest {
             store.select(Deployment.parse("https://server-$index.example.com/"), "Server $index")
         }
         app.scenario.recreate()
-        app.openChooser()
         app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
         app.submit(app.outside)
         app.status("HTTP 502.")
         assertTrue(app.exists("retry"))
+    }
+
+    @Test fun editingAndRemovingFarRowsDoNotRevealOpenRow() {
+        val store = SelectionStore(app.instrumentation.targetContext.dataDir)
+        repeat(12) { index ->
+            store.select(Deployment.parse("https://server-$index.example.com/"), "Server $index")
+        }
+        app.scenario.recreate()
+        app.connect()
+        app.openChooser()
+        val last = "https://server-0.example.com/"
+        val remaining = "https://server-1.example.com/"
+        app.scrollToRow(last)
+        val beforeEdit = app.bounds("row:" + last)
+        app.openRowMenu(last)
+        app.clickTag("edit")
+        app.setField("name", "Renamed")
+        app.clickTag("connect")
+        app.eventually("edit saved") { !app.exists("dialog") }
+        app.status("Renamed")
+        assertEquals(beforeEdit, app.bounds("row:" + last))
+        val beforeRemove = app.bounds("row:" + remaining)
+        app.openRowMenu(last)
+        app.clickTag("remove")
+        app.eventually("row removed") { !app.exists("row:" + last) }
+        assertEquals(beforeRemove, app.bounds("row:" + remaining))
     }
 
     @Test fun dialogSurvivesOrientationChanges() {

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ClipData
 import android.content.ContentValues
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.webkit.WebChromeClient.FileChooserParams
 import com.garconcode.garcon.policy.Deployment
@@ -120,9 +121,11 @@ class FileChooserTest {
         app.opened()
         app.awaitJs("document.readyState==='complete'")
         app.eventually("picker result") { app.ui { live?.chrome?.picking == false } }
+        SystemClock.sleep(500)
         assertEquals(0, uploads)
         app.tapPage()
         uploaded(1)
+        SystemClock.sleep(500)
         assertEquals(1, uploads)
     }
 

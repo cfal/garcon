@@ -3,6 +3,8 @@ package com.garconcode.garcon
 import com.garconcode.garcon.policy.Deployment
 import com.garconcode.garcon.store.SelectionStore
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -10,8 +12,16 @@ import org.junit.Test
 class ChooserTest {
     @get:Rule val app = GarconRule()
 
+    private fun blockSettings() {
+        val file = File(app.instrumentation.targetContext.dataDir, "servers.json")
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        File(file, "block").writeText("blocked")
+    }
+
     @Test fun invalidUrlAndHttpWarning() {
-        app.submit("file:///blocked")
+        app.setField("address", "file:///blocked")
+        app.clickTag("connect")
         app.status("Use an HTTP or HTTPS server URL.")
         app.scenario.recreate()
         app.status("Use an HTTP or HTTPS server URL.")
@@ -39,12 +49,12 @@ class ChooserTest {
         app.evaluate("sessionStorage.setItem('test','yes')")
         app.openChooser()
         app.submit(app.outside)
-        app.opened()
+        app.opened(app.outside)
         app.awaitJs("sessionStorage.getItem('test')===null")
         assertTrue(app.ui { first.retired })
         app.openChooser()
         app.submit()
-        app.opened()
+        app.opened(app.base)
         assertNotSame(first.view, app.ui { live?.view })
         app.awaitJs("sessionStorage.getItem('test')===null")
     }
@@ -69,6 +79,71 @@ class ChooserTest {
     @Test fun submittingNewServerClearsRetry() = changeFailedTarget(false)
     @Test fun selectingCurrentClearsRetry() = changeFailedTarget(true)
 
+    @Test fun saveFailureNoticeCanBeShownAgain() {
+        app.connect()
+        app.openChooser()
+        app.submit(app.outside)
+        app.opened(app.outside)
+        app.openChooser()
+        blockSettings()
+        repeat(2) {
+            app.clickRow(app.base)
+            app.status("Unable to publish server settings.")
+            app.eventually("save failure snackbar") { app.exists("snackbar") }
+            app.dismissNotice()
+        }
+        assertEquals(1, app.server.requestCount)
+    }
+
+    @Test fun removeFailureNoticeCanBeShownAgain() {
+        app.connect()
+        app.openChooser()
+        blockSettings()
+        repeat(2) {
+            app.openRowMenu(app.base)
+            app.clickTag("remove")
+            app.status("Unable to publish server settings.")
+            app.eventually("remove failure snackbar") { app.exists("snackbar") }
+            app.dismissNotice()
+            assertTrue(app.exists("row:" + app.base))
+        }
+    }
+
+    @Test fun lateSaveAfterCancelKeepsReplacementDialog() {
+        app.respond = { okhttp3.mockwebserver.MockResponse().setSocketPolicy(
+            okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
+        app.submit()
+        app.takeRequest("/mount/")
+        app.clickTag("back")
+        app.eventually("saved row") { app.exists("row:" + app.base) }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        MainActivity.disk.execute {
+            entered.countDown()
+            release.await(30, TimeUnit.SECONDS)
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        try {
+            app.clickRow(app.base)
+            app.ui { onBackPressedDispatcher.onBackPressed() }
+            app.clickTag("add_server")
+            app.setField("address", "https://draft.example.com/")
+            app.setField("name", "Draft")
+            release.countDown()
+            val drained = CountDownLatch(1)
+            MainActivity.disk.execute { drained.countDown() }
+            assertTrue(drained.await(5, TimeUnit.SECONDS))
+            app.ui { }
+            assertTrue(app.exists("dialog"))
+            assertEquals("https://draft.example.com/", app.fieldText("address"))
+            assertEquals("Draft", app.fieldText("name"))
+            assertTrue(app.ui { live == null })
+            assertEquals(1, app.server.requestCount)
+        } finally {
+            release.countDown()
+        }
+    }
+
     @Test fun addTypingKeepsFailedRow() {
         app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
         app.submit()
@@ -76,6 +151,7 @@ class ChooserTest {
         app.clickTag("add_server")
         app.setField("address", app.outside)
         app.clickTag("dismiss")
+        app.respond = { app.html("ready") }
         app.eventually("failed row remains") { app.exists("retry") }
         app.clickRow(app.base)
         app.opened()
@@ -128,7 +204,8 @@ class ChooserTest {
         val file = File(app.instrumentation.targetContext.dataDir, "servers.json")
         file.writeText("{")
         app.scenario.recreate()
-        app.status("Saved server settings are invalid.")
+        assertEquals("Saved server settings are invalid.", app.fieldText("form_error"))
+        assertFalse(app.exists("snackbar"))
         assertFalse(app.enabled("address"))
         assertFalse(app.enabled("connect"))
         assertEquals("{", file.readText())
@@ -182,7 +259,7 @@ class ChooserTest {
         app.openRowMenu(app.base)
         app.clickTag("remove")
         app.eventually("first launch") { app.exists("connect") && !app.exists("row:" + app.base) }
-        app.setField("address", app.base.replace("127.0.0.1", "LOCALHOST"))
+        app.setField("address", app.base.replace("http://", "HTTP://").removeSuffix("/"))
         app.clickTag("connect")
         app.opened()
         app.openChooser()

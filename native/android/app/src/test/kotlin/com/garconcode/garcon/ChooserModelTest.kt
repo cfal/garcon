@@ -18,8 +18,10 @@ class ChooserModelTest {
         model.first = model.first.copy(url = "\u0085http://example.test")
         assertTrue(model.first.insecure)
         assertTrue(model.canSubmit)
-        model.present(null, Destination(Deployment.parse("https://host.test/"), null), null, null, null)
+        assertFalse(model.hasOpenConnection)
+        model.present(null, Destination(Deployment.parse("https://host.test/"), null), null, null)
         assertFalse(model.canSubmit)
+        assertTrue(model.hasOpenConnection)
     }
 
     @Test fun canonicalRecentFillsAndManualNameSurvivesEdits() {
@@ -42,7 +44,7 @@ class ChooserModelTest {
         val destination = Destination(Deployment.parse("https://candidate.test/"), "Candidate")
         val selection = SavedSelection().select(destination.deployment, destination.name)
         model.saved = selection
-        model.present(null, null, destination, "offline", null)
+        model.present(null, null, destination, "offline")
         model.saved = selection.removeRecent(destination.deployment.url.text)
         val failed = model.rows.single()
         assertFalse(failed.saved)
@@ -51,7 +53,7 @@ class ChooserModelTest {
         model.openEdit(failed)
         assertNull(model.dialog?.originalUrl)
         assertEquals("Candidate", model.dialog?.name)
-        model.present(null, destination, null, null, null)
+        model.present(null, destination, null, null)
         assertEquals(ChooserStatus.CONNECTING, model.rows.single().status)
         assertEquals(destination, model.pending)
     }
@@ -60,7 +62,7 @@ class ChooserModelTest {
         val model = ChooserModel()
         val deployment = Deployment.parse("https://host.test/")
         model.saved = SavedSelection().select(deployment, "Work")
-        model.present(Destination(deployment, "Work"), null, null, null, null)
+        model.present(Destination(deployment, "Work"), null, null, null)
         val row = model.rows.single()
         assertEquals(ChooserStatus.OPEN, row.status)
         model.openEdit(row)
@@ -75,10 +77,10 @@ class ChooserModelTest {
         val model = ChooserModel()
         val destination = Destination(Deployment.parse("https://host.test/"), "Work")
         model.saved = SavedSelection().select(destination.deployment, destination.name)
-        model.present(destination, null, destination, "offline", null)
+        model.present(destination, null, destination, "offline")
         assertEquals(ChooserStatus.FAILED, model.rows.single().status)
         assertEquals("offline Tap to retry.", model.rows.single().failure)
-        model.present(destination, destination, null, null, null)
+        model.present(destination, destination, null, null)
         assertEquals(ChooserStatus.CONNECTING, model.rows.single().status)
     }
 
