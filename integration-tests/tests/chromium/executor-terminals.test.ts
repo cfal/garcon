@@ -427,7 +427,7 @@ test('browser paste sends one bracketed terminal input without navigator.clipboa
     await source.evaluate(element => element.remove());
     sent.length = 0;
     await input.focus();
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
     await page.keyboard.type('x');
     const inputs = () => sent.filter(message => message.type === 'terminal-input');
     await browserExpect.poll(() => inputs().some(message => message.data === 'x'), { timeout: 15_000 }).toBe(true);
