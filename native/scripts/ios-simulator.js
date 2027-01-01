@@ -39,34 +39,61 @@ export async function run(cwd, ...cmd) {
 async function warmUpWebKit(device) {
   const started = Date.now();
   let loaded = false;
+  let markLoaded;
+  const loadedPromise = new Promise(resolve => { markLoaded = resolve; });
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname === '/loaded') loaded = true;
+      if (new URL(request.url).pathname === '/loaded') {
+        loaded = true;
+        markLoaded();
+      }
       return new Response('<script>fetch("/loaded")</script>', { headers: { 'Content-Type': 'text/html' } });
     },
   });
   const deadline = started + 480_000;
+  const running = new Map();
+  const stopAll = async () => {
+    for (const [child, done] of [...running]) {
+      try { child.kill('SIGKILL'); } catch {}
+      await done;
+    }
+  };
   try {
     let openError;
-    const open = async () => {
-      try {
-        await simctlWithTimeout(Math.min(180_000, remaining(deadline)), 'openurl', device, `http://127.0.0.1:${server.port}/`);
-        openError = undefined;
-      } catch (error) {
-        openError = error;
-      }
-    };
     let nextOpen = started;
     while (!loaded && Date.now() < deadline) {
       if (Date.now() >= nextOpen) {
-        await open();
-        nextOpen = Date.now() + 60_000;
+        const timeout = Math.min(180_000, remaining(deadline));
+        const child = Bun.spawn(['xcrun', 'simctl', 'openurl', device, `http://127.0.0.1:${server.port}/`], {
+          stdout: 'pipe', stderr: 'pipe', timeout, killSignal: 'SIGKILL',
+        });
+        const errors = new Response(child.stderr).text().catch(() => '');
+        const output = new Response(child.stdout).text().catch(() => '');
+        const done = Promise.all([child.exited, output, errors]).then(([code, , stderr]) => {
+          running.delete(child);
+          const timedOut = child.exitCode === null && child.signalCode === 'SIGKILL';
+          const message = `simctl openurl ${timedOut ? `killed by SIGKILL (limit ${timeout}ms)` : `exited ${code}`} ${stderr}`.trim();
+          return { failed: timedOut || code !== 0, message, stderr };
+        });
+        running.set(child, done);
+        const result = await Promise.race([done, loadedPromise.then(() => null)]);
+        if (result) {
+          if (result.failed) {
+            if (result.stderr || !openError) openError = new Error(result.message);
+          } else {
+            openError = undefined;
+          }
+          nextOpen = Date.now() + 60_000;
+        }
       }
-      if (!loaded) await Bun.sleep(1000);
+      if (!loaded && Date.now() < deadline && Date.now() < nextOpen) {
+        await Promise.race([loadedPromise, Bun.sleep(Math.min(1000, nextOpen - Date.now(), deadline - Date.now()))]);
+      }
     }
     assert.ok(loaded, `Simulator WebKit did not load a page${openError ? `: ${openError.message}` : ''}`);
   } finally {
+    await stopAll();
     await simctlWithTimeout(cleanupTimeout, 'terminate', device, 'com.apple.mobilesafari').catch(() => {});
     console.log(`WebKit warm-up took ${Date.now() - started}ms`);
     server.stop(true);

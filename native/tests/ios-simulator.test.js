@@ -159,6 +159,26 @@ await withSimulator('iPad', 'synthetic', async () => { console.log('EXERCISED AT
   expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(1);
 }, 30_000);
 
+test.skipIf(process.platform === 'win32')('simulator warm-up ends a lingering openurl as soon as the page loads', () => {
+  const xcrun = simulatorStub({
+    'openurl)': `echo $$ > openurl.pid
+  curl -fsS "$4loaded" >/dev/null
+  exec sleep 20
+  ;;`,
+  });
+  const started = Date.now();
+  const { code, output, calls } = withFakeTools({ xcrun }, `await withSimulator('iPhone', 'synthetic', async () => { console.log('EXERCISED'); });
+const fs = process.getBuiltinModule('node:fs');
+let alive = true;
+try { process.kill(Number(fs.readFileSync('openurl.pid', 'utf8')), 0); } catch { alive = false; }
+console.log('OPENURL_GONE ' + !alive);`, { CALLS: 'calls', CATALOG_JSON: catalog });
+  expect(code, output).toBe(0);
+  expect(output).toContain('EXERCISED');
+  expect(output).toContain('OPENURL_GONE true');
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(1);
+}, 30_000);
+
 test.skipIf(process.platform === 'win32')('simulator warm-up reports the last openurl failure when loading never succeeds', () => {
   const xcrun = simulatorStub({ 'openurl)': `printf 'openurl timeout\\n' >&2; exit 60 ;;` });
   const { code, output, calls } = withFakeTools({ xcrun }, `${fakeClock}await withSimulator('iPad', 'synthetic', async () => {})`, { CALLS: 'calls', CATALOG_JSON: catalog });
