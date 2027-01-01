@@ -484,6 +484,8 @@ After completion of a task, verify:
 
 ## Testing Standard
 
+See [CI guidance](docs/ci.md) for `bun run ci:plan`, `bun run ci:fast` and the required acceptance clip for UI-affecting changes.
+
 ### Minimum
 
 - `bun run check` must pass.
