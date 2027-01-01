@@ -157,6 +157,10 @@ A task is not complete until:
 - No un-rationalized `svelte-ignore` additions.
 - Validation commands pass.
 
+### Recorded UI Acceptance
+
+For a UI-affecting change, including server changes, add or extend a journey that demonstrates the expected result. Pair `integration-tests/tests/acceptance/<id>.test.ts` with an entry in `integration-tests/acceptance/catalog.ts`. Map the UI and server domains in `paths` and declare extra binaries. Run `bun run acceptance --scenario <id> --record` and review the clip. Include the evidence and remaining manual checks in the PR.
+
 ### Pre-Merge Checks for Chat UX
 
 - Rapidly switch chats while queue and processing states change; verify dock and composer position remain stable.

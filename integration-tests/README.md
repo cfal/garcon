@@ -214,8 +214,10 @@ bun run acceptance --scenario chat-send --scenario queue-edit --record
 bun run acceptance --all
 ```
 
-These Bun tests use isolated Chromium sessions and synthetic providers. Steering
-uses the pinned Codex CLI against a scripted model. The phone journey uses a
+These Bun tests use isolated Chromium sessions and synthetic models. The catalog
+lists extra binaries per journey. Install Git and Node on PATH for scenarios that
+need them. The pinned provider CLIs come from the integration dependencies.
+OpenCode runs on Linux and uses ripgrep from the Codex package. The phone journey uses a
 390 × 844 Chromium viewport. Recording starts after setup and replaces the
 catalog's previous WebMs and `report.json` in `integration-tests/artifacts/acceptance/`.
 Without `--record`, the same checks run without video or review pauses.
@@ -225,7 +227,11 @@ report includes only a safe error summary. Share only the intended clips and
 report. To exercise the video validator against good and damaged clips, run
 `bun integration-tests/acceptance/check-clips.ts` at the root. To add a journey, pair an entry in `acceptance/catalog.ts` with
 `tests/acceptance/<id>.test.ts`. Prepare data before `show`, then drive the UI
-and assert the observable result inside it.
+and assert the observable result inside it. Use synthetic data and aim for a
+10–45 second clip. Map the relevant UI directories, contracts and server modules
+in `paths`. Declare extra tools in `binaries`. Check coverage from the root with
+`bun test scripts/__tests__/acceptance-catalog.test.ts`. Review the clip before
+sharing it. Describe the expected result and outstanding manual checks in the PR.
 
 ## Bombadil Exploration
 
