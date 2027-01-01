@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Switch } from '$lib/components/ui/switch';
+	import { QUIET_BADGE_PILL_CLASS } from '$lib/components/shared/pill-class';
 	import {
 		DropdownMenu,
 		DropdownMenuContent,
@@ -10,6 +11,7 @@
 	import { PREAMBLE_FILE_CONTEXT_SEPARATOR, type Preamble } from '$shared/preambles';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import * as m from '$lib/paraglide/messages.js';
+	import { formatNearbyDate, formatScheduledInstant } from '$lib/scheduling/local-schedule';
 	import {
 		firstContentLine,
 		isManualOnly,
@@ -72,9 +74,11 @@
 	const first = $derived(
 		script ? scriptDescription(preamble.script ?? '') : firstContentLine(preamble.content),
 	);
+	const modifiedDate = $derived(formatNearbyDate(preamble.updatedAt));
+	const modifiedTitle = $derived(formatScheduledInstant(preamble.updatedAt));
 	const phoneDetails = $derived(
 		[
-			preamble.snippetShortName ? '/s ' + preamble.snippetShortName : '',
+			preamble.snippetShortName ? preamble.snippetShortName : '',
 			active && preamble.scope.type !== 'global' ? shortScope : '',
 		].filter(Boolean).join(' · '),
 	);
@@ -82,7 +86,7 @@
 
 <article
 	data-slot="preamble-row"
-	class="row border-b border-border/65 px-4 hover:bg-muted/40 sm:px-5"
+	class="group/row row border-b border-border/65 px-4 transition-colors duration-200 hover:bg-sidebar-chat-item-hover-bg sm:px-5"
 >
 	<button
 		id={'preamble-' + preamble.id}
@@ -94,13 +98,12 @@
 	>
 		<PreambleKindIcon id={preamble.id} {script} class="size-4 text-muted-foreground" />
 		<span class="min-w-0">
-			<span
-				data-slot="preamble-row-title"
-				class="block truncate text-sm font-medium"
-				title={preamble.title}>{preamble.title}</span
-			>
+			<span class="flex h-5 min-w-0 items-center gap-1.5">
+				<span data-slot="preamble-row-title" class="min-w-0 truncate text-sm font-medium" title={preamble.title}>{preamble.title}</span
+				>{#if preamble.builtIn}<span data-slot="preamble-built-in-pill" aria-hidden="true" class={QUIET_BADGE_PILL_CLASS}>{m.preambles_built_in_badge()}</span>{/if}
+			</span>
 			<span class="block truncate text-xs text-muted-foreground">
-				{#if phoneDetails}<span class="sm:hidden">{phoneDetails}{first ? ' · ' : ''}</span>{/if}{first.slice(0, 256)}
+				{#if phoneDetails}<span data-slot="preamble-row-phone-meta" class="@min-[40rem]/library:hidden">{phoneDetails}{first ? ' · ' : ''}</span>{/if}{first.slice(0, 256)}
 			</span>
 			{#if warning}<span
 					class="block text-xs break-words text-destructive"
@@ -110,27 +113,30 @@
 				>{/if}
 		</span>
 	</button>
-	<span class="hidden min-w-0 truncate text-xs sm:block"
-		>{#if preamble.snippetShortName}<span class="rounded bg-muted px-1.5 py-1 font-mono"
-				>/s {preamble.snippetShortName}</span
+	<span class="hidden min-w-0 text-xs @min-[40rem]/library:block"
+		>{#if preamble.snippetShortName}<span class="inline-block max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono transition-colors duration-200 group-hover/row:bg-foreground/12"
+				title={preamble.snippetShortName}>{preamble.snippetShortName}</span
 			>{/if}</span
 	>
 	<div class="flex min-w-0 items-center justify-end gap-2 text-xs text-muted-foreground">
-		{#if active}<span class="hidden truncate sm:block" title={scope}>{shortScope}</span
+		{#if active}<span class="hidden min-w-0 truncate @min-[40rem]/library:block" title={scope}>{shortScope}</span
 			>{/if}
-		{#if isManualOnly(preamble)}<span class="text-xs text-muted-foreground"
+		{#if isManualOnly(preamble)}<span class="shrink-0 text-xs text-muted-foreground"
 				>{m.preambles_manual()}</span
 			>
 		{:else}<Switch
 				bind:checked={() => active, onEnabledChange}
 				disabled={readOnly || !!error || reserved}
 				aria-disabled={busy || undefined}
-				class="aria-disabled:opacity-50"
+				class="shrink-0 aria-disabled:opacity-50"
 				aria-label={active
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })
 					: m.preambles_include_by_default_toggle({ title: preamble.title })}
 			/>{/if}
 	</div>
+	<span class="hidden min-w-0 truncate ps-4 text-start text-xs text-muted-foreground @min-[47rem]/library:block @min-[64rem]/library:ps-6"
+		><time datetime={preamble.updatedAt} title={modifiedTitle}>{modifiedDate}</time></span
+	>
 	<DropdownMenu>
 		<DropdownMenuTrigger
 			class="grid h-9 place-items-center rounded hover:bg-accent"
@@ -171,6 +177,6 @@
 	<span id={descriptionId} class="sr-only">
 		{preamble.builtIn ? m.preambles_built_in_badge() : m.preambles_yours()}{#if active}
 			· {scope}{/if}
-		{#if preamble.snippetShortName}/s {preamble.snippetShortName}{/if}
+		{#if preamble.snippetShortName} · {m.preambles_snippet_short_name_label()}: {preamble.snippetShortName}{/if}
 	</span>
 </article>

@@ -3,11 +3,11 @@ title: "智能体编写的命令"
 description: "了解 Garcon 在对话流内处理的智能体请求：身份查询、消息、委派工作、定时计划和持久工单。"
 ---
 
-新的助手请求请使用 [Garcon Script](/zh-cn/garcon-script/)。通过**更多操作 > 此聊天的提示词和脚本**选择对应的内置脚本，或选择 `All calls` 以获取针对该聊天当前规则定制的说明。现有集成仍可能发出旧版 XML 命令。输入框斜杠命令和外部 CLI 有各自的入口。
+新的助手请求请使用 [Garcon Script](/zh-cn/garcon-script/)。通过**更多操作 > 自动片段**选择对应的内置脚本，或选择 `All calls` 以获取针对该聊天当前规则定制的说明。现有集成仍可能发出旧版 XML 命令。输入框斜杠命令和外部 CLI 有各自的入口。
 
 ## 放置位置与控制规则 {#placement-and-controls}
 
-请助手输出一个完整的 `<garcon-script>` 代码块，独占几行，放在 Markdown 围栏代码块之外。该代码块必须是助手回复的最后一部分，后面不能再有任何工具调用。有些提供商会精简工具调用之前写的文本，而精简后文本中的代码块根本到不了 Garcon。旧版请求请放在单独的消息中，同样放在助手回复的最后，后面不带任何工具调用。被精简的进度更新绝不会触发命令执行。旧版命令和 Garcon Script 操作共用执行器的 [Garcon Script 规则](/zh-cn/permissions/#script-rules)。只要 Garcon Script 处于开启状态，`chat_id()` 和 `garcon-get-chat-id` 都可以使用。排查较旧的提示词和脚本问题前，请先检查这些规则。
+请助手输出一个完整的 `<garcon-script>` 代码块，独占几行，放在 Markdown 围栏代码块之外。该代码块必须是助手回复的最后一部分，后面不能再有任何工具调用。有些提供商会精简工具调用之前写的文本，而精简后文本中的代码块根本到不了 Garcon。旧版请求请放在单独的消息中，同样放在助手回复的最后，后面不带任何工具调用。被精简的进度更新绝不会触发命令执行。旧版命令和 Garcon Script 操作共用执行器的 [Garcon Script 规则](/zh-cn/permissions/#script-rules)。只要 Garcon Script 处于开启状态，`chat_id()` 和 `garcon-get-chat-id` 都可以使用。排查较旧的片段问题前，请先检查这些规则。
 
 ## 身份与消息 {#identity-and-messages}
 

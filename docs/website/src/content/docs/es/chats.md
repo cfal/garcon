@@ -11,7 +11,7 @@ Elige el agente y el modelo exacto del catálogo del ejecutor seleccionado. Conf
 
 Usa las menciones de archivo con `@` para aportar contexto del proyecto. La resolución de archivos usa el equipo seleccionado, no el sistema de archivos de tu navegador. Adjunta imágenes cuando el proveedor y el modelo seleccionados las admitan. Revisa el contexto expandido antes de enviar secretos o archivos grandes a un proveedor.
 
-Los prompts y scripts aportan instrucciones reutilizables y texto editable. Ninguno debería ocultar la tarea real. Consulta [prompts y scripts](/es/prompts-and-scripts/).
+Los fragmentos aportan instrucciones reutilizables y texto editable. Ninguno debería ocultar la tarea real. Consulta [fragmentos](/es/snippets/).
 
 ## Seguir un turno {#follow-a-turn}
 

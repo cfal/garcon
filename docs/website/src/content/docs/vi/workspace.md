@@ -50,7 +50,7 @@ Mở **Cài đặt > Ứng dụng > Phím tắt** để xem, đổi hoặc tắt
 <p id="first-chat"><a href="/vi/getting-started/#start-your-first-chat">Bắt đầu cuộc trò chuyện đầu tiên</a> với dự án và mô hình được chỉ định rõ.</p>
 <p id="control"><a href="/vi/queues-and-steering/">Điều khiển lượt đang chạy</a>: hàng đợi, định hướng, tạm dừng và dừng.</p>
 <p id="organize"><a href="/vi/boards/">Bảng trò chuyện</a>, <a href="/vi/canvases/">Canvas</a> và <a href="/vi/chat-map/">Bản đồ trò chuyện</a> tổ chức các khía cạnh khác nhau của công việc.</p>
-<p id="context"><a href="/vi/prompts-and-scripts/">Prompt và script</a> và <a href="/vi/executors/handoffs/">fork và bàn giao</a> quản lý ngữ cảnh.</p>
+<p id="context"><a href="/vi/snippets/">Đoạn mẫu</a> và <a href="/vi/executors/handoffs/">fork và bàn giao</a> quản lý ngữ cảnh.</p>
 <p id="search"><a href="/vi/search/">Tìm cuộc trò chuyện</a> bằng bộ lọc và tìm kiếm trong bản ghi hội thoại.</p>
 <p id="review"><a href="/vi/git/">Xem lại thay đổi Git</a> và <a href="/vi/pull-requests/">duyệt pull request</a>.</p>
 <p id="shortcuts"><a href="/vi/keyboard-shortcuts/">Phím tắt</a> có thể cấu hình riêng cho từng trình duyệt.</p>

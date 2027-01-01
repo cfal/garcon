@@ -252,6 +252,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             .await
             .unwrap();
         assert!(!deleted_folder.join("data.json").exists());
+        let original = store.entry(&edited.id).unwrap().updated_at;
         let mut custom = edited.definition.clone();
         custom.title = "Custom agent".into();
         custom.snippet_short_name = deleted.definition.snippet_short_name.clone();
@@ -259,6 +260,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         update(&store, &edited.id, custom, 2, no_references())
             .await
             .unwrap();
+        assert_eq!(store.entry(&edited.id).unwrap().updated_at, original);
         let edited_data = root
             .path()
             .join("preambles")
@@ -292,6 +294,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             .await
             .unwrap();
         let restored = store.snapshot();
+        assert_eq!(store.entry(&edited.id).unwrap().updated_at, original);
         assert_eq!(restored.revision, 4);
         assert!(restored.restorable_preambles.is_empty());
         let deleted_entry = restored
@@ -926,7 +929,7 @@ async fn updates_a_preamble_monotonically_and_checks_short_name_after_revision()
         let p = store.entry(LOCAL).unwrap();
         assert_eq!(p.definition.title, "Updated");
         assert_eq!(p.created_at, EPOCH);
-        assert_eq!(p.updated_at, "2026-11-28T09:10:11.124Z");
+        assert_eq!(p.updated_at, EPOCH);
         let mut duplicate = preamble(REMOTE);
         duplicate.definition.snippet_short_name = Some("short".into());
         assert_eq!(
@@ -939,6 +942,23 @@ async fn updates_a_preamble_monotonically_and_checks_short_name_after_revision()
             PreambleErrorCode::SNIPPET_NAME_CONFLICT
         );
         assert_eq!(store.snapshot().revision, 2);
+        let mut changed = p.definition;
+        changed.default_arguments = Some("review".into());
+        update(&store, LOCAL, changed.clone(), 2, no_references())
+            .await
+            .unwrap();
+        assert_eq!(
+            store.entry(LOCAL).unwrap().updated_at,
+            "2026-11-28T09:10:11.124Z"
+        );
+        changed.content.push('!');
+        update(&store, LOCAL, changed, 3, no_references())
+            .await
+            .unwrap();
+        assert_eq!(
+            store.entry(LOCAL).unwrap().updated_at,
+            "2026-11-28T09:10:11.125Z"
+        );
     })
     .await;
 }

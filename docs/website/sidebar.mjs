@@ -7,7 +7,7 @@ const catalogs = Object.values(languages).map(({ lang }) =>
 const groups = [
   { key: 'start', items: ['index', 'getting-started', 'installation', 'concepts', 'workflows'] },
   { key: 'workspace', items: ['workspace', 'chats', 'queues-and-steering', 'permissions', 'chat-map', 'boards', 'canvases', 'tickets'] },
-  { key: 'context', items: ['switching-agents', 'search', 'prompts-and-scripts', 'history-and-sharing'] },
+  { key: 'context', items: ['switching-agents', 'search', 'snippets', 'history-and-sharing'] },
   { key: 'development', items: ['files', 'browser', 'git', 'pull-requests', 'terminals', 'shell'] },
   { key: 'agents', items: ['agents', 'providers', 'local-models'] },
   { key: 'machines', items: ['executors', 'executors/connect', 'executor-docker', 'executors/providers', 'executors/handoffs'] },

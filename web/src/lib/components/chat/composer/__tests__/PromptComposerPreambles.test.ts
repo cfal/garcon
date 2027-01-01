@@ -83,7 +83,7 @@ describe('inserting script preambles', () => {
 		expect(open).toHaveBeenCalledWith(expect.any(Function), script.id);
 	});
 
-	it.each([true, false])('reconciles draft chips and the typed trigger when This chat closes (saved=%s)', async saved => {
+	it.each([true, false])('reconciles draft chips and the typed trigger when Automatic closes (saved=%s)', async saved => {
 		const open = vi.spyOn(AppShellStore.prototype, 'openChatPreambleSelection');
 		const keep = { id: '00000000-0000-4000-8000-000000000002', name: 'Keep' };
 		new ChatDraftStore().setPreambles('chat-1', [{ id: script.id, name: script.title }, keep]);
@@ -91,7 +91,7 @@ describe('inserting script preambles', () => {
 		const input = show(false, undefined, { revision: 1, preambles: [script, other] });
 		const text = 'Review ;;amp';
 		await fireEvent.input(input, { target: { value: text } });
-		await fireEvent.click(await screen.findByRole('button', { name: /^This chat/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Automatic/ }));
 		expect(open).toHaveBeenCalledWith('chat-1', 'synthetic-view', expect.any(Function));
 		open.mock.calls[0][2]?.(saved ? [script.id] : undefined);
 		await settled();
@@ -372,10 +372,10 @@ describe('inserting script preambles', () => {
 		await fireEvent.input(search, { target: { value: 'amp' } });
 		expect(screen.queryByText('Nothing found')).toBeNull();
 		expect(screen.getByRole('option', { name: /amp/ })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'This chat · …' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Automatic · …' })).toBeTruthy();
 		pending.reject(new Error('Selection unavailable'));
 		await screen.findByText('Selection unavailable');
-		expect(screen.getByRole('button', { name: 'This chat · …' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Automatic · …' })).toBeTruthy();
 		await fireEvent.click(await screen.findByRole('option', { name: /amp/ }));
 		expect(input).toBeTruthy();
 		expect(
@@ -389,8 +389,8 @@ describe('inserting script preambles', () => {
 			executionPolicy: 'literal',
 			preambleSnapshot: snapshot,
 		});
-		await openInsertWindow('Add a prompt');
-		expect(await screen.findByRole('dialog', { name: 'Add a prompt' })).toBeTruthy();
+		await openInsertWindow('Add a snippet');
+		expect(await screen.findByRole('dialog', { name: 'Add a snippet' })).toBeTruthy();
 		const row = await screen.findByRole('option', { name: /review/ });
 		expect(row.querySelector('svg')).toBeTruthy();
 		expect(screen.queryByRole('option', { name: /amp/ })).toBeNull();

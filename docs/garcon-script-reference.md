@@ -293,7 +293,7 @@ These three catalog calls need no rule.
   endpoint_id?`. Choose `model`, `provider_id` and `endpoint_id` from the same
   item.
 - `list_preambles(*, limit?, offset?)` returns `{items, total, next_offset?}` with up
-  to 25 items by default (maximum 100 per page). It lists prompts and scripts from all
+  to 25 items by default (maximum 100 per page). It lists snippets from all
   projects. Each item has `id, title, kind, alias?, scope, is_default`. The
   kind is `prompt` or `script`. Scripts can also include `description` and
   `groups` (group names). Prompt text, script source and group guidance

@@ -7,11 +7,13 @@
 		label,
 		placeholder = label,
 		options,
+		compact = false,
 	}: {
 		query: string;
 		filter: T;
 		label: string;
 		placeholder?: string;
+		compact?: boolean;
 		options: readonly { value: T; label: string; count?: number }[];
 	} = $props();
 	const name = $props.id();
@@ -31,5 +33,5 @@
 			bind:value={query}
 		/>
 	</label>
-	<Segments {name} {label} {options} value={filter} onChange={(value) => (filter = value)} />
+	<Segments {name} {label} {options} {compact} value={filter} onChange={(value) => (filter = value)} />
 </div>

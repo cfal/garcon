@@ -50,7 +50,7 @@ async function checkRestrictedScope({ page, integration }: ChromiumFixture) {
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await save.click();
   await check(page.getByText('Saved', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Back to prompts and scripts' }).click();
+  await page.getByRole('button', { name: 'Back to snippets' }).click();
   await dialog.getByRole('switch', { name: 'Include Restricted by default' }).click();
   await check(dialog.getByRole('switch', { name: 'Exclude Restricted from defaults' })).toBeVisible();
   const saved = (await client.get<PreamblesSnapshot>(entries)).preambles.find(
@@ -66,7 +66,7 @@ async function checkAllCallsSettings({ page, integration }: ChromiumFixture) {
   const { dialog } = await openPreambles(page, integration.garcon.baseUrl);
   await dialog.getByRole('button', { name: /Edit .*all calls/i }).click();
   const settings = page.getByRole('tab', { name: 'Settings' });
-  const text = page.getByRole('textbox', { name: 'Prompt text', exact: true });
+  const text = page.getByRole('textbox', { name: 'Snippet text', exact: true });
   await check(text).toBeVisible();
   await check(settings).toHaveCount(0);
   await text.fill('Only the calls used by my team.');
@@ -94,8 +94,8 @@ async function checkEditDuringRefresh({ page, integration }: ChromiumFixture) {
   await editor.getByRole('tab', { name: 'Prompt' }).click();
   const text = editor.getByRole('textbox', { name: 'Prompt', exact: true });
   await text.fill('Keep this draft');
-  await editor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
-  const palette = page.getByRole('dialog', { name: 'Add a prompt', exact: true });
+  await editor.getByRole('button', { name: 'Add a snippet', exact: true }).click();
+  const palette = page.getByRole('dialog', { name: 'Add a snippet', exact: true });
   await palette.getByRole('combobox').fill('alpha');
   const edit = palette.getByRole('button', { name: /Edit .*alpha/ });
   await edit.waitFor();
@@ -111,7 +111,7 @@ async function checkEditDuringRefresh({ page, integration }: ChromiumFixture) {
     await edit.click();
     await palette.waitFor({ state: 'hidden' });
     await page
-      .getByRole('dialog', { name: /Prompts & scripts|Edit prompt or script/ })
+      .getByRole('dialog', { name: /Snippets|Edit text or script snippet/ })
       .first()
       .waitFor();
   } finally {
@@ -149,15 +149,15 @@ async function checkFilteredOrder({ page, integration }: ChromiumFixture) {
 async function checkSaveShortcut({ page, integration }: ChromiumFixture) {
   const { dialog } = await openPreambles(page, integration.garcon.baseUrl);
   await dialog.getByRole('button', { name: 'New', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Prompt', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Text snippet', exact: true }).click();
   await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Shortcut');
-  await page.getByRole('textbox', { name: 'Prompt text', exact: true }).fill('Check {{arguments}}');
+  await page.getByRole('textbox', { name: 'Snippet text', exact: true }).fill('Check {{arguments}}');
   await page.getByRole('tab', { name: 'Settings' }).click();
   const args = page.getByRole('textbox', { name: 'Default arguments' });
   await args.fill('All');
   await check(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
   await args.press('Control+Enter');
-  await check(page.getByRole('heading', { name: 'Edit prompt or script' })).toBeVisible();
+  await check(page.getByRole('heading', { name: 'Edit text or script snippet' })).toBeVisible();
 }
 
 async function checkPhoneWarning({ page, integration, context }: ChromiumFixture) {

@@ -157,7 +157,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       void previewRequested.catch(() => {});
       const otherPrompt = otherPage.getByPlaceholder('How can I help you today?');
       const otherDialog = otherPage.getByRole('dialog').filter({ has: otherPrompt });
-      const fetchingPreambles = otherDialog.getByRole('status').filter({ hasText: 'Loading prompts and scripts…' });
+      const fetchingPreambles = otherDialog.getByRole('status').filter({ hasText: 'Loading automatic snippets…' });
       const otherEdited = `Other tab ${edited}`;
       try {
         await otherPage.goto(integration.garcon.baseUrl);

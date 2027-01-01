@@ -182,7 +182,7 @@ Las solicitudes de mutación no se reintentan automáticamente. Un tiempo de esp
 
 ## Destinos de ejecución {#execution-targets}
 
-`--executor local|<uuid>` selecciona dónde se ejecuta un chat nuevo. También limita los catálogos de `list` (excepto los prompts y scripts de todo el espacio de trabajo) y `lookup-native-session`. Omitirlo conserva el valor predeterminado del origen autenticado: Local a través del controlador, o el ejecutor de origen a través de su puerta de enlace. La selección requiere acceso normal de CLI al espacio de trabajo, no el permiso de gestión administrativa.
+`--executor local|<uuid>` selecciona dónde se ejecuta un chat nuevo. También limita los catálogos de `list` (excepto los fragmentos de todo el espacio de trabajo) y `lookup-native-session`. Omitirlo conserva el valor predeterminado del origen autenticado: Local a través del controlador, o el ejecutor de origen a través de su puerta de enlace. La selección requiere acceso normal de CLI al espacio de trabajo, no el permiso de gestión administrativa.
 
 ```bash
 garcon-cli executor list --json
@@ -449,7 +449,7 @@ Para `start` y `start-async`, omite `--preamble` y `--no-preamble` para que el s
 
 Usa `--no-preamble` para una selección vacía explícita. Como alternativa, repite `--preamble <alias|uuid>` para texto o el grupo de scripts predeterminado, o `--preamble <alias|uuid>:<group>` para un grupo de scripts con nombre. Por ejemplo, `--preamble 11111111-1111-4111-8111-111111111111:member` selecciona el grupo `member` del archivo instalado. El orden importa. Selecciona cada entrada una sola vez, por alias o por UUID v4 en minúsculas. Los nombres de grupo coinciden con `[a-z][a-z0-9_]{0,63}`. Omite el sufijo para el grupo predeterminado porque `:default` no es válido. Resume conserva la selección existente del chat.
 
-`garcon-cli show <alias|uuid>` muestra el prompt o script guardado. Para los prompts, usa `--expand` con los argumentos predeterminados o `--arguments <text>` con los tuyos. Indica el contexto con `--chat <id>` o `--cwd <path>`. Los scripts no admiten estas opciones.
+`garcon-cli show <alias|uuid>` muestra el fragmento de texto o de script guardado. Para los fragmentos de texto, usa `--expand` con los argumentos predeterminados o `--arguments <text>` con los tuyos. Indica el contexto con `--chat <id>` o `--cwd <path>`. Los fragmentos de script no admiten estas opciones.
 
 ```bash
 garcon-cli \

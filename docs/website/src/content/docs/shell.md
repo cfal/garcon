@@ -37,7 +37,7 @@ These actions run on the controller and can work while the executor is offline i
 
 **Start with a space to bypass composer actions.** In Notes, the space stays in the note. In Shell, the shell still interprets the input as a command. CLI input, automatic initial input, printed output and Reload never trigger these composer actions.
 
-The composer does not discover provider commands or skills in these modes. Garcon leaves file mentions as typed and never adds prompts or scripts automatically. Attachments are disabled. Check inserted prompts and refined text before running them.
+The composer does not discover provider commands or skills in these modes. Garcon leaves file mentions as typed and never adds snippets automatically. Attachments are disabled. Check inserted snippets and refined text before running them.
 
 ## Notes
 

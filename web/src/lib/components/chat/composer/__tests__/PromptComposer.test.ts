@@ -2607,7 +2607,7 @@ describe('PromptComposer focus', () => {
 		send.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 		expect(document.activeElement).toBe(textarea);
 
-		const pendingSend = await screen.findByRole('button', { name: 'Adding prompt...' });
+		const pendingSend = await screen.findByRole('button', { name: 'Adding snippet...' });
 		expect(textarea.readOnly).toBe(false);
 		expect(textarea.getAttribute('aria-busy')).toBe('true');
 		expect((pendingSend as HTMLButtonElement).disabled).toBe(true);
@@ -2713,7 +2713,7 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: '/s review cancellable' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		const permissionButton = screen.getByRole('button', { name: 'Permission mode: Default' });
 		expect(permissionButton).toBeTruthy();
@@ -2760,7 +2760,7 @@ describe('PromptComposer focus', () => {
 			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 			await fireEvent.input(textarea, { target: { value: 'Before replace after' } });
 			textarea.setSelectionRange(7, 14);
-			const label = executionPolicy === 'conversation' ? 'Add to message' : 'Add a prompt';
+			const label = executionPolicy === 'conversation' ? 'Add to message' : 'Add a snippet';
 			await openInsertWindow(label);
 			expect(screen.getByRole('dialog', { name: label })).toBeTruthy();
 			await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
@@ -2799,7 +2799,7 @@ describe('PromptComposer focus', () => {
 
 		option.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 		expect(document.activeElement).toBe(textarea);
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 		expect(textarea.readOnly).toBe(false);
 
 		await fireEvent.input(textarea, { target: { value: 'User edit wins' } });
@@ -2829,7 +2829,7 @@ describe('PromptComposer focus', () => {
 		await fireEvent.input(textarea, { target: { value: 'Original draft' } });
 		await openInsertWindow('Add to message');
 		await fireEvent.click(await screen.findByRole('option', { name: /\breview\b/i }));
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 		await waitFor(() => expect(snippetsApi.expandPreamble).toHaveBeenCalledOnce());
 
 		const attachment = new File(['image'], 'dropped.png', { type: 'image/png' });
@@ -2995,7 +2995,7 @@ describe('PromptComposer focus', () => {
 			key: 'Enter',
 		});
 
-		await screen.findByText('Could not add prompt: server unavailable');
+		await screen.findByText('Could not add snippet: server unavailable');
 		const retryInput = (await screen.findByRole('textbox', {
 			name: 'Arguments',
 		})) as HTMLTextAreaElement;
@@ -3036,7 +3036,7 @@ describe('PromptComposer focus', () => {
 			await fireEvent.input(argumentsInput, { target: { value: 'current draft' } });
 			await fireEvent.keyDown(argumentsInput, { key: 'Enter' });
 
-			await screen.findByText('That prompt changed. Select it again.');
+			await screen.findByText('That snippet changed. Select it again.');
 			await waitFor(() => expect(screen.getByTestId('snippet-load-count').textContent).toBe('1'));
 			expect(textarea.value).toBe('Keep this draft');
 		},
@@ -3051,7 +3051,7 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Keep this draft' } });
 		await openInsertWindow('Add to message');
-		await screen.findByText('Set a project path to add prompts');
+		await screen.findByText('Set a project path to add snippets');
 		await fireEvent.click(screen.getByRole('option', { name: /\breview\b/i }));
 		const argsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await fireEvent.keyDown(argsInput, { key: 'Enter' });
@@ -3321,7 +3321,7 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: '/s review old chat' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		await rerender({
 			selectedChatId: 'chat-snippet-switch-two',
@@ -3352,7 +3352,7 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: '/s review old path' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-		await screen.findByRole('button', { name: 'Adding prompt...' });
+		await screen.findByRole('button', { name: 'Adding snippet...' });
 
 		await rerender({
 			selectedChatId: 'chat-snippet-path-change',

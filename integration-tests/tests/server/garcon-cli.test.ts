@@ -760,7 +760,7 @@ describe('garcon-cli', () => {
       const chatId = started.stdout.match(/^chat id: (\d{16})$/m)?.[1];
       if (!chatId) throw new Error(started.stderr || 'Missing chat ID');
       const status = await runCli(controlArguments(fixture, ['status', chatId]));
-      expect(status.stdout).toContain('prompts & scripts: rules, amp:oracle');
+      expect(status.stdout).toContain('snippets: rules, amp:oracle');
       const json = await runCli(controlArguments(fixture, ['status', chatId, '--json']));
       expect(JSON.parse(json.stdout)).toMatchObject({ promptsAndScripts: ['rules', 'amp:oracle'] });
       expect(await show('--chat', chatId, '--arguments', 'the login page')).toMatchObject({
@@ -828,7 +828,7 @@ describe('garcon-cli', () => {
       const parentChatId = parent.stdout.match(/^chat id: (\d{16})$/m)?.[1];
       if (!parentChatId) throw new Error('Parent CLI start omitted the chat ID.');
       const status = await runCli(controlArguments(fixture, ['status', parentChatId]));
-      expect(status.stdout).toContain('prompts & scripts: puck');
+      expect(status.stdout).toContain('snippets: puck');
       expect(fixture.fakeProviders.openAi.requests().find(
         (request) => request.lastUserText.includes('puck-parent'),
       )?.lastUserText).toContain('SYNTHETIC_PUCK_ONLY');
@@ -866,7 +866,7 @@ describe('garcon-cli', () => {
           rules: { chat_metadata: 'allow', transcripts: 'allow' },
         });
         const limited = await runCli(controlArguments(fixture, ['status', parentChatId]));
-        expect(limited.stdout).toContain(`prompts & scripts: ${puckId}`);
+        expect(limited.stdout).toContain(`snippets: ${puckId}`);
         const denied = await runCli(controlArguments(fixture, ['list', 'prompts']));
         expect(denied.stdout).toBe('');
         expect(denied.stderr).toContain('All executors with shared search');
@@ -1117,7 +1117,7 @@ describe('garcon-cli', () => {
       );
       expect(chatBeforeStatus).toBeDefined();
       expect(await runCli(controlArguments(fixture, ['status', handle.chatId]))).toMatchObject({
-        exitCode: 0, stdout: expect.stringContaining('prompts & scripts: none'),
+        exitCode: 0, stdout: expect.stringContaining('snippets: none'),
       });
 
       const runningStatus = await runCli(controlArguments(fixture, [

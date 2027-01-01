@@ -19,7 +19,7 @@ The installer links skills into `~/.claude/skills`, `~/.codex/skills`, `~/.agent
 
 Run `./unlink.sh` from the checkout to remove only symlinks pointing back to it. Installing on the controller does not install skills on remote executors; repeat setup where agents actually run.
 
-Garcon ships scripts for Captain, Amp specialists, independent agents, delegated tasks, messages, schedules, tickets, managed teams and workflows. For work inside a Garcon chat, prefer selecting the matching [prompt or script](/prompts-and-scripts/); it needs no companion skill installation. Use this package for CLI-based workflows and for skills that Garcon does not ship as prompts and scripts yet.
+Garcon ships scripts for Captain, Amp specialists, independent agents, delegated tasks, messages, schedules, tickets, managed teams and workflows. For work inside a Garcon chat, prefer selecting the matching [text or script snippet](/snippets/); it needs no companion skill installation. Use this package for CLI-based workflows and for skills that Garcon does not ship as snippets yet.
 
 ## Choose a workflow
 
@@ -41,8 +41,8 @@ Check [script rules and executor CLI permissions](/permissions/) for the operati
 
 Skills use exact live catalog values and return visible chats, messages or results. They do not grant bypass permissions, synchronize files or guarantee successful work. Inspect each result and the actual diff.
 
-## Skills versus prompts and scripts
+## Skills versus snippets
 
-[Prompts & scripts](/prompts-and-scripts/) can supply instructions or Python functions for a chat. A skill may also require local files or launchers on the executor.
+[Snippets](/snippets/) can supply instructions or Python functions for a chat. A skill may also require local files or launchers on the executor.
 
 Check the installed skill against the current [agent command controls](/agent-commands/) before using older XML examples.

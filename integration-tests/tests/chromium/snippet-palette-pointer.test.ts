@@ -65,7 +65,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
       phase('checking delayed catalog arrival under a parked pointer');
       await openFromKeyboard();
       await catalogRequested.promise;
-      await browserExpect(palette.getByText('Loading prompts and scripts...', { exact: true })).toBeVisible();
+      await browserExpect(palette.getByText('Loading snippets...', { exact: true })).toBeVisible();
       await settlePaletteLayout(palette);
       const parkedPointer = { x: 720, y: 450 };
       await page.mouse.move(parkedPointer.x, parkedPointer.y);

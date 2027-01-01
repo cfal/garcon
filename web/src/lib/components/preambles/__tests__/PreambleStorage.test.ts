@@ -33,7 +33,7 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 async function openStorage(): Promise<HTMLElement> {
 	await fireEvent.keyDown(button('More actions for Team'), { key: 'Enter' });
 	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Script data' }));
-	return screen.findByRole('dialog', { name: 'Edit prompt or script' });
+	return screen.findByRole('dialog', { name: 'Edit text or script snippet' });
 }
 
 describe('stored data of a preamble', () => {
@@ -108,7 +108,7 @@ describe('stored data of a preamble', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
 		await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Value' }), { key: 'Escape' });
 		expect(await screen.findByRole('button', { name: 'Edit greeting' })).toBeTruthy();
-		expect(screen.getByRole('dialog', { name: 'Edit prompt or script' })).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Edit text or script snippet' })).toBeTruthy();
 	});
 
 	it('keeps a draft until discard is confirmed', async () => {

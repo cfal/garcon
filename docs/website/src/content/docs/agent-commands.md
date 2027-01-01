@@ -3,11 +3,11 @@ title: "Agent-authored commands"
 description: "Understand Garcon's in-band agent requests for identity, messages, delegated work, schedules and durable tickets."
 ---
 
-Use [Garcon Script](/garcon-script/) for new assistant requests. Select the appropriate built-in script through **More actions > Prompts & scripts in this chat**, or `All calls` for guidance tailored to the chat's current rules. Existing integrations may still emit legacy XML commands. Composer slash commands and the external CLI have separate entry points.
+Use [Garcon Script](/garcon-script/) for new assistant requests. Select the appropriate built-in script through **More actions > Automatic snippets**, or `All calls` for guidance tailored to the chat's current rules. Existing integrations may still emit legacy XML commands. Composer slash commands and the external CLI have separate entry points.
 
 ## Placement and controls
 
-Ask the assistant to emit one complete `<garcon-script>` block on its own lines outside Markdown fences. The block must be the last thing in the assistant's response, with no tool call after it. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon. Keep legacy requests in separate messages, also at the end of the assistant's response with no tool calls after them. Condensed progress updates never run commands. Legacy commands and Script operations share the executor's [Script rules](/permissions/#script-rules). Both `chat_id()` and `garcon-get-chat-id` work whenever Script is on. Check those rules before troubleshooting an older prompt or script.
+Ask the assistant to emit one complete `<garcon-script>` block on its own lines outside Markdown fences. The block must be the last thing in the assistant's response, with no tool call after it. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon. Keep legacy requests in separate messages, also at the end of the assistant's response with no tool calls after them. Condensed progress updates never run commands. Legacy commands and Script operations share the executor's [Script rules](/permissions/#script-rules). Both `chat_id()` and `garcon-get-chat-id` work whenever Script is on. Check those rules before troubleshooting an older text or script snippet.
 
 ## Identity and messages
 

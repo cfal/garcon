@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	let {
 		columns,
 		head,
@@ -15,7 +16,13 @@
 		>
 			{@render head()}
 		</div>
-		<div data-slot={bodySlot} class="min-h-0 flex-1 overflow-y-auto">{@render children()}</div>
+		<ScrollArea
+			class="min-h-0 flex-1 overflow-hidden"
+			scrollbarYClasses="w-1.5"
+			viewportAttributes={bodySlot ? { 'data-slot': bodySlot } : {}}
+		>
+			{@render children()}
+		</ScrollArea>
 	</div>
 </div>
 

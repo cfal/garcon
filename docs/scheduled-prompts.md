@@ -27,9 +27,9 @@ ID already known to this tab, preserving the text instead of changing the
 rendered ID. This is best-effort protection: simultaneous starts of the same
 retained draft across tabs are not coordinated. The server rejects duplicate
 IDs, but the losing tab's unsent edits may not be retained.
-Saved new-chat execution settings and prompt or script choices are copied. Existing-chat
+Saved new-chat execution settings and text or script snippet choices are copied. Existing-chat
 tasks copy the current execution settings, without history, and use New Chat's
-default prompts and scripts. Missing or stale literal targets cannot be copied. Explicit
+default snippets. Missing or stale literal targets cannot be copied. Explicit
 unavailable executors or mismatched model routing remain selected and cannot
 start until explicitly repaired.
 Task names and scheduled custom titles are not applied to manual chats.

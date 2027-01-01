@@ -76,8 +76,8 @@ describe('PreamblesSection', () => {
 		expect(screen.getByRole('alert').textContent).toContain("Changes can't be saved. Disk <full>");
 		expect(button('Import').disabled).toBe(true);
 		expect(button('Save').disabled).toBe(true);
-		await fireEvent.click(button('Back to prompts and scripts'));
-		await fireEvent.click(button('Refresh prompts and scripts'));
+		await fireEvent.click(button('Back to snippets'));
+		await fireEvent.click(button('Refresh snippets'));
 		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 		expect(button('New').disabled).toBe(false);
 		expect(update).not.toHaveBeenCalled();
@@ -126,7 +126,7 @@ describe('PreamblesSection', () => {
 		await sourceEditor(entry.content);
 		await settings();
 		expect(screen.getByDisplayValue('staged')).toBeTruthy();
-		await fireEvent.click(screen.getByRole('button', { name: 'Back to prompts and scripts' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Back to snippets' }));
 		expect(screen.getByRole('button', { name: 'Edit Review' })).toBeTruthy();
 	});
 
@@ -170,10 +170,10 @@ describe('PreamblesSection', () => {
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
 			target: { value: 'Draft' },
 		});
-		await click('Back to prompts and scripts');
+		await click('Back to snippets');
 		await click('Keep editing');
 		expect(screen.getByDisplayValue('Draft')).toBeTruthy();
-		await click('Back to prompts and scripts');
+		await click('Back to snippets');
 		await click('Discard');
 		await click('Restore dialog');
 		expect(screen.getByRole('button', { name: 'Edit One' })).toBeTruthy();
@@ -196,7 +196,7 @@ describe('PreamblesSection', () => {
 		});
 		show([], { create }, 0);
 
-		await choose('New', 'Prompt');
+		await choose('New', 'Text snippet');
 		await settings();
 		expect(screen.queryByText('Projects')).toBeNull();
 		await fireEvent.click(screen.getByRole('switch', { name: 'Automatic in new chats' }));
@@ -308,7 +308,7 @@ describe('PreamblesSection', () => {
 
 	it('shows Manual for all calls while a custom text can be switched on', async () => {
 		const entry = {
-			...globalPreamble('5bdf6aa6-6abe-4e97-8e40-be733a45c340', 'Script: all calls', 'Marker'),
+			...globalPreamble('5bdf6aa6-6abe-4e97-8e40-be733a45c340', 'All calls', 'Marker'),
 			builtIn: true as const,
 			enabled: false,
 		};
@@ -360,13 +360,15 @@ describe('PreamblesSection', () => {
 	it('separates phone metadata without a trailing dot when a script has no preview', () => {
 		show([{ ...projectPreamble('one', 'Notes', ''), script: 'pass', snippetShortName: 'notes' }]);
 		const button = screen.getByRole('button', { name: 'Edit Notes' });
-		expect(button.textContent?.trim()).toMatch(/\/s notes · workspace\/project$/);
+		expect(button.textContent?.trim()).toMatch(/(^|\s)notes · workspace\/project$/);
+		expect(button.textContent).not.toContain('/s notes');
 	});
 
-	it('shows both insertion shortcuts for a short name without prefixing the name', async () => {
+	it('shows the plain alias in the library and insertion shortcuts in settings', async () => {
 		const entry = { ...globalPreamble('one', 'Notes', 'Text'), snippetShortName: 'review' };
 		show([entry]);
-		expect(screen.getAllByText('/s review').length).toBeGreaterThan(0);
+		expect(screen.queryByText('/s review')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Edit Notes', description: /Alias: review/ })).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
 		await settings();
 		expect(screen.getByText(/\/s review .*;;/)).toBeTruthy();
@@ -395,7 +397,7 @@ describe('PreamblesSection', () => {
 			'true',
 		);
 		expect(await sourceEditor()).toBe(editor);
-		await choose('More actions', 'Restore built-in scripts');
+		await choose('More actions', 'Restore built-in snippets');
 		await fireEvent.click(screen.getByRole('checkbox'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }));
 		await screen.findByDisplayValue('Original');
@@ -419,9 +421,10 @@ describe('PreamblesSection', () => {
 		expect(screen.queryByText('Source')).toBeNull();
 		const edit = screen.getByRole('button', {
 			name: 'Edit Script: example',
-			description: /Built in/,
+			description: /Built-in/,
 		});
-		expect(screen.getByRole('heading', { name: 'Built in' })).toBeTruthy();
+		expect(screen.queryByRole('heading', { name: 'Built-in' })).toBeNull();
+		expect(document.querySelectorAll('[data-slot="preamble-built-in-pill"]')).toHaveLength(1);
 		expect(screen.getByRole('radio', { name: 'Scripts 1' })).toBeTruthy();
 		expect(
 			screen
@@ -435,6 +438,142 @@ describe('PreamblesSection', () => {
 			},
 			{ timeout: 5000 },
 		);
+	});
+
+	it('orders own before built-in without section bars and filters Built in alone and with search', async () => {
+		const builtPrompt: Preamble = { ...globalPreamble('bp', 'Shipped prompt', 'Shipped body'), builtIn: true, enabled: false };
+		const builtScript: Preamble = { ...globalPreamble('bs', 'Shipped script', ''), builtIn: true, enabled: false, script: 'preamble(name="Shipped")' };
+		const ownPrompt: Preamble = { ...globalPreamble('op', 'Own prompt', 'Own body'), enabled: false };
+		const ownScript: Preamble = { ...globalPreamble('os', 'Own script', ''), enabled: false, script: 'preamble(name="Own")' };
+		const autoOwn: Preamble = { ...globalPreamble('ao', 'Auto own', 'Auto body'), enabled: true };
+		const input = [builtPrompt, ownScript, ownPrompt, builtScript, autoOwn];
+		show(input);
+
+		const radioValues = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).map((r) => r.value);
+		expect(radioValues).toEqual(['all', 'builtin', 'prompt', 'script', 'automatic']);
+		const radioLabels = Array.from(document.querySelectorAll('[role="radiogroup"] label')).map((el) => el.textContent?.replace(/\s+/g, ' ').trim());
+		expect(radioLabels).toEqual(['All 5', 'Built-in 2', 'Text 3', 'Scripts 2', 'Automatic 1']);
+		expect(screen.queryByRole('heading', { name: 'Yours' })).toBeNull();
+		expect(screen.queryByRole('heading', { name: 'Built-in' })).toBeNull();
+		expect(screen.queryByText('New chats get these in this order')).toBeNull();
+
+		const titles = () => [...document.querySelectorAll('[data-slot="preamble-row-title"]')].map((el) => el.textContent);
+		expect(titles()).toEqual(['Own script', 'Own prompt', 'Auto own', 'Shipped prompt', 'Shipped script']);
+
+		const builtinRadio = document.querySelector<HTMLInputElement>('input[type="radio"][value="builtin"]')!;
+		await fireEvent.click(builtinRadio);
+		await waitFor(() => expect(titles()).toEqual(['Shipped prompt', 'Shipped script']));
+		expect(document.querySelectorAll('[data-slot="preamble-built-in-pill"]')).toHaveLength(2);
+		expect(screen.queryByText('New chats get these in this order')).toBeNull();
+
+		const search = screen.getByRole('searchbox');
+		await fireEvent.input(search, { target: { value: 'Shipped prompt' } });
+		await waitFor(() => expect(titles()).toEqual(['Shipped prompt']));
+		await fireEvent.input(search, { target: { value: 'Own prompt' } });
+		await waitFor(() => expect(titles()).toEqual([]));
+
+		await fireEvent.input(search, { target: { value: '' } });
+		const autoRadio = document.querySelector<HTMLInputElement>('input[type="radio"][value="automatic"]')!;
+		await fireEvent.click(autoRadio);
+		await waitFor(() => expect(titles()).toEqual(['Auto own']));
+		expect(document.querySelector('[data-slot="preambles-automatic-order"]')?.textContent).toContain('New chats get these in this order');
+	});
+
+	it('orders Name, Alias, Automatic, Last modified before the menu and left-aligns Last modified', () => {
+		const updatedAt = '2025-05-06T07:08:09.000Z';
+		show([{ ...globalPreamble('one', 'Notes', 'Body'), snippetShortName: 'rules', updatedAt }]);
+		const article = document.querySelector('[data-slot="preamble-row"]')!;
+		const time = article.querySelector('time') as HTMLTimeElement;
+		expect(time).toBeTruthy();
+		expect(time.getAttribute('datetime')).toBe(updatedAt);
+		expect(time.getAttribute('title')?.length).toBeGreaterThan(0);
+		expect(time.textContent).toContain('2025');
+
+		const gridItems = Array.from(article.children).filter((el) => !el.classList.contains('sr-only'));
+		const aliasText = screen.getByText('rules', { exact: true });
+		const aliasCell = aliasText.parentElement!;
+		const timeCell = time.parentElement!;
+		const autoCell = article.querySelector(':scope > div')!;
+		expect(gridItems).toHaveLength(5);
+		expect(gridItems[0]).toBe(article.querySelector(':scope > button'));
+		expect(gridItems[1]).toBe(aliasCell);
+		expect(gridItems[2]).toBe(autoCell);
+		expect(gridItems[3]).toBe(timeCell);
+		expect(gridItems[4]?.tagName).toBe('BUTTON');
+		expect(timeCell.className).toContain('text-start');
+		expect(timeCell.className).toContain('ps-4');
+		expect(timeCell.className).toContain('@min-[47rem]/library:');
+		expect(aliasText.className).toContain('bg-muted');
+		expect(aliasText.className).toContain('inline-block');
+		expect(aliasText.className).toContain('max-w-full');
+		expect(aliasText.className).toContain('truncate');
+		expect(aliasText.className).toContain('py-0.5');
+		expect(aliasCell.className).not.toContain('truncate');
+		expect(aliasCell.textContent?.trim()).toBe('rules');
+		expect(aliasText.getAttribute('title')).toBe('rules');
+
+		const timeHeader = screen.getByText('Last modified');
+		expect(timeHeader.className).toContain('text-start');
+		expect(timeHeader.className).toContain('ps-4');
+		expect(timeHeader.className).toContain('@min-[47rem]/library:');
+		const headerRow = timeHeader.parentElement!;
+		expect(headerRow.children).toHaveLength(5);
+		expect(headerRow.children[0]?.textContent).toBe('Name');
+		expect(headerRow.children[1]).toBe(screen.getByText('Alias'));
+		expect(headerRow.children[2]).toBe(screen.getByText('Automatic'));
+		expect(headerRow.children[3]).toBe(timeHeader);
+		expect(headerRow.parentElement?.className).toContain('@min-[47rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_8.5rem_2rem]');
+		expect(headerRow.parentElement?.className).toContain('@min-[52rem]/library:[--columns:minmax(0,1fr)_10rem_12rem_8.5rem_2rem]');
+		expect(headerRow.parentElement?.className).toContain('@min-[64rem]/library:[--columns:minmax(0,1fr)_14rem_16rem_9.5rem_2rem]');
+		const scrollBody = document.querySelector('[data-slot="preambles-scroll-body"]')!;
+		expect(scrollBody.closest('[data-slot="scroll-area"]')).toBeTruthy();
+		expect(scrollBody.contains(article)).toBe(true);
+		expect(timeHeader.closest('[data-slot="scroll-area"]')).toBeNull();
+		const group = document.querySelector('[role="radiogroup"]')!;
+		expect(group.className).toContain('overflow-x-auto');
+		for (const label of group.querySelectorAll('label')) {
+			expect(label.className).toContain('min-h-11');
+			expect(label.className).toContain('shrink-0');
+			expect(label.className).toContain('flex-auto');
+		}
+	});
+
+	it('uses one container breakpoint for phone metadata and alias and scope cells', () => {
+		const entry: Preamble = {
+			...globalPreamble('meta-c', 'Scoped', 'Body'),
+			snippetShortName: 'rules',
+			scope: { type: 'project-paths', rules: [{ projectPath: '/work/project', includeNested: true }] },
+		};
+		show([entry]);
+		const phoneMeta = document.querySelector('[data-slot="preamble-row-phone-meta"]')!;
+		expect(phoneMeta.className).toContain('@min-[40rem]/library:hidden');
+		expect(phoneMeta.className).not.toContain('sm:hidden');
+		expect(phoneMeta.textContent).toContain('rules');
+		const aliasCell = screen.getByText('rules', { exact: true }).parentElement!;
+		expect(aliasCell.className).toContain('@min-[40rem]/library:block');
+	});
+
+	it('renders a quiet rounded Built in pill that never shrinks and is hidden from duplicate SR text', () => {
+		const entry = { ...globalPreamble('built-x', 'Built title', 'Body'), builtIn: true as const };
+		show([entry, globalPreamble('own-x', 'Own title', 'Body')]);
+		const pills = document.querySelectorAll<HTMLElement>('[data-slot="preamble-built-in-pill"]');
+		expect(pills.length).toBe(1);
+		const pill = pills[0]!;
+		expect(pill.getAttribute('aria-hidden')).toBe('true');
+		expect(pill.className).toContain('shrink-0');
+		expect(pill.className).toContain('bg-muted');
+		expect(pill.className).toContain('rounded');
+		expect(pill.querySelector('svg')).toBeNull();
+		expect(pill.textContent?.trim()).toBe('Built-in');
+		const titleRow = screen.getByText('Built title').parentElement!;
+		expect(titleRow.className).toContain('flex');
+		const article = document.querySelector('[data-slot="preamble-row"]')!;
+		expect(article.className).toContain('hover:bg-sidebar-chat-item-hover-bg');
+		expect(article.className).toContain('transition-colors');
+		expect(article.className).toContain('group/row');
+		expect(pill.className).toContain('group-hover/row:bg-foreground/12');
+		const aliasBox = article.querySelector('span.font-mono');
+		if (aliasBox) expect(aliasBox.className).toContain('group-hover/row:bg-foreground/12');
 	});
 
 	it('shows script descriptions and never uses Python as a subtitle', () => {
@@ -487,7 +626,7 @@ describe('PreamblesSection', () => {
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
 		expect(automatic[0]?.getAttribute('aria-checked')).toBe('false');
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Broken' }));
-		await screen.findByRole('heading', { name: 'Edit prompt or script' });
+		await screen.findByRole('heading', { name: 'Edit text or script snippet' });
 		expect(screen.getByText('Missing content.txt')).toBeTruthy();
 		await settings();
 		expect(document.getElementById('preamble-enabled')?.getAttribute('aria-checked')).toBe('true');
@@ -576,7 +715,7 @@ describe('PreamblesSection', () => {
 			],
 		};
 		render(PreamblesSectionTestHost, { snapshot });
-		const filter = screen.getByRole('searchbox', { name: 'Search prompts and scripts' });
+		const filter = screen.getByRole('searchbox', { name: 'Search snippets' });
 
 		await fireEvent.input(filter, { target: { value: 'project checks' } });
 		expect(screen.queryByText('Global conventions')).toBeNull();
@@ -584,7 +723,7 @@ describe('PreamblesSection', () => {
 		await fireEvent.input(filter, { target: { value: '/WORKSPACE/PROJECT' } });
 		expect(screen.getByText('Project conventions')).toBeTruthy();
 		await fireEvent.input(filter, { target: { value: 'missing' } });
-		expect(screen.getByText('No matching prompts and scripts')).toBeTruthy();
+		expect(screen.getByText('No matching snippets')).toBeTruthy();
 		await fireEvent.input(filter, { target: { value: 'project checks' } });
 		await fireEvent.click(screen.getByRole('radio', { name: 'Automatic 1' }));
 		await fireEvent.keyDown(
@@ -732,7 +871,7 @@ describe('PreamblesSection', () => {
 		const editor = await sourceEditor('a\nb\nc');
 		expect(editor.state.readOnly).toBe(false);
 		expect(screen.getByText('Saved')).toBeTruthy();
-		expect(screen.getByRole('textbox', { name: 'Prompt text' })).toBe(editor.contentDOM);
+		expect(screen.getByRole('textbox', { name: 'Snippet text' })).toBe(editor.contentDOM);
 		expect(
 			document.getElementById(editor.contentDOM.getAttribute('aria-describedby')!)?.textContent,
 		).toContain('Use {{chat_id}} for the chat ID.');
@@ -741,7 +880,7 @@ describe('PreamblesSection', () => {
 	it('keeps Markdown when the combined limit prevents saving', async () => {
 		const error = new ApiError(400, 'Combined limit exceeded', 'PREAMBLE_VALIDATION_FAILED');
 		show([], { create: vi.fn().mockRejectedValue(error) }, 0);
-		await choose('New', 'Prompt');
+		await choose('New', 'Text snippet');
 		await changeTitle();
 		const editor = await sourceEditor('');
 		editor.dispatch({ changes: { from: 0, insert: 'Keep this draft' } });
@@ -753,7 +892,7 @@ describe('PreamblesSection', () => {
 
 	it('locks the tools during an import and rejects oversized Markdown before reading it', async () => {
 		show([], {}, 0);
-		await choose('New', 'Prompt');
+		await choose('New', 'Text snippet');
 		await sourceEditor('');
 		const input = screen.getByLabelText('Import');
 		const large = new File(['x'.repeat(100_000)], 'large.md');
@@ -853,7 +992,7 @@ describe('PreamblesSection', () => {
 		await waitFor(() => expect(reorder).toHaveBeenCalledOnce());
 		expect((screen.getByRole('button', { name: 'New' }) as HTMLButtonElement).disabled).toBe(true);
 		expect(
-			(screen.getByRole('button', { name: 'Refresh prompts and scripts' }) as HTMLButtonElement)
+			(screen.getByRole('button', { name: 'Refresh snippets' }) as HTMLButtonElement)
 				.disabled,
 		).toBe(true);
 
@@ -1078,7 +1217,7 @@ describe('Python preamble editor', () => {
 				(body as { script: string }).script === source ? promise : preview,
 			);
 		show([], {}, 0);
-		await choose('New', 'Script');
+		await choose('New', 'Script snippet');
 		const editor = await importSource();
 		await waitFor(() =>
 			expect(post).toHaveBeenCalledWith(
@@ -1221,7 +1360,7 @@ describe('Python preamble editor', () => {
 		if (step === 'preview') post.mockRejectedValueOnce(error);
 		else create.mockRejectedValueOnce(error);
 		show([], { create }, 0);
-		await choose('New', 'Script');
+		await choose('New', 'Script snippet');
 		const editor = await sourceEditor('');
 		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: draft } });
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
@@ -1260,7 +1399,7 @@ describe('Python preamble editor', () => {
 			{ script: source },
 		]);
 		await waitFor(() =>
-			expect(screen.queryByRole('heading', { name: 'New prompt or script' })).toBeNull(),
+			expect(screen.queryByRole('heading', { name: 'New text or script snippet' })).toBeNull(),
 		);
 	});
 });

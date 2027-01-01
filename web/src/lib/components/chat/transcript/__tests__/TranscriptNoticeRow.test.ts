@@ -194,7 +194,7 @@ describe('TranscriptNoticeRow', () => {
 			}),
 		});
 
-		expect(screen.getByText('Prompts & scripts updated')).toBeTruthy();
+		expect(screen.getByText('Automatic snippets updated')).toBeTruthy();
 		expect(
 			[...container.querySelectorAll('[data-slot="preamble-selection-changed-title"]')].map(
 				(element) => element.textContent,

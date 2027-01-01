@@ -94,11 +94,11 @@ for (const viewport of viewports) {
       expect(await page.getByRole('menuitem', { name: 'Script data' }).count()).toBe(0);
       await page.keyboard.press('Escape');
       await manager.getByRole('button', { name: 'Edit Team' }).click();
-      const form = page.getByRole('dialog', { name: 'Edit prompt or script', exact: true });
+      const form = page.getByRole('dialog', { name: 'Edit text or script snippet', exact: true });
       const storage = form;
       await form.getByRole('tab', { name: 'Data', exact: true }).click();
       await storage.getByText('origin', { exact: true }).waitFor();
-      await form.getByRole('button', { name: 'Back to prompts and scripts' }).click();
+      await form.getByRole('button', { name: 'Back to snippets' }).click();
       await manager.getByRole('button', { name: 'More actions for Team' }).click();
       await page.getByRole('menuitem', { name: 'Script data' }).click();
       await storage.getByText('origin', { exact: true }).waitFor();

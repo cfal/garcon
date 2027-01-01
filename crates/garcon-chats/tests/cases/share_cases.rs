@@ -142,6 +142,21 @@ fn script_snapshot(messages: Vec<Value>) -> garcon_contract::share_types::Shared
 }
 
 #[test]
+fn shared_text_puts_the_sent_names_under_one_heading() {
+    let snapshot = script_snapshot(vec![json!({
+        "type":"transcript-notice", "timestamp":"now", "content":"Preambles applied",
+        "detail":{"type":"preamble-application","preambles":[
+            {"id":"3502b645-222b-49d2-ac39-1c91f9fb1174","title":"Review"}
+        ]}
+    })]);
+    let text = render_shared_chat_text(&snapshot).unwrap();
+    assert!(
+        text.trim_end().ends_with("[Sent to the agent] now\nReview"),
+        "{text}"
+    );
+}
+
+#[test]
 fn shared_plain_text_summarizes_script_evidence_without_wire_payloads() {
     let view_id = "41a9eae5-d032-4acd-97d9-411408afc8ae";
     let tool_id = format!("garcon-script:{view_id}");

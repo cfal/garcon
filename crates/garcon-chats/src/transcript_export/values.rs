@@ -23,7 +23,7 @@ pub(super) struct Image {
     pub encoded_bytes: usize,
 }
 
-pub(super) struct Preambles {
+pub(crate) struct Preambles {
     pub applied: bool,
     pub items: Vec<(String, String)>,
 }
@@ -31,10 +31,21 @@ pub(super) struct Preambles {
 impl Preambles {
     pub(crate) fn label(&self) -> &'static str {
         if self.applied {
-            "Preambles applied"
+            "Sent to the agent"
         } else {
-            "Preambles updated"
+            "Automatic snippets updated"
         }
+    }
+
+    pub(crate) fn titles(&self) -> String {
+        if self.items.is_empty() {
+            return "None".into();
+        }
+        self.items
+            .iter()
+            .map(|(_, title)| title.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -106,19 +117,7 @@ impl Entry {
         entry.text = entry
             .preambles
             .as_ref()
-            .map(|preambles| {
-                let titles = if preambles.items.is_empty() {
-                    "None applicable".into()
-                } else {
-                    preambles
-                        .items
-                        .iter()
-                        .map(|(_, title)| title.as_str())
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                };
-                text_safe(&format!("{}: {titles}", preambles.label())).into_owned()
-            })
+            .map(|preambles| text_safe(&preambles.titles()).into_owned())
             .or_else(|| content_field(kind).and_then(|key| safe_string(value.get(key))));
         entry.literal = match kind {
             "user-message" => is_plain_text_input(value.get("metadata")),
@@ -224,7 +223,7 @@ fn cli(kind: &str, value: &Map<String, Value>) -> Option<Cli> {
     })
 }
 
-fn preambles(kind: &str, detail: Option<&Value>) -> Option<Preambles> {
+pub(crate) fn preambles(kind: &str, detail: Option<&Value>) -> Option<Preambles> {
     if kind != "transcript-notice" {
         return None;
     }

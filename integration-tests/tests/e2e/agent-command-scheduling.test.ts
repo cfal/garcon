@@ -180,7 +180,7 @@ describe('Lightpanda minute scheduling', () => {
         fixture.integration.dirs.project,
       );
       await tab(fixture.page, 'Destination');
-      await fixture.page.waitForSelector('[title="Defaults are evaluated when each scheduled chat is created."]');
+      await fixture.page.waitForSelector('[title="Automatic snippets are evaluated each time a scheduled chat is created."]');
       await waitForTextSequence(fixture.page, '[data-slot="new-chat-preamble-pill"]', [
         'Scheduled alpha rules',
         'Scheduled beta rules',

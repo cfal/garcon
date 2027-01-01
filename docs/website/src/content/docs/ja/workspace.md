@@ -50,7 +50,7 @@ description: "デスクトップではスペースに応じて最大 25 個の�
 <p id="first-chat"><a href="/ja/getting-started/#start-your-first-chat">最初のチャットを始める</a>際に、プロジェクトとモデルを明示します。</p>
 <p id="control"><a href="/ja/queues-and-steering/">実行中のターンの制御</a>：キュー、方向修正、一時停止、停止。</p>
 <p id="organize"><a href="/ja/boards/">チャットボード</a>、<a href="/ja/canvases/">キャンバス</a>、<a href="/ja/chat-map/">チャットマップ</a>は、作業の異なる側面を整理します。</p>
-<p id="context"><a href="/ja/prompts-and-scripts/">プロンプトとスクリプト</a>と<a href="/ja/executors/handoffs/">フォークと引き継ぎ</a>はコンテキストを管理します。</p>
+<p id="context"><a href="/ja/snippets/">スニペット</a>と<a href="/ja/executors/handoffs/">フォークと引き継ぎ</a>はコンテキストを管理します。</p>
 <p id="search"><a href="/ja/search/">チャットを探す</a>方法として、フィルターと会話履歴の検索があります。</p>
 <p id="review"><a href="/ja/git/">Git の変更を確認する</a>方法と、<a href="/ja/pull-requests/">プルリクエストを閲覧する</a>方法。</p>
 <p id="shortcuts"><a href="/ja/keyboard-shortcuts/">キーボードショートカット</a>はブラウザーごとに設定できます。</p>

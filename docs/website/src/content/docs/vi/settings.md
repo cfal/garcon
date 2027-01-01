@@ -17,7 +17,7 @@ Garcon theo ngôn ngữ của trình duyệt và dùng tiếng Anh khi chưa có
 
 Việc đổi một tùy chọn Ứng dụng trên laptop của bạn không cấu hình cho điện thoại hay hồ sơ trình duyệt khác. Xóa dữ liệu trang web có thể xóa luôn những tùy chọn này cùng các bản nháp khôi phục cục bộ.
 
-Dùng biểu tượng bánh răng trong trình sửa tệp, quy trình, prompt, script hoặc prompt theo lịch để đổi cỡ chữ và chế độ Vim cho tất cả trình sửa. Prompt và prompt theo lịch dùng chung cài đặt ngắt dòng (mặc định bật) và số dòng (mặc định tắt). Script Python dùng cài đặt mã.
+Dùng biểu tượng bánh răng trong trình sửa tệp, quy trình, đoạn mẫu văn bản, đoạn mẫu script hoặc prompt theo lịch để đổi cỡ chữ và chế độ Vim cho tất cả trình sửa. Đoạn mẫu văn bản và prompt theo lịch dùng chung cài đặt ngắt dòng (mặc định bật) và số dòng (mặc định tắt). Đoạn mẫu script Python dùng cài đặt mã.
 
 ## Máy chủ {#server}
 
@@ -33,7 +33,7 @@ Dùng biểu tượng bánh răng trong trình sửa tệp, quy trình, prompt, 
 | Trình thực thi | Kết nối máy tính, tình trạng khả dụng và [quy tắc Script và CLI](/vi/permissions/#script-rules) cho từng máy và cho trình thực thi mới |
 | Trình duyệt | Quyền mặc định và quy tắc theo trang web cho quyền truy cập của tác nhân, tải lên và tải xuống trong các tab trình duyệt trên trình thực thi |
 
-Trong thanh bên, mở **Thao tác khác** để tìm **Prompt và script** và **Prompt theo lịch**.
+Trong thanh bên, mở **Thao tác khác** để tìm **Đoạn mẫu** và **Prompt theo lịch**.
 
 ## Vị trí chạy tạo nội dung {#generation-placement}
 

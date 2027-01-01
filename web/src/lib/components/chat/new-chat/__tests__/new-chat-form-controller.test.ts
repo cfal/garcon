@@ -394,7 +394,7 @@ describe('NewChatFormController', () => {
 		expect(onStartChat).not.toHaveBeenCalled();
 	});
 
-	it('returns unknown selectionCount while defaults load or failed preview so This chat shows …', async () => {
+	it('returns unknown selectionCount while defaults load or failed preview so Automatic shows …', async () => {
 		const catalog = new ModelCatalogStore();
 		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
 		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();

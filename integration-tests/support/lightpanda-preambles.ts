@@ -16,8 +16,8 @@ export async function newMarkdownPreamble(
   content: string,
 ): Promise<void> {
   await openPreambleMenu(fixture, '#new-preamble');
-  await app.waitForMenuItemEnabled('Prompt');
-  await app.clickMenuItem('Prompt');
+  await app.waitForMenuItemEnabled('Text snippet');
+  await app.clickMenuItem('Text snippet');
   await app.fill('#preamble-title', title);
   await pasteEditorText(fixture, '[role="dialog"] .cm-content', content);
   await app.waitForButtonEnabled('Save');
@@ -40,7 +40,7 @@ export async function savePreamble(app: SpaDriver): Promise<void> {
   await app.waitForButtonEnabled('Save');
   await app.clickButton('Save');
   await app.waitForText('Saved');
-  await app.clickButton('Back to prompts and scripts');
+  await app.clickButton('Back to snippets');
 }
 
 export async function pasteEditorText(fixture: E2eFixture, selector: string, content: string): Promise<void> {

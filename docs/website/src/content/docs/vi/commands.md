@@ -11,13 +11,13 @@ Nhập `/` trong ô soạn của cuộc trò chuyện để xem lệnh tích h�
 
 <h2 id="composer">Đầu vào ô soạn tin nhắn</h2>
 
-Văn bản trò chuyện thông thường trở thành prompt hoặc được xếp vào hàng đợi khi tác nhân đang bận. Tệp đính kèm và nhắc tệp bổ sung ngữ cảnh. Prompt chèn văn bản có thể chỉnh sửa.
+Văn bản trò chuyện thông thường trở thành prompt hoặc được xếp vào hàng đợi khi tác nhân đang bận. Tệp đính kèm và nhắc tệp bổ sung ngữ cảnh. Đoạn mẫu chèn văn bản có thể chỉnh sửa.
 
 Trong [cuộc trò chuyện Shell hoặc Notes](/vi/shell/#literal-input) đã lưu, ô soạn tin nhắn xử lý `/rename`, `/move`, `/tag`, `/in`, `/fork` không kèm nội dung và `/clear` đã xác nhận. Khoảng trắng ở đầu bỏ qua các thao tác này. Shell vẫn có thể thực thi đầu vào đó. **`/in` có thể đặt lịch một lệnh chạy không người giám sát.** Hãy kiểm tra [Prompt theo lịch](/vi/schedules/#delayed-shell-commands-and-notes) để biết các công việc đang chờ.
 
 <h2 id="skills">Kỹ năng và chỉ dẫn dùng lại</h2>
 
-[Garcon Skills](/vi/skills/) dạy tác nhân cách dùng các giao diện phối hợp hiển thị. [Prompt và script](/vi/prompts-and-scripts/) thêm chỉ dẫn dùng lại vào ngữ cảnh cuộc trò chuyện. Cài một kỹ năng không bật lệnh máy chủ, không cấp quyền truy cập không gian làm việc và không tự khởi chạy một chuyên gia nào.
+[Garcon Skills](/vi/skills/) dạy tác nhân cách dùng các giao diện phối hợp hiển thị. [Đoạn mẫu](/vi/snippets/) thêm chỉ dẫn dùng lại vào ngữ cảnh cuộc trò chuyện. Cài một kỹ năng không bật lệnh máy chủ, không cấp quyền truy cập không gian làm việc và không tự khởi chạy một chuyên gia nào.
 
 <h2 id="agent-commands">Lệnh do tác nhân viết</h2>
 
