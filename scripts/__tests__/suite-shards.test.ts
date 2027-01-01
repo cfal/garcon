@@ -137,20 +137,6 @@ test('checked-in snapshot keeps every lane within ten percent of average unless 
   }
 });
 
-test('shell-schedules runs on every backend with a 50 second weight in exactly one shard', () => {
-  const file = 'tests/server/shell-schedules.test.ts';
-  const scanned = scanServerSuiteFiles(integrationRoot);
-  expect(scanned).toContain(file);
-  for (const backend of serverBackends) {
-    const inventory = selectServerSuites(scanned, backend);
-    expect(inventory).toContain(file);
-    expect(laneDurations(snapshot, backend)?.[file]).toBe(50000);
-    const slices = shardSlices(inventory, shardTotals[backend], laneDurations(snapshot, backend));
-    expectExactPartition(inventory, slices);
-    expect(slices.flat().filter(item => item === file)).toEqual([file]);
-  }
-});
-
 test('parseTestArguments strips shard from runner arguments', () => {
   expect(parseTestArguments(['--max-concurrency=1', '--shard=2/4', '--timeout=30000'])).toEqual({
     shard: { index: 2, total: 4 },

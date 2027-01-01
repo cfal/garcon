@@ -47,7 +47,7 @@ Server tests and change guards always run on PRs. Only an explicit `false` allow
 
 ## Acceptance and nightly checks
 
-The [catalog](../integration-tests/acceptance/catalog.ts) maps changed paths to journeys. Harness changes and full plans without product changes include the baseline. The plan lists coverage gaps and any scenarios beyond the six-clip limit. Look for individual WebM links in the job summary and the PR comment. To reproduce, run `bun run build`, then `bun run acceptance --record --scenario ID`. Use `bun run acceptance --list` for IDs.
+The [catalog](../integration-tests/acceptance/catalog.ts) maps changed paths to journeys. Harness changes and full plans without product changes include the baseline. The plan lists coverage gaps and any scenarios beyond the six-clip limit. Look for individual WebM links in the job summary and the PR comment. Pull requests that run the Native App workflow also get recordings of its Linux, Android, iPhone and iPad smoke tests, linked from a second comment. To reproduce, run `bun run build`, then `bun run acceptance --record --scenario ID`. Use `bun run acceptance --list` for IDs.
 
 Nightly workflows explore browser interactions with Bombadil, run Rust property tests and exercise sustained transcript search. These complement the PR checks.
 
@@ -57,6 +57,6 @@ In [ci-policy.ts](../scripts/ci-policy.ts), put specific rules before broad ones
 
 ## Administrators
 
-Keep existing required checks. Add `Chromium E2E`, `WebKit E2E`, `rust-parity`, `release-checks` and `change-guards` now. Add `macos-smoke` and `UI acceptance` once they have reported on real pull requests.
+Besides the checks it already names, the `main` ruleset should require `Chromium E2E`, `WebKit E2E`, `rust-parity`, `release-checks`, `change-guards`, `macos-smoke` and `UI acceptance`. Add a name only after the check has reported on a real pull request: a required check that never reports blocks every merge.
 
 To rename a required check, publish both names together. Verify the new result on a real PR, require the new name, remove the old requirement, then retire the old job.
