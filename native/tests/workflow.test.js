@@ -218,7 +218,7 @@ test('only PR smoke steps enable recording and only completed clips get direct u
       expect(upload['continue-on-error']).toBe(true);
       expect(upload.with).toEqual({
         path: '${{ runner.temp }}/${{ steps.clips.outputs.' + platform + ' }}',
-        archive: false, overwrite: true, 'retention-days': 14,
+        archive: false, 'retention-days': 14,
       });
       const summary = steps.find(step => step.env?.CLIP_URL?.includes(upload.id + '.outputs.artifact-url'));
       expect(summary.if).toBe(`always() && steps.${upload.id}.outputs.artifact-url != ''`);
@@ -237,11 +237,11 @@ test.skipIf(process.platform !== 'linux')('clip staging binds files to the PR he
     const output = resolve(dir, 'outputs');
     const step = workflow.jobs.ios.steps.find(step => step.id === 'clips');
     const result = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', step.run], {
-      env: { RUNNER_TEMP: dir, HEAD_SHA: 'abc1234', GITHUB_OUTPUT: output, PATH: process.env.PATH },
+      env: { RUNNER_TEMP: dir, HEAD_SHA: 'abc1234', GITHUB_RUN_ATTEMPT: '3', GITHUB_OUTPUT: output, PATH: process.env.PATH },
     });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    expect(readFileSync(output, 'utf8')).toBe('iphone=native-iphone-abc1234.mp4\n');
-    expect(readFileSync(resolve(dir, 'native-iphone-abc1234.mp4'), 'utf8')).toBe('valid');
+    expect(readFileSync(output, 'utf8')).toBe('iphone=native-iphone-abc1234-3.mp4\n');
+    expect(readFileSync(resolve(dir, 'native-iphone-abc1234-3.mp4'), 'utf8')).toBe('valid');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -282,6 +282,7 @@ test('the native comment has no checkout, limited permissions and a same-reposit
   expect(clipsWorkflow.on).toEqual({ workflow_run: { workflows: [workflow.name], types: ['completed'] } });
   expect(clipsWorkflow.permissions).toEqual({ actions: 'read', 'pull-requests': 'write' });
   expect(comment.if).toContain("github.event.workflow_run.event == 'pull_request'");
+  expect(comment.if).toContain("github.event.workflow_run.path == '.github/workflows/native-app.yml'");
   expect(comment.if).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
   expect(comment.if).toContain("github.event.workflow_run.actor.login != 'dependabot[bot]'");
   expect(comment.if).toContain('github.event.workflow_run.pull_requests[0].number');
@@ -294,12 +295,36 @@ test('the native comment has no checkout, limited permissions and a same-reposit
   expect(comment.steps[0].run).not.toContain('${{');
 });
 
+test('native comment rows use the expanded workflow job names', () => {
+  const names = Object.values(workflow.jobs).flatMap(job => {
+    const matrix = job.strategy?.matrix.include;
+    return matrix ? matrix.map(entry => job.name.replace('${{ matrix.target }}', entry.target)) : [job.name];
+  });
+  const rows = comment.steps[0].run.split('\n').filter(line => line.trimStart().startsWith('row '));
+  expect(rows).toHaveLength(7);
+  for (const row of rows) {
+    const match = /^\s*row (?:'[^']+'|\S+) '([^']+)' /.exec(row);
+    expect(names, row).toContain(match?.[1]);
+  }
+});
+
 function simulateComment(head, previous, repo = 'owner/project', login = 'author', state = 'open') {
   const result = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', `
 gh() {
   case "$2" in
-    */runs/42/jobs*) echo '[{"name":"Desktop (x86_64-unknown-linux-gnu)","conclusion":"failure"},{"name":"iOS unsigned simulator app","conclusion":"success"}]' ;;
-    */runs/42/artifacts*) echo '[{"name":"native-linux-abc.mp4","id":15,"expired":false},{"name":"native-iphone-def.mp4","id":16,"expired":false},{"name":"native-ipad-abc.mp4","id":17,"expired":true}]' ;;
+    */runs/42/jobs*) echo '[
+      {"name":"Desktop (x86_64-unknown-linux-gnu)","conclusion":"failure","run_attempt":3},
+      {"name":"Android Kotlin app and safety regressions","conclusion":"failure","run_attempt":3},
+      {"name":"iOS unsigned simulator app","conclusion":"success","run_attempt":1}
+    ]' ;;
+    */runs/42/artifacts*) echo '[
+      {"name":"native-linux-abc-2.mp4","id":14,"expired":false},
+      {"name":"native-linux-abc-3.mp4","id":15,"expired":false},
+      {"name":"native-iphone-def-1.mp4","id":16,"expired":false},
+      {"name":"native-ipad-abc-1.mp4","id":17,"expired":true},
+      {"name":"native-android-abc-2.mp4","id":18,"expired":false},
+      {"name":"native-iphone-abc-1.mp4","id":19,"expired":false}
+    ]' ;;
     --paginate) echo "$PREVIOUS" ;;
     */pulls/*) echo "$CURRENT" ;;
     --method) echo "$*" ;;
@@ -324,7 +349,8 @@ test.skipIf(process.platform !== 'linux')('the comment links current artifacts, 
   expect(created).toContain('POST repos/owner/project/issues/7/comments');
   expect(created).toContain(body);
   expect(created).toContain('Linux | failure | [Watch](https://example.test/owner/project/actions/runs/42/artifacts/15)');
-  expect(created).toContain('iPhone | success | No clip available');
+  expect(created).toContain('Android | failure | No clip available');
+  expect(created).toContain('iPhone | success | [Watch](https://example.test/owner/project/actions/runs/42/artifacts/19)');
   expect(created).toContain('iPad | success | No clip available');
   expect(created).toContain('macOS (Intel) | unavailable | No desktop recording');
   expect(created).toContain('Windows | unavailable | No desktop recording');

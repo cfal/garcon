@@ -137,7 +137,7 @@ jobs:
           for platform in linux iphone ipad android; do
             clip="native-recordings/$platform.mp4"
             if [[ -s "$clip" ]]; then
-              name="native-$platform-$HEAD_SHA.mp4"
+              name="native-$platform-$HEAD_SHA-$GITHUB_RUN_ATTEMPT.mp4"
               mv "$clip" "$name"
               echo "$platform=$name" >> "$GITHUB_OUTPUT"
             fi
@@ -150,7 +150,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/${{ steps.clips.outputs.linux }}
           archive: false
-          overwrite: true
           retention-days: 14
       - name: Link Linux recording
         if: always() && steps.upload_linux.outputs.artifact-url != ''
@@ -233,7 +232,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/${{ steps.clips.outputs.android }}
           archive: false
-          overwrite: true
           retention-days: 14
       - name: Link Android recording
         if: always() && steps.upload_android.outputs.artifact-url != ''
@@ -290,7 +288,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/${{ steps.clips.outputs.iphone }}
           archive: false
-          overwrite: true
           retention-days: 14
       - name: Link iPhone recording
         if: always() && steps.upload_iphone.outputs.artifact-url != ''
@@ -307,7 +304,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/${{ steps.clips.outputs.ipad }}
           archive: false
-          overwrite: true
           retention-days: 14
       - name: Link iPad recording
         if: always() && steps.upload_ipad.outputs.artifact-url != ''

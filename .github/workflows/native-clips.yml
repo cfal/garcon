@@ -16,6 +16,7 @@ jobs:
   native-clip-comment:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/native-app.yml' &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.pull_requests[0].number &&
@@ -35,15 +36,19 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN"
           marker='<!-- garcon-native-recordings -->'
           jobs=$(gh api "$run/jobs?per_page=100" --jq '.jobs')
-          artifacts=$(gh api "$run/artifacts?per_page=100" --jq '.artifacts')
+          artifacts=$(gh api "$run/artifacts?per_page=100" --paginate --jq '.artifacts' | jq -s 'add')
           row() {
-            local label=$1 job=$2 platform=$3 result id clip
-            result=$(jq -r --arg job "$job" 'map(select(.name == $job))[0].conclusion // "unavailable"' <<<"$jobs")
+            local label=$1 job=$2 platform=$3 result attempt id clip
+            read -r result attempt <<<"$(jq -r --arg job "$job" '
+              map(select(.name == $job)) | max_by(.run_attempt) |
+              [(.conclusion // "unavailable"), (.run_attempt // 0)] | @tsv' <<<"$jobs")"
             clip="No desktop recording"
             if [[ -n "$platform" ]]; then
-              id=$(jq -r --arg file "native-$platform-$HEAD_SHA.mp4" 'map(select(.name == $file and .expired == false))[0].id // empty' <<<"$artifacts")
               clip="No clip available"
-              if [[ -n "$id" ]]; then clip="[Watch]($url/artifacts/$id)"; fi
+              if (( attempt > 0 )); then
+                id=$(jq -r --arg file "native-$platform-$HEAD_SHA-$attempt.mp4" 'map(select(.name == $file and .expired == false))[0].id // empty' <<<"$artifacts")
+                if [[ -n "$id" ]]; then clip="[Watch]($url/artifacts/$id)"; fi
+              fi
             fi
             printf '| %s | %s | %s |\n' "$label" "$result" "$clip"
           }
