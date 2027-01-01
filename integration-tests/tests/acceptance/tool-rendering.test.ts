@@ -40,6 +40,14 @@ journey('tool-rendering', async (fixture, show) => {
         await expect(item).toBeInViewport();
       }
     }
+    const edit = rows.filter({ has: page.getByText('Edit', { exact: true }) });
+    await edit.getByRole('button', { name: 'Expand', exact: true }).describe('Review changes').click();
+    const diff = edit.locator('.typography-inline-diff');
+    for (const text of ['Draft', 'Ready']) {
+      const line = diff.getByText(text, { exact: true });
+      await expect(line).toBeVisible();
+      await expect(line).toBeInViewport();
+    }
     await reviewPause(1600);
   });
 }, async run => {
