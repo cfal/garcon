@@ -1,7 +1,8 @@
 import * as m from '$lib/paraglide/messages.js';
 import { copyToClipboard } from '$lib/utils/clipboard.js';
+import type { GlobalShortcutId } from './global-shortcuts.js';
 
-export type ClipboardShortcutId = 'copy' | 'paste';
+type ClipboardShortcutId = Extract<GlobalShortcutId, 'copy' | 'paste'>;
 
 export interface ClipboardShortcutPorts {
 	readClipboardText(): Promise<string>;
