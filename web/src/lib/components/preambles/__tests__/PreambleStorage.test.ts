@@ -11,11 +11,12 @@ vi.mock('$lib/chat/actions/chat-navigation.js', () => ({ gotoChat: vi.fn() }));
 
 const chat = chatEntry('chat-1', { title: 'Synthetic chat' });
 
-function show(): WsConnection {
+function show(readOnlyReason?: string): WsConnection {
 	let ws!: WsConnection;
 	render(PreamblesSectionTestHost, {
 		snapshot: {
 			revision: 1,
+			readOnlyReason,
 			preambles: [
 				globalPreamble('text', 'Notes', 'Use text.'),
 				{ ...globalPreamble('script', 'Team', ''), script: 'pass' },
@@ -31,8 +32,8 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 
 async function openStorage(): Promise<HTMLElement> {
 	await fireEvent.keyDown(button('More actions for Team'), { key: 'Enter' });
-	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Stored data' }));
-	return screen.findByRole('dialog', { name: 'Edit Preamble' });
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Script data' }));
+	return screen.findByRole('dialog', { name: 'Edit prompt or script' });
 }
 
 describe('stored data of a preamble', () => {
@@ -58,13 +59,22 @@ describe('stored data of a preamble', () => {
 		expect(within(dialog).getAllByRole('button', { name: /^Changed by/ })).toHaveLength(1);
 	});
 
+	it('allows inspecting script data without changing a read-only library', async () => {
+		show('Disk full');
+		await openStorage();
+		await screen.findByText('Hello world');
+		for (const name of ['Add key', 'Edit greeting', 'Delete greeting', 'Clear everything']) {
+			expect(button(name).disabled).toBe(true);
+		}
+	});
+
 	it('asks before the chat link discards edits of the preamble', async () => {
 		show();
 		await fireEvent.click(button('Edit Team'));
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
 			target: { value: 'Renamed' },
 		});
-		await fireEvent.click(screen.getByRole('tab', { name: /Stored data/ }));
+		await fireEvent.click(screen.getByRole('tab', { name: /Data/ }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Changed by Synthetic chat' }));
 		expect(navigation.gotoChat).not.toHaveBeenCalled();
 
@@ -75,7 +85,7 @@ describe('stored data of a preamble', () => {
 	it('has no stored data in the edit dialog of a text preamble', async () => {
 		show();
 		await fireEvent.click(button('Edit Notes'));
-		expect(screen.queryByRole('tab', { name: /Stored data/ })).toBeNull();
+		expect(screen.queryByRole('tab', { name: /Data/ })).toBeNull();
 	});
 
 	it('edits a value and returns the focus to its row', async () => {
@@ -98,7 +108,7 @@ describe('stored data of a preamble', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
 		await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Value' }), { key: 'Escape' });
 		expect(await screen.findByRole('button', { name: 'Edit greeting' })).toBeTruthy();
-		expect(screen.getByRole('dialog', { name: 'Edit Preamble' })).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Edit prompt or script' })).toBeTruthy();
 	});
 
 	it('keeps a draft until discard is confirmed', async () => {

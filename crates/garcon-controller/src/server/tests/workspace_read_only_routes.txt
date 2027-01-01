@@ -57,7 +57,6 @@ GET /api/v1/preambles | Lists stored preambles.
 GET /api/v1/projects/resolve | Resolves a directory to project identity.
 GET /api/v1/script-permissions/executors/:executorId | Reads the selected executor policy.
 GET /api/v1/script-permissions/workspace | Reads Local Script rules and new executor defaults.
-GET /api/v1/snippets | Lists stored snippets.
 GET /api/v1/terminals | Lists available terminal sessions.
 GET /api/v1/tickets | Queries ticket records.
 GET /api/v1/tickets/bootstrap | Reads current ticket revision and caller capabilities.
@@ -100,13 +99,13 @@ POST /api/v1/git/review-documents/files | Reads the revision-specific bodies of 
 POST /api/v1/git/workbench/snapshot | Reads index, worktree and diff projections.
 POST /api/v1/git/working-tree/fingerprint | Reads and fingerprints file state.
 POST /api/v1/preambles/data | Reads the selected preamble’s stored entries.
+POST /api/v1/preambles/expand | Expands a prompt without saving it.
 POST /api/v1/preambles/preview | Validates a script and shows its groups without saving it.
 POST /api/v1/preambles/selection-preview | Renders a preview without saving the selection.
 POST /api/v1/prompts/refine | Returns generated text without replacing the prompt.
 POST /api/v1/scheduled-prompts/render | Previews a prompt without scheduling or claiming it.
 POST /api/v1/scheduled-prompts/workflows/preview | Previews a workflow schedule without storing consent or scheduling a firing.
 POST /api/v1/scheduled-prompts/workflows/update-preview | Previews a workflow schedule update without storing consent or scheduling a firing.
-POST /api/v1/snippets/expand | Expands text without changing snippets.
 POST /api/v1/tickets/project-default | Resolves an executor directory without writing a ticket.
 POST /api/v1/workflows/capture | Reads workflow source files from the selected executor without changing them.
 POST /api/v1/workflows/preview | Resolves a launch preview without starting a run.

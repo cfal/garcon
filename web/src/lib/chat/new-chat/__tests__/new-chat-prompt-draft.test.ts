@@ -41,6 +41,15 @@ describe('NewChatPromptDraft', () => {
 		});
 	});
 
+	it('keeps attached scripts without text across a page reload', () => {
+		const scripts = [{ id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', name: 'garcon-amp' }];
+		const { draft } = openForm(tab);
+		draft.retain('', [], scripts);
+		expect(openForm(new NewChatPromptDraftStore()).seeded?.scripts).toEqual(scripts);
+		draft.retain('', [], []);
+		expect(openForm(new NewChatPromptDraftStore()).seeded?.scripts).toBeUndefined();
+	});
+
 	it('discards the draft once its content starts a chat', () => {
 		const { draft } = openForm(tab);
 		draft.retain('Sent prompt', [image('diagram.png')]);

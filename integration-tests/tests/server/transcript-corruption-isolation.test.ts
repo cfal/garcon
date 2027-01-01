@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import type { TranscriptSearchStatusMessage } from '../../../contract/ws-events.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { type GarconTestClient, UnavailableChatHistoryError } from '../../support/garcon-client.js';
+import { runCli } from '../../support/cli-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 import { workspaceLedgerFile } from '../../support/ledger-v4.js';
@@ -68,6 +69,9 @@ describe('transcript corruption isolation', () => {
         corruptHistory = error;
       }
       expect(corruptHistory).toBeInstanceOf(UnavailableChatHistoryError);
+      expect(await runCli(fixture, ['status', corruptChatId], 'controller')).toMatchObject({
+        exitCode: 0, stdout: expect.stringContaining('prompts & scripts: unavailable'),
+      });
       expect(corruptHistory).toMatchObject({
         chatId: corruptChatId,
         historyState: {

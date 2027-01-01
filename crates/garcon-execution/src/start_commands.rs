@@ -23,7 +23,7 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     chat_modes::{PermissionMode, ThinkingMode},
-    error_codes::ErrorCode,
+    error_codes::{ErrorCode, registered_error_code},
     execution_defaults::is_thinking_mode_supported,
     executors::{ExecutorId, effective_executor_id, parse_executor_id},
     preambles::{ChatPreambleSelection, PreambleId},
@@ -505,7 +505,20 @@ impl StartCommands {
                 ordered_preamble_ids: vec![],
             }
         } else {
-            let ids = input.ordered_preamble_ids.as_deref();
+            let mut resolved = input.ordered_preamble_ids.clone();
+            if matches!(
+                input.origin,
+                ChatStartOrigin::Interactive | ChatStartOrigin::Cli
+            ) {
+                for reference in resolved.iter_mut().flatten() {
+                    *reference = self
+                        .preambles
+                        .store
+                        .resolve_selection(reference)
+                        .map_err(selection_error)?;
+                }
+            }
+            let ids = resolved.as_deref();
             let retained = if input.origin == ChatStartOrigin::Scheduled {
                 ids.unwrap_or_default()
             } else {
@@ -1279,6 +1292,14 @@ fn start_payload(
         payload["chatScriptPermissions"] = json!(permissions);
     }
     Opaque::from_value(payload)
+}
+
+fn selection_error(
+    error: garcon_stores::preambles::errors::PreambleDomainError,
+) -> CommandValidationError {
+    let code =
+        registered_error_code(error.code.as_str()).unwrap_or(ErrorCode::PREAMBLE_VALIDATION_FAILED);
+    validation(code, error.message, error.status)
 }
 
 fn approved_start_project_changed() -> CommandValidationError {

@@ -55,13 +55,7 @@ impl StoredPreambleSelection {
 
 impl InputPreambleSelection for StoredPreambleSelection {
     fn resolve(&self, session: &ChatRegistryEntry) -> Vec<Preamble> {
-        resolve_preamble_selection(
-            &session.preamble_selection,
-            &self.store.snapshot(),
-            &session.project_path,
-            session.executor_id.as_deref(),
-        )
-        .eligible
+        resolve_preamble_selection(&session.preamble_selection, &self.store.snapshot()).eligible
     }
 
     fn resolve_for_input(

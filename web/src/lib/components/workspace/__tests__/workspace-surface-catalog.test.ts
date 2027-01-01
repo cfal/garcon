@@ -102,7 +102,6 @@ function subscribeInvalidations(chatSessions: ChatSessionsStore, invalidate = vi
 		preambleSelections: { publish: vi.fn() },
 		remoteSettings: { applySnapshot: vi.fn() },
 		scheduledPrompts: { refreshIfLoaded: vi.fn() },
-		snippets: { refreshIfLoaded: vi.fn() },
 		ticketsInvalidations: { publish: vi.fn() },
 		chatSessions,
 		workflows: { invalidate },

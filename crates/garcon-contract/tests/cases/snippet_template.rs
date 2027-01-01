@@ -14,11 +14,11 @@ struct TemplateValues {
 }
 
 fn expansion_error(error: SnippetExpansionError) -> Value {
-    json!({"$":"error", "name":"SnippetExpansionError", "message":error.to_string(), "properties":{"code":error.code()}})
+    json!({"$":"error", "name":"SnippetExpansionError", "message":error.to_string(), "properties":{}})
 }
 
 fn boundary_error(error: ScheduledSnippetBoundaryError) -> Value {
-    json!({"$":"error", "name":"ScheduledSnippetBoundaryError", "message":error.to_string(), "properties":{"code":error.code()}})
+    json!({"$":"error", "name":"ScheduledSnippetBoundaryError", "message":error.to_string(), "properties":{}})
 }
 
 #[test]

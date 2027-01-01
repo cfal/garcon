@@ -11,7 +11,7 @@ Choose the agent and exact model from the selected executor's catalog. Configure
 
 Use `@` file mentions to provide project context. File resolution uses the selected machine, not your browser's filesystem. Attach images when the selected route supports them. Review expanded context before sending secrets or large files to a provider.
 
-Preambles supply reusable instructions; snippets insert editable text. Neither should hide the actual task. See [preambles](/preambles/) and [snippets](/snippets/).
+Prompts and scripts supply reusable instructions and editable text. Neither should hide the actual task. See [prompts and scripts](/prompts-and-scripts/).
 
 ## Follow a turn
 

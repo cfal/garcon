@@ -118,32 +118,23 @@
       }
     },
     {
-      "name": "snippets-empty",
-      "http": {
-        "method": "GET",
-        "path": "/api/v1/snippets"
-      }
-    },
-    {
-      "name": "snippet-create",
+      "name": "prompt-create",
       "http": {
         "method": "POST",
-        "path": "/api/v1/snippets",
+        "path": "/api/v1/preambles",
         "json": {
-          "expectedRevision": 0,
-          "snippet": {
-            "shortName": "parity",
-            "template": "Snippet ü 雪 😀 {{1}}",
+          "expectedRevision": 1,
+          "preamble": {
+            "title": "Review",
+            "enabled": false,
+            "scope": {
+              "type": "global"
+            },
+            "snippetShortName": "parity",
+            "content": "Snippet ü 雪 😀 {{1}}",
             "defaultArguments": ""
           }
         }
-      }
-    },
-    {
-      "name": "snippets-after-create",
-      "http": {
-        "method": "GET",
-        "path": "/api/v1/snippets"
       }
     },
     {

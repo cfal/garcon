@@ -274,14 +274,12 @@ mod tests {
                         revision: 0,
                         ordered_preamble_ids: vec![OLD.into(), TEAM.into()],
                     };
-                    let resolved =
-                        resolve_preamble_selection(&selection, &catalog, "/project", None);
+                    let resolved = resolve_preamble_selection(&selection, &catalog);
                     assert_eq!(resolved.eligible.len(), 1);
                     assert_eq!(resolved.unavailable[0].id, OLD);
-                    let refused =
-                        validate_selection_update(&selection, &[], &catalog, "/project", None)
-                            .unwrap_err()
-                            .to_string();
+                    let refused = validate_selection_update(&selection, &[], &catalog)
+                        .unwrap_err()
+                        .to_string();
                     assert!(refused.contains("Old team"), "{refused}");
                     assert!(refused.contains(name), "{refused}");
                 }

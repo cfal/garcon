@@ -35,6 +35,13 @@ pub enum ConfirmedStopOutcome {
     AlreadyIdle,
 }
 
+fn quiet_pipe(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
 pub struct CliOutput<Stdout, Stderr> {
     stdout: Stdout,
     stderr: Stderr,
@@ -82,8 +89,16 @@ impl<Stdout: Write, Stderr: Write> CliOutput<Stdout, Stderr> {
         self.stdout.write_all(content.as_bytes())
     }
 
+    pub fn source(&mut self, content: &str) -> io::Result<()> {
+        if self.stdout_is_tty {
+            self.result(&terminal_body(content))
+        } else {
+            quiet_pipe(self.document(content))
+        }
+    }
+
     pub fn result(&mut self, content: &str) -> io::Result<()> {
-        writeln!(self.stdout, "{}", content.trim_end_matches('\n'))
+        quiet_pipe(writeln!(self.stdout, "{}", content.trim_end_matches('\n')))
     }
 
     pub fn sent(

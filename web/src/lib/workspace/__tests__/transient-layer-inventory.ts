@@ -10,7 +10,7 @@ export const CUSTOM_TRANSIENT_SOURCES = [
 	'components/project-paths/DirectoryBrowser.svelte',
 	'components/chat/composer/FileMentionMenu.svelte',
 	'components/chat/new-chat/new-chat-composer-state.svelte.ts',
-	'components/chat/composer/PromptComposer.svelte',
+	'components/chat/composer/composer-preambles.svelte.ts',
 	'components/chat/composer/SlashCommandMenu.svelte',
 	'components/layout/app-shell-mobile-drawer.ts',
 ] as const;

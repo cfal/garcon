@@ -11,13 +11,13 @@ description: "選擇正確的 Garcon 指令介面：輸入框斜線指令、代�
 
 <h2 id="composer">輸入框輸入</h2>
 
-一般的聊天文字會變成提示詞，在代理程式忙碌時則會加入佇列。附件和檔案提及會加入上下文。片段會插入可編輯的文字。
+一般的聊天文字會變成提示詞，在代理程式忙碌時則會加入佇列。附件和檔案提及會加入上下文。提示詞會插入可編輯的文字。
 
 在已儲存的 [Shell 或筆記聊天](/zh-tw/shell/#literal-input)中，輸入框會處理 `/rename`、`/move`、`/tag`、`/in`、單獨的 `/fork`，以及經確認的 `/clear`。開頭的空白字元會略過這些動作。Shell 仍然可以執行該輸入。**`/in` 可以排程無人看管的指令**。待處理的工作請查看[排程提示](/zh-tw/schedules/#delayed-shell-commands-and-notes)。
 
 <h2 id="skills">技能與可重複使用的指令</h2>
 
-[Garcon Skills](/zh-tw/skills/) 教導代理程式如何使用可見的協調介面。[前置指令](/zh-tw/preambles/)則將可重複使用的指令加入聊天上下文。安裝技能本身並不會啟用伺服器指令、授予工作區存取權，或自動啟動專門的代理程式。
+[Garcon Skills](/zh-tw/skills/) 教導代理程式如何使用可見的協調介面。[提示詞和腳本](/zh-tw/prompts-and-scripts/)則將可重複使用的指令加入聊天上下文。安裝技能本身並不會啟用伺服器指令、授予工作區存取權，或自動啟動專門的代理程式。
 
 <h2 id="agent-commands">代理程式撰寫的指令</h2>
 

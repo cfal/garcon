@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
-import { PREAMBLE_AGENT_FILTER_MAX_COUNT, PREAMBLE_CHAT_ID_TOKEN, PREAMBLE_CONTENT_MAX_LENGTH, PREAMBLE_FILE_CONTEXT_SEPARATOR, PREAMBLE_MAX_COUNT, PREAMBLE_PATH_RULE_MAX_COUNT, PREAMBLE_TAG_FILTER_MAX_COUNT, PREAMBLE_TAG_MAX_CODE_POINTS, PREAMBLE_TITLE_MAX_CODE_POINTS, normalizeOrderedPreambleIds, normalizePreamblesMutationResponse, normalizePreamblesSnapshot, normalizeScriptPreamblePreview, preambleSelectionGroup, renderPreambleContent, withPreambleSelectionGroup } from '../preambles.js';
+import { PREAMBLE_AGENT_FILTER_MAX_COUNT, PREAMBLE_CHAT_ID_TOKEN, PREAMBLE_CONTENT_MAX_LENGTH, PREAMBLE_FILE_CONTEXT_SEPARATOR, PREAMBLE_CATALOG_MAX_COUNT, PREAMBLE_PATH_RULE_MAX_COUNT, PREAMBLE_TAG_FILTER_MAX_COUNT, PREAMBLE_TAG_MAX_CODE_POINTS, PREAMBLE_TITLE_MAX_CODE_POINTS, normalizeOrderedPreambleIds, normalizePreamblesMutationResponse, normalizePreamblesSnapshot, normalizeScriptPreamblePreview, preambleSelectionGroup, renderPreambleContent, withPreambleSelectionGroup } from '../preambles.js';
 
 const CREATED_AT = '2026-09-03T10:00:00.000Z';
 
@@ -129,11 +129,14 @@ describe('preamble contracts', () => {
     expect(normalizePreambleDefinitionInput(definition({ snippetShortName: '' }))).toBeNull();
   });
 
-  it('rejects blank, oversized, file-context-colliding, and unknown fields', () => {
+  it('rejects blank, oversized, and unknown fields', () => {
     expect(normalizePreambleDefinitionInput({ ...definition(), enabled: undefined })).toBeNull();
     expect(normalizePreambleDefinitionInput(definition({ content: '  ' }))).toBeNull();
     expect(normalizePreambleDefinitionInput(definition({ content: 'x'.repeat(PREAMBLE_CONTENT_MAX_LENGTH + 1) }))).toBeNull();
-    expect(normalizePreambleDefinitionInput(definition({ content: `before${PREAMBLE_FILE_CONTEXT_SEPARATOR}after` }))).toBeNull();
+    const prompt = definition({ content: `before${PREAMBLE_FILE_CONTEXT_SEPARATOR}after`, defaultArguments: 'abc' });
+    expect(normalizePreambleDefinitionInput(prompt)).toEqual(prompt);
+    expect(normalizePreambleDefinitionInput(definition({ snippetShortName: TEST_ID_ONE }))).toBeNull();
+    expect(normalizePreambleDefinitionInput(definition({ content: '', script: 'example', defaultArguments: 'x' }))).toBeNull();
     expect(normalizePreambleDefinitionInput({ ...definition(), unexpected: true })).toBeNull();
     expect(normalizePreambleDefinitionInput(definition({ scope: { type: 'global', rules: [] } }))).toBeNull();
   });
@@ -169,10 +172,13 @@ describe('preamble contracts', () => {
     expect(normalizePreamblesSnapshot({
       revision: 2,
       preambles: Array.from(
-        { length: PREAMBLE_MAX_COUNT + 1 },
+        { length: PREAMBLE_CATALOG_MAX_COUNT + 1 },
         (_, index) => preamble(testIdForIndex(index)),
       ),
     })).toBeNull();
+    const frozen = { revision: 2, preambles: [preamble(TEST_ID_ONE)], readOnlyReason: 'Invalid snippets.json' };
+    expect(normalizePreamblesSnapshot(frozen)).toEqual(frozen);
+    expect(normalizePreamblesSnapshot({ ...frozen, readOnlyReason: '' })).toBeNull();
     expect(normalizePreamblesSnapshot({ revision: 2, preambles: [], extra: true })).toBeNull();
     expect(normalizePreamblesSnapshot({ revision: 2, preambles: [preamble('not-a-uuid')] })).toBeNull();
     expect(normalizePreamblesSnapshot({ revision: 2, preambles: [preamble(TEST_ID_ONE.toUpperCase())] })).toBeNull();

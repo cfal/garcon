@@ -24,6 +24,10 @@ use crate::{
     },
 };
 
+pub const PREAMBLE_CATALOG_MAX_COUNT: usize = 200;
+pub const SCRIPT_PREAMBLE_ID: &str = "5bdf6aa6-6abe-4e97-8e40-be733a45c340";
+pub const SCRIPT_PREAMBLE_MARKER: &str = "Garcon supplies current Script capabilities when applying this explicitly selected preamble. Editing this text converts it to an ordinary custom preamble.";
+
 pub const PREAMBLE_MAX_COUNT: usize = 100;
 pub const PREAMBLE_TITLE_MAX_CODE_POINTS: usize = 120;
 pub const PREAMBLE_CONTENT_MAX_LENGTH: usize = 32_000;
@@ -36,6 +40,51 @@ pub const PREAMBLE_FILE_CONTEXT_SEPARATOR: &str =
     "\n\nReferenced file contents from @file mentions:\n\n";
 pub const PREAMBLE_ID_LIFETIME_MAX_COUNT: usize = 100_000;
 pub const PREAMBLES_FILE_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum PreambleExpansionContext {
+    ScheduledPrompt {
+        target: crate::snippets::ScheduledSnippetExpansionTarget,
+    },
+    Chat {
+        chat_id: crate::chat_id::ChatId,
+    },
+    NewChat {
+        chat_id: crate::chat_id::ChatId,
+        project_path: String,
+        #[serde(default, skip_serializing_if = "OptionalNullable::is_absent")]
+        executor_id: OptionalNullable<ExecutorId>,
+    },
+    Cli {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat_id: Option<crate::chat_id::ChatId>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project_path: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpandPreambleRequest {
+    pub id: String,
+    pub arguments: crate::snippets::SnippetArgumentsInput,
+    pub context: PreambleExpansionContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpandPreambleResponse {
+    pub success: bool,
+    pub source_id: String,
+    pub source_updated_at: String,
+    pub context_project_path: String,
+    pub context_executor_id: ExecutorId,
+    pub expanded_text: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -130,7 +179,7 @@ pub enum PreambleSelectionChoice {
 
 pub fn normalize_ordered_preamble_ids(value: &Value) -> Option<Vec<PreambleId>> {
     let values = value.as_array()?;
-    if values.len() > PREAMBLE_MAX_COUNT {
+    if values.len() > PREAMBLE_CATALOG_MAX_COUNT {
         return None;
     }
     let mut seen = HashSet::new();
@@ -147,16 +196,35 @@ pub fn normalize_ordered_preamble_ids(value: &Value) -> Option<Vec<PreambleId>> 
 }
 
 pub fn split_preamble_selection(value: &str) -> Option<(&str, &str)> {
+    split_preamble_reference(value).filter(|(id, _)| PREAMBLE_ID_PATTERN.is_match(id))
+}
+
+pub fn split_preamble_reference(value: &str) -> Option<(&str, &str)> {
     let (id, group) = match value.split_once(':') {
         None => (value, "default"),
         Some((id, group)) if group != "default" && valid_group(group) => (id, group),
         Some(_) => return None,
     };
-    PREAMBLE_ID_PATTERN.is_match(id).then_some((id, group))
+    let key = id.to_ascii_lowercase();
+    (PREAMBLE_ID_PATTERN.is_match(&key) || crate::snippets::valid_alias(&key))
+        .then_some((id, group))
 }
 
 pub(crate) fn parse_preamble_selection_ids<'a>(
     ids: impl ExactSizeIterator<Item = Option<&'a str>>,
+) -> Result<Vec<PreambleId>, &'static str> {
+    parse_references(ids, split_preamble_selection)
+}
+
+pub(crate) fn parse_preamble_references<'a>(
+    ids: impl ExactSizeIterator<Item = Option<&'a str>>,
+) -> Result<Vec<PreambleId>, &'static str> {
+    parse_references(ids, split_preamble_reference)
+}
+
+fn parse_references<'a>(
+    ids: impl ExactSizeIterator<Item = Option<&'a str>>,
+    split: fn(&str) -> Option<(&str, &str)>,
 ) -> Result<Vec<PreambleId>, &'static str> {
     if ids.len() > PREAMBLE_MAX_COUNT {
         return Err("is too long");
@@ -164,9 +232,8 @@ pub(crate) fn parse_preamble_selection_ids<'a>(
     let mut seen = HashSet::with_capacity(ids.len());
     ids.map(|value| {
         let selection = value.ok_or("contains an invalid preamble ID")?;
-        let (id, _) =
-            split_preamble_selection(selection).ok_or("contains an invalid preamble ID")?;
-        if !seen.insert(id) {
+        let (id, _) = split(selection).ok_or("contains an invalid preamble ID")?;
+        if !seen.insert(id.to_ascii_lowercase()) {
             return Err("contains a duplicate ID");
         }
         Ok(selection.to_owned())
@@ -204,11 +271,12 @@ pub struct ChatPreambleSelection {
 #[serde(rename_all = "kebab-case")]
 pub enum PreambleSelectionUnavailableReason {
     Missing,
-    OutOfScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreambleSelectionReference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
     pub id: PreambleId,
     pub title: String,
 }
@@ -359,12 +427,21 @@ pub struct PreambleDefinition {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippet_short_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_arguments: Option<String>,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script: Option<ScriptSource>,
     pub scope: PreambleScope,
     pub agent_ids: Vec<AgentId>,
     pub tag_filter: PreambleTagFilter,
+}
+
+impl Preamble {
+    pub fn is_script(&self) -> bool {
+        self.definition.script.is_some()
+            || (self.id == SCRIPT_PREAMBLE_ID && self.definition.content == SCRIPT_PREAMBLE_MARKER)
+    }
 }
 
 impl PreambleDefinition {
@@ -690,6 +767,7 @@ const PREAMBLE_DEFINITION_KEYS: &[&str] = &[
     "enabled",
     "title",
     "snippetShortName",
+    "defaultArguments",
     "content",
     "script",
     "scope",
@@ -719,6 +797,16 @@ fn normalize_preamble_definition(
         Some(value) if is_snippet_short_name(value) => Some(value.as_str()?.to_owned()),
         Some(_) => return None,
     };
+    let default_arguments = match raw.get("defaultArguments") {
+        None => None,
+        Some(Value::String(args))
+            if !raw.contains_key("script")
+                && utf16::len(args) <= crate::snippets::SNIPPET_ARGUMENTS_MAX_LENGTH =>
+        {
+            Some(args.clone())
+        }
+        _ => return None,
+    };
     let scope = normalize_preamble_scope(raw.get("scope")?)?;
     let agent_ids = normalize_preamble_agent_ids(raw.get("agentIds"))?;
     let tag_filter = normalize_preamble_tag_filter(raw.get("tagFilter"))?;
@@ -738,7 +826,6 @@ fn normalize_preamble_definition(
         None => {
             if (!matches!(body, Body::Metadata) && trim(content).is_empty())
                 || utf16::len(content) > PREAMBLE_CONTENT_MAX_LENGTH
-                || content.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR)
             {
                 return None;
             }
@@ -750,6 +837,7 @@ fn normalize_preamble_definition(
         enabled,
         title,
         snippet_short_name,
+        default_arguments,
         content: content.to_owned(),
         script,
         scope,
@@ -803,6 +891,15 @@ fn preamble(value: &Value, body: Body) -> Option<Preamble> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn prompts_keep_defaults_and_reject_uuid_aliases() {
+        let mut input = json!({"enabled":false,"agentIds":[],"tagFilter":{"mode":"any","tags":[]},"title":"Review","content":PREAMBLE_FILE_CONTEXT_SEPARATOR,"scope":{"type":"global"},"defaultArguments":"changes"});
+        assert!(normalize_preamble_definition_input(&input).is_some());
+        input["content"] = json!("Review");
+        input["snippetShortName"] = json!("11111111-1111-1111-1111-111111111111");
+        assert!(normalize_preamble_definition_input(&input).is_none());
+    }
 
     #[test]
     fn selection_groups_survive_storage_but_do_not_create_catalog_ids() {

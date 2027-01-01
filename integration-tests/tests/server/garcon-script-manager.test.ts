@@ -8,7 +8,7 @@ import { withIntegrationFixture, type IntegrationFixture } from '../../support/i
 function scenario(name: string, exercise: (fixture: IntegrationFixture, id: string) => Promise<void>) {
   return withIntegrationFixture(name, async fixture => {
     const { preambles } = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
-    const shipped = preambles.find(entry => entry.title === 'Script: garcon-manager');
+    const shipped = preambles.find(entry => entry.title === 'garcon-manager');
     if (!shipped?.builtIn) throw new Error('Missing shipped manager preamble');
     await exercise(fixture, shipped.id);
   }, {

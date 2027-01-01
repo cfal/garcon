@@ -58,7 +58,7 @@ async fn metadata(path: &Path) -> io::Result<Option<std::fs::Metadata>> {
     }
 }
 
-async fn regular(path: &Path) -> io::Result<bool> {
+pub(super) async fn regular(path: &Path) -> io::Result<bool> {
     match metadata(path).await? {
         None => Ok(false),
         Some(m) if private_file::is_regular_file(&m) => Ok(true),
@@ -321,9 +321,9 @@ async fn read(path: &Path) -> io::Result<Loaded> {
 }
 
 mod recovery;
-pub(super) use recovery::{inspect, restore};
+pub(super) use recovery::{check_composition, inspect, restore};
 
-async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Result<()> {
     if regular(path).await?
         && (fs::metadata(path).await?.len() != bytes.len() as u64 || fs::read(path).await? != bytes)
     {
@@ -343,20 +343,18 @@ async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Resu
 pub(super) async fn convert(
     writer: &dyn AtomicBytesWriter,
     path: &Path,
-    version: u8,
-    raw: &[u8],
+    before: &PreamblesFile,
     file: &PreamblesFile,
 ) -> Result<()> {
     let payload = encode(file, file.revision)?;
     if payload.len() > PREAMBLES_FILE_MAX_BYTES {
         return Err("Migrated preambles.json would exceed the maximum file size".into());
     }
-    keep(
-        writer,
-        &path.with_file_name(format!("preambles.v{version}.json")),
-        raw,
-    )
-    .await?;
+    if before.version >= 3 {
+        return commit(writer, path, &payload, before, file)
+            .await
+            .map_err(map_catalog_write_error::<PreamblePolicy>);
+    }
     for entry in &file.preambles {
         let dir = folder(path, &entry.id, true)
             .await?

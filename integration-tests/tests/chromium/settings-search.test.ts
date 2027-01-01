@@ -19,10 +19,10 @@ test('settings search preserves drafts and opens matching sections on desktop an
       await page.setViewportSize({ width, height: 900 });
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: width < 640 });
       await settings.getByRole('tab', { name: 'Behavior', exact: true }).click();
-      await settings.getByLabel('Snippet trigger', { exact: true }).fill('@a');
+      await settings.getByLabel('Prompts & scripts shortcut', { exact: true }).fill('@a');
       await input.fill('theme');
       await input.fill('');
-      await browserExpect(settings.getByLabel('Snippet trigger', { exact: true })).toHaveValue('@a');
+      await browserExpect(settings.getByLabel('Prompts & scripts shortcut', { exact: true })).toHaveValue('@a');
 
       phase(`searching permissions at ${width}px`);
       await input.fill('Local');
@@ -51,7 +51,7 @@ test('settings search preserves drafts and opens matching sections on desktop an
       await browserExpect(settings.getByRole('status')).toContainText('No matching settings');
       await input.fill('');
       await settings.getByRole('tab', { name: 'Behavior', exact: true }).click();
-      await browserExpect(settings.getByLabel('Snippet trigger', { exact: true })).toHaveValue('@a');
+      await browserExpect(settings.getByLabel('Prompts & scripts shortcut', { exact: true })).toHaveValue('@a');
     }
     await cdp.detach();
     assertNoBrowserErrors();
@@ -66,7 +66,7 @@ test('settings search cancels a queued permissions target when navigation change
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     const input = settings.getByRole('searchbox', { name: 'Search settings' });
     await settings.getByRole('tab', { name: 'Behavior', exact: true }).click();
-    await settings.getByLabel('Snippet trigger', { exact: true }).fill('@a');
+    await settings.getByLabel('Prompts & scripts shortcut', { exact: true }).fill('@a');
     const gate = Promise.withResolvers<void>();
     const route = '**/api/v1/script-permissions/workspace';
     let held = false;
@@ -93,7 +93,7 @@ test('settings search cancels a queued permissions target when navigation change
       await browserExpect.poll(() => released).toBe(true);
       await browserExpect(settings.getByRole('tab', { name: 'Behavior', exact: true })).toHaveAttribute('aria-selected', 'true');
       await browserExpect(settings.getByRole('tabpanel', { name: 'Behavior', exact: true })).toBeVisible();
-      await browserExpect(settings.getByLabel('Snippet trigger', { exact: true })).toHaveValue('@a');
+      await browserExpect(settings.getByLabel('Prompts & scripts shortcut', { exact: true })).toHaveValue('@a');
       await input.fill('Local');
       await settings.getByRole('button', { name: 'Local Executors', exact: true }).click();
       await browserExpect(settings.getByText('The Local CLI uses controller permissions. A remote CLI can access Local chats if its executor’s CLI rules and scope allow it.', { exact: true })).toBeVisible();

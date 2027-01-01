@@ -179,6 +179,11 @@ fn start_preambles_preserve_group_order_and_distinguish_defaults_from_empty() {
             assert_eq!(parse(&[]).unwrap(), None);
             assert_eq!(parse(&["--no-preamble"]).unwrap(), Some(vec![]));
             assert_eq!(
+                parse(&["--preamble", "Amp:oracle"]).unwrap(),
+                Some(vec!["Amp:oracle".into()])
+            );
+            assert!(parse(&["--preamble", "Amp:oracle", "--preamble", "amp"]).is_err());
+            assert_eq!(
                 parse(&["--preamble", member, "--preamble", id]).unwrap(),
                 Some(vec![member.to_owned(), id.to_owned()])
             );
@@ -221,4 +226,24 @@ fn resume_rejects_preamble_overrides() {
             );
         }
     }
+}
+
+#[test]
+fn show_resolves_its_folder_like_start_and_takes_a_chat_or_a_folder() {
+    let parse = |extra: &[&str]| {
+        parse_cli_args(
+            &[&["show", "review"], extra].concat(),
+            &ConfigDirectoryEnvironment::default(),
+            None,
+            "/synthetic/work",
+        )
+    };
+    let Command::Show(show) = parse(&["--cwd", "site"]).unwrap().command else {
+        panic!("expected show")
+    };
+    assert_eq!(
+        show.cwd,
+        Some(native::resolve("/synthetic/work", &["site"]))
+    );
+    assert!(parse(&["--chat", "1700000000000001", "--cwd", "."]).is_err());
 }

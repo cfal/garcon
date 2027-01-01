@@ -11,7 +11,6 @@ import { remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import { AppShellStore } from '$lib/stores/app-shell.svelte';
 import { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
-import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatListEntry } from '$shared/chat-list';
 import type {
@@ -25,16 +24,21 @@ import {
 	type ScheduledPromptsStoreDeps,
 } from '$lib/scheduling/scheduled-prompts-store.svelte';
 
-import { expandSnippet } from '$lib/api/snippets';
+import { expandPreamble } from '$lib/api/preamble-expansion';
+import type { Preamble } from '$shared/preambles';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
 
-vi.mock('$lib/api/snippets', () => ({ expandSnippet: vi.fn() }));
+vi.mock('$lib/api/preamble-expansion', () => ({ expandPreamble: vi.fn() }));
 
-const snippet = {
-	id: 'synthetic-snippet',
-	shortName: 'command',
-	template: 'printf {{project_path}}',
-	defaultArguments: '',
+const commandPrompt: Preamble = {
+	id: '00000000-0000-4000-8000-0000000000c9',
+	enabled: true,
+	title: 'Command',
+	snippetShortName: 'command',
+	content: 'printf {{project_path}}',
+	scope: { type: 'global' },
+	agentIds: [],
+	tagFilter: { mode: 'any', tags: [] },
 	createdAt: '2026-01-01T00:00:00.000Z',
 	updatedAt: '2026-01-01T00:00:00.000Z',
 };
@@ -43,7 +47,6 @@ let prompts: ScheduledPromptsStore;
 let deps: ReturnType<typeof createExecutorStartupFixture>;
 let sessions: ChatSessionsStore;
 let settings: LocalSettingsStore;
-let snippets: ReturnType<typeof createSnippetsStore>;
 let preambles: ReturnType<typeof createPreamblesStore>;
 vi.mock('$lib/context', async (original) => ({
 	...(await original<typeof import('$lib/context')>()),
@@ -56,7 +59,6 @@ vi.mock('$lib/context', async (original) => ({
 	getChatSessions: () => sessions,
 	getAppShell: () => shell,
 	getThemeRuntime: () => ({ profile: getThemeProfile('phosphor-light') }),
-	getSnippets: () => snippets,
 	getPreambles: () => preambles,
 }));
 
@@ -76,8 +78,9 @@ function existingSchedule() {
 	deps.remoteSettings.applySnapshot(snapshot);
 	settings = new LocalSettingsStore();
 	sessions = new ChatSessionsStore();
-	snippets = createSnippetsStore({ get: async () => ({ revision: 1, snippets: [snippet] }) });
-	preambles = createPreamblesStore({ get: async () => ({ revision: 0, preambles: [] }) });
+	preambles = createPreamblesStore({
+		get: async () => ({ revision: 1, preambles: [commandPrompt] }),
+	});
 	const chat = {
 		id: '1791420000000010',
 		agentId: 'claude',
@@ -159,25 +162,23 @@ it('allows cold existing remote schedules without waiting for inventory and reta
 
 it('cancels pending scheduled snippets when the same target changes execution policy', async () => {
 	const { prompt } = await renderExistingSchedule();
-	const pending = Promise.withResolvers<Awaited<ReturnType<typeof expandSnippet>>>();
-	vi.mocked(expandSnippet).mockReturnValueOnce(pending.promise);
+	const pending = Promise.withResolvers<Awaited<ReturnType<typeof expandPreamble>>>();
+	vi.mocked(expandPreamble).mockReturnValueOnce(pending.promise);
 	await screen.findByRole('textbox', { name: 'Prompt' });
-	await fireEvent.click(screen.getByRole('button', { name: 'Snippets' }));
-	await fireEvent.click(await screen.findByRole('option', { name: /^command/ }));
-	await waitFor(() => expect(expandSnippet).toHaveBeenCalledOnce());
+	await fireEvent.click(screen.getByRole('button', { name: 'Add a prompt' }));
+	await fireEvent.click(await screen.findByRole('option', { name: /command/ }));
+	await waitFor(() => expect(expandPreamble).toHaveBeenCalledOnce());
 	deps.remoteCatalog.agentMetadata = {
 		...deps.remoteCatalog.agentMetadata,
 		claude: { ...deps.remoteCatalog.agentMetadata.claude!, executionPolicy: 'literal' },
 	};
 	await waitFor(() =>
-		expect(vi.mocked(expandSnippet).mock.calls[0][1]?.signal?.aborted).toBe(true),
+		expect(vi.mocked(expandPreamble).mock.calls[0][1]?.signal?.aborted).toBe(true),
 	);
 	pending.resolve({
 		success: true,
-		source: 'snippet',
-		sourceId: snippet.id,
-		sourceUpdatedAt: snippet.updatedAt,
-		shortName: snippet.shortName,
+		sourceId: commandPrompt.id,
+		sourceUpdatedAt: commandPrompt.updatedAt,
 		contextExecutorId: remoteExecutor.id,
 		contextProjectPath: '/workspace',
 		expandedText: 'Must not replace the command draft',

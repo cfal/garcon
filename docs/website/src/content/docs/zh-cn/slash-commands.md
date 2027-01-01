@@ -1,6 +1,6 @@
 ---
 title: "斜杠命令参考"
-description: "查询 Garcon 内置的斜杠命令，涵盖上下文管理、分叉、定时计划、重命名、排序、标签、引导和片段插入。"
+description: "查询 Garcon 内置的斜杠命令，涵盖上下文管理、分叉、定时计划、重命名、排序、标签、引导和提示词插入。"
 ---
 
 输入框中的斜杠命令由 Garcon 或所选的具体集成处理。它们与 [Garcon Script](/zh-cn/garcon-script/) 代码块以及外部 CLI 是不同的入口。
@@ -19,7 +19,7 @@ description: "查询 Garcon 内置的斜杠命令，涵盖上下文管理、分�
 | `/tag add <tag>...` 或 `/tag rm <tag>...` | 添加或移除一个或多个以空格分隔的聊天标签 |
 | `/steer <guidance>` | 在集成支持时引导当前正在进行的轮次 |
 | `/st <guidance>` | `/steer` 的别名 |
-| `/snippet <alias> [arguments]` 或 `/s <alias> [arguments]` | 按别名展开已保存片段，或按精确别名添加脚本 |
+| `/s <alias> [arguments]` | 按别名插入提示词，或按精确别名添加脚本 |
 
 菜单会根据具体能力和聊天模式变化，也会显示发现的智能体命令和技能。同名的内置命令优先于发现的命令；仅凭菜单里出现了某个条目，并不能证明每种运行环境都支持它的操作。
 

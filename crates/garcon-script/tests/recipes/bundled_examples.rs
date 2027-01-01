@@ -312,7 +312,7 @@ fn captain_search_example_returns_limits_without_a_usable_snippet() {
 }
 
 #[test]
-fn captain_catalog_lists_preambles_only_without_an_executor() {
+fn captain_catalog_lists_preambles_with_or_without_an_executor() {
     let mut executors = Vec::new();
     let data = captain(
         r#"return [catalog(), catalog(executor_id="local")]"#,
@@ -325,7 +325,7 @@ fn captain_catalog_lists_preambles_only_without_an_executor() {
     );
     assert_eq!(executors, [None, Some("local".into())]);
     assert!(data[0]["preambles"].is_array());
-    assert!(data[1].get("preambles").is_none());
+    assert!(data[1]["preambles"].is_array());
 }
 
 #[test]

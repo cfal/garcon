@@ -41,7 +41,7 @@ Claude Code、Codex 和 Google Antigravity 的登录流程位于**设置 > 服�
 
 直连聊天默认关闭。在**设置 > 应用 > 行为 > 允许直连聊天**开启后，可以通过 Anthropic Messages、OpenAI Responses 或 Chat Completions 进行纯模型对话。直连聊天保留项目绑定，可以接收显式提供的上下文，但没有编码智能体的文件系统工具。
 
-文件提及、前置指令和消息内容仍然可能把项目内容发给模型。当任务需要执行工具操作时，请使用智能体集成。
+文件提及、提示词、脚本和消息内容仍然可能把项目内容发给模型。当任务需要执行工具操作时，请使用智能体集成。
 
 ## Claude 上下文窗口 {#claude-context-windows}
 

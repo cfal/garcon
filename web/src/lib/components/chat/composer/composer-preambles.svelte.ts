@@ -1,4 +1,4 @@
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import {
 	getComposerState,
 	getChatSessions,
@@ -6,23 +6,34 @@ import {
 	getNotifications,
 	getPreambles,
 	getChatPreambleSelectionInvalidationHub,
+	getAppShell,
+	getTransientLayers,
 } from '$lib/context';
 import * as m from '$lib/paraglide/messages.js';
 import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
-import type { ComposerSnippetController, ScriptCommandContext } from '$lib/chat/composer/composer-snippet-controller.js';
-import type { SnippetPaletteTriggerState } from '$lib/chat/composer/snippet-palette-trigger-state.svelte.js';
+import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
+import { applySnippetTriggerReplacement } from '$lib/chat/composer/snippet-trigger.js';
+import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
+import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 import type { AttachedPreambleProblem } from './AttachedPreambleChips.svelte';
 import type { PromptComposerProps } from './prompt-composer-props.js';
+import type { PromptComposerProjectState } from './prompt-composer-project-state.svelte.js';
+import type { PromptComposerUiState } from './prompt-composer-state.svelte.js';
 import { ChatPreambleSelectionController } from '$lib/preambles/chat-selection-controller.svelte.js';
-import { preambleScriptKind } from '$lib/components/preambles/preamble-kind.js';
 import { projectDraftSelection } from '$lib/preambles/selection-projection.js';
-import { selectableScripts, type SelectableScript } from '$lib/snippets/selectable-snippet.js';
+import type { PaletteItem } from '$lib/snippets/selectable-snippet.js';
 import { preambleCatalogId } from '$shared/preambles';
 
 interface Options extends Pick<PromptComposerProps, 'transcriptViewId' | 'scriptPermission'> {
 	readonly conversationInput: boolean;
-	readonly palette: SnippetPaletteTriggerState;
-	readonly snippetExpansion: Pick<ComposerSnippetController<unknown>, 'removeTrigger'>;
+	readonly ui: PromptComposerUiState;
+	readonly projectState: PromptComposerProjectState;
+	readonly getExecutionKey: () => string;
+	readonly isTransformPending: () => boolean;
+	readonly getTextarea: () => HTMLTextAreaElement | undefined;
+	readonly isActive: () => boolean;
+	readonly updateDraft: (text: string) => void;
+	readonly returnFocus: () => void;
 }
 
 export class ComposerPreambles {
@@ -35,45 +46,31 @@ export class ComposerPreambles {
 		hub: getChatPreambleSelectionInvalidationHub(),
 	});
 	readonly #options: Options;
+	readonly #appShell = getAppShell();
+	readonly #transientLayers = getTransientLayers();
+	readonly expansion: ComposerSnippetController<
+		ReturnType<PromptComposerProjectState['snippetContext']>
+	>;
+	readonly layer: ReturnType<typeof transientLayerAttachment>;
 
 	readonly #target = $derived.by(() => {
 		const { transcriptViewId } = this.#options;
 		const chatId = this.#sessions.selectedChatId;
 		return chatId && transcriptViewId ? { chatId, transcriptViewId } : null;
 	});
-	readonly #executorId = $derived(this.#sessions.selectedChat?.executorId ?? 'local');
-	readonly #projectPath = $derived(this.#sessions.selectedChat?.projectPath ?? '');
 	readonly available = $derived.by(
 		() =>
 			this.#options.conversationInput &&
 			!!this.#target &&
 			this.#sessions.selectedChat?.status === 'running' &&
-			this.#executors.supportsScripts(this.#executorId),
+			this.#executors.supportsScripts(this.#sessions.selectedChat.executorId ?? 'local'),
 	);
 	readonly attached = $derived(
 		this.#composer.preambles.map(({ id, name }) => {
 			const entry = this.#catalog.snapshot?.preambles.find((item) => item.id === id);
-			return { id, name: entry?.title ?? name, script: true };
+			return { id, name: entry?.title ?? name };
 		}),
 	);
-	readonly #scripts = $derived(
-		this.available
-			? selectableScripts(this.#catalog.preambles, this.#projectPath, this.#executorId)
-			: [],
-	);
-	readonly #active = $derived(
-		(this.#selection.projection?.eligiblePreambles ?? []).map(({ id, title }) => {
-			const { preambles } = this.#catalog;
-			const script = preambleScriptKind(preambles, id) === true;
-			return { id, name: preambles.find((item) => item.id === preambleCatalogId(id))?.title ?? title, script };
-		}),
-	);
-	readonly #chosen = $derived([
-		...this.#active,
-		...this.attached.filter(
-			(item) => !this.#active.some((entry) => preambleCatalogId(entry.id) === item.id),
-		),
-	]);
 	readonly problem = $derived.by((): AttachedPreambleProblem | null => {
 		const { scriptPermission } = this.#options;
 		const ids = this.attached.map((item) => item.id);
@@ -94,27 +91,75 @@ export class ComposerPreambles {
 			draftIds: ids,
 			savedProjection: null,
 			catalog: this.#catalog,
-			canonicalProjectPath: this.#projectPath,
-			executorId: this.#executorId,
-		}).rows.filter((row) => row.reason);
+		}).filter((row) => row.missing);
 		if (!unavailable.length) return null;
 		return {
 			ids: unavailable.map((row) => row.id),
-			text: unavailable.some((row) => row.reason === 'missing')
-				? m.preamble_selection_status_missing()
-				: m.preamble_selection_status_out_of_scope(),
+			text: m.preamble_selection_status_missing(),
 		};
 	});
 
 	constructor(options: Options) {
 		this.#options = options;
-		const { palette } = options;
+		const palette = options.ui.snippetPalette;
+		this.expansion = new ComposerSnippetController({
+			preambles: this.#catalog,
+			notifications: this.#notifications,
+			getExecutionKey: options.getExecutionKey,
+			isConversationInput: () => options.conversationInput,
+			isTransformPending: options.isTransformPending,
+			getText: () => this.#composer.inputText,
+			getSelection: () => {
+				const textarea = options.getTextarea();
+				return textarea ? { start: textarea.selectionStart, end: textarea.selectionEnd } : null;
+			},
+			hasProjectPath: () => Boolean(options.projectState.target?.projectPath.trim()),
+			getLocalChatId: () => this.#sessions.selectedChat?.id ?? '',
+			buildServerContext: () => {
+				const operation = options.projectState.snippetContext();
+				return { requestContext: operation.context, prepared: operation };
+			},
+			matchesServerContext: (prepared, response) =>
+				options.projectState.matchesSnippetContext(prepared, response),
+			onMissingProjectPath: () =>
+				this.#notifications.error(m.chat_new_chat_errors_project_path_required()),
+			beforeExpand: () => {
+				options.ui.closeSlashMenu();
+				options.ui.closeFileMenu();
+				this.#composer.isDragActive = false;
+			},
+			onExpanded: async (text, caret) => {
+				options.updateDraft(text);
+				options.ui.closeSlashMenu();
+				await this.#settleCaret(caret);
+			},
+			onSettled: () => this.#settleCaret(),
+		});
+		this.layer = transientLayerAttachment({
+			registry: this.#transientLayers,
+			id: allocateTransientLayerId('snippet-expansion'),
+			kind: 'prompt-transform',
+			modality: 'nonmodal',
+			onEscape: () => {
+				this.expansion.cancel();
+				return true;
+			},
+			restoreFocus: options.returnFocus,
+		});
+
+		let previousProjectPath = this.#sessions.selectedChat?.projectPath ?? null;
+		$effect(() => {
+			const projectPath = this.#sessions.selectedChat?.projectPath ?? null;
+			if (projectPath === previousProjectPath) return;
+			previousProjectPath = projectPath;
+			this.expansion.cancel();
+		});
 		const inUse = $derived(palette.isOpen || this.removing);
 		$effect(() => {
 			if (this.#target && inUse) return () => this.#selection.close();
 		});
 		$effect(() => {
-			if (!this.available || !this.#target || !palette.isOpen) return;
+			if (!this.#options.conversationInput || !this.#target || !palette.isOpen) return;
 			untrack(() => {
 				if (!this.#selection.target) void this.#loadSelection();
 			});
@@ -139,28 +184,114 @@ export class ComposerPreambles {
 		);
 	}
 
-	get paletteScripts() {
-		if (!this.available) return undefined;
-		const { status, error } = this.#selection;
+	get selectionCount(): number | undefined {
+		return this.#selection.status === 'ready' ? this.#selection.draftIds.length : undefined;
+	}
+
+	get paletteProps() {
+		const ui = this.#options.ui;
 		return {
-			items: status === 'ready' ? this.#scripts : [],
-			loading: status === 'loading' || status === 'idle',
-			error,
-			removalDisabled: status !== 'ready',
-			has: this.#has,
-			chosen: this.#chosen,
-			onAttach: this.#pick,
-			onRemove: this.#remove,
+			open: ui.snippetPalette.isOpen,
+			onOpenChange: (nextOpen: boolean) => {
+				if (nextOpen) return ui.snippetPalette.reopen();
+				ui.snippetPalette.hide();
+				this.expansion.cancelRequest();
+			},
+			initialQuery: ui.snippetPalette.initialQuery,
+			words: ui.snippetPalette.trigger?.words,
+			interactionKey: this.#options.projectState.snippetInteractionKey,
+			contextHint: this.#sessions.selectedChat?.projectPath.trim()
+				? null
+				: m.snippets_palette_context_hint(),
+			onlyPrompts: !this.#options.conversationInput,
+			thisChatCount: this.selectionCount,
+			scriptAttach: this.available
+				? { onAttach: this.#attachScript, inSelection: this.#selected }
+				: undefined,
+			onThisChat: this.#openThisChat,
+			onInsert: (item: PaletteItem, argumentsText: string) =>
+				this.expansion.insertFromPalette(ui.snippetPalette, item, argumentsText),
+			onCancelled: () => {
+				const caret = ui.snippetPalette.trigger?.end;
+				ui.snippetPalette.dismiss();
+				void this.#settleCaret(caret);
+			},
+			onReturnFocus: this.#options.returnFocus,
+			onOpenLibrary: this.#openLibrary,
+			onEditItem: this.#editItem,
 		};
 	}
 
-	get scriptTarget(): ScriptCommandContext | undefined {
-		if (!this.available) return undefined;
-		return {
-			palette: this.#options.palette,
-			scripts: () => this.#scripts,
-			add: this.#add,
-		};
+	handleCommand(): boolean {
+		if (!this.#options.conversationInput) return false;
+		const command = parseSnippetCommand(this.#composer.inputText);
+		if (command.kind === 'invalid') {
+			this.#notifications.error(m.prompts_command_alias_required());
+			return true;
+		}
+		if (command.kind === 'valid') {
+			this.#options.returnFocus();
+			void this.expansion.expandInvocation(command, {
+				palette: this.#options.ui.snippetPalette,
+				attachScript: this.available ? this.#add : undefined,
+			});
+			return true;
+		}
+		return false;
+	}
+
+	#openLibrary = (): void => {
+		this.#options.ui.snippetPalette.dismiss();
+		this.#appShell.openPreambles(() => this.#appShell.requestComposerFocus());
+	};
+
+	#editItem = (item: PaletteItem): void => {
+		this.#options.ui.snippetPalette.dismiss();
+		this.#appShell.openPreambles(() => this.#appShell.requestComposerFocus(), item.id);
+	};
+
+	#openThisChat = (): void => {
+		const chatId = this.#sessions.selectedChatId;
+		const viewId = this.#options.transcriptViewId;
+		if (!chatId || !viewId) return;
+		const ui = this.#options.ui;
+		const trigger = ui.snippetPalette.trigger;
+		const caret = trigger?.end ?? this.#options.getTextarea()?.selectionStart;
+		ui.snippetPalette.dismiss();
+		this.#appShell.openChatPreambleSelection(chatId, viewId, (saved, selectedIds) => {
+			void (async () => {
+				this.#options.returnFocus();
+				if (saved) {
+					if (selectedIds && this.#composer.preambles.length) {
+						const selected = new Set(selectedIds.map((entry) => preambleCatalogId(entry)));
+						const remaining = this.#composer.preambles.filter(
+							(item) => item.sent || !selected.has(item.id),
+						);
+						if (remaining.length !== this.#composer.preambles.length) {
+							this.#composer.preambles = remaining;
+						}
+					}
+					if (trigger) {
+						const replacement = applySnippetTriggerReplacement(
+							this.#composer.inputText,
+							trigger,
+							trigger.words ?? '',
+						);
+						this.#options.updateDraft(replacement.text);
+						await this.#settleCaret(replacement.caret);
+						return;
+					}
+				}
+				await this.#settleCaret(caret);
+			})();
+		});
+	};
+
+	async #settleCaret(caret?: number): Promise<void> {
+		await tick();
+		if (!this.#options.isActive()) return;
+		const textarea = this.#options.getTextarea();
+		if (textarea && caret !== undefined) textarea.setSelectionRange(caret, caret);
 	}
 
 	detach(id: string): void {
@@ -170,17 +301,18 @@ export class ComposerPreambles {
 		else this.#composer.removePreamble(this.#sessions.selectedChatId ?? '', chip);
 	}
 
-	#has = (id: string): boolean =>
-		this.attached.some((item) => item.id === id) ||
+	#selected = (id: string): boolean =>
 		this.#selection.draftIds.some((entry) => preambleCatalogId(entry) === id);
 
-	#add = ({ id, title: name }: SelectableScript): void => {
-		if (!this.attached.some(item => item.id === id)) this.#composer.preambles = [...this.#composer.preambles, { id, name }];
+	#add = ({ id, title: name }: PaletteItem): void => {
+		if (!this.attached.some((item) => item.id === id))
+			this.#composer.preambles = [...this.#composer.preambles, { id, name }];
 	};
 
-	#pick = (script: SelectableScript): boolean => {
-		if (!this.#has(script.id)) this.#add(script);
-		return !this.#options.snippetExpansion.removeTrigger(this.#options.palette);
+	#attachScript = (script: PaletteItem): void => {
+		if (!this.available) return;
+		if (!this.#selected(script.id)) this.#add(script);
+		this.expansion.removeTrigger(this.#options.ui.snippetPalette);
 	};
 
 	async #loadSelection(): Promise<boolean> {
@@ -189,8 +321,7 @@ export class ComposerPreambles {
 		if (!target) return false;
 		await selection.open(target);
 		if (selection.target !== target) return false;
-		if (selection.error && !this.#options.palette.isOpen)
-			this.#notifications.error(selection.error);
+		if (selection.error) this.#notifications.error(selection.error);
 		return selection.status === 'ready';
 	}
 
@@ -202,7 +333,7 @@ export class ComposerPreambles {
 		const removeChip = () => {
 			if (chip) this.#composer.removePreamble(target.chatId, chip);
 		};
-		const fromChip = !this.#options.palette.isOpen;
+		const fromChip = !this.#options.ui.snippetPalette.isOpen;
 		if (fromChip) this.removing = true;
 		try {
 			if (selection.status !== 'ready' && !(await this.#loadSelection())) return;
@@ -221,7 +352,7 @@ export class ComposerPreambles {
 					selection.error ?? selection.partialWarning?.message ?? m.preamble_selection_conflict(),
 				);
 			}
-			if (this.#options.palette.isOpen) await this.#loadSelection();
+			if (this.#options.ui.snippetPalette.isOpen) await this.#loadSelection();
 		} finally {
 			if (fromChip) this.removing = false;
 		}

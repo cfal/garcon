@@ -25,9 +25,7 @@
 		allowDirectChats: boolean;
 	} = $props();
 
-	let tagInput = $state('');
 	let agentError = $state<string | null>(null);
-	let tagError = $state<string | null>(null);
 	const componentId = $props.id();
 
 	const agentOptions = $derived.by(() => {
@@ -57,36 +55,32 @@
 		agentError = m.preambles_filter_limit_reached();
 	}
 
-	function handleAddTag(): void {
-		if (!tagInput.trim()) return;
-		if (!form.addTag(tagInput)) {
-			tagError = m.preambles_tag_filter_invalid();
-			return;
-		}
-		tagInput = '';
-		tagError = null;
-	}
-
 	function handleTagKeydown(event: KeyboardEvent): void {
 		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key !== 'Enter' && event.key !== ',') return;
 		event.preventDefault();
-		handleAddTag();
+		form.addTag();
 	}
 </script>
 
-<fieldset class="space-y-4">
-	<legend class="text-sm font-medium text-foreground">
-		{m.preambles_automatic_filters_label()}
-	</legend>
-	<p class="text-xs text-muted-foreground">
-		{m.preambles_automatic_filters_description()}
-	</p>
+{#snippet any(label: string, selected: boolean, clear: () => void)}
+	<button
+		type="button"
+		class="rounded-full border px-2 py-1 text-xs font-medium aria-pressed:border-primary aria-pressed:bg-muted"
+		aria-label={label}
+		aria-pressed={selected}
+		onclick={clear}>{m.preambles_any()}</button
+	>
+{/snippet}
 
-	<div class="space-y-2">
-		<p class="text-sm font-medium text-foreground">{m.preambles_agent_filter_label()}</p>
-		<p class="text-xs text-muted-foreground">{m.preambles_agent_filter_description()}</p>
+<div class="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+	<p class="text-sm font-medium text-foreground">{m.preambles_agent_filter_label()}</p>
+	<div class="min-w-0 space-y-2">
 		<div class="flex flex-wrap gap-2" data-slot="preamble-agent-filters">
+			{@render any(m.preambles_any_agent(), !form.agentIds.length, () => {
+				form.agentIds = [];
+				agentError = null;
+			})}
 			{#each agentOptions as agent (agent.id)}
 				<svelte:boundary>
 					<AgentPill
@@ -106,35 +100,43 @@
 				</svelte:boundary>
 			{/each}
 		</div>
-		<p class="min-h-4 text-xs text-destructive" role={agentError ? 'alert' : undefined}>
+		<p class="text-xs text-destructive empty:hidden" role={agentError ? 'alert' : undefined}>
 			{agentError ?? ''}
 		</p>
 	</div>
+</div>
 
-	<div class="space-y-2">
-		<p class="text-sm font-medium text-foreground">{m.preambles_tag_filter_label()}</p>
-		<p class="text-xs text-muted-foreground">{m.preambles_tag_filter_description()}</p>
-		<div class="flex flex-wrap gap-3 text-sm">
-			<label class="flex items-center gap-2">
-				<input
-					type="radio"
-					name={`${componentId}-tag-match-mode`}
-					value="any"
-					bind:group={form.tagFilterMode}
-				/>
-				{m.preambles_tag_filter_any()}
-			</label>
-			<label class="flex items-center gap-2">
-				<input
-					type="radio"
-					name={`${componentId}-tag-match-mode`}
-					value="all"
-					bind:group={form.tagFilterMode}
-				/>
-				{m.preambles_tag_filter_all()}
-			</label>
-		</div>
+<div class="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+	<p class="text-sm font-medium text-foreground">{m.preambles_tag_filter_label()}</p>
+	<div class="min-w-0 space-y-2">
+		{#if form.tagFilterTags.length >= 2}
+			<div class="flex flex-wrap gap-3 text-sm">
+				<label class="flex items-center gap-2">
+					<input
+						type="radio"
+						name={`${componentId}-tag-match-mode`}
+						value="any"
+						bind:group={form.tagFilterMode}
+					/>
+					{m.preambles_tag_filter_any()}
+				</label>
+				<label class="flex items-center gap-2">
+					<input
+						type="radio"
+						name={`${componentId}-tag-match-mode`}
+						value="all"
+						bind:group={form.tagFilterMode}
+					/>
+					{m.preambles_tag_filter_all()}
+				</label>
+			</div>
+		{/if}
 		<div class="flex flex-wrap items-center gap-1.5">
+			{@render any(m.preambles_any_tag(), !form.tagFilterTags.length && !form.tagInput.trim(), () => {
+				form.tagFilterTags = [];
+				form.tagInput = '';
+				form.tagError = null;
+			})}
 			{#each form.tagFilterTags as tag (tag)}
 				<svelte:boundary>
 					<button
@@ -160,11 +162,12 @@
 			<input
 				type="text"
 				list={`${componentId}-known-tags`}
-				bind:value={tagInput}
+				bind:value={form.tagInput}
 				onkeydown={handleTagKeydown}
+				oninput={() => (form.tagError = null)}
 				placeholder={m.preambles_tag_filter_placeholder()}
 				aria-label={m.preambles_tag_filter_add_label()}
-				aria-invalid={Boolean(tagError)}
+				aria-invalid={Boolean(form.tagError)}
 				aria-describedby={`${componentId}-tag-filter-error`}
 				class="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
 			/>
@@ -173,16 +176,21 @@
 					<option value={tag}></option>
 				{/each}
 			</datalist>
-			<Button type="button" variant="secondary" onclick={handleAddTag} disabled={!tagInput.trim()}>
+			<Button
+				type="button"
+				variant="secondary"
+				onclick={() => form.addTag()}
+				disabled={!form.tagInput.trim()}
+			>
 				{m.preambles_tag_filter_add()}
 			</Button>
 		</div>
 		<p
 			id={`${componentId}-tag-filter-error`}
-			class="min-h-4 text-xs text-destructive"
-			role={tagError ? 'alert' : undefined}
+			class="text-xs text-destructive empty:hidden"
+			role={form.tagError ? 'alert' : undefined}
 		>
-			{tagError ?? ''}
+			{form.tagError ?? ''}
 		</p>
 	</div>
-</fieldset>
+</div>

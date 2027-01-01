@@ -29,11 +29,10 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [
 	builtin('tag', m.settings_slash_command_tag),
 	builtin('steer', m.settings_slash_command_steer),
 	builtin('st', m.settings_slash_command_steer_short),
-	builtin('s', m.settings_slash_command_snippet_short),
-	builtin('snippet', m.settings_slash_command_snippet),
+	builtin('s', m.prompts_slash_s_description),
 ];
 
-const SNIPPET_SLASH_COMMAND_NAMES = ['s', 'snippet'] as const;
+const SNIPPET_SLASH_COMMAND_NAMES = ['s'] as const;
 const SNIPPET_SLASH_COMMAND_NAME_SET: ReadonlySet<string> = new Set(SNIPPET_SLASH_COMMAND_NAMES);
 
 export const LITERAL_APP_COMMAND_NAMES: readonly string[] = [
@@ -231,14 +230,10 @@ export type SnippetCommandParseResult =
 	| { kind: 'invalid' }
 	| { kind: 'valid'; shortName: string; arguments: SnippetArgumentsInput };
 
-function stripSnippetArgumentSeparator(remainder: string): string {
-	return remainder.startsWith('\r\n') ? remainder.slice(2) : remainder.slice(1);
-}
-
 export function parseSnippetCommand(input: string): SnippetCommandParseResult {
 	const command = /^\/(\S+)(?=\s|$)/.exec(input);
 	if (!command) return { kind: 'not-command' };
-	if (!SNIPPET_SLASH_COMMAND_NAME_SET.has(command[1])) return { kind: 'not-command' };
+	if (!SNIPPET_SLASH_COMMAND_NAME_SET.has(command[1].toLowerCase())) return { kind: 'not-command' };
 	const afterCommand = input.slice(command[0].length);
 	const nameSeparator = /^\s+/.exec(afterCommand);
 	if (!nameSeparator) return { kind: 'invalid' };
@@ -246,13 +241,14 @@ export function parseSnippetCommand(input: string): SnippetCommandParseResult {
 	const name = /^\S+/.exec(afterSeparator);
 	const shortName = name?.[0] ?? '';
 	if (!shortName) return { kind: 'invalid' };
-	const remainder = afterSeparator.slice(shortName.length);
 	return {
 		kind: 'valid',
 		shortName,
-		arguments:
-			remainder.length === 0
-				? { type: 'default' }
-				: { type: 'value', value: stripSnippetArgumentSeparator(remainder) },
+		arguments: snippetArgumentsFromRemainder(afterSeparator.slice(shortName.length)),
 	};
+}
+
+function snippetArgumentsFromRemainder(text: string): SnippetArgumentsInput {
+	const remainder = text.trim();
+	return remainder ? { type: 'value', value: remainder } : { type: 'default' };
 }

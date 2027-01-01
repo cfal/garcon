@@ -6,9 +6,11 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
 	import { Button } from '$lib/components/ui/button';
+	import { getPreambles } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
-	import { preambleSelectionGroup, type PreambleSelectionProjection } from '$shared/preambles';
+	import { type PreambleSelectionProjection } from '$shared/preambles';
 	import PreambleKindIcon from './PreambleKindIcon.svelte';
+	import { preambleScriptKind } from './preamble-kind.js';
 
 	interface Props {
 		preview: PreambleSelectionProjection | null;
@@ -34,10 +36,11 @@
 		onRetry,
 	}: Props = $props();
 
+	const catalog = getPreambles();
 	const selectedCount = $derived(preview?.eligiblePreambles.length ?? 0);
-	const visiblePreambles = $derived(preview?.eligiblePreambles.slice(0, 2) ?? []);
+	const visiblePreambles = $derived(preview?.eligiblePreambles.slice(0, 3) ?? []);
 	const narrowOverflowCount = $derived(Math.max(0, selectedCount - 1));
-	const wideOverflowCount = $derived(Math.max(0, selectedCount - 2));
+	const wideOverflowCount = $derived(Math.max(0, selectedCount - 3));
 	const unavailableCount = $derived(preview?.unavailable.length ?? 0);
 	const showRetry = $derived(preview === null && !loading && retryable);
 </script>
@@ -77,26 +80,22 @@
 				data-slot="new-chat-preambles-ready-icon"
 				aria-hidden="true"
 			/>
+			{#if readyLabel !== ''}
+				<span
+					class="hidden shrink-0 text-xs text-muted-foreground sm:inline"
+					data-slot="new-chat-preambles-label"
+				>
+					{readyLabel ?? m.preambles_title()}
+				</span>
+			{/if}
 			{#if selectedCount === 0}
 				<span class="min-w-0 truncate text-xs text-muted-foreground">
 					{emptyLabel ?? m.preamble_selection_none_will_apply()}
 				</span>
 			{:else}
-				{#if readyLabel !== ''}
-				<span
-					class="hidden shrink-0 text-xs font-medium text-muted-foreground sm:inline"
-					data-slot="new-chat-preambles-label"
-				>
-					{readyLabel ?? m.preambles_title()}
-				</span>
-				<span class="hidden shrink-0 text-xs text-muted-foreground sm:inline" aria-hidden="true"
-					>·</span
-				>
-				{/if}
 				<span class="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
 					{#each visiblePreambles as preamble, index (preamble.id)}
 						<svelte:boundary>
-							{@const group = preambleSelectionGroup(preamble.id)}
 							<span
 								class={[
 									'min-w-0 max-w-36 shrink items-center gap-1 overflow-hidden rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-foreground',
@@ -105,7 +104,11 @@
 								data-slot="new-chat-preamble-pill"
 								title={preamble.title}
 							>
-								<PreambleKindIcon id={preamble.id} /><span class="min-w-0 truncate">{preamble.title}{group === 'default' ? '' : ' · ' + group}</span>
+								<PreambleKindIcon
+									id={preamble.id}
+									script={preambleScriptKind(catalog.preambles, preamble.id) ?? undefined}
+								/>
+								<span class="min-w-0 truncate">{preamble.title}</span>
 							</span>
 							{#snippet failed()}
 								<span class="min-w-0 truncate text-xs text-muted-foreground">
@@ -117,18 +120,18 @@
 				</span>
 				{#if narrowOverflowCount > 0}
 					<span
-						class="inline-flex shrink-0 items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground sm:hidden"
+						class="shrink-0 text-xs text-muted-foreground sm:hidden"
 						data-slot="new-chat-preambles-overflow-narrow"
 					>
-						{m.preamble_selection_and_more({ count: narrowOverflowCount })}
+						+{narrowOverflowCount}
 					</span>
 				{/if}
 				{#if wideOverflowCount > 0}
 					<span
-						class="hidden shrink-0 items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground sm:inline-flex"
+						class="hidden shrink-0 text-xs text-muted-foreground sm:inline"
 						data-slot="new-chat-preambles-overflow-wide"
 					>
-						{m.preamble_selection_and_more({ count: wideOverflowCount })}
+						+{wideOverflowCount}
 					</span>
 				{/if}
 			{/if}
@@ -170,7 +173,7 @@
 	>
 		<Pencil class="h-4 w-4" aria-hidden="true" />
 	</Button>
-	{#if onClear}
+	{#if onClear && selectedCount > 0}
 		<Button
 			type="button"
 			variant="ghost"

@@ -415,50 +415,12 @@
       "noise": []
     },
     {
-      "name": "snippets-empty",
+      "name": "prompt-create",
       "expected": {
         "body": {
-          "kind": "json",
-          "value": {
-            "revision": 0,
-            "snippets": []
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "snippet-create",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "snapshot": {
-              "revision": 1,
-              "snippets": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "defaultArguments": "",
-                  "id": "{{uuid1}}",
-                  "shortName": "parity",
-                  "template": "Snippet ü 雪 😀 {{1}}",
-                  "updatedAt": "{{timestamp}}"
-                }
-              ]
-            },
-            "success": true
-          }
+          "kind": "text-digest",
+          "length": 122863,
+          "sha256": "fb1a1d4a6fdfb3399a946c7782f4b1cf3ae53e4e8a47dd7701b9345afe3df724"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -468,42 +430,9 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/snippets"
+          "path": "/api/v1/preambles"
         },
         "status": 201
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "revision": 1,
-            "snippets": [
-              {
-                "createdAt": "{{timestamp}}",
-                "defaultArguments": "",
-                "id": "{{uuid1}}",
-                "shortName": "parity",
-                "template": "Snippet ü 雪 😀 {{1}}",
-                "updatedAt": "{{timestamp}}"
-              }
-            ]
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets"
-        },
-        "status": 200
       },
       "noise": []
     },
@@ -512,8 +441,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122594,
-          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
+          "length": 122835,
+          "sha256": "ed2bab7e21909eb342ae0bb44279a067ea96c1d9021cb3a00f0c366105d12171"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2377,204 +2306,7 @@
       "noise": []
     },
     {
-      "name": "snippets-empty~unauthenticated",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "none",
-          "method": "GET",
-          "path": "/api/v1/snippets"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-empty~forged-token",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "forged",
-          "method": "GET",
-          "path": "/api/v1/snippets"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-empty~head",
-      "expected": {
-        "body": {
-          "kind": "empty"
-        },
-        "headers": {
-          "content-length": "233",
-          "content-type": "application/json;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "HEAD",
-          "path": "/api/v1/snippets"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-empty~trailing-slash",
-      "expected": {
-        "body": {
-          "kind": "text",
-          "value": "Not found"
-        },
-        "headers": {
-          "content-length": "9",
-          "content-type": "text/plain;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/"
-        },
-        "status": 404
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-empty~dot-segment",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "revision": 1,
-            "snippets": [
-              {
-                "createdAt": "{{timestamp}}",
-                "defaultArguments": "",
-                "id": "{{uuid1}}",
-                "shortName": "parity",
-                "template": "Snippet ü 雪 😀 {{1}}",
-                "updatedAt": "{{timestamp}}"
-              }
-            ]
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/../snippets"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-empty~encoded-traversal",
-      "expected": {
-        "body": {
-          "kind": "text",
-          "value": "Not found"
-        },
-        "headers": {
-          "content-length": "9",
-          "content-type": "text/plain;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/%2e%2e%2fauth.json"
-        },
-        "status": 404
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-empty~non-ascii",
-      "expected": {
-        "body": {
-          "kind": "text",
-          "value": "Not found"
-        },
-        "headers": {
-          "content-length": "9",
-          "content-type": "text/plain;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/%C3%BC-%E9%9B%AA-%F0%9F%98%80"
-        },
-        "status": 404
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-empty~double-slash",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "revision": 1,
-            "snippets": [
-              {
-                "createdAt": "{{timestamp}}",
-                "defaultArguments": "",
-                "id": "{{uuid1}}",
-                "shortName": "parity",
-                "template": "Snippet ü 雪 😀 {{1}}",
-                "updatedAt": "{{timestamp}}"
-              }
-            ]
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "//api/v1/snippets"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "snippet-create~unauthenticated",
+      "name": "prompt-create~unauthenticated",
       "expected": {
         "body": {
           "kind": "json",
@@ -2593,14 +2325,14 @@
         "request": {
           "auth": "none",
           "method": "POST",
-          "path": "/api/v1/snippets"
+          "path": "/api/v1/preambles"
         },
         "status": 401
       },
       "noise": []
     },
     {
-      "name": "snippet-create~forged-token",
+      "name": "prompt-create~forged-token",
       "expected": {
         "body": {
           "kind": "json",
@@ -2619,14 +2351,14 @@
         "request": {
           "auth": "forged",
           "method": "POST",
-          "path": "/api/v1/snippets"
+          "path": "/api/v1/preambles"
         },
         "status": 401
       },
       "noise": []
     },
     {
-      "name": "snippet-create~malformed-json",
+      "name": "prompt-create~malformed-json",
       "expected": {
         "body": {
           "kind": "json",
@@ -2645,20 +2377,20 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/snippets"
+          "path": "/api/v1/preambles"
         },
         "status": 400
       },
       "noise": []
     },
     {
-      "name": "snippet-create~non-ascii-json",
+      "name": "prompt-create~non-ascii-json",
       "expected": {
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid request body: missing field `expectedRevision`",
-            "errorCode": "SNIPPET_VALIDATION_FAILED",
+            "error": "Invalid request body: unknown field, expected one of `expectedRevision`, `preamble`",
+            "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -2671,206 +2403,9 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/snippets"
+          "path": "/api/v1/preambles"
         },
         "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~unauthenticated",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "none",
-          "method": "GET",
-          "path": "/api/v1/snippets"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~forged-token",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "forged",
-          "method": "GET",
-          "path": "/api/v1/snippets"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~head",
-      "expected": {
-        "body": {
-          "kind": "empty"
-        },
-        "headers": {
-          "content-length": "233",
-          "content-type": "application/json;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "HEAD",
-          "path": "/api/v1/snippets"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~trailing-slash",
-      "expected": {
-        "body": {
-          "kind": "text",
-          "value": "Not found"
-        },
-        "headers": {
-          "content-length": "9",
-          "content-type": "text/plain;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/"
-        },
-        "status": 404
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~dot-segment",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "revision": 1,
-            "snippets": [
-              {
-                "createdAt": "{{timestamp}}",
-                "defaultArguments": "",
-                "id": "{{uuid1}}",
-                "shortName": "parity",
-                "template": "Snippet ü 雪 😀 {{1}}",
-                "updatedAt": "{{timestamp}}"
-              }
-            ]
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/../snippets"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~encoded-traversal",
-      "expected": {
-        "body": {
-          "kind": "text",
-          "value": "Not found"
-        },
-        "headers": {
-          "content-length": "9",
-          "content-type": "text/plain;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/%2e%2e%2fauth.json"
-        },
-        "status": 404
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~non-ascii",
-      "expected": {
-        "body": {
-          "kind": "text",
-          "value": "Not found"
-        },
-        "headers": {
-          "content-length": "9",
-          "content-type": "text/plain;charset=utf-8"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/snippets/%C3%BC-%E9%9B%AA-%F0%9F%98%80"
-        },
-        "status": 404
-      },
-      "noise": []
-    },
-    {
-      "name": "snippets-after-create~double-slash",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "revision": 1,
-            "snippets": [
-              {
-                "createdAt": "{{timestamp}}",
-                "defaultArguments": "",
-                "id": "{{uuid1}}",
-                "shortName": "parity",
-                "template": "Snippet ü 雪 😀 {{1}}",
-                "updatedAt": "{{timestamp}}"
-              }
-            ]
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "//api/v1/snippets"
-        },
-        "status": 200
       },
       "noise": []
     },
@@ -2933,7 +2468,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "123090",
+          "content-length": "123379",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2970,8 +2505,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122594,
-          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
+          "length": 122835,
+          "sha256": "ed2bab7e21909eb342ae0bb44279a067ea96c1d9021cb3a00f0c366105d12171"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3032,8 +2567,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122594,
-          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
+          "length": 122835,
+          "sha256": "ed2bab7e21909eb342ae0bb44279a067ea96c1d9021cb3a00f0c366105d12171"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -4975,6 +4510,8 @@
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
           "workspace/agent-data/shell/sessions-v1": "0700",
+          "workspace/preambles": "0700",
+          "workspace/preambles/{{uuid11}}": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700"
         },
@@ -5082,7 +4619,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5100,7 +4637,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5118,7 +4655,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
+                  "title": "garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5136,7 +4673,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-message",
+                  "title": "garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5154,7 +4691,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-schedule",
+                  "title": "garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5172,7 +4709,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-ticket",
+                  "title": "garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5190,7 +4727,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-amp",
+                  "title": "garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5208,7 +4745,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-manager",
+                  "title": "garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5226,7 +4763,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-workflow",
+                  "title": "garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -5243,32 +4780,38 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: all calls",
+                  "title": "All calls",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "defaultArguments": "",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "text",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "02df82db762ab4cd1c40e61fd8a75699467c961e7f77c27b0fef057c86118840",
+                  "snippetShortName": "parity",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "Review",
                   "updatedAt": "{{timestamp}}"
                 }
               ],
               "retiredPreambleIds": [],
-              "revision": 1,
-              "version": 4
+              "revision": 2,
+              "version": 5
             }
           },
-          "workspace/snippets.json": {
-            "kind": "json",
+          "workspace/preambles/{{uuid11}}/content.txt": {
+            "kind": "text",
             "mode": "0600",
-            "value": {
-              "revision": 1,
-              "snippets": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "defaultArguments": "",
-                  "id": "{{snippet-create.body.snapshot.snippets[0].id}}",
-                  "shortName": "parity",
-                  "template": "Snippet ü 雪 😀 {{1}}",
-                  "updatedAt": "{{timestamp}}"
-                }
-              ],
-              "version": 2
-            }
+            "value": "Snippet ü 雪 😀 {{1}}"
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
@@ -5589,7 +5132,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0,
                   0
                 ]

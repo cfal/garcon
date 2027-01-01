@@ -1,20 +1,23 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const controller = vi.hoisted(() => ({
 	open: vi.fn(),
 	close: vi.fn(),
-	save: vi.fn(),
+	save: vi.fn(async () => true),
 }));
 
 vi.mock('$lib/preambles/chat-selection-controller.svelte.js', () => ({
 	ChatPreambleSelectionController: class {
 		status = 'ready';
 		error = null;
+		projectionError = null;
 		conflict = false;
 		partialWarning = null;
+		baseIds = [];
 		draftIds = [];
 		projection = { catalogRevision: 0, eligiblePreambles: [], unavailable: [] };
+		executorId = 'local';
 		canonicalProjectPath = '/workspace/project';
 		saving = false;
 		canSave = true;
@@ -27,9 +30,8 @@ vi.mock('$lib/preambles/chat-selection-controller.svelte.js', () => ({
 			controller.close();
 		}
 
-		save(): Promise<void> {
-			controller.save();
-			return Promise.resolve();
+		save(): Promise<boolean> {
+			return controller.save();
 		}
 
 		move(): void {}
@@ -51,35 +53,37 @@ afterEach(() => {
 });
 
 describe('ChatPreambleSelectionDialog', () => {
-	it('uses the captured target, exposes stable slots, and closes its controller on destruction', async () => {
-		const rendered = render(ChatPreambleSelectionDialogTestHost);
-		await waitFor(() =>
-			expect(controller.open).toHaveBeenCalledWith({
-				chatId: '1783725900000200',
-				transcriptViewId: 'view-a',
-			}),
-		);
-		const dialog = document.querySelector<HTMLElement>(
-			'[data-slot="chat-preamble-selection-dialog"]',
-		);
-		expect(dialog).not.toBeNull();
+	it('uses captured target, shows selection title and footer hint, saves and closes on Save', async () => {
+		controller.save.mockResolvedValue(true);
+		render(ChatPreambleSelectionDialogTestHost);
+
+		const dialog = await screen.findByRole('dialog', {
+			name: 'Prompts & scripts in this chat',
+		});
+		expect(controller.open).toHaveBeenCalledWith({
+			chatId: '1783725900000200',
+			transcriptViewId: 'view-a',
+		});
 		expect(
-			document.querySelector('[data-slot="chat-preamble-selection-scroll-body"]'),
+			dialog.querySelector('[data-slot="chat-preamble-selection-scroll-body"]'),
 		).not.toBeNull();
-		const footer = dialog!.querySelector('form');
-		const managePreambles = footer?.querySelector<HTMLElement>(
-			'[data-slot="chat-preamble-selection-manage-catalog"]',
-		);
-		expect(managePreambles?.textContent?.trim()).toBe('Manage preambles');
-		expect(managePreambles?.closest('form')).not.toBeNull();
-		expect(footer?.firstElementChild?.getAttribute('data-slot')).toBe(
-			'chat-preamble-selection-manage-catalog',
-		);
-		expect(footer?.classList.contains('justify-between')).toBe(true);
+		expect(document.querySelector('[data-slot="chat-preamble-selection-hint"]')).not.toBeNull();
+		expect(
+			document.querySelector('[data-slot="chat-preamble-selection-manage-catalog"]'),
+		).toBeNull();
+		expect(document.querySelector('[data-slot="chat-preamble-selection-cancel"]')).toBeNull();
+		expect(screen.getByRole('searchbox', { name: 'Search' })).toBeTruthy();
 
-		await fireEvent.keyDown(dialog!, { key: 'Enter', metaKey: true });
-		expect(controller.save).toHaveBeenCalledOnce();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(controller.save).toHaveBeenCalledOnce());
+		await waitFor(() =>
+			expect(document.querySelector('[data-slot="chat-preamble-selection-dialog"]')).toBeNull(),
+		);
+	});
 
+	it('closes controller on destroy', async () => {
+		const rendered = render(ChatPreambleSelectionDialogTestHost);
+		await screen.findByRole('dialog', { name: 'Prompts & scripts in this chat' });
 		rendered.unmount();
 		expect(controller.close).toHaveBeenCalledOnce();
 	});

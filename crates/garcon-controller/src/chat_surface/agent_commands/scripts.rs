@@ -120,11 +120,7 @@ impl ReplyChains {
             if changed_chat.is_some_and(|id| id != chat)
                 || scope.chats.get_chat(chat).is_some_and(|entry| {
                     retains_roles(&libraries, &entry.preamble_selection.ordered_preamble_ids)
-                        && scope.preambles.scripts_still_selected(
-                            &libraries,
-                            &entry.project_path,
-                            entry.executor_id.as_deref(),
-                        )
+                        && scope.preambles.scripts_still_selected(&libraries)
                 })
             {
                 return true;
@@ -303,11 +299,7 @@ impl Scope {
                                     libraries,
                                     &entry.preamble_selection.ordered_preamble_ids,
                                 ))
-                                && self.preambles.scripts_still_selected(
-                                    libraries,
-                                    &entry.project_path,
-                                    entry.executor_id.as_deref(),
-                                ))
+                                && self.preambles.scripts_still_selected(libraries))
                     })
                     && entry.agent_id == origin.scope.integration_id
                     && effective_executor_id(entry.executor_id.as_deref())
@@ -468,11 +460,7 @@ impl Ports {
             } else {
                 self.scope
                     .preambles
-                    .script_libraries(
-                        &entry.preamble_selection,
-                        &entry.project_path,
-                        entry.executor_id.as_deref(),
-                    )
+                    .script_libraries(&entry.preamble_selection)
                     .ok()
                     .map(Rc::from)
             };

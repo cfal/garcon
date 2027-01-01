@@ -61,7 +61,8 @@ describe('ComposerBottomBar', () => {
 		});
 		const row = await resize(container, 150);
 		const ruler = row.previousElementSibling!;
-		const snippet = () => screen.queryByRole('button', { name: 'Snippets' });
+		const snippet = () =>
+			container.querySelector('button[data-composer-control="snippet"]:not([hidden])');
 		const rem = 20.125;
 		ResizeObserverHarness.emit(ruler, rem);
 		await tick();
@@ -87,7 +88,7 @@ describe('ComposerBottomBar', () => {
 		const image = screen.getByRole('button', { name: 'Add image' });
 		await fireEvent.click(image);
 		expect(props.image.onSelect).toHaveBeenCalledOnce();
-		expect(screen.queryByRole('button', { name: 'Add to prompt' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Add to message' })).toBeTruthy();
 		image.focus();
 		await resize(container, 122);
 		const plus = screen.getByRole('button', { name: 'More composer actions' });
@@ -99,7 +100,7 @@ describe('ComposerBottomBar', () => {
 			'refine',
 			'expand',
 		]);
-		await fireEvent.click(screen.getByRole('menuitem', { name: /Snippets/ }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: /Add to message/ }));
 		expect(props.onOpenSnippetPalette).toHaveBeenCalledOnce();
 	});
 
@@ -111,7 +112,7 @@ describe('ComposerBottomBar', () => {
 		});
 		await resize(container, 800);
 		expect(screen.queryByRole('button', { name: 'Add image' })).toBeNull();
-		const add = screen.getByRole('button', { name: 'Add to prompt' });
+		const add = screen.getByRole('button', { name: 'More composer actions' });
 		await fireEvent.keyDown(add, { key: 'Enter' });
 		const image = await screen.findByRole('menuitem', { name: /Add image.*Attachments are unavailable/ });
 		expect(image.getAttribute('aria-disabled')).toBe('true');
@@ -151,7 +152,7 @@ describe('ComposerBottomBar', () => {
 	});
 
 	it.each([
-		['More composer actions', 'Snippets'],
+		['More composer actions', 'Add to message'],
 		['More model settings', 'Thinking effort: High'],
 	])(
 		'keeps focus in the group when %s disappears without a highlighted item',

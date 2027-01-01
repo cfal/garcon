@@ -1,119 +1,97 @@
 import type { Preamble } from '$shared/preambles';
 import {
-	compareSnippetShortNames,
-	type ExpandSnippetResponse,
-	type Snippet,
-} from '$shared/snippets';
-import { candidateUnavailableReason } from '$lib/preambles/selection-projection.js';
-import { snippetPreview } from '$lib/snippets/snippet-presentation.js';
+	firstContentLine,
+	hasInsertableContent,
+	isScriptPreamble,
+	scriptDescription,
+} from '$lib/preambles/preamble-filter.js';
 
-interface PaletteEntry {
-	key: string;
-	id: string;
-	shortName: string;
-	body: string;
+export interface PaletteItem {
+	readonly source: 'prompt' | 'script';
+	readonly key: string;
+	readonly id: string;
+	readonly updatedAt: string;
+	readonly alias: string;
+	readonly shortName: string;
+	readonly title: string;
+	readonly body: string;
+	readonly detail: string;
+	readonly defaultArguments: string;
+	readonly preamble: Preamble;
+	readonly searchText: string;
 }
 
-export type SelectableSnippet = PaletteEntry & { updatedAt: string } & (
-	| {source: 'snippet'; snippet: Snippet}
-	| {source: 'preamble'; preamble: Preamble}
-);
-
-export interface SelectableScript extends PaletteEntry {
-	source: 'script';
-	title: string;
+function scopePaths(preamble: Preamble): string[] {
+	return preamble.scope.type === 'project-paths'
+		? preamble.scope.rules.map((rule) => rule.projectPath)
+		: [];
 }
 
-export type PaletteItem = SelectableSnippet | SelectableScript;
-
-export function selectableScripts(
-	preambles: readonly Preamble[],
-	projectPath: string,
-	executorId?: string | null,
-): SelectableScript[] {
-	return preambles
-		.filter((entry) => entry.script && !candidateUnavailableReason(entry, projectPath, executorId))
-		.map((preamble) => ({
-			source: 'script',
-			key: `script:${preamble.id}`,
-			id: preamble.id,
-			shortName: preamble.snippetShortName ?? preamble.title,
-			title: preamble.title,
-			body: /^[ \t]*description="([^"\n]+)"/m.exec(preamble.script ?? '')?.[1] ?? preamble.title,
-		}));
-}
-
-export function snippetToSelectable(
-	snippet: Snippet,
-): Extract<SelectableSnippet, { source: 'snippet' }> {
+export function paletteItemForPreamble(preamble: Preamble): PaletteItem {
+	const script = isScriptPreamble(preamble);
+	const alias = preamble.snippetShortName ?? '';
+	const description = script ? scriptDescription(preamble.script ?? '') : '';
+	const first = script ? description : firstContentLine(preamble.content);
+	const detail = alias ? (first ? `${preamble.title} · ${first}` : preamble.title) : first;
+	const searchParts = [
+		preamble.title,
+		alias,
+		script ? description : preamble.content,
+		...scopePaths(preamble),
+	];
+	if (script && preamble.content) searchParts.push(preamble.content);
 	return {
-		source: 'snippet',
-		key: `snippet:${snippet.id}`,
-		id: snippet.id,
-		updatedAt: snippet.updatedAt,
-		shortName: snippet.shortName,
-		body: snippet.template,
-		snippet,
-	};
-}
-
-export function preambleToSelectable(
-	preamble: Preamble,
-): Extract<SelectableSnippet, { source: 'preamble' }> | null {
-	if (preamble.script !== undefined || !preamble.content || preamble.snippetShortName === undefined) return null;
-	return {
-		source: 'preamble',
-		key: `preamble:${preamble.id}`,
+		source: script ? 'script' : 'prompt',
+		key: `${script ? 'script' : 'prompt'}:${preamble.id}`,
 		id: preamble.id,
 		updatedAt: preamble.updatedAt,
-		shortName: preamble.snippetShortName,
-		body: preamble.content,
+		alias,
+		shortName: alias || preamble.title,
+		title: preamble.title,
+		body: script ? description : preamble.content,
+		detail,
+		defaultArguments: script ? '' : (preamble.defaultArguments ?? ''),
 		preamble,
+		searchText: searchParts.filter(Boolean).join('\n').toLowerCase(),
 	};
 }
 
-function unnamed(item: PaletteItem): boolean {
-	return item.source === 'script' && item.shortName === item.title;
-}
-
-export function selectableSnippets(
-	snippets: readonly Snippet[],
-	preambles: readonly Preamble[],
-	scripts: readonly SelectableScript[] = [],
-): PaletteItem[] {
-	const items: PaletteItem[] = [...snippets.map(snippetToSelectable), ...scripts];
-	for (const preamble of preambles) {
-		const item = preambleToSelectable(preamble);
-		if (item) items.push(item);
-	}
-	return items.sort(
-		(left, right) =>
-			compareSnippetShortNames(left.shortName, right.shortName) ||
-			Number(unnamed(left)) - Number(unnamed(right)) ||
-			left.key.localeCompare(right.key, 'en'),
-	);
-}
-
-export function paletteItemDetail(item: PaletteItem): string {
-	if (item.source !== 'script' || unnamed(item)) return snippetPreview({ template: item.body });
-	return item.body === item.title ? item.title : `${item.title} · ${item.body}`;
-}
-
-function matchesSelectableSnippetExpansion(
-	item: SelectableSnippet,
-	response: Pick<ExpandSnippetResponse, 'source' | 'sourceId' | 'sourceUpdatedAt'>,
-): boolean {
+function compareDefault(left: PaletteItem, right: PaletteItem): number {
 	return (
-		response.source === item.source &&
-		response.sourceId === item.id &&
-		response.sourceUpdatedAt === item.updatedAt
+		Number(left.preamble.builtIn === true) - Number(right.preamble.builtIn === true) ||
+		Number(!left.alias) - Number(!right.alias) ||
+		left.shortName.localeCompare(right.shortName, 'en') ||
+		left.key.localeCompare(right.key, 'en')
 	);
 }
 
-export function mismatchedSnippetSources(
-	item: SelectableSnippet,
-	response: Pick<ExpandSnippetResponse, 'source' | 'sourceId' | 'sourceUpdatedAt'>,
-): SelectableSnippet['source'][] {
-	if (matchesSelectableSnippetExpansion(item, response)) return [];
-	return response.source === item.source ? [item.source] : [item.source, response.source];
+export function catalogPaletteItems(
+	preambles: readonly Preamble[],
+	options: { readonly onlyPrompts?: boolean } = {},
+): PaletteItem[] {
+	const items = preambles
+		.filter(
+			(preamble) =>
+				hasInsertableContent(preamble) && (!options.onlyPrompts || !isScriptPreamble(preamble)),
+		)
+		.map(paletteItemForPreamble);
+	return searchPaletteItems(items, '');
+}
+
+function rank(item: PaletteItem, query: string): number {
+	if (!query) return 0;
+	const name = item.shortName.toLowerCase();
+	if (name === query) return 0;
+	if (name.startsWith(query)) return 1;
+	if (name.includes(query)) return 2;
+	if (item.title.toLowerCase().includes(query)) return 3;
+	return 4;
+}
+
+export function searchPaletteItems(items: readonly PaletteItem[], query: string): PaletteItem[] {
+	const q = query.trim().toLowerCase().replace(/^\//, '');
+	const matched = q ? items.filter((item) => item.searchText.includes(q)) : [...items];
+	return matched.sort(
+		(left, right) => rank(left, q) - rank(right, q) || compareDefault(left, right),
+	);
 }

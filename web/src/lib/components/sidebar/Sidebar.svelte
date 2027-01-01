@@ -74,7 +74,6 @@
 		actionsHidden?: boolean;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
-		onShowSnippets: () => void;
 		onShowWorkflows: () => void;
 		onShowUsage: () => void;
 		onShowSettings: () => void;
@@ -115,7 +114,6 @@
 		actionsHidden = false,
 		onShowScheduledPrompts,
 		onShowPreambles,
-		onShowSnippets,
 		onShowWorkflows,
 		onShowUsage,
 		onShowSettings,
@@ -444,7 +442,6 @@
 			onClearActiveQuery={handleClearActiveQuery}
 			{onShowScheduledPrompts}
 			{onShowPreambles}
-			{onShowSnippets}
 			{onShowWorkflows}
 			{onShowUsage}
 			{onShowSettings}

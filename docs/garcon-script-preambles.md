@@ -1,22 +1,22 @@
-# Write a script preamble
+# Write a Python script
 
-A script preamble pairs instructions with Python functions a chat can call in a
-[Garcon Script block](garcon-script.md). Use a text preamble for instructions
+A Python script pairs instructions with Python functions a chat can call in a
+[Garcon Script block](garcon-script.md). Use a text prompt for instructions
 alone. A Python file can give a parent and its children different roles.
 
-Use `fail("Unknown alias: " + alias)` in a helper to stop the whole block. The agent sees your text and the line in its own block that called the preamble.
+Use `fail("Unknown alias: " + alias)` in a helper to stop the whole block. The agent sees your text and the line in its own block that called the script.
 
-After an update, look at your installed Python preambles under **Preambles**.
+After an update, look at your installed Python scripts under **Prompts & scripts**.
 A script that no longer fits stays in the catalog, but it is off and its row
 shows the reason. Edit that entry in place, so chats and schedules keep their
 selection. [Update existing scripts](garcon-script.md#update-existing-scripts)
 explains the changes to the calls.
 
-## Choose a preamble for a chat
+## Choose a prompt or script for a chat
 
-Garcon ships Python preambles switched off by default. See the
-[preamble guide](https://docs.garconcode.com/preambles/) for the catalog and
-how to select, edit and restore entries. **Script: all calls** is manual-only.
+Garcon ships Python scripts switched off by default. See the
+[script guide](https://docs.garconcode.com/prompts-and-scripts/) for the catalog and
+how to select, edit and restore entries. **All calls** is manual-only.
 
 Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
 argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
@@ -24,20 +24,20 @@ argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
 
 XML commands and Python calls use the same [Script rules](script-permissions.md).
 
-At the next applicable preamble boundary, `Script: all calls` generates its
+When Garcon next applies the selection, `All calls` generates its
 text from the executor's current Script rules, the chat's launch restriction
 and the capabilities available on the controller. A ready paired Bulk lane is
 required. The guidance marks Ask operations as requiring approval.
 Signal scripts, scheduled starts of new chats and automatic workflow steps
 use the emit-only profile, which omits both
 generated examples and selected script group guidance. Literal-mode messages
-and unattended steering inputs skip the preamble boundary altogether.
+and unattended steering inputs skip the application boundary altogether.
 
-Browser sends, queue entries and steers add missing preambles in the order
-picked. Adding a script already selected keeps its group. Preambles stay
+Browser sends, queue entries and steers add missing prompts and scripts in the order
+picked. Adding a script already selected keeps its group. Prompts and scripts stay
 selected even if the message is refused. Sending again adds no duplicates.
 
-A browser steer carries pending preamble text before the person's words.
+A browser steer carries pending prompt text before the person's words.
 If delivery fails, the next message carries the text again. A submitted
 steer counts as delivered.
 
@@ -46,14 +46,14 @@ delivers results.
 
 ## Write a workflow
 
-Select **Script: garcon-workflow** to turn a recurring task into a
+Select **garcon-workflow** to turn a recurring task into a
 [workflow](workflow-engine.md). The guide shows how to run parallel reviews
 and how to pause after a failed test for a decision. Saving and starting are
 separate actions. Answer questions in the run view or tell the chat your choice.
 
 ## Choose Amp specialists
 
-Select **Script: garcon-amp** in the parent chat. Each specialist inherits
+Select **garcon-amp** in the parent chat. Each specialist inherits
 the chat’s agent, model and effort by default. Ask for a change in plain words,
 for example “Use Fable for the Oracle from now on.” This saves the preference
 for all chats using the shared default. Say “in this chat only” to keep it local.
@@ -64,7 +64,7 @@ for the available profiles and functions.
 
 1. Review the [Script rules](script-permissions.md) of the executor that will
    run each chat. Check script evaluation on that executor.
-2. Select the **default** group of `Script: garcon-manager` in the parent
+2. Select the **default** group of `garcon-manager` in the parent
    chat. The parent needs `run_child_chats`. Members that report back need
    `reply_parent`.
 3. Ask in plain words, for example: "Let a team member review the proposed
@@ -125,7 +125,7 @@ There is no standalone CLI script command.
 ## Select and share roles
 
 Choose one group per installed file. A chat sees guidance and callable
-signatures at preamble boundaries. Only selected exports are public. Helpers
+signatures at application boundaries. Only selected exports are public. Helpers
 and constants used by those exports stay local to the file. Avoid collisions
 with built-ins and exports from other selected files. Groups can reuse the
 same helper or export. If a function is public in any group, every group
@@ -133,18 +133,17 @@ that calls it directly or indirectly must explicitly export it. Keep shared
 helpers private by leaving them out of all export lists.
 
 Pass up to 100 ordered selectors in the `preambles` list of `start_child_chat`.
-Use the installed lowercase UUID v4 alone for the default group or a text
-preamble. Append `:group` for a non-default script group. Garcon rejects
+Use an alias or the installed lowercase UUID v4 for the default group or a text
+prompt. Append `:group` for a non-default script group. Garcon rejects
 `uuid:default` and repeated IDs, even with different groups. Inside a library,
 `"self:default"` resolves to the bare ID of the defining file and
 the literal `"self:member"` identifies that file's member group even if
-another file defines the same name. In ordinary blocks use installed IDs.
-Raw Python and snippet names are invalid. Check the child's target scope
-and group before starting. The list defaults to empty. Copying history
+another file defines the same name. In ordinary blocks use aliases or installed IDs.
+Titles and Python source are not selectors. Check the group before starting the child. The list defaults to empty. Copying history
 does not copy the parent's private state or grant a fork reply rights.
 
-Use **Export .py** to share just the authored file. Recipients install it in their own
-catalog and configure scope, selection and permissions locally. Update any
+Use **Export** to share just the authored file. Recipients install it in their own
+catalog and configure automatic selection and permissions locally. Update any
 hard-coded local UUIDs. Prefer self references for portable role selection.
 Review source changes before replacing an installed file. Literal credentials
 would travel with it. Deselecting a role leaves chat data in place.
@@ -155,12 +154,12 @@ When the executor's Script preset is Off, the chat's Script restriction is
 Off or script evaluation is unavailable on the executor, Garcon omits script
 guidance at the next applicable boundary. Previously delivered instructions
 may remain visible.
-Ordinary text preambles are independent. A delegated start explicitly
+Ordinary text prompts are independent. A delegated start explicitly
 requesting a script group requires available scripts on the target.
 
 A compile error with code `PREAMBLE_UNAVAILABLE` means Garcon could not
 resolve the selected libraries before evaluating the block. Check for a
-removed group, a project or executor outside the installed scope, or two
+missing script, a removed group, or two
 groups exporting the same name. An invocation uses a snapshot of the code
 across evaluation passes. A selection change while approval is pending
 can instead cancel the invocation.
@@ -175,7 +174,7 @@ launches before issuing a new block. A new invocation loads current code.
 
 ## Recover work safely
 
-The Manager and Amp preambles keep the parent's project and executor by
+The Manager and Amp scripts keep the parent's project and executor by
 default. Check artifact access on each executor. They coordinate Garcon chats
 only and provide no external process adapter.
 
@@ -189,8 +188,8 @@ chat identifiers, request references, ticket IDs or resource targets.
 
 ## Share settings across chats
 
-Only code defined in a script preamble can use these functions. Helpers and
-exported functions use their defining preamble, even when called from an
+Only code defined in a Python script can use these functions. Helpers and
+exported functions use their defining script, even when called from an
 ordinary block. Every group shares the same data.
 
 ```python
@@ -210,29 +209,29 @@ raises an error. Reads use the initial snapshot plus this block’s successful
 writes and do not count against the 16 calls. Each set or delete counts once.
 If the code changes while an approval is open, replay keeps the results of
 completed reads and writes. A new data call fails. Check completed effects
-before retrying. Renaming the preamble invalidates an open write approval.
+before retrying. Renaming the script invalidates an open write approval.
 Deleting a missing key succeeds. A changed key fails with
 `PREAMBLE_DATA_CHANGED`. Changes to other keys do not block a write.
 
 Use keys of 1 to 128 UTF-8 bytes without control characters. Encoded JSON
 values may use 32 KiB each and 64 KiB together including keys. A block may
-load 128 KiB across selected groups that read data. If a preamble changed,
+load 128 KiB across selected groups that read data. If a script changed,
 its data is unreadable or its snapshot exceeds that limit, the block can still
-run code that does not access that preamble’s data. The same value types as
+run code that does not access that script’s data. The same value types as
 `chat_data` apply. The controller stores plain text in
-`preambles/<id>/data.json`. Editing or renaming a preamble preserves it.
-Deleting the preamble removes it. Export and import carry only code.
+`preambles/<id>/data.json`. Editing or renaming a script preserves it.
+Deleting the script removes it. Export and import carry only code.
 
 ## View and change stored data
 
-Open **Preambles** and choose the database button in the row of a script, or
-**Stored data** in its edit dialog. To change a key from text to JSON or back,
+In **Prompts & scripts**, choose **More actions > Script data** on the script’s row
+or open the **Data** tab in the editor. To change a key from text to JSON or back,
 delete it and add it again with the new type.
 
-## Preamble files
+## Catalog files
 
 Back up both `preambles.json` and the `preambles/` folder in the controller
-workspace while Garcon is stopped. Version 3 of the catalog records settings,
+workspace while Garcon is stopped. Version 5 of the catalog records settings,
 order, retired IDs and a SHA-256 hash for each body. Each ID has a folder
 containing either `content.txt` or `script.py` in UTF-8. Leave any `.new`
 files in place so Garcon can finish an interrupted save on restart.
@@ -245,11 +244,11 @@ the catalog revision even if Garcon cannot use it. If the combined text is too
 long, Garcon checks enabled entries in order and skips each one that does
 not fit. The editor keeps the text or Python source. Shorten it and save
 to use it immediately. You can also switch it off in the editor, or turn off
-other preambles and restart Garcon. Missing or invalid files leave the
-preamble's name reserved. The editor remembers whether the preamble was enabled before the error.
+other prompts and scripts and restart Garcon. Missing or invalid files leave the
+entry's alias reserved. The editor remembers whether the entry was enabled before the error.
 
 If Garcon cannot confirm a catalog write or flush the workspace directory,
-it leaves preamble changes locked until restart. Check the controller log
+it leaves prompt and script changes locked until restart. Check the controller log
 and fix the storage problem before restarting. After an interrupted change
 of kind, the previous file may remain. Garcon uses the kind in the catalog
 and leaves the other file for you to inspect.

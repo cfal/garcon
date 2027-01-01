@@ -8,6 +8,19 @@ use garcon_ledger::contracts::transcript_view_id;
 use super::*;
 
 #[test]
+fn start_preserves_the_selection_error_code_and_status() {
+    for (reference, code, status) in [
+        ("bad alias", ErrorCode::PREAMBLE_VALIDATION_FAILED, 400),
+        ("unknown", ErrorCode::PREAMBLE_NOT_FOUND, 404),
+    ] {
+        let error =
+            garcon_stores::preambles::store::resolve_selection_in(&[], reference).unwrap_err();
+        let refusal = selection_error(error);
+        assert_eq!((refusal.code, refusal.status), (code, status));
+    }
+}
+
+#[test]
 fn a_missing_settings_envelope_is_absent_from_replay_intent() {
     let input: ChatStartInput = decode::<StartChatCommandRequest>(&json!({
         "origin": "interactive",

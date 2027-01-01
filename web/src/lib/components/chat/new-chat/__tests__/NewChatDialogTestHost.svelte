@@ -14,7 +14,6 @@
 		setNotifications,
 		setPreambles,
 		setRemoteSettings,
-		setSnippets,
 		setTransientLayers,
 		setWorkspaceCoordinator,
 	} from '$lib/context';
@@ -26,7 +25,6 @@
 	import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
-	import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 
 	interface Props {
@@ -53,30 +51,31 @@
 	} as never);
 	setRemoteSettings(createRemoteSettingsStore());
 	setNotifications(createNotificationsStore());
+	const initialSnippetTemplate = untrack(() => snippetTemplate);
 	const preambles = new PreamblesStore();
-	preambles.applySnapshot({ revision: 0, preambles: [] });
+	preambles.applySnapshot({
+		revision: 1,
+		preambles: initialSnippetTemplate
+			? [
+					{
+						id: '00000000-0000-4000-8000-0000000000a2',
+						enabled: false,
+						title: 'Handoff prompt',
+						snippetShortName: 'handoff',
+						content: initialSnippetTemplate,
+						scope: { type: 'global' },
+						agentIds: [],
+						tagFilter: { mode: 'any', tags: [] },
+						createdAt: '2026-01-01T00:00:00.000Z',
+						updatedAt: '2026-01-01T00:00:00.000Z',
+					},
+				]
+			: [],
+	});
 	setPreambles(preambles);
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	setTransientLayers(transientLayers);
-	setSnippets(
-		createSnippetsStore({
-			get: async () => ({
-				revision: 0,
-				snippets: snippetTemplate
-					? [
-							{
-								id: 'snippet-handoff',
-								shortName: 'handoff',
-								template: snippetTemplate,
-								defaultArguments: '',
-								createdAt: '2026-01-01T00:00:00.000Z',
-								updatedAt: '2026-01-01T00:00:00.000Z',
-							},
-						]
-					: [],
-			}),
-		}),
-	);
+
 	const sessions = untrack(() => suppliedSessions ?? new ChatSessionsStore());
 	const createDraft = sessions.createDraft.bind(sessions);
 	sessions.createDraft = draft => {

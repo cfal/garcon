@@ -27,7 +27,6 @@ describe('chat list over the socket', () => {
 			preambleSelections: { publish: vi.fn() },
 			remoteSettings: { applySnapshot: vi.fn() },
 			scheduledPrompts: { refreshIfLoaded: vi.fn() },
-			snippets: { refreshIfLoaded: vi.fn() },
 			ticketsInvalidations: new TicketsInvalidationHub(),
 			chatSessions,
 			workflows: { invalidate },

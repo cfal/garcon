@@ -34,10 +34,6 @@ import {
   type ScheduledPromptsInvalidationReason,
 } from './scheduled-prompts';
 import {
-  isSnippetsInvalidationReason,
-  type SnippetsInvalidationReason,
-} from './snippets';
-import {
   isPreamblesInvalidationReason,
   type PreamblesInvalidationReason,
 } from './preambles';
@@ -390,11 +386,6 @@ export class ScheduledPromptsInvalidatedMessage {
   constructor(public reason: ScheduledPromptsInvalidationReason) {}
 }
 
-export class SnippetsInvalidatedMessage {
-  readonly type = 'snippets-invalidated' as const;
-  constructor(public reason: SnippetsInvalidationReason) {}
-}
-
 class PreamblesInvalidatedMessage {
   readonly type = 'preambles-invalidated' as const;
   constructor(public reason: PreamblesInvalidationReason) {}
@@ -487,7 +478,6 @@ export type ServerWsMessage =
   | ExecutorsChangedMessage
   | TranscriptSearchStatusMessage
   | ScheduledPromptsInvalidatedMessage
-  | SnippetsInvalidatedMessage
   | PreamblesInvalidatedMessage
   | ChatPreamblesInvalidatedMessage
   | ChatScriptPermissionsInvalidatedMessage
@@ -933,11 +923,6 @@ export function parseServerWsMessage(
     case 'scheduled-prompts-invalidated': {
       return isScheduledPromptsInvalidationReason(data.reason)
         ? new ScheduledPromptsInvalidatedMessage(data.reason)
-        : null;
-    }
-    case 'snippets-invalidated': {
-      return isSnippetsInvalidationReason(data.reason)
-        ? new SnippetsInvalidatedMessage(data.reason)
         : null;
     }
     case 'preambles-invalidated': {

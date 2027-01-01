@@ -1,5 +1,4 @@
 import { selectPreambleGroup } from './selection-projection.js';
-import { effectiveExecutorId } from '$shared/executors';
 import { ApiError } from '$lib/api/client.js';
 import {
 	getChatPreambleSelection,
@@ -60,8 +59,6 @@ export class ChatPreambleSelectionController {
 	projection = $state<PreambleSelectionProjection | null>(null);
 	baseRevision = $state(0);
 	baseTranscriptViewId = $state('');
-	canonicalProjectPath = $state('');
-	executorId = $state(effectiveExecutorId());
 	draftIds = $state<PreambleId[]>([]);
 	partialWarning = $state<ChatPreambleSelectionSavePartialWarning | null>(null);
 	conflict = $state<ChatPreambleSelectionConflict | null>(null);
@@ -70,7 +67,7 @@ export class ChatPreambleSelectionController {
 	#loadVersion = 0;
 	#saveVersion = 0;
 	#attemptedCatalogRevision: number | null = null;
-	#baseIds: PreambleId[] = [];
+	#baseIds = $state.raw<PreambleId[]>([]);
 	#pendingSave: PendingSave | null = null;
 	#deferredInvalidation: number | null = null;
 	#deferredReconnect = false;
@@ -87,6 +84,10 @@ export class ChatPreambleSelectionController {
 
 	get chatId(): string | null {
 		return this.#target?.chatId ?? null;
+	}
+
+	get baseIds(): readonly PreambleId[] {
+		return this.#baseIds;
 	}
 
 	get dirty(): boolean {
@@ -284,8 +285,6 @@ export class ChatPreambleSelectionController {
 	}
 
 	#applyProjection(snapshot: ChatPreambleSelectionTargetResponse): void {
-		this.canonicalProjectPath = snapshot.canonicalProjectPath;
-		this.executorId = effectiveExecutorId(snapshot.executorId);
 		this.projection = snapshot.projection;
 		this.projectionError = null;
 	}

@@ -41,6 +41,7 @@ export interface SnippetTrigger {
 	start: number;
 	end: number;
 	query: string;
+	words?: string;
 }
 
 export interface SnippetTriggerReplacement {

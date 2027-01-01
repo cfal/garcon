@@ -1,6 +1,6 @@
 ---
 title: "斜線指令參考"
-description: "查詢 Garcon 內建的斜線指令，涵蓋上下文、分叉、排程、重新命名、排序、標籤、引導與片段插入。"
+description: "查詢 Garcon 內建的斜線指令，涵蓋上下文、分叉、排程、重新命名、排序、標籤、引導與提示詞插入。"
 ---
 
 輸入框中的斜線指令由 Garcon 或選定的整合處理。它們不同於 [Garcon Script](/zh-tw/garcon-script/) 區塊，也不同於外部 CLI。
@@ -19,7 +19,7 @@ description: "查詢 Garcon 內建的斜線指令，涵蓋上下文、分叉、�
 | `/tag add <tag>...` 或 `/tag rm <tag>...` | 新增或移除一或多個以空白分隔的聊天標籤 |
 | `/steer <guidance>` | 在支援的地方引導目前的輪次 |
 | `/st <guidance>` | `/steer` 的別名 |
-| `/snippet <alias> [arguments]` 或 `/s <alias> [arguments]` | 依別名展開已儲存的片段，或依精確別名加入指令碼 |
+| `/s <alias> [arguments]` | 依別名插入提示詞，或依精確別名新增腳本 |
 
 選單會依能力和模式顯示內容。它也會列出探索到的代理程式指令和技能。名稱相符的內建指令優先於探索到的項目；選單中有出現某個項目，並不能證明每個執行環境都支援該操作。
 

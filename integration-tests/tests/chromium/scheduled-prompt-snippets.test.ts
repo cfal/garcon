@@ -1,3 +1,4 @@
+import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -9,10 +10,9 @@ import { Deferred } from '../../support/deferred.js';
 test('scheduled snippets support defaults, inline triggers, both targets, and mobile options', async () => {
   await withChromiumFixture('scheduled-prompt-snippets', async ({ page, integration }, phase) => {
     const { client } = integration;
-    await client.post('/api/v1/snippets', { expectedRevision: 0, snippet: {
-      shortName: 'daily-review', template: 'Review {{arguments}} in {{project_path}} for {{chat_id}}. Keep \\{{chat_id}} literal.',
-      defaultArguments: 'open pull requests',
-    } });
+    await addLibraryPrompt(client, 'daily-review',
+      'Review {{arguments}} in {{project_path}} for {{chat_id}}. Keep \\{{chat_id}} literal.',
+      'open pull requests');
     const chatId = integration.newChatId();
     const turn = await client.startDirectChat({ chatId, content: 'Synthetic scheduled review target.',
       projectPath: integration.executionDirs.project, agent: integration.directAgents.openAi });
@@ -57,14 +57,14 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await prompt.press('Control+Home');
     for (let i = 0; i < 7; i++) await prompt.press('ArrowRight');
     for (let i = 0; i < 8; i++) await prompt.press('Shift+ArrowRight');
-    await editor.getByRole('button', { name: 'Snippets', exact: true }).click();
-    let palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
+    await editor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
+    let palette = page.getByRole('dialog', { name: 'Add a prompt', exact: true });
     await palette.waitFor();
     await capture('snippet-picker');
     await palette.getByRole('option', { name: /daily-review/ }).click();
-    const args = page.getByRole('dialog', { name: 'Arguments for /snippet daily-review', exact: true });
+    const args = page.getByRole('dialog', { name: 'daily-review', exact: true });
     await browserExpect(args.getByRole('textbox', { name: 'Arguments', exact: true })).toHaveValue('open pull requests');
-    await args.getByRole('button', { name: 'Insert snippet', exact: true }).click();
+    await args.getByRole('button', { name: 'Add', exact: true }).click();
     await browserExpect(prompt).toHaveText(/Before Review open pull requests in .* for \{\{chat_id\}\}\. Keep \\\{\{chat_id\}\} literal\. after/);
     await browserExpect(prompt).toBeFocused();
     const newChatText = await prompt.innerText();
@@ -76,9 +76,9 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await prompt.press('Control+y');
     expect((await client.listChats()).sessions.length).toBe(1);
     phase('checking catalog editing preserves the scheduled draft');
-    await editor.getByRole('button', { name: 'Snippets', exact: true }).click();
-    await palette.getByRole('button', { name: 'Edit snippets', exact: true }).click();
-    const catalog = page.getByRole('dialog', { name: 'Snippets', exact: true });
+    await editor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
+    await palette.getByRole('button', { name: 'All prompts & scripts', exact: true }).click();
+    const catalog = page.getByRole('dialog', { name: 'Prompts & scripts', exact: true });
     await catalog.getByRole('button', { name: 'Close', exact: true }).click();
     await browserExpect(prompt).toHaveText(newChatText);
     await browserExpect(prompt).toBeFocused();
@@ -92,18 +92,18 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await editor.getByRole('tab', { name: 'Prompt' }).click();
     const existingPrompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
     await existingPrompt.fill(';;');
-    palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
+    palette = page.getByRole('dialog', { name: 'Add a prompt', exact: true });
     await palette.getByRole('combobox').fill('daily-review');
     await palette.getByRole('combobox').press('Enter');
     await args.getByRole('textbox', { name: 'Arguments', exact: true }).fill('recent changes');
     const releaseExpansion = new Deferred<void>();
     const expansionEntered = new Deferred<void>();
-    await page.route('**/api/v1/snippets/expand', async route => {
+    await page.route('**/api/v1/preambles/expand', async route => {
       expansionEntered.resolve(undefined);
       await releaseExpansion.promise;
       await route.continue();
     });
-    await args.getByRole('button', { name: 'Insert snippet', exact: true }).click();
+    await args.getByRole('button', { name: 'Add', exact: true }).click();
     try {
       await expansionEntered.promise;
       await browserExpect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
@@ -115,7 +115,7 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
       releaseExpansion.resolve(undefined);
     }
     await browserExpect(existingPrompt).toHaveText(`Review recent changes in ${integration.executionDirs.project} for {{chat_id}}. Keep \\{{chat_id}} literal.`);
-    await page.unroute('**/api/v1/snippets/expand');
+    await page.unroute('**/api/v1/preambles/expand');
     await editor.getByRole('tab', { name: 'Destination' }).click();
     await editor.getByText('Skip', { exact: true }).click();
     await editor.getByRole('tab', { name: 'Prompt' }).click();

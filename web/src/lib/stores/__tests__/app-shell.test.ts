@@ -17,14 +17,15 @@ describe('AppShellStore', () => {
 		expect(cancel).toHaveBeenCalledOnce();
 	});
 
-	it('keeps scheduled prompt drafts mounted while editing snippets and restores focus on return', async () => {
+	it('keeps scheduled prompt drafts mounted while editing prompts and restores focus on return', async () => {
 		const store = new AppShellStore();
 		store.openScheduledPrompts();
 		const returnFocus = vi.fn();
-		store.openSnippetsOverScheduledPrompts(returnFocus);
+		store.openPreamblesOverScheduledPrompts(returnFocus, 'entry');
+		expect(store.preambleEditId).toBe('entry');
 		expect(store.showScheduledPrompts).toBe(true);
-		expect(store.showSnippets).toBe(true);
-		store.closeSnippets();
+		expect(store.showPreambles).toBe(true);
+		store.closePreambles();
 		await Promise.resolve();
 		expect(store.showScheduledPrompts).toBe(true);
 		expect(returnFocus).toHaveBeenCalledOnce();
@@ -248,7 +249,7 @@ describe('AppShellStore', () => {
 			expect(store.permissionTarget).toBeNull();
 
 			store.openSettings('executors', { section: 'defaults' });
-			store.openSnippets();
+			store.openPreambles();
 			expect(store.permissionTarget).toBeNull();
 
 			store.openSettings('executors', { section: 'defaults' });
@@ -285,11 +286,11 @@ describe('AppShellStore', () => {
 
 			store.openSettings('executors');
 			store.setPermissionsDraftDirty(true);
-			store.openSnippets();
-			expect(store.showSnippets).toBe(false);
+			store.openPreambles();
+			expect(store.showPreambles).toBe(false);
 			expect(store.showSettings).toBe(true);
 			store.confirmSettingsDiscard(store.pendingSettingsDiscard!.id);
-			expect(store.showSnippets).toBe(true);
+			expect(store.showPreambles).toBe(true);
 			expect(store.showSettings).toBe(false);
 
 			store.openSettings('executors');
@@ -304,22 +305,19 @@ describe('AppShellStore', () => {
 			expect(store.showSettings).toBe(false);
 		});
 
-		it.each([
-			'openScheduledPrompts',
-			'openOnboardingWizard',
-			'openPreambles',
-			'openSnippets',
-		] as const)('%s closes settings', (open) => {
-			const store = new AppShellStore();
-			store.openSettings();
-			store[open]();
-			expect(store.showSettings).toBe(false);
-			store.openSettings();
-			expect(store.showScheduledPrompts).toBe(false);
-			expect(store.showOnboardingWizard).toBe(false);
-			expect(store.showPreambles).toBe(false);
-			expect(store.showSnippets).toBe(false);
-		});
+		it.each(['openScheduledPrompts', 'openOnboardingWizard', 'openPreambles'] as const)(
+			'%s closes settings',
+			(open) => {
+				const store = new AppShellStore();
+				store.openSettings();
+				store[open]();
+				expect(store.showSettings).toBe(false);
+				store.openSettings();
+				expect(store.showScheduledPrompts).toBe(false);
+				expect(store.showOnboardingWizard).toBe(false);
+				expect(store.showPreambles).toBe(false);
+			},
+		);
 	});
 
 	it('keeps the standalone editor through nested dialogs and dismisses only the current request', async () => {
@@ -328,8 +326,6 @@ describe('AppShellStore', () => {
 		const restore = vi.fn();
 		store.openScheduledPromptEditor(request, restore);
 		expect(store.showScheduledPrompts).toBe(false);
-		store.openSnippetsOverScheduledPrompts();
-		store.closeSnippets();
 		store.openPreamblesOverScheduledPrompts();
 		store.closePreambles();
 		expect(store.scheduledPromptEditor).toBe(request);
@@ -370,45 +366,12 @@ describe('AppShellStore', () => {
 		});
 	});
 
-	describe('snippets dialog', () => {
-		it('opens exclusively and returns focus after a user close', async () => {
-			const store = new AppShellStore();
-			const returnFocus = vi.fn();
-			store.openSettings('general');
-
-			store.openSnippets(returnFocus);
-
-			expect(store.showSnippets).toBe(true);
-			expect(store.showSettings).toBe(false);
-			expect(store.showScheduledPrompts).toBe(false);
-
-			store.closeSnippets();
-			expect(store.showSnippets).toBe(false);
-			expect(returnFocus).not.toHaveBeenCalled();
-			await Promise.resolve();
-			expect(returnFocus).toHaveBeenCalledTimes(1);
-		});
-
-		it('dismisses without restoring focus when another shell dialog opens', async () => {
-			const store = new AppShellStore();
-			const returnFocus = vi.fn();
-			store.openSnippets(returnFocus);
-
-			store.openScheduledPrompts();
-			await Promise.resolve();
-
-			expect(store.showSnippets).toBe(false);
-			expect(store.showScheduledPrompts).toBe(true);
-			expect(returnFocus).not.toHaveBeenCalled();
-		});
-	});
-
 	describe('onboarding wizard dialog', () => {
 		it('opens exclusively and closes other shell dialogs', async () => {
 			const store = new AppShellStore();
 			const returnFocus = vi.fn();
 			store.openSettings('general');
-			store.openSnippets(returnFocus);
+			store.openPreambles(returnFocus);
 
 			store.openOnboardingWizard();
 			await Promise.resolve();
@@ -416,7 +379,7 @@ describe('AppShellStore', () => {
 			expect(store.showOnboardingWizard).toBe(true);
 			expect(store.showSettings).toBe(false);
 			expect(store.showScheduledPrompts).toBe(false);
-			expect(store.showSnippets).toBe(false);
+			expect(store.showPreambles).toBe(false);
 			expect(returnFocus).not.toHaveBeenCalled();
 		});
 
@@ -430,7 +393,7 @@ describe('AppShellStore', () => {
 			expect(store.showSettings).toBe(true);
 		});
 
-		it('closes when scheduled prompts or snippets open', () => {
+		it('closes when scheduled prompts or prompts open', () => {
 			const store = new AppShellStore();
 			store.openOnboardingWizard();
 
@@ -440,10 +403,10 @@ describe('AppShellStore', () => {
 			expect(store.showScheduledPrompts).toBe(true);
 
 			store.openOnboardingWizard();
-			store.openSnippets();
+			store.openPreambles();
 
 			expect(store.showOnboardingWizard).toBe(false);
-			expect(store.showSnippets).toBe(true);
+			expect(store.showPreambles).toBe(true);
 		});
 
 		it('closes without touching settings tab state', () => {
@@ -469,12 +432,6 @@ describe('AppShellStore', () => {
 			expect(store.showOnboardingWizard).toBe(false);
 			expect(store.showSettings).toBe(false);
 			expect(store.showScheduledPrompts).toBe(false);
-			expect(store.showSnippets).toBe(false);
-
-			store.openSnippets();
-			expect(store.showPreambles).toBe(false);
-			expect(store.showSnippets).toBe(true);
-
 			store.openOnboardingWizard();
 			store.openPreambles();
 			expect(store.showOnboardingWizard).toBe(false);

@@ -10,7 +10,6 @@ function controlsRowProps(onShowWorkflows: () => void) {
 		onCreateChat: vi.fn(),
 		onShowScheduledPrompts: vi.fn(),
 		onShowPreambles: vi.fn(),
-		onShowSnippets: vi.fn(),
 		onShowWorkflows,
 		onShowUsage: vi.fn(),
 		onShowSettings: vi.fn(),

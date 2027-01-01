@@ -1,10 +1,10 @@
+import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { openComposerSnippets } from '../../support/composer-actions.js';
 import { expect, test } from "bun:test";
 import { expect as browserExpect, type Page } from "playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { authenticateChromiumContext, withChromiumFixture } from "../../support/chromium-fixture.js";
-import type { SnippetsSnapshot } from "../../../contract/snippets.js";
 
 const table =
   "| Check | Example |\n| --- | --- |\n| **Startup ready** | Resolve earlier work before submitting. |\n| **Current data** | Use the latest observation.<br>Keep context current. |\n| **Code** | `a  b` |";
@@ -362,16 +362,7 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
         await integration.client.waitForProcessing(chatId, false);
       }
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-      const snippets =
-        await integration.client.get<SnippetsSnapshot>("/api/v1/snippets");
-      await integration.client.post("/api/v1/snippets", {
-        expectedRevision: snippets.revision,
-        snippet: {
-          shortName: "review",
-          template: " appended snippet",
-          defaultArguments: "",
-        },
-      });
+      await addLibraryPrompt(integration.client, "review", " appended snippet");
       await page.goto(`${integration.garcon.baseUrl}/chat/${ids[0]}`);
       const textarea = page.getByPlaceholder("Reply...", { exact: true });
       const editor = page.getByRole("textbox", { name: "Formatted message" });
@@ -577,7 +568,7 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
           ),
         )
         .toBe(beforeSnippet.length);
-      await page.getByRole("option", { name: /^review/ }).click();
+      await page.getByRole("option", { name: /^(?:Prompt|Script) review/ }).click();
       await browserExpect(textarea).toHaveValue(
         beforeSnippet + " appended snippet",
       );
@@ -589,14 +580,14 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(editor.locator("strong")).toHaveText("context");
       await page.keyboard.type(" ;;");
       const palette = page.getByRole("dialog", {
-        name: "Insert Snippet",
+        name: "Add to message",
         exact: true,
       });
       await browserExpect(palette).toBeVisible();
       await browserExpect(editor).toHaveCount(0);
       await browserExpect(textarea).toHaveValue("**context** ;;");
       await page.keyboard.type("rev");
-      await palette.getByRole("option", { name: /^review/ }).click();
+      await palette.getByRole("option", { name: /^(?:Prompt|Script) review/ }).click();
       await browserExpect(textarea).toHaveValue(
         "**context**  appended snippet",
       );

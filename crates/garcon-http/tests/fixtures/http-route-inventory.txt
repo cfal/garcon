@@ -14,7 +14,6 @@ DELETE /api/v1/executors/:executorId
 DELETE /api/v1/preambles
 DELETE /api/v1/preambles/data
 DELETE /api/v1/scheduled-prompts
-DELETE /api/v1/snippets
 DELETE /api/v1/terminals
 GET /
 GET /_app/*
@@ -87,7 +86,6 @@ GET /api/v1/scheduled-prompts/summary
 GET /api/v1/script-permissions/executors/:executorId
 GET /api/v1/script-permissions/workspace
 GET /api/v1/shared
-GET /api/v1/snippets
 GET /api/v1/terminals
 GET /api/v1/tickets
 GET /api/v1/tickets/bootstrap
@@ -217,6 +215,7 @@ POST /api/v1/git/worktrees/create
 POST /api/v1/git/worktrees/remove
 POST /api/v1/preambles
 POST /api/v1/preambles/data
+POST /api/v1/preambles/expand
 POST /api/v1/preambles/preview
 POST /api/v1/preambles/selection-preview
 POST /api/v1/prompts/refine
@@ -226,8 +225,6 @@ POST /api/v1/scheduled-prompts/render
 POST /api/v1/scheduled-prompts/workflows
 POST /api/v1/scheduled-prompts/workflows/preview
 POST /api/v1/scheduled-prompts/workflows/update-preview
-POST /api/v1/snippets
-POST /api/v1/snippets/expand
 POST /api/v1/terminals
 POST /api/v1/tickets/mutate
 POST /api/v1/tickets/project-default
@@ -280,4 +277,3 @@ PUT /api/v1/scheduled-prompts/reorder
 PUT /api/v1/scheduled-prompts/workflows
 PUT /api/v1/script-permissions/executors/:executorId
 PUT /api/v1/script-permissions/workspace
-PUT /api/v1/snippets

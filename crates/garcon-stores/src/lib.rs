@@ -15,7 +15,6 @@ mod revisioned_catalog;
 pub mod scheduled_prompts;
 pub mod settings;
 pub mod shares;
-pub mod snippets;
 pub mod telegram_settings_store;
 pub mod tickets;
 pub mod workflows;

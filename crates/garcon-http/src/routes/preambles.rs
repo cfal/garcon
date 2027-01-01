@@ -8,18 +8,19 @@ use garcon_contract::{
     script_library::{Library, MAX_LIBRARY_BYTES},
 };
 use garcon_stores::preambles::{
-    errors::preamble_refusal,
+    errors::{PreambleDomainError, preamble_refusal},
     preview_library,
     service::PreambleService,
     store::{
         PreambleStore,
         data::{DataChange, changed, parse_value, write_uncertain},
+        find_reference,
     },
 };
 use http::{Method, StatusCode};
 use http_body_util::{LengthLimitError, Limited};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     compose_routes::RouteMap,
@@ -29,11 +30,92 @@ use crate::{
     route_error::RouteError,
 };
 
+fn library_row(entry: &garcon_contract::preambles::Preamble, list: bool) -> Value {
+    let field = |text: &str| {
+        if list {
+            text.chars().take(200).collect::<String>()
+        } else {
+            text.to_owned()
+        }
+    };
+    let def = &entry.definition;
+    let mut row = json!({
+        "id":entry.id,"title":def.title,"alias":def.snippet_short_name,
+        "automatic":def.enabled,"scope":def.scope,"agentIds":def.agent_ids,
+        "tagFilter":def.tag_filter,"builtIn":entry.built_in
+    });
+    if let Some(error) = def.script_error().or(def.text_error.as_deref()) {
+        row["error"] = json!(error);
+    }
+    if entry.is_script() {
+        let library = def.script.as_ref().and_then(|source| source.library().ok());
+        row["groups"] = json!(
+            library
+                .into_iter()
+                .flat_map(|lib| lib.groups.keys())
+                .collect::<Vec<_>>()
+        );
+        row["about"] = json!(field(
+            library
+                .and_then(|lib| lib.description.as_deref())
+                .unwrap_or_default()
+        ));
+    } else {
+        row["defaultArguments"] = json!(def.default_arguments.as_deref().map(field));
+        row["about"] = json!(field(
+            def.content.trim_start().lines().next().unwrap_or_default()
+        ));
+    }
+    row
+}
+
 pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
     let store = store.clone();
-    let get = Route::shared(RouteMetadata::default(), move |_, _| {
+    let get = Route::shared(RouteMetadata::default(), move |request, _| {
         let store = store.clone();
-        async move { Ok(json_response(StatusCode::OK, &store.snapshot())?) }
+        async move {
+            let catalog = store.snapshot();
+            let Some((key, name)) = request.query_pairs().next() else {
+                if let Some(reason) = store.read_only_reason() {
+                    let mut value = json!(catalog);
+                    value["readOnlyReason"] = reason.into();
+                    return Ok(json_response(StatusCode::OK, &value)?);
+                }
+                return Ok(json_response(StatusCode::OK, &catalog)?);
+            };
+            let value = match (key.as_ref(), name.as_ref()) {
+                ("view", resource @ ("scripts" | "prompts")) => {
+                    let mut items = catalog
+                        .preambles
+                        .iter()
+                        .filter(|entry| entry.is_script() == (resource == "scripts"))
+                        .collect::<Vec<_>>();
+                    items.sort_by_key(|entry| entry.built_in);
+                    let rows = items
+                        .into_iter()
+                        .map(|entry| library_row(entry, true))
+                        .collect::<Vec<_>>();
+                    json!({"revision":catalog.revision,(resource):rows})
+                }
+                ("id", name) => {
+                    let Some(entry) = find_reference(&catalog.preambles, name) else {
+                        return route_failure(PreambleDomainError::unknown_reference(name).into())
+                            .into_response();
+                    };
+                    let mut row = library_row(entry, false);
+                    row["revision"] = json!(catalog.revision);
+                    row["createdAt"] = json!(entry.created_at);
+                    row["updatedAt"] = json!(entry.updated_at);
+                    row["content"] = json!(entry.definition.content);
+                    if let Some(script) = &entry.definition.script {
+                        row["script"] = json!(script);
+                    }
+                    row
+                }
+                _ => return Ok(json_response(StatusCode::OK, &catalog)?),
+            };
+            Ok(json_response(StatusCode::OK, &value)?)
+        }
     });
     let preview = Route::new(
         RouteMetadata {
@@ -49,6 +131,38 @@ pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
             [(Method::POST, preview)].into(),
         ),
     ])
+}
+
+pub fn create_preamble_expansion_routes(
+    service: &Rc<PreambleService>,
+    get_chat: impl Fn(&str) -> Option<(String, garcon_js::OptionalNullable<String>)> + 'static,
+) -> RouteMap<Route> {
+    let service = service.clone();
+    let get_chat = Rc::new(get_chat);
+    let expand = Route::shared(
+        RouteMetadata {
+            no_store: true,
+            ..Default::default()
+        },
+        move |mut request, context| {
+            let service = service.clone();
+            let get_chat = get_chat.clone();
+            async move {
+                let input = request.read_json_body().await?;
+                match service
+                    .expand(input, context.forwarded_cli_origin(), get_chat.as_ref())
+                    .await
+                {
+                    Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
+                    Err(error) => route_failure(error.into()).into_response(),
+                }
+            }
+        },
+    );
+    RouteMap::from([(
+        "/api/v1/preambles/expand".into(),
+        [(Method::POST, expand)].into(),
+    )])
 }
 
 const PREVIEW_BODY_MAX_BYTES: usize = 6 * MAX_LIBRARY_BYTES + 1024;

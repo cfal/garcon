@@ -1,12 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type {
-  ExpandSnippetResponse,
-  Snippet,
-  SnippetsMutationResponse,
-  SnippetsSnapshot,
-} from '../../../contract/snippets.js';
+import type { ExpandPreambleResponse, PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -19,60 +14,27 @@ describe('snippet default arguments', () => {
       'snippet-default-arguments',
       async (fixture) => {
         const snippetsPath = join(fixture.dirs.workspace, 'snippets.json');
-        const migrated = JSON.parse(await readFile(snippetsPath, 'utf8')) as {
-          version: number;
-          revision: number;
-          snippets: Snippet[];
-        };
-        expect(migrated).toEqual({
-          version: 2,
-          revision: 7,
-          snippets: [
-            {
-              id: 'snippet-review',
-              shortName: 'review',
-              template: 'Review {{arguments}} in {{project_path}}',
-              defaultArguments: '',
-              createdAt,
-              updatedAt: createdAt,
-            },
-          ],
-        });
-        expect((await stat(snippetsPath)).mode & 0o777).toBe(0o600);
-
-        const initial = await fixture.client.get<SnippetsSnapshot>('/api/v1/snippets');
-        expect(initial).toEqual({ revision: 7, snippets: migrated.snippets });
-
-        expect(await rejectionOf(
-          fixture.client.post('/api/v1/snippets', {
-            expectedRevision: 7,
-            snippet: {
-              shortName: 'missing_default',
-              template: 'Missing default arguments',
-            },
-          }),
-        )).toMatchObject({
-          status: 400,
-          body: { errorCode: 'SNIPPET_VALIDATION_FAILED' },
-        });
-
-        const updated = await fixture.client.put<SnippetsMutationResponse>('/api/v1/snippets', {
-          expectedRevision: 7,
-          id: 'snippet-review',
-          snippet: {
-            shortName: 'review',
-            template: 'Review {{arguments}} in {{project_path}}',
-            defaultArguments: 'staged\nchanges',
+        const backup = await readFile(snippetsPath, 'utf8');
+        expect(JSON.parse(backup).version).toBe(1);
+        const initial = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+        const review = initial.preambles.find(entry => entry.snippetShortName === 'review');
+        if (!review) throw new Error('Missing imported prompt');
+        expect(review).toMatchObject({ title: 'review', enabled: false, createdAt });
+        expect(review.id).not.toBe('snippet-review');
+        const updated = await fixture.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+          expectedRevision: initial.revision,
+          id: review.id,
+          preamble: {
+            title: review.title, enabled: false, scope: review.scope,
+            snippetShortName: 'review', content: review.content, defaultArguments: 'staged\nchanges',
           },
         });
-        expect(updated.snapshot.revision).toBe(8);
-        expect(updated.snapshot.snippets[0]?.defaultArguments).toBe('staged\nchanges');
         const prospectiveChatId = fixture.newChatId();
 
-        const omitted = await fixture.client.post<ExpandSnippetResponse>(
-          '/api/v1/snippets/expand',
+        const omitted = await fixture.client.post<ExpandPreambleResponse>(
+          '/api/v1/preambles/expand',
           {
-            shortName: 'review',
+            id: 'review',
             arguments: { type: 'default' },
             context: {
               type: 'new-chat', executorId: fixture.client.executorId,
@@ -83,10 +45,10 @@ describe('snippet default arguments', () => {
         );
         expect(omitted.expandedText).toBe(`Review staged\nchanges in ${fixture.executionDirs.project}`);
 
-        const explicitEmpty = await fixture.client.post<ExpandSnippetResponse>(
-          '/api/v1/snippets/expand',
+        const explicitEmpty = await fixture.client.post<ExpandPreambleResponse>(
+          '/api/v1/preambles/expand',
           {
-            shortName: 'review',
+            id: 'review',
             arguments: { type: 'value', value: '' },
             context: {
               type: 'new-chat', executorId: fixture.client.executorId,
@@ -99,8 +61,8 @@ describe('snippet default arguments', () => {
 
         for (const argumentsInput of ['', { type: 'unknown' }]) {
           expect(await rejectionOf(
-            fixture.client.post('/api/v1/snippets/expand', {
-              shortName: 'review',
+            fixture.client.post('/api/v1/preambles/expand', {
+              id: 'review',
               arguments: argumentsInput,
               context: {
                 type: 'new-chat', executorId: fixture.client.executorId,
@@ -110,7 +72,7 @@ describe('snippet default arguments', () => {
             }),
           )).toMatchObject({
             status: 400,
-            body: { errorCode: 'SNIPPET_VALIDATION_FAILED' },
+            body: { errorCode: 'PREAMBLE_VALIDATION_FAILED' },
           });
         }
 
@@ -118,23 +80,23 @@ describe('snippet default arguments', () => {
           expect.objectContaining({ id: prospectiveChatId }),
         );
         expect(await rejectionOf(
-          fixture.client.post('/api/v1/snippets/expand', {
-            shortName: 'review',
+          fixture.client.post('/api/v1/preambles/expand', {
+            id: 'review',
             arguments: { type: 'default' },
             context: { type: 'project', projectPath: fixture.executionDirs.project },
           }),
         )).toMatchObject({
           status: 400,
-          body: { errorCode: 'SNIPPET_VALIDATION_FAILED' },
+          body: { errorCode: 'PREAMBLE_VALIDATION_FAILED' },
         });
 
         await fixture.restartGarcon();
-        const restarted = await fixture.client.get<SnippetsSnapshot>('/api/v1/snippets');
-        expect(restarted.revision).toBe(8);
-        expect(restarted.snippets[0]?.defaultArguments).toBe('staged\nchanges');
+        const restarted = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+        expect(restarted).toEqual(updated.snapshot);
+        expect(await readFile(snippetsPath, 'utf8')).toBe(backup);
         expect(
-          await fixture.client.post<ExpandSnippetResponse>('/api/v1/snippets/expand', {
-            shortName: 'review',
+          await fixture.client.post<ExpandPreambleResponse>('/api/v1/preambles/expand', {
+            id: 'review',
             arguments: { type: 'default' },
             context: {
               type: 'new-chat', executorId: fixture.client.executorId,

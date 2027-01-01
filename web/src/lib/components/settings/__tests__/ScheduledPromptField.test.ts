@@ -6,12 +6,10 @@ import { EditorView } from '@codemirror/view';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import ScheduledPromptField from '../../scheduled-prompts/ScheduledPromptText.svelte';
-import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 vi.mock('$lib/context', async (original) => ({
 	...(await original<typeof import('$lib/context')>()),
 	getThemeRuntime: () => ({ profile: getThemeProfile('phosphor-light') }),
-	getSnippets: () => createSnippetsStore(),
 	getPreambles: () => createPreamblesStore(),
 	getAppShell: () => ({}),
 	getLocalSettings: () => ({ snippetTrigger: ';;' }),
@@ -71,7 +69,7 @@ describe('ScheduledPromptField', () => {
 		});
 		renderField();
 		const tools = () =>
-			['Snippets', 'Insert variable'].map(
+			['Add a prompt', 'Insert variable'].map(
 				(name) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled,
 			);
 		expect(tools()).toEqual([true, true]);

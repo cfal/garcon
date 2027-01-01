@@ -38,8 +38,6 @@ impl InputPreambleSelection for Catalog {
                 revision: 1,
                 preambles: self.entries.borrow().clone(),
             },
-            &session.project_path,
-            session.executor_id.as_deref(),
         )
         .eligible
     }
@@ -63,6 +61,7 @@ fn preamble(id: &str, body: &str, enabled: bool) -> Preamble {
             enabled,
             title: body.into(),
             snippet_short_name: None,
+            default_arguments: None,
             content: body.into(),
             scope: PreambleScope::Global,
             agent_ids: vec![],
@@ -345,7 +344,7 @@ async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() 
         .run_until(async {
             let mut f = Fixture::new().await;
             let clock = ManualClock::new(0);
-            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None, Default::default())
+            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None)
                 .await
                 .unwrap();
             assert_eq!(store.revision(), 1);

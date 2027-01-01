@@ -185,7 +185,6 @@
 			pendingLeave ||
 			removing ||
 			appShell.showPreambles ||
-			appShell.showSnippets ||
 			editor?.writing() ||
 			locked?.writing()
 		)

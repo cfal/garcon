@@ -20,7 +20,6 @@
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import ChartSpline from '@lucide/svelte/icons/chart-spline';
-	import FileText from '@lucide/svelte/icons/file-text';
 	import Workflow from '@lucide/svelte/icons/workflow';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import SquareCheck from '@lucide/svelte/icons/square-check';
@@ -51,7 +50,6 @@
 		onApplySidebarMenuSearch?: (query: string) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
-		onShowSnippets: () => void;
 		onShowWorkflows: () => void;
 		onShowUsage: () => void;
 		onShowSettings: () => void;
@@ -74,7 +72,6 @@
 		onApplySidebarMenuSearch,
 		onShowScheduledPrompts,
 		onShowPreambles,
-		onShowSnippets,
 		onShowWorkflows,
 		onShowUsage,
 		onShowSettings,
@@ -220,12 +217,8 @@
 					{m.sidebar_actions_scheduled_prompts()}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowPreambles}>
-					<FileText class="h-3.5 w-3.5" />
-					{m.sidebar_actions_preambles()}
-				</DropdownMenuItem>
-				<DropdownMenuItem onclick={onShowSnippets}>
 					<Scissors class="h-3.5 w-3.5" />
-					{m.snippets_title()}
+					{m.sidebar_actions_preambles()}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowWorkflows}>
 					<Workflow class="h-3.5 w-3.5" />

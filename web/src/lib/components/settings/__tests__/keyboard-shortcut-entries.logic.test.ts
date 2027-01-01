@@ -68,10 +68,9 @@ describe('keyboard shortcut entries', () => {
 		);
 	});
 
-	it('documents both snippet command spellings', () => {
+	it('documents the library alias command', () => {
 		expect(SLASH_COMMANDS).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ command: '/snippet <alias> [arguments]' }),
 				expect.objectContaining({ command: '/s <alias> [arguments]' }),
 			]),
 		);

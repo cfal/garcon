@@ -41,6 +41,8 @@ workflow(name="Review a release note", inputs={"topic": "text"}, run=run)
 
 Cada llamada con `await` es un paso. `wf.ask` espera a una persona, y `wf.fork` inicia un chat nuevo desde el punto de control de una respuesta anterior.
 
+Usa **Insertar fragmento de Python** para añadir código en la posición del cursor. Puedes deshacer la inserción en un solo paso.
+
 1. Abre la pestaña **Simular**. En **Respuesta**, elige **Aprobar inmediatamente** y selecciona **Simular**. El escritor produce el borrador A. La revisión lo aprueba y el flujo de trabajo devuelve A.
 2. En el mismo borrador, elige **Solicitar cambios dos veces** y simula de nuevo. La primera solicitud bifurca el punto de control del borrador A con comentarios para producir B. La segunda bifurca el punto de control de B para producir C. La tercera revisión aprueba C.
 3. Elige **Inspeccionar el primer cambio** y expande **Comparar entradas y resultado**. Busca la primera revisión en la que cambió la decisión. En una ejecución en vivo, una persona aporta esa decisión y cualquier comentario solicitado.

@@ -2,7 +2,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { NamedPreamble } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import { SCRIPT_TAG_CLASSES, TEXT_PREAMBLE_TAG_CLASSES } from '$lib/utils/tag-colors.js';
+	import { SCRIPT_TAG_CLASSES } from '$lib/utils/tag-colors.js';
 	import PreambleKindIcon from '$lib/components/preambles/PreambleKindIcon.svelte';
 
 	export interface AttachedPreambleProblem {
@@ -12,14 +12,13 @@
 	}
 
 	interface Props {
-		preambles: readonly (NamedPreamble & { script: boolean })[];
-		label?: string;
+		preambles: readonly NamedPreamble[];
 		problem?: AttachedPreambleProblem | null;
 		disabled?: boolean;
 		onRemove: (id: string) => void;
 	}
 
-	let { preambles, label, problem = null, disabled = false, onRemove }: Props = $props();
+	let { preambles, problem = null, disabled = false, onRemove }: Props = $props();
 	let list = $state<HTMLElement | null>(null);
 
 	let shown = 0;
@@ -34,31 +33,25 @@
 <div aria-live="polite" aria-atomic="true" class="contents">
 	{#if preambles.length > 0}
 		<div
-			class={['flex min-w-0 gap-x-1.5 gap-y-1 px-4 pt-3', !label && 'flex-wrap items-center']}
+			class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-4 pt-3"
 			data-slot="attached-preambles"
 		>
-			{#if label}<span class="shrink-0 py-1 text-xs text-muted-foreground">{label}</span>{/if}
 			<div
 				bind:this={list}
 				data-slot="attached-preamble-list"
-				class={[
-					'-m-1 flex max-h-28 min-w-0 flex-wrap items-center gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain p-1 max-sm:max-h-22 sm:pointer-coarse:max-h-31',
-					label && 'flex-1',
-				]}
+				class="-m-1 flex max-h-28 min-w-0 flex-wrap items-center gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain p-1 max-sm:max-h-22 sm:pointer-coarse:max-h-31"
 			>
-				{#each preambles as { id, name, script } (id)}
+				{#each preambles as { id, name } (id)}
 					<span
 						data-slot="attached-preamble"
 						class={[
 							'inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-full border pl-2 pr-0.5 text-xs',
 							problem?.ids.includes(id)
 								? 'border-status-warning-border bg-status-warning/10 text-status-warning-muted-foreground'
-								: script
-									? SCRIPT_TAG_CLASSES
-									: TEXT_PREAMBLE_TAG_CLASSES,
+								: SCRIPT_TAG_CLASSES,
 						]}
 					>
-						<PreambleKindIcon {id} {script} class="mr-1 size-3.5 shrink-0" />
+						<PreambleKindIcon {id} script class="mr-1 size-3.5 shrink-0" />
 						<span class="max-w-48 truncate" title={name}>{name}</span>
 						<button
 							type="button"

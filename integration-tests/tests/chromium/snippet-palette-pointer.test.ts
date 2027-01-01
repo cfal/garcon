@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import type { Locator } from 'playwright';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 
@@ -15,13 +15,14 @@ async function settlePaletteLayout(palette: Locator): Promise<void> {
 test('a parked mouse cannot replace snippet selection during loading, opening, filtering, or keyboard scrolling', async () => {
   await withChromiumFixture('snippet-palette-pointer', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client } = integration;
-    let snapshot = await client.get<SnippetsSnapshot>('/api/v1/snippets');
+    let snapshot = await client.get<PreamblesSnapshot>('/api/v1/preambles');
     for (let index = 0; index < 16; index += 1) {
-      const response = await client.post<SnippetsMutationResponse>('/api/v1/snippets', {
+      const alias = `aa${String(index).padStart(2, '0')}`;
+      const response = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
         expectedRevision: snapshot.revision,
-        snippet: {
-          shortName: `aa${String(index).padStart(2, '0')}`,
-          template: `${index % 2 === 0 ? 'Review' : 'Summarize'} item ${index}`,
+        preamble: {
+          enabled: false, scope: { type: 'global' }, title: alias, snippetShortName: alias,
+          content: `${index % 2 === 0 ? 'Review' : 'Summarize'} item ${index}`,
           defaultArguments: '',
         },
       });
@@ -30,7 +31,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
 
     const catalogRequested = new Deferred<void>();
     const releaseCatalog = new Deferred<void>();
-    await page.route('**/api/v1/snippets', async (route) => {
+    await page.route('**/api/v1/preambles', async (route) => {
       catalogRequested.resolve(undefined);
       await releaseCatalog.promise;
       await route.continue();
@@ -45,8 +46,8 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
       const pathDismiss = page.locator('[data-slot="directory-browser-dismiss"]');
       if (await pathDismiss.isVisible()) await pathDismiss.click({ position: { x: 4, y: 4 } });
 
-      const palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
-      const search = palette.getByRole('combobox', { name: 'Search snippets' });
+      const palette = page.getByRole('dialog', { name: 'Add to message', exact: true });
+      const search = palette.getByRole('combobox', { name: 'Search' });
       const options = palette.getByRole('option');
       const items = options.filter({ hasText: /aa\d{2}/ });
       const assertActive = async (option: Locator) => {
@@ -64,7 +65,7 @@ test('a parked mouse cannot replace snippet selection during loading, opening, f
       phase('checking delayed catalog arrival under a parked pointer');
       await openFromKeyboard();
       await catalogRequested.promise;
-      await browserExpect(palette.getByText('Loading snippets...', { exact: true })).toBeVisible();
+      await browserExpect(palette.getByText('Loading prompts and scripts...', { exact: true })).toBeVisible();
       await settlePaletteLayout(palette);
       const parkedPointer = { x: 720, y: 450 };
       await page.mouse.move(parkedPointer.x, parkedPointer.y);

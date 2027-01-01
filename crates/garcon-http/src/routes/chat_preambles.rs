@@ -50,22 +50,22 @@ pub fn create_chat_preamble_routes(
 ) -> RouteMap<Route> {
     let get = {
         let service = service.clone();
-        Route::new(Default::default(), move |request, url, _| {
+        Route::shared(Default::default(), move |request, context| {
             let service = service.clone();
             async move {
                 let response: RouteResult = async {
-                    let id = query_value(&url, "chatId")
+                    let id = query_value(&request, "chatId")
                         .filter(|id| !id.is_empty())
                         .ok_or_else(|| {
                             DomainError::new_validation("chatId query parameter is required")
                         })?;
                     let id = ChatId::parse_str(&id).map_err(validation)?;
-                    let target = service
-                        .target(
-                            &id,
-                            TranscriptReadSignal::new(request.body().cancellation()),
-                        )
+                    let mut target = service
+                        .target(&id, TranscriptReadSignal::new(request.cancellation()))
                         .await?;
+                    if context.is_forwarded_cli() && !context.cli_has_workspace_read() {
+                        target.projection.eligible_preambles.clear();
+                    }
                     Ok(json_response(StatusCode::OK, &target)?)
                 }
                 .await;
@@ -138,12 +138,7 @@ pub fn create_chat_preamble_routes(
                     revision: 0,
                     ordered_preamble_ids,
                 };
-                let projection = project_preamble_selection(
-                    &selection,
-                    &catalog,
-                    &canonical_project_path,
-                    executor_id,
-                );
+                let projection = project_preamble_selection(&selection, &catalog);
                 Ok(json_response(
                     StatusCode::OK,
                     &PreambleSelectionPreviewResponse {
