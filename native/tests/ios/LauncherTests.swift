@@ -203,7 +203,7 @@ class LauncherTestCase: XCTestCase {
         hittable(button("Start steering"), "Start steering").tap()
         showsEventually("Steer on", problem: "The app did not switch steering on")
         _ = focus(field("Paste field"), "paste field")
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .control)
+        app.typeKey("\n", modifierFlags: .control)
         showsEventually("Steer checked", problem: "Ctrl+Enter did not reach the app as the steering chord")
         XCTAssertTrue(hasValue(input, copied) && shows("Pasted 1") && shows("Steered 1"),
                       "The steering press let a paste through")
