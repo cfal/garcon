@@ -23,6 +23,7 @@ Abre **Configuración > Aplicación > Atajos de teclado** para cambiar o desacti
 | Activar o desactivar la pantalla completa de la ventana | Ctrl+Shift+F |
 | Configuración | Primary+, |
 | Media página arriba / abajo | Ctrl+U / Ctrl+D |
+| Copiar / Pegar | Sin asignar |
 
 ## Editor de archivos {#file-editor}
 
@@ -47,3 +48,5 @@ En macOS, los valores predeterminados de retroceder y avanzar en archivos son Ct
 Selecciona una acción en Atajos de teclado y graba la combinación de teclas deseada. Las asignaciones requieren un modificador o una tecla de función; la escritura normal debe seguir disponible en los editores de texto. Inspecciona cualquier asignación desplazada antes de aceptar el cambio. Desactiva explícitamente una acción si su atajo del navegador te resulta más útil.
 
 Las preferencias pertenecen a este navegador. Otro navegador u otro dispositivo puede usar atajos distintos. La búsqueda de Configuración puede ayudar a localizar los controles de interfaz y de teclado sin cambiar los agentes ni la configuración de ejecución del servidor.
+
+**Copiar** y **Pegar** empiezan sin asignar. Cmd+C, Cmd+V, Ctrl+C y Ctrl+V siguen funcionando sea cual sea la asignación. Copiar copia la selección actual, también en el terminal. Pegar necesita la app de iPad o una página servida por HTTPS; cuando no hay ninguna de las dos, Configuración lo indica.
