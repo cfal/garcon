@@ -72,9 +72,9 @@
 			'bg-(color:--dialog-surface) data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed left-[var(--app-viewport-center-x,50%)] z-50 translate-x-[-50%] translate-y-[-50%] shadow-(--dialog-shadow) [animation-duration:200ms]',
 			layout === 'sheet'
 				? 'top-[var(--app-sheet-center-y,50%)] flex h-[var(--app-sheet-height,100dvh)] max-h-[var(--app-sheet-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0'
-				: 'top-[var(--app-viewport-center-y,50%)] grid max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(var(--app-width,100%)-2rem)] max-w-[calc(var(--app-width,100%)-2rem)] gap-4 rounded-(--dialog-radius) border p-6 overflow-x-hidden sm:max-w-lg',
+				: 'top-[var(--app-viewport-center-y,50%)] grid max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(var(--app-width,100%)-2rem)] max-w-[calc(var(--app-width,100%)-2rem)] gap-4 rounded-(--dialog-radius) border p-6 overflow-x-hidden sm:max-w-lg max-sm:[--app-viewport-center-y:var(--app-sheet-center-y)] max-sm:[--app-height:var(--app-modal-height)]',
 			layout === 'phone-sheet' &&
-				'w-[var(--app-width,100%)] max-w-none max-sm:top-[var(--app-sheet-center-y,50%)] max-sm:h-[var(--app-sheet-height,100dvh)] max-sm:max-h-[var(--app-sheet-height,100dvh)] max-sm:rounded-none',
+				'w-[var(--app-width,100%)] max-w-none max-sm:h-[var(--app-sheet-height,100dvh)] max-sm:max-h-[var(--app-sheet-height,100dvh)] max-sm:rounded-none',
 			className,
 		)}
 		{...restProps}
