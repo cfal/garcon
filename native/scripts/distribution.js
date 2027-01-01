@@ -10,7 +10,6 @@ export const targets = {
   'x86_64-pc-windows-msvc': { formats: ['nsis'], runtime: 'Build only; interaction unverified', blockers: ['Authenticode certificate and timestamping', 'Windows interaction qualification', 'Update policy'] },
   'aarch64-apple-darwin': { formats: ['dmg'], runtime: 'Build only; interaction unverified', blockers: ['Developer ID signing and notarization', 'macOS interaction qualification', 'Update policy'] },
   'x86_64-apple-darwin': { formats: ['dmg'], runtime: 'Build only; interaction unverified', blockers: ['Developer ID signing and notarization', 'macOS interaction qualification', 'Update policy'] },
-  android: { formats: ['apk'], runtime: 'Build-only launcher; connections disabled', blockers: ['Complete pre-load navigation guard', 'Stable keystore, alias, protected passwords, and pinned public signing-certificate SHA-256', 'Device workflow qualification and update policy', 'Store upload and mobile push are separate milestones'] },
   'ios-simulator': { formats: ['simulator'], runtime: 'Swift XCTest and launcher interactions on iPhone and iPad simulators', blockers: ['Operator-approved device signing and TestFlight workflow in native/IOS_RELEASE_PLAN.md', 'Physical device and TestFlight upgrade qualification', 'TestFlight/App Store upload and mobile push are separate milestones'] },
 };
 
@@ -28,24 +27,9 @@ export function checkContainer(format, head, tail) {
     appimage: () => starts([0x7f, 0x45, 0x4c, 0x46]) && head.subarray(8, 11).equals(Buffer.from([0x41, 0x49, 2])),
     nsis: () => starts('MZ'),
     dmg: () => tail.subarray(0, 4).equals(Buffer.from('koly')),
-    apk: () => starts([0x50, 0x4b, 3, 4]),
     simulator: () => starts([0x50, 0x4b, 3, 4]),
   }[format];
   if (!valid?.()) throw new Error(`Invalid ${format} container`);
-}
-
-export function apkSignerFingerprint(output) {
-  const lines = output.split(/\r?\n/);
-  const counts = lines.filter(line => line.startsWith('Number of signers:'));
-  const certificates = lines.filter(line => line.includes('certificate SHA-256 digest')
-    && !/^Source Stamp Signer: certificate SHA-256 digest: [a-fA-F0-9]{64}$/.test(line));
-  const fingerprint = certificates.length === 1
-    ? /^(?:V1|V2|V3\.0) Signer: certificate SHA-256 digest: ([a-fA-F0-9]{64})$/.exec(certificates[0])?.[1]
-    : undefined;
-  if (counts.length !== 1 || counts[0] !== 'Number of signers: 1' || !fingerprint) {
-    throw new Error(`Expected exactly one verified APK signer certificate. apksigner output:\n${output}`);
-  }
-  return fingerprint.toLowerCase();
 }
 
 export async function inspectArtifact(path, format) {
@@ -70,23 +54,6 @@ function command(args) {
   return result.stdout.toString();
 }
 
-function validateApk(path, version) {
-  const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
-  if (!sdk) throw new Error('ANDROID_HOME is required to verify APK metadata and its debug signature');
-  const buildTools = resolve(sdk, 'build-tools/37.0.0');
-  const fingerprint = apkSignerFingerprint(command([resolve(buildTools, 'apksigner'), 'verify', '--verbose', '--print-certs', path]));
-  const metadata = command([resolve(buildTools, 'aapt'), 'dump', 'badging', path]);
-  if (!metadata.includes("package: name='com.garconcode.garcon'") || !metadata.includes(`versionName='${version}'`)) {
-    throw new Error('APK identity/version mismatch');
-  }
-  if (!metadata.includes('application-debuggable')) throw new Error('Expected a debug APK, not a distribution build');
-  const entries = command(['unzip', '-Z1', path]).split('\n');
-  for (const abi of ['arm64-v8a', 'x86_64']) {
-    if (!entries.includes(`lib/${abi}/libgarcon_native.so`)) throw new Error(`APK missing ${abi} native host`);
-  }
-  return fingerprint;
-}
-
 export async function validateArtifacts(target) {
   releaseBlockers(target);
   const cargo = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'src-tauri/target');
@@ -94,9 +61,7 @@ export async function validateArtifacts(target) {
   const artifacts = [];
   for (const format of targets[target].formats) {
     let pattern;
-    if (format === 'apk') {
-      pattern = 'src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk';
-    } else if (format === 'simulator') {
+    if (format === 'simulator') {
       pattern = 'artifacts/Garcon-simulator.app.zip';
     } else {
       pattern = `${relative(root, cargo).replaceAll('\\', '/')}/${target}/release/bundle/${format}/*.${extensions[format]}`;
@@ -112,7 +77,6 @@ export async function validateArtifacts(target) {
       command(['dpkg-deb', '--contents', files[0]]);
     }
     if (format === 'dmg') command(['hdiutil', 'verify', files[0]]);
-    if (format === 'apk') artifact.signerCertificateSha256 = validateApk(files[0], version);
     if (format === 'simulator') {
       command(['unzip', '-t', files[0]]);
       const entries = command(['unzip', '-Z1', files[0]]).split('\n');
@@ -124,7 +88,7 @@ export async function validateArtifacts(target) {
   }
   const manifest = {
     schemaVersion: 1, target, version, distribution: 'preview-only', releaseAllowed: false,
-    signing: target === 'android' ? 'ephemeral-debug-key-not-stable' : 'unsigned-not-distribution-verified',
+    signing: 'unsigned-not-distribution-verified',
     runtimeGate: targets[target].runtime,
     runtimeResult: 'not-attested-by-artifact-validation',
     releaseBlockers: releaseBlockers(target), artifacts,

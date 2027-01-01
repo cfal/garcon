@@ -1,57 +1,98 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { readFile } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { resolve } from 'node:path';
-import { instrumentGradle, prepareAndroidTests } from '../scripts/prepare-android-tests.js';
+import { adb, checkSmokeLog, smokeUiNodes } from '../scripts/android-r8-smoke';
+import { androidAdaptiveIcon } from '../scripts/mobile-icons';
 
 const root = resolve(import.meta.dir, '..');
 const workflow = Bun.YAML.parse(await readFile(resolve(root, '../.github/workflows/native-app.yml'), 'utf8'));
 
-async function temporary(run) {
-  const parent = process.env.TMPDIR ?? resolve(homedir(), 'tmp');
-  await mkdir(parent, { recursive: true });
-  const path = await mkdtemp(resolve(parent, 'native-gate-'));
-  try { await run(path); } finally { await rm(path, { recursive: true, force: true }); }
-}
-
-test('Android instrumentation survives regeneration without changing the production host', async () => {
-  const source = 'plugins { id("com.android.application") }\nandroid { namespace = "com.garconcode.garcon" }\n';
-  expect(instrumentGradle(instrumentGradle(source))).toBe(instrumentGradle(source));
-  expect(() => instrumentGradle('android { namespace = "another.app" }')).toThrow('Unexpected generated Android project');
-  await temporary(async app => {
-    await writeFile(resolve(app, 'build.gradle.kts'), source);
-    await prepareAndroidTests(app);
-    await prepareAndroidTests(app);
-    expect(await readFile(resolve(app, 'build.gradle.kts'), 'utf8')).toBe(instrumentGradle(source));
-    for (const [from, to] of [
-      ['guard-tests.gradle.kts', 'guard-tests.gradle.kts'],
-      ['NavigationBoundaryTest.kt', 'src/androidTest/java/com/garconcode/garcon/NavigationBoundaryTest.kt'],
-    ]) {
-      expect(await readFile(resolve(app, to), 'utf8')).toBe(await readFile(resolve(root, 'android-tests', from), 'utf8'));
-    }
-  });
+test('Android CI passes the Gradle mirror to every Gradle invocation', async () => {
+  const { steps } = workflow.jobs.android;
+  const invocations = steps.map(step => step.run ?? step.with?.script ?? '').filter(script => script.includes('android/gradlew'));
+  expect(invocations.length).toBeGreaterThan(0);
+  for (const invocation of invocations) {
+    expect(invocation).toContain('--init-script "$GITHUB_WORKSPACE/native/scripts/android-ci.init.gradle"');
+  }
+  const expected = await readFile(resolve(root, 'scripts/android-ci.init.gradle'), 'utf8');
+  expect(expected).toContain('maven-central.storage-download.googleapis.com');
+  expect(expected).toContain('beforeSettings');
+  expect(expected).toContain('pluginManagement.repositories');
+  expect(expected).not.toMatch(/buildSrc|buildscript/);
 });
 
-test.skipIf(process.platform !== 'linux')('Android CI installs the Gradle mirror before building the APK', async () => {
-  const { defaults, steps } = workflow.jobs.android;
-  const script = 'scripts/android-ci.init.gradle';
-  const install = steps.findIndex(step => step.run?.includes(script));
-  expect(install).toBeGreaterThanOrEqual(0);
-  expect(install).toBeLessThan(steps.findIndex(step => step.run?.includes('tauri android build')));
+test('R8 UI parsing uses bare Compose tags and visible saved-server state', () => {
+  const initial = smokeUiNodes(`<hierarchy rotation="0">
+    <node resource-id="address" enabled="true" content-desc="" bounds="[10,20][110,60]" />
+    <node resource-id="connect" enabled="true" content-desc="" bounds="[20,80][120,140]" />
+  </hierarchy>`);
+  expect(initial.map(node => node.id)).toEqual(['address', 'connect']);
+  expect(initial.some(node => node.id.startsWith('row:'))).toBe(false);
+  expect(initial[0]).toMatchObject({ x: 60, y: 40, enabled: true });
+  const rounded = smokeUiNodes('<node resource-id="address" enabled="true" bounds="[0,0][5,5]" />');
+  expect(rounded[0]).toMatchObject({ x: 3, y: 3 });
+  const url = 'http://10.0.2.2:32123/mount/';
+  const returned = smokeUiNodes(`<hierarchy rotation="0">
+    <node resource-id="back" enabled="true" content-desc="Close" bounds="[0,0][48,48]" />
+    <node resource-id="row:${url}" enabled="true" content-desc="" bounds="[0,100][240,180]">
+      <node resource-id="" enabled="true" content-desc="Current server" bounds="[10,110][40,140]" />
+    </node>
+  </hierarchy>`);
+  expect(returned.some(node => node.id === 'back')).toBe(true);
+  expect(returned.some(node => node.id === 'row:' + url)).toBe(true);
+  expect(returned.some(node => node.description === 'Current server')).toBe(true);
+});
 
-  const cwd = resolve(root, '..', defaults.run['working-directory']);
-  const expected = await readFile(resolve(root, script), 'utf8');
-  await temporary(async home => {
-    for (const gradleUserHome of [undefined, resolve(home, 'custom')]) {
-      const result = Bun.spawnSync(['bash', '-ec', steps[install].run], {
-        cwd, env: { PATH: process.env.PATH, HOME: home, GRADLE_USER_HOME: gradleUserHome },
-      });
-      expect(result.exitCode, result.stderr.toString()).toBe(0);
-      const installed = resolve(gradleUserHome ?? resolve(home, '.gradle'), 'init.d/garcon-android.gradle');
-      expect(await readFile(installed, 'utf8')).toBe(expected);
-    }
+test('async adb leaves the Bun fixture responsive until the process exits', async () => {
+  let finish;
+  const child = {
+    stdout: new ReadableStream({ start(controller) { controller.enqueue('dump'); controller.close(); } }),
+    stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+    exited: new Promise(resolve => { finish = resolve; }),
+  };
+  const pending = adb(['shell', 'uiautomator', 'dump'], args => {
+    expect(args).toEqual(['adb', 'shell', 'uiautomator', 'dump']);
+    return child;
   });
+  const fixture = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('served') });
+  const socket = createConnection({ host: '127.0.0.1', port: fixture.port });
+  try {
+    socket.end('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+    let response = '';
+    for await (const chunk of socket) response += chunk;
+    expect(response).toContain('served');
+    finish(0);
+    expect((await pending).toString()).toBe('dump');
+  } finally {
+    finish(0);
+    socket.destroy();
+    await fixture.stop(true);
+  }
+});
+
+test('async adb rejects a failed process', async () => {
+  const child = {
+    stdout: new ReadableStream({ start(controller) { controller.close(); } }),
+    stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+    exited: Promise.resolve(1),
+  };
+  await expect(adb(['logcat', '-d'], () => child)).rejects.toThrow('Failed running adb');
+});
+
+test('R8 log gate rejects crashes and linkage failures', () => {
+  checkSmokeLog('I/Garcon: page loaded\nD/WebView: request finished');
+  for (const marker of ['FATAL EXCEPTION', 'NoClassDefFoundError', 'NoSuchMethodError',
+    'ClassNotFoundException', 'UnsatisfiedLinkError', 'Fatal signal']) {
+    expect(() => checkSmokeLog(`E/AndroidRuntime: ${marker}: synthetic`)).toThrow(marker);
+  }
+});
+test('Android adaptive icons keep one v26 resource with a monochrome layer', () => {
+  expect(androidAdaptiveIcon.path).toBe('mipmap-anydpi-v26/ic_launcher.xml');
+  expect([...androidAdaptiveIcon.xml.matchAll(/<(background|foreground|monochrome)\b/g)].map(match => match[1]))
+    .toEqual(['background', 'foreground', 'monochrome']);
+  expect(androidAdaptiveIcon.xml).toContain('<monochrome android:drawable="@mipmap/ic_launcher_monochrome" />');
 });
 
 const androidRoot = resolve(root, 'android');
@@ -70,13 +111,16 @@ test('Android core runs without platform URL or Android types and sources are co
   const core = new Set();
   for (const path of ['gradlew', ...files.scanSync({ cwd: androidRoot })]) {
     const relative = path.replaceAll('\\', '/');
+    if (relative.split('/').some(dir => dir === '.gradle' || dir === '.kotlin')) continue;
     if (relative === 'local.properties' || relative.startsWith('app/build/') || relative.startsWith('build/')) continue;
     const source = await readFile(resolve(androidRoot, path), 'utf8');
-    expect(source, path).not.toMatch(/<!--|\/\*|^\s*(?:#(?!\!)|@?rem\s|::)|(?:^|\s)\/\//im);
-    if (/\/(policy|store)\/.*\.kt$|\/session\/ConnectionState\.kt$/.test(relative)) {
+    expect(source, path).not.toMatch(/tauri/i);
+    const code = source.replace(/"(?:\\.|[^"\\])*"/g, '');
+    expect(code, path).not.toMatch(/<!--|\/\*|^\s*(?:#(?!\!)|@?rem\s|::)|(?:^|\s)\/\//im);
+    if (/\/(policy|store)\/.*\.kt$|\/(?:session\/(?:ConnectionState|AcceptTypes)|chooser\/ChooserModel)\.kt$/.test(relative)) {
       core.add(relative.split('/').at(-2));
       expect(source, path).not.toMatch(/\b(?:android|java\.net)\./);
     }
   }
-  expect([...core].sort()).toEqual(['policy', 'session', 'store']);
+  expect([...core].sort()).toEqual(['chooser', 'policy', 'session', 'store']);
 });

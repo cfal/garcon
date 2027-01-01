@@ -29,7 +29,8 @@ class Deployment private constructor(val url: CanonicalUrl) {
             require('@' !in authority && '?' !in rest && '#' !in rest) { EXTRAS }
             val host = CanonicalUrl.normalizeAuthority(scheme, authority)
                 ?: throw IllegalArgumentException(if (authority.startsWith('[') || ':' in authority &&
-                    authority.substringAfterLast(':').toIntOrNull() !in 0..65535) INCOMPLETE else INVALID)
+                    (authority.substringAfterLast(':').startsWith('0') ||
+                        authority.substringAfterLast(':').toIntOrNull() !in 1..65535)) INCOMPLETE else INVALID)
             val path = rest.drop(authority.length)
             require("//" !in path && path.none { it !in '!'..'~' || it in "\"<>`{}^" }) { MOUNT }
             val canonical = "$scheme://$host" + path + if (path.endsWith('/')) "" else "/"

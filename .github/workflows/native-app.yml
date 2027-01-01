@@ -145,12 +145,20 @@ jobs:
           path: native/artifacts/
           if-no-files-found: ignore
 
-  android-kotlin:
-    name: Android Kotlin core
+  android:
+    name: Android Kotlin app and safety regressions
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: native
+    env:
+      GRADLE_OPTS: -Dorg.gradle.workers.max=1
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -160,63 +168,16 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK and Build Tools
         run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
-      - name: Use Google's Maven Central mirror
-        run: install -Dm644 native/scripts/android-ci.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/garcon-android.gradle"
-      - name: Test Kotlin core and build unsigned APK and AAB
-        run: native/android/gradlew -p native/android --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease
-
-  android:
-    name: Android build-only APK and safety regressions
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: native
-    env:
-      GRADLE_OPTS: -Dorg.gradle.workers.max=1 -Dorg.gradle.daemon=false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-      - name: Install pinned Android SDK and NDK
-        run: |
-          sdkmanager 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;29.0.13846066'
-          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/src-tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Build launcher and icons
-        run: bun run build
-      - name: Generate Android project
-        run: bun run tauri android init --ci --skip-targets-install
-      - name: Use Google's Maven Central mirror for Android builds
-        run: install -Dm644 scripts/android-ci.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/garcon-android.gradle"
-      - name: Build Android APK
-        run: bun run tauri android build --ci --debug --apk --target aarch64 --target x86_64
-      - name: Prepare tracked Android safety tests
-        run: bun run test:android:prepare
-      - name: Compile Android safety tests against the built host
-        run: src-tauri/gen/android/gradlew -p src-tauri/gen/android :app:assembleUniversalDebugAndroidTest -x :app:rustBuildUniversalDebug --no-daemon --max-workers=1
+      - name: Test, lint and build Android app
+        run: android/gradlew -p android --no-daemon --init-script "$GITHUB_WORKSPACE/native/scripts/android-ci.init.gradle" :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify unsigned release APK and AAB
+        run: bun scripts/verify-android-release.ts
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-garcon-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Android fail-closed and callback-gap regressions
+      - name: Android instrumentation and R8 connection
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -226,16 +187,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: native
-          script: src-tauri/gen/android/gradlew -p src-tauri/gen/android :app:connectedUniversalDebugAndroidTest -x :app:rustBuildUniversalDebug --no-daemon --max-workers=1
-      - name: Validate build-only APK
-        run: bun run distribution preview android
+          script: adb shell settings put global hide_error_dialogs 1 && adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS && android/gradlew -p android --no-daemon --init-script "$GITHUB_WORKSPACE/native/scripts/android-ci.init.gradle" :app:connectedDebugAndroidTest && bun scripts/android-r8-smoke.ts
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: native-android-debug
-          path: |
-            native/src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
-            native/artifacts/distribution-android.json
+          path: native/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - name: Upload Android safety diagnostics
         if: always()
@@ -243,8 +200,8 @@ jobs:
         with:
           name: native-android-safety
           path: |
-            native/src-tauri/gen/android/app/build/reports/androidTests/
-            native/src-tauri/gen/android/app/build/outputs/androidTest-results/
+            native/android/app/build/reports/
+            native/android/app/build/outputs/androidTest-results/
           if-no-files-found: ignore
 
   ios:

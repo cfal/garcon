@@ -7,7 +7,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const workflow = Bun.YAML.parse(read('../../.github/workflows/native-app.yml'));
 
 const previewJobs = Object.entries(workflow.jobs)
-  .filter(([id]) => !['ios-device', 'ios-upgrade', 'android-kotlin'].includes(id))
+  .filter(([id]) => !['ios-device', 'ios-upgrade'].includes(id))
   .map(([, job]) => job);
 
 test('iOS simulator jobs use macOS 15 and device archives use Xcode 27 without Rust', () => {
@@ -61,12 +61,32 @@ test('iOS simulator smoke is gated on the archive and precedes validation and up
   expect(steps[index('Upload simulator app')].with['if-no-files-found']).toBe('error');
 });
 
-test('standalone Android validates Kotlin and both release formats without native tooling or uploads', () => {
-  const job = workflow.jobs['android-kotlin'];
+test('Android verifies both formats and exercises debug and minified hosts before upload', () => {
+  const job = workflow.jobs.android;
   expect(job['runs-on']).toBe('ubuntu-24.04');
-  expect(job['continue-on-error']).toBeUndefined();
-  expect(job.steps.at(-1).run).toBe('native/android/gradlew -p native/android --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease');
-  expect(JSON.stringify(job)).not.toMatch(/rust|cargo|ndk|tauri|upload-artifact/i);
+  expect(JSON.stringify(job)).not.toMatch(/rust|cargo|ndk|tauri|bun run build/i);
+  const steps = job.steps.map(step => step.run ?? step.with?.script ?? '');
+  const buildIndex = steps.findIndex(step => step.includes(':app:testDebugUnitTest'));
+  const build = steps[buildIndex];
+  let previous = -1;
+  for (const task of [':app:testDebugUnitTest', ':app:lintRelease', ':app:assembleRelease', ':app:bundleRelease',
+    ':app:assembleDebug', ':app:assembleDebugAndroidTest']) {
+    const index = build.indexOf(task);
+    expect(index, task).toBeGreaterThan(previous);
+    previous = index;
+  }
+  expect(build.split(':app:')).toHaveLength(7);
+  const verify = steps.findIndex(step => step === 'bun scripts/verify-android-release.ts');
+  const emulator = job.steps.findIndex(step => step.uses === 'reactivecircus/android-emulator-runner@v2');
+  expect(buildIndex).toBeGreaterThan(steps.findIndex(step => step.includes('platforms;android-37.0')));
+  expect(verify).toBeGreaterThan(buildIndex);
+  expect(emulator).toBeGreaterThan(verify);
+  const device = job.steps[emulator].with.script;
+  expect(device.indexOf(':app:connectedDebugAndroidTest')).toBeGreaterThan(-1);
+  expect(device.indexOf('bun scripts/android-r8-smoke.ts')).toBeGreaterThan(device.indexOf(':app:connectedDebugAndroidTest'));
+  expect(steps.some(step => step.includes('distribution preview android'))).toBe(false);
+  expect(steps.some(step => step.includes('bun install'))).toBe(false);
+  expect(job.steps.find(step => step.name === 'Upload debug APK').with.path).toBe('native/android/app/build/outputs/apk/debug/*.apk');
 });
 
 test('Linux desktop CI lints the native host after building launcher assets', () => {
@@ -96,13 +116,6 @@ test('CI builds all five platform families without distribution secrets', () => 
     expect(trigger.paths).not.toContain('codemagic.yaml');
     expect(trigger.paths).toContain('docs/brand/garcon-jade.svg');
   }
-  const android = workflow.jobs.android.steps.find(step => step.name === 'Build Android APK');
-  const androidSetup = workflow.jobs.android.steps.find(step => step.uses === 'android-actions/setup-android@v3');
-  expect(androidSetup.with.packages).toBe('platform-tools');
-  const androidSdk = workflow.jobs.android.steps.find(step => step.name === 'Install pinned Android SDK and NDK');
-  expect(androidSdk.run).toContain("'platforms;android-37.0'");
-  expect(android.run).toContain('--debug --apk');
-  expect(android.run).toContain('--target aarch64 --target x86_64');
   const ios = workflow.jobs.ios.steps.find(step => step.name === 'Build unsigned simulator app');
   expect(ios.run).toContain('ios/build/App');
   expect(ios.run).toContain('CODE_SIGNING_ALLOWED=NO');
@@ -150,7 +163,7 @@ ${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile }
 });
 
 test('mobile safety and artifact gates precede uploads without signing secrets', () => {
-  for (const job of previewJobs) {
+  for (const job of previewJobs.filter(job => job !== workflow.jobs.android)) {
     const steps = job.steps;
     const upload = steps.findIndex(step => step.uses === 'actions/upload-artifact@v4');
     const validate = steps.findIndex(step => step.run?.includes('distribution preview'));
@@ -159,7 +172,6 @@ test('mobile safety and artifact gates precede uploads without signing secrets',
   }
   const android = workflow.jobs.android.steps;
   expect(android.find(step => step.name === 'Upload debug APK').with.name).toBe('native-android-debug');
-  expect(android.find(step => step.name === 'Android fail-closed and callback-gap regressions').with.script).toContain('connectedUniversalDebugAndroidTest');
-  expect(android.find(step => step.name === 'Prepare tracked Android safety tests').run).toContain('test:android:prepare');
+  expect(android.find(step => step.if === 'always()').with.name).toBe('native-android-safety');
   expect(workflow.jobs.ios.steps.find(step => step.name === 'Run Swift and launcher tests in isolated simulators').run).toContain('test:ios-launch');
 });

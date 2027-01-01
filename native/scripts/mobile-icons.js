@@ -8,6 +8,16 @@ const root = resolve(import.meta.dir, '..');
 const densities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'];
 const scales = [1, 1.5, 2, 3, 4];
 
+export const androidAdaptiveIcon = {
+  path: 'mipmap-anydpi-v26/ic_launcher.xml',
+  xml: `<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/white" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
+`,
+};
+
 async function save(path, data) {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, data);
@@ -71,14 +81,7 @@ async function androidIcons(output, master, temp) {
       await save(resolve(res, 'mipmap-' + densities[index], name + '.png'), image);
     }
   }
-  for (const api of [26, 33]) {
-    const monochrome = api === 33 ? '    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />\n' : '';
-    await save(resolve(res, 'mipmap-anydpi-v' + api, 'ic_launcher.xml'), `<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@android:color/white" />
-    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-${monochrome}</adaptive-icon>
-`);
-  }
+  await save(resolve(res, androidAdaptiveIcon.path), androidAdaptiveIcon.xml);
 }
 
 export async function generateMobileIcons(platform, output = root) {

@@ -35,17 +35,21 @@ class PolicyVectorTest {
     private fun vectors() = JSONObject(requireNotNull(javaClass.getResourceAsStream("/policy-vectors.json"))
         .bufferedReader().use { it.readText() })
 
+    private fun JSONObject.string(key: String) = get(key) as String
+
     private fun JSONObject.keySetCompat(): Set<String> = keys().asSequence().toSet()
 
     private fun JSONArray.toListCompat(): List<Any?> = List(length()) { get(it) }
 
-    @Test fun sharedContract() {
-        val root = vectors()
+    @Test fun sharedContract() = verify(vectors())
+
+    private fun verify(root: JSONObject) {
         assertEquals(1, root.get("schema"))
         assertEquals(sections.keys + setOf("schema", "limits"), root.keySetCompat())
         val limits = root.getJSONObject("limits")
         assertEquals(setOf("origins", "scenes", "nameCharacters", "externalUrlBytes", "launchGateMs",
             "pointerRects", "suppressMenuMs"), limits.keySetCompat())
+        assertTrue(limits.keySetCompat().all { limits.opt(it) is Int })
         assertEquals(SavedSelection.MAX_ORIGINS, limits.get("origins"))
         assertEquals(SavedSelection.MAX_NAME, limits.get("nameCharacters"))
         assertEquals(CanonicalUrl.MAX_BYTES, limits.get("externalUrlBytes"))
@@ -58,47 +62,53 @@ class PolicyVectorTest {
             var count = 0
             for (index in 0 until cases.length()) {
                 val row = cases.getJSONObject(index)
-                val id = row.getString("id")
+                val id = row.opt("id") as? String ?: ""
                 runCatching {
                     require(id.isNotBlank() && ids.add(id)) { "Invalid or duplicate id" }
-                    val rowKeys = row.keySetCompat()
-                    require(keys.containsAll(rowKeys)) { "Unexpected fields: " + (rowKeys - keys.toSet()) }
+                    require(keys.containsAll(row.keySetCompat())) { "Unexpected fields: " + (row.keySetCompat() - keys.toSet()) }
                     if (row.has("only")) {
                         val only = row.getJSONArray("only").toListCompat()
                         require(only.isNotEmpty() && only.all { it in listOf("rust", "swift", "kotlin") })
-                        require(row.getString("reason").isNotBlank())
+                        require(only.distinct().size == only.size)
                         if ("kotlin" !in only) return@runCatching
                     }
                     count++
                     if (row.has("error")) {
                         val failure = assertThrows(IllegalArgumentException::class.java) { runCase(section, row) }
-                        assertEquals(errors.getValue(row.getString("error")), failure.message)
+                        assertEquals(errors.getValue(row.string("error")), failure.message)
                     } else runCase(section, row)
                 }.onFailure { failures.add("$section/$id: $it") }
             }
-            println("$section: $count")
             if (count == 0) failures.add("$section ran no cases")
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
     private fun runCase(section: String, row: JSONObject) {
-        fun url(key: String) = CanonicalUrl.parse(row.getString(key))
-        fun deployment() = Deployment.parse(row.getString("deployment"))
+        fun url(key: String) = CanonicalUrl.parse(row.string(key))
+        fun deployment() = Deployment.parse(row.string("deployment"))
         when (section) {
             "deployment" -> {
-                val actual = Deployment.parse(row.getString("input")).url.text
-                assertEquals(row.getString("url"), actual)
+                val actual = Deployment.parse(row.string("input")).url.text
+                assertEquals(row.string("url"), actual)
             }
             "allows" -> assertEquals(row.get("allow"), url("url")?.let(deployment()::allows) == true)
             "navigation" -> {
+                val frame = row.opt("frame")
+                require(frame == null || frame == "main" || frame == "subframe")
+                val method = row.opt("method")
+                require(method == null || method is String)
+                val gesture = row.opt("gesture")
+                require(gesture == null || gesture is Boolean)
+                val redirect = row.opt("redirect")
+                require(redirect == null || redirect is Boolean)
                 val action = NavigationPolicy.decide(if (row.isNull("deployment")) null else deployment(),
-                    NavigationTarget.parse(row.getString("url")), row.optString("frame", "main") == "main",
-                    row.optString("method", "GET"), row.optBoolean("redirect"), row.optBoolean("gesture", true))
-                assertEquals(row.getString("action"), action.name.lowercase())
+                    NavigationTarget.parse(row.string("url")), frame != "subframe",
+                    method as? String ?: "GET", redirect == true, gesture != false)
+                assertEquals(row.string("action"), action.name.lowercase())
             }
             "external" -> {
-                val raw = row.getString("target")
+                val raw = row.string("target")
                 val target = CanonicalUrl.parse(if (row.has("limitOffset"))
                     raw.padEnd(CanonicalUrl.MAX_BYTES + row.getInt("limitOffset"), 'x') else raw)
                 val source = url("source")
@@ -116,23 +126,24 @@ class PolicyVectorTest {
                 })
             }
             "serverName" -> {
-                val actual = SavedSelection.serverName(row.getString("input"))
+                val actual = SavedSelection.serverName(row.string("input"))
                 assertEquals(row.get("name"), actual ?: JSONObject.NULL)
             }
             "backgroundColor" -> assertEquals(row.optJSONArray("rgb")?.toListCompat(),
-                NavigationPolicy.parseBackgroundColor(row.getString("input")))
+                NavigationPolicy.parseBackgroundColor(row.string("input")))
             "savedSelection" -> {
-                val raw = if (row.has("raw")) row.getString("raw") else row.getJSONObject("json").apply {
-                    if (row.optBoolean("fillOrigins")) repeat(SavedSelection.MAX_ORIGINS) {
+                val raw = if (row.has("raw")) row.string("raw") else JSONObject(row.getJSONObject("json").toString()).apply {
+                    if (row.opt("fillOrigins") == true) repeat(SavedSelection.MAX_ORIGINS) {
                         getJSONObject("mounts").put("https://s$it.test", "/")
                     }
                 }.toString()
                 var saved = SavedSelection.decode(raw)
-                if (row.has("select")) saved = saved.select(Deployment.parse(row.getString("select")), null)
+                if (row.has("select")) saved = saved.select(Deployment.parse(row.string("select")), null)
                 assertEquals(row.get("lastUrl"), saved.lastUrl ?: JSONObject.NULL)
                 assertEquals(row.getJSONArray("recents").toListCompat(), saved.recents)
             }
             else -> error("Unknown section")
         }
     }
+
 }

@@ -31,8 +31,7 @@ data class SavedSelection(
 
     fun encode() = SelectionJson.encode(this)
 
-    fun select(deployment: Deployment, input: String?): SavedSelection {
-        val name = serverName(input)
+    private fun admit(deployment: Deployment) {
         val origin = deployment.origin
         val mount = mounts[origin]
         require(mount == null || mount == deployment.mount) {
@@ -41,9 +40,28 @@ data class SavedSelection(
         require(mount != null || mounts.size < MAX_ORIGINS) {
             "The server-origin limit has been reached. Clear the app's data before adding another origin."
         }
+    }
+
+    fun select(deployment: Deployment, input: String?): SavedSelection {
+        val name = serverName(input)
+        admit(deployment)
         val url = deployment.url.text
-        return SavedSelection(url, mounts + (origin to deployment.mount), listOf(url) + recents.filterNot { it == url },
+        return SavedSelection(url, mounts + (deployment.origin to deployment.mount), listOf(url) + recents.filterNot { it == url },
             if (name == null) names - url else names + (url to name))
+    }
+
+    fun edit(originalUrl: String, deployment: Deployment, input: String?): SavedSelection {
+        val index = recents.indexOf(originalUrl)
+        require(index >= 0) { "This server is no longer saved." }
+        val url = deployment.url.text
+        require(url == originalUrl || url !in recents) { "This server is already saved." }
+        val name = serverName(input)
+        admit(deployment)
+        val updatedNames = names - originalUrl - url
+        return copy(lastUrl = if (lastUrl == originalUrl) url else lastUrl,
+            mounts = mounts + (deployment.origin to deployment.mount),
+            recents = recents.toMutableList().also { it[index] = url },
+            names = if (name == null) updatedNames else updatedNames + (url to name))
     }
 
     fun removeRecent(url: String): SavedSelection {

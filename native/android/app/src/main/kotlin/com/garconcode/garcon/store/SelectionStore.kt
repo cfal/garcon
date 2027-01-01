@@ -5,7 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 
-class SelectionStore(private val dataDir: File) {
+class SelectionStore(dataDir: File) {
     private val file = File(dataDir, "servers.json")
     private val temporary = File(dataDir, "servers.json.new")
 
@@ -25,10 +25,10 @@ class SelectionStore(private val dataDir: File) {
         error("Unable to read saved server settings.")
     }
 
-    @Synchronized
     fun select(deployment: Deployment, name: String?) = persist(saved.select(deployment, name))
 
-    @Synchronized
+    fun edit(originalUrl: String, deployment: Deployment, name: String?) = persist(saved.edit(originalUrl, deployment, name))
+
     fun removeRecent(url: String) = persist(saved.removeRecent(url))
 
     private fun persist(next: SavedSelection): SavedSelection {
@@ -42,7 +42,7 @@ class SelectionStore(private val dataDir: File) {
                 it.write(bytes)
                 it.fd.sync()
             }
-            check(temporary.renameTo(file)) { "Unable to publish server settings." }
+            check(temporary.renameTo(file)) { "Unable to save server settings." }
         } catch (_: IOException) {
             error("Unable to save server settings.")
         } finally {
