@@ -106,14 +106,13 @@ class GarconRule : ExternalResource() {
     fun scrollToRow(url: String) {
         val row = node("row:$url")
         repeat(15) {
-            val found = row.exists()
-            device.swipe(device.displayWidth / 2, device.displayHeight * 70 / 100,
-                device.displayWidth / 2, device.displayHeight * 35 / 100, 40)
-            if (found) {
-                SystemClock.sleep(1_000)
+            if (row.exists()) {
                 stableBounds(row)
                 return
             }
+            device.swipe(device.displayWidth / 2, device.displayHeight * 70 / 100,
+                device.displayWidth / 2, device.displayHeight * 35 / 100, 40)
+            SystemClock.sleep(1_000)
         }
         fail("Row not found after 15 swipes: $url")
     }
