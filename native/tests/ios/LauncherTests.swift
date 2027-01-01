@@ -75,23 +75,26 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    private func pageRequests() async -> Int {
-        guard let url = URL(string: requestsURL) else { return 0 }
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return 0 }
-        return Int(String(decoding: data, as: UTF8.self)) ?? 0
+    private func pageRequests(above count: Int) -> Int? {
+        var requests: Int?
+        _ = poll(patience) {
+            guard let url = URL(string: requestsURL), let text = try? String(contentsOf: url, encoding: .utf8),
+                  let current = Int(text), current > count else { return false }
+            requests = current
+            return true
+        }
+        return requests
     }
 
     @MainActor
-    func startPage(_ start: () -> Void) async {
-        let before = await pageRequests()
+    func startPage(_ start: () -> Void) {
+        let before = pageRequests(above: -1)
+        XCTAssertNotNil(before, "The test server does not answer")
         start()
-        let deadline = Date().addingTimeInterval(patience)
-        while Date() < deadline {
-            if await pageRequests() > before { return }
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        print("No page request within \(Int(patience)) seconds")
+        let started = Date()
+        let requested = pageRequests(above: before ?? 0) != nil
+        let seconds = Int(Date().timeIntervalSince(started))
+        print(requested ? "Page requested after \(seconds) s" : "::warning::No page request within \(seconds) s")
     }
 
     @MainActor
@@ -209,7 +212,7 @@ final class LauncherTests: LauncherTestCase {
     }
 
     @MainActor
-    func testLauncher() async {
+    func testLauncher() {
         continueAfterFailure = false
         app.launch()
         XCTAssertTrue(visibleEnabled(field("Server URL")))
@@ -224,13 +227,13 @@ final class LauncherTests: LauncherTestCase {
         XCTAssertTrue(app.staticTexts["Enter a complete HTTP or HTTPS server URL."].waitForExistence(timeout: patience))
         enterInitialURL(fixtureURL)
         XCTAssertTrue(connect.isEnabled)
-        await startPage { hittable(button("Connect"), "Connect").tap() }
+        startPage { hittable(button("Connect"), "Connect").tap() }
         XCTAssertTrue(loads(button("Reload fixture"), row: "127.0.0.1"))
         hittable(button("Reload fixture"), "Reload fixture").tap()
         XCTAssertTrue(loads(button("Return from reload"), row: "127.0.0.1"))
         XCTAssertTrue(visibleEnabled(button("Return from reload")))
         app.terminate()
-        await startPage { app.launch() }
+        startPage { app.launch() }
         let guide = app.links.matching(NSPredicate(format: "label == %@", "External guide"))
         XCTAssertTrue(loads(guide, row: "127.0.0.1"))
         hittable(guide, "External guide").tap()
@@ -288,7 +291,7 @@ final class LauncherTests: LauncherTestCase {
         rotate(to: .landscapeLeft, settling: "Add Server")
         XCTAssertTrue(visibleEnabled(button("Add Server")))
         rotate(to: .portrait, settling: "Add Server")
-        await startPage { hittable(row("Synthetic"), "Synthetic").tap() }
+        startPage { hittable(row("Synthetic"), "Synthetic").tap() }
         XCTAssertTrue(loads(button("Restored fixture"), row: "Synthetic"))
         expectPage("Restored fixture")
         app.terminate()

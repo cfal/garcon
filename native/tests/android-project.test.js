@@ -78,7 +78,7 @@ const fakeAdbChild = (exitCode, stdout = '', stderr = '') => ({
   exited: Promise.resolve(exitCode),
 });
 
-test('async adb rejects a failed process with command, exit code and stderr', async () => {
+test('async adb does not repeat a failed input command and names it without the typed address', async () => {
   let calls = 0;
   let message = '';
   try {
@@ -97,23 +97,15 @@ test('async adb rejects a failed process with command, exit code and stderr', as
   expect(calls).toBe(1);
 });
 
-test('async adb does not retry input commands', async () => {
-  let calls = 0;
-  await expect(adb(['shell', 'input', 'tap', '10', '20'], () => {
-    calls++;
-    return fakeAdbChild(1, '', 'offline');
-  })).rejects.toThrow('Failed running adb');
-  expect(calls).toBe(1);
-});
-
-test('async adb logcat read succeeds on the second read', async () => {
+test('async adb logcat read succeeds on the second read and keeps what the first one showed', async () => {
   let calls = 0;
   const output = await adb(['logcat', '-d'], () => {
     calls++;
-    return calls === 1 ? fakeAdbChild(1, '', 'transient error') : fakeAdbChild(0, 'log line');
+    return calls === 1 ? fakeAdbChild(1, 'FATAL EXCEPTION: main\n', 'transient error') : fakeAdbChild(0, 'log line');
   });
   expect(calls).toBe(2);
-  expect(output.toString()).toBe('log line');
+  expect(output.toString()).toBe('FATAL EXCEPTION: main\nlog line');
+  expect(() => checkSmokeLog(output.toString())).toThrow('FATAL EXCEPTION');
 });
 
 test('async adb logcat read fails after the third read with the last error', async () => {
