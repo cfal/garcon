@@ -51,7 +51,7 @@ Both resume commands need an in-scope chat, **Chat metadata** and **Read transcr
 
 | Task | Commands |
 | --- | --- |
-| Catalogs | `list agents`, `list models`, `list providers`, prompt or script discovery |
+| Catalogs | `list agents`, `list models`, `list providers`, text or script snippet discovery |
 | Execution | `start`, `start-async`, `resume`, `resume-async`, `fork`, `fork-async`, `wait`, `status`, `stop` |
 | Context | `chats`, `search`, `read`, `export`, `handoff`, `lookup-native-session` |
 | Organization | Rename, tag, archive and metadata operations described in CLI help |

@@ -163,32 +163,14 @@ fn format_message(
         }
         ChatMessage::Error(_) => role("Error"),
         ChatMessage::Notice(_) => {
+            if let Some(notice) =
+                crate::transcript_export::values::preambles(s(wire, "type"), wire.get("detail"))
+            {
+                return (notice.label().into(), notice.titles());
+            }
             let mut label = "Notice".to_owned();
             suffix(&mut label, " \u{2014} ", s(wire, "title"));
-            let detail = &wire["detail"];
-            let mut body = text();
-            if let Some(preambles) = detail["preambles"].as_array() {
-                let titles = preambles
-                    .iter()
-                    .map(|p| s(p, "title"))
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                match s(detail, "type") {
-                    "preamble-application" => body = format!("Preambles applied: {titles}"),
-                    "preamble-selection-changed" => {
-                        body = format!(
-                            "Preambles updated: {}",
-                            if preambles.is_empty() {
-                                "None applicable"
-                            } else {
-                                &titles
-                            }
-                        )
-                    }
-                    _ => (),
-                }
-            }
-            (label, body)
+            (label, text())
         }
         ChatMessage::PermissionRequest(request) => {
             let (kind, requested) = tool(&request.requested_tool, &wire["requestedTool"]);

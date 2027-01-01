@@ -57,8 +57,8 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await prompt.press('Control+Home');
     for (let i = 0; i < 7; i++) await prompt.press('ArrowRight');
     for (let i = 0; i < 8; i++) await prompt.press('Shift+ArrowRight');
-    await editor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
-    let palette = page.getByRole('dialog', { name: 'Add a prompt', exact: true });
+    await editor.getByRole('button', { name: 'Add a snippet', exact: true }).click();
+    let palette = page.getByRole('dialog', { name: 'Add a snippet', exact: true });
     await palette.waitFor();
     await capture('snippet-picker');
     await palette.getByRole('option', { name: /daily-review/ }).click();
@@ -76,9 +76,9 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await prompt.press('Control+y');
     expect((await client.listChats()).sessions.length).toBe(1);
     phase('checking catalog editing preserves the scheduled draft');
-    await editor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
-    await palette.getByRole('button', { name: 'All prompts & scripts', exact: true }).click();
-    const catalog = page.getByRole('dialog', { name: 'Prompts & scripts', exact: true });
+    await editor.getByRole('button', { name: 'Add a snippet', exact: true }).click();
+    await palette.getByRole('button', { name: 'All snippets', exact: true }).click();
+    const catalog = page.getByRole('dialog', { name: 'Snippets', exact: true });
     await catalog.getByRole('button', { name: 'Close', exact: true }).click();
     await browserExpect(prompt).toHaveText(newChatText);
     await browserExpect(prompt).toBeFocused();
@@ -92,7 +92,7 @@ test('scheduled snippets support defaults, inline triggers, both targets, and mo
     await editor.getByRole('tab', { name: 'Prompt' }).click();
     const existingPrompt = editor.getByRole('textbox', { name: 'Prompt', exact: true });
     await existingPrompt.fill(';;');
-    palette = page.getByRole('dialog', { name: 'Add a prompt', exact: true });
+    palette = page.getByRole('dialog', { name: 'Add a snippet', exact: true });
     await palette.getByRole('combobox').fill('daily-review');
     await palette.getByRole('combobox').press('Enter');
     await args.getByRole('textbox', { name: 'Arguments', exact: true }).fill('recent changes');

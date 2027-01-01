@@ -17,7 +17,7 @@ Garcon sigue el idioma de tu navegador y usa inglés cuando no tiene una traducc
 
 Cambiar una preferencia de Aplicación en tu equipo portátil no configura un teléfono ni otro perfil de navegador. Borrar los datos del sitio puede eliminar estas preferencias y los borradores locales de recuperación.
 
-Usa el engranaje de cualquier editor de archivos, flujos de trabajo, prompts, scripts o prompts programados para cambiar el tamaño de letra y el modo Vim en todos los editores. Los prompts y los prompts programados comparten los ajustes de salto de línea (activado por defecto) y números de línea (desactivados por defecto). Los scripts de Python usan los ajustes de código.
+Usa el engranaje de cualquier editor de archivos, flujos de trabajo, fragmentos de texto, fragmentos de script o prompts programados para cambiar el tamaño de letra y el modo Vim en todos los editores. Los fragmentos de texto y los prompts programados comparten los ajustes de salto de línea (activado por defecto) y números de línea (desactivados por defecto). Los fragmentos de script de Python usan los ajustes de código.
 
 ## Servidor {#server}
 
@@ -33,7 +33,7 @@ Usa el engranaje de cualquier editor de archivos, flujos de trabajo, prompts, sc
 | Ejecutores | Conexiones de equipos, disponibilidad y [reglas de Script y CLI](/es/permissions/#script-rules) para cada equipo y para ejecutores nuevos |
 | Navegador | Valores predeterminados y reglas por sitio para el acceso de agentes, las subidas y las descargas en pestañas del navegador del ejecutor |
 
-Abre **Más acciones** en la barra lateral para acceder a **Prompts y scripts** y **Prompts programados**.
+Abre **Más acciones** en la barra lateral para acceder a **Fragmentos** y **Prompts programados**.
 
 ## Ubicación de la generación {#generation-placement}
 

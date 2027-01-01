@@ -90,8 +90,8 @@ describe('Lightpanda preambles', () => {
       );
 
       await app.clickButton('More actions');
-      await app.waitForMenuItemEnabled('Prompts & scripts');
-      await app.clickMenuItem('Prompts & scripts');
+      await app.waitForMenuItemEnabled('Snippets');
+      await app.clickMenuItem('Snippets');
       await newMarkdownPreamble(fixture, app, 'Global UI rules', 'SYNTHETIC_GLOBAL_UI_BODY');
       await openPreambleSettings(fixture);
       await savePreamble(app);
@@ -231,8 +231,8 @@ describe('Lightpanda preambles', () => {
       });
 
       await app.clickButton('More actions');
-      await app.waitForMenuItemEnabled('Prompts & scripts');
-      await app.clickMenuItem('Prompts & scripts');
+      await app.waitForMenuItemEnabled('Snippets');
+      await app.clickMenuItem('Snippets');
       await app.waitForText('Global UI rules');
       await app.waitForButtonEnabled('Edit Global UI rules');
       await app.clickButton('Edit Global UI rules');

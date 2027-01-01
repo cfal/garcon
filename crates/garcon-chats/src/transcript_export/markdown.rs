@@ -76,7 +76,27 @@ fn append_entry(output: &mut String, entry: Entry) {
     }
     output.push_str("\n\n");
     if let Some(text) = &entry.text {
-        if entry.literal {
+        if entry.preambles.is_some() {
+            let line = single_line(text);
+            let line = line.trim_start();
+            let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+            for (index, c) in line.char_indices() {
+                if r"\`*_{}[]()!|>~<&".contains(c)
+                    || (index == 0 && "#+-=".contains(c))
+                    || (c == '.'
+                        && (1..=9).contains(&digits)
+                        && index == digits
+                        && line[index + 1..]
+                            .chars()
+                            .next()
+                            .is_none_or(char::is_whitespace))
+                {
+                    output.push('\\');
+                }
+                output.push(c);
+            }
+            output.push('\n');
+        } else if entry.literal {
             append_fence(output, text, "text");
         } else {
             let _ = writeln!(output, "{text}");

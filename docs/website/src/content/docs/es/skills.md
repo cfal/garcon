@@ -19,7 +19,7 @@ El instalador enlaza las skills en `~/.claude/skills`, `~/.codex/skills`, `~/.ag
 
 Ejecuta `./unlink.sh` desde el checkout para eliminar únicamente los enlaces simbólicos que apunten de vuelta a él. Instalar en el controlador no instala las skills en los ejecutores remotos; repite la instalación donde se ejecutan realmente los agentes.
 
-Garcon incluye scripts para Captain, los especialistas de Amp, agentes independientes, tareas delegadas, mensajes, programaciones, tickets, equipos gestionados y flujos de trabajo. Para trabajo dentro de un chat de Garcon, prefiere seleccionar el [prompt o script](/es/prompts-and-scripts/) correspondiente; no necesita la instalación de la skill complementaria. Usa este paquete para flujos de trabajo basados en la CLI y para skills que Garcon aún no incluye como prompts y scripts.
+Garcon incluye scripts para Captain, los especialistas de Amp, agentes independientes, tareas delegadas, mensajes, programaciones, tickets, equipos gestionados y flujos de trabajo. Para trabajo dentro de un chat de Garcon, prefiere seleccionar el [fragmento de texto o de script](/es/snippets/) correspondiente; no necesita la instalación de la skill complementaria. Usa este paquete para flujos de trabajo basados en la CLI y para skills que Garcon aún no incluye como fragmentos.
 
 ## Elegir un flujo de trabajo {#choose-a-workflow}
 
@@ -41,8 +41,8 @@ Comprueba las [reglas de Script y los permisos de CLI de los ejecutores](/es/per
 
 Las skills usan valores exactos del catálogo en vivo y devuelven chats, mensajes o resultados visibles. No conceden el modo “Omitir permisos”, no sincronizan archivos ni garantizan un trabajo correcto. Inspecciona cada resultado y el diff real.
 
-## Skills frente a prompts y scripts {#skills-versus-prompts-and-scripts}
+## Skills frente a fragmentos {#skills-versus-snippets}
 
-Los [prompts y scripts](/es/prompts-and-scripts/) pueden aportar instrucciones o funciones de Python para un chat. Una skill también puede requerir archivos locales o lanzadores en el ejecutor.
+Los [fragmentos](/es/snippets/) pueden aportar instrucciones o funciones de Python para un chat. Una skill también puede requerir archivos locales o lanzadores en el ejecutor.
 
 Comprueba la skill instalada con los controles actuales de [comandos de agentes](/es/agent-commands/) antes de usar ejemplos antiguos de XML.

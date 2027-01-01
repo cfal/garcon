@@ -11,13 +11,13 @@ Escribe `/` en el editor de mensajes de una conversación para ver los comandos 
 
 <h2 id="composer">Entrada del editor de mensajes</h2>
 
-El texto normal del chat se convierte en un prompt o se une a la cola cuando el agente está ocupado. Los archivos adjuntos y las menciones de archivos añaden contexto. Los prompts insertan texto editable.
+El texto normal del chat se convierte en un prompt o se une a la cola cuando el agente está ocupado. Los archivos adjuntos y las menciones de archivos añaden contexto. Los fragmentos insertan texto editable.
 
 En un [chat de Shell o Notes](/es/shell/#literal-input) guardado, el editor de mensajes gestiona `/rename`, `/move`, `/tag`, `/in`, `/fork` sin texto adicional y `/clear` con confirmación. Los espacios en blanco iniciales omiten estas acciones. Shell aún puede ejecutar la entrada. **`/in` puede programar un comando sin supervisión.** Revisa los [Prompts programados](/es/schedules/#delayed-shell-commands-and-notes) para ver el trabajo pendiente.
 
 <h2 id="skills">Skills e instrucciones reutilizables</h2>
 
-[Garcon Skills](/es/skills/) enseña a los agentes cómo usar las interfaces de coordinación visibles. Los [prompts y scripts](/es/prompts-and-scripts/) añaden instrucciones reutilizables al contexto del chat. Instalar una skill no activa comandos del servidor, no concede acceso al espacio de trabajo ni inicia un especialista por sí sola.
+[Garcon Skills](/es/skills/) enseña a los agentes cómo usar las interfaces de coordinación visibles. Los [fragmentos](/es/snippets/) añaden instrucciones reutilizables al contexto del chat. Instalar una skill no activa comandos del servidor, no concede acceso al espacio de trabajo ni inicia un especialista por sí sola.
 
 <h2 id="agent-commands">Comandos escritos por agentes</h2>
 

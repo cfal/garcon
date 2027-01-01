@@ -52,11 +52,12 @@ export function matchesPreambleFilter(preamble: Preamble, query: string): boolea
 export function filterPreambles(preambles: readonly Preamble[], query: string) {
 	const matches = preambles.filter((entry) => matchesPreambleFilter(entry, query));
 	const automatic = matches.filter((entry) => entry.enabled);
+	const builtin = matches.filter((entry) => entry.builtIn === true);
 	const all = matches.sort((a, b) => Number(!!a.builtIn) - Number(!!b.builtIn));
 	const script: Preamble[] = [];
 	const prompt: Preamble[] = [];
 	for (const entry of all) {
 		(isScriptPreamble(entry) ? script : prompt).push(entry);
 	}
-	return { all, prompt, script, automatic };
+	return { all, builtin, prompt, script, automatic };
 }

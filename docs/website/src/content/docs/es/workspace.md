@@ -50,7 +50,7 @@ Para tareas detalladas, continúa con los [controles del chat](/es/chats/), la [
 <p id="first-chat"><a href="/es/getting-started/#start-your-first-chat">Iniciar un primer chat</a> con un proyecto y un modelo explícitos.</p>
 <p id="control"><a href="/es/queues-and-steering/">Controlar los turnos en vivo</a>: encolar, redirigir, pausar y detener.</p>
 <p id="organize"><a href="/es/boards/">Tableros de chats</a>, <a href="/es/canvases/">Lienzo</a> y <a href="/es/chat-map/">Mapa de chats</a> organizan aspectos distintos del trabajo.</p>
-<p id="context"><a href="/es/prompts-and-scripts/">Prompts y scripts</a> y <a href="/es/executors/handoffs/">bifurcaciones y traspasos</a> gestionan el contexto.</p>
+<p id="context"><a href="/es/snippets/">Fragmentos</a> y <a href="/es/executors/handoffs/">bifurcaciones y traspasos</a> gestionan el contexto.</p>
 <p id="search"><a href="/es/search/">Encontrar chats</a> mediante filtros y búsqueda en transcripciones.</p>
 <p id="review"><a href="/es/git/">Revisar cambios de Git</a> y <a href="/es/pull-requests/">explorar pull requests</a>.</p>
 <p id="shortcuts"><a href="/es/keyboard-shortcuts/">Atajos de teclado</a> que se configuran por navegador.</p>

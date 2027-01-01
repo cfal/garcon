@@ -217,8 +217,8 @@ describe('Lightpanda per-chat preambles', () => {
       }).then((response) => response.snapshot);
 
       await app.clickButton('Window actions');
-      await app.waitForMenuItemEnabled('Prompts & scripts in this chat');
-      await app.clickMenuItem('Prompts & scripts in this chat');
+      await app.waitForMenuItemEnabled('Automatic snippets');
+      await app.clickMenuItem('Automatic snippets');
 
       await fixture.page.waitForFunction(
         () => document.querySelector('[data-slot="chat-preamble-selection-save"]') !== null,

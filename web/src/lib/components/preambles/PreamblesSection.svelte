@@ -66,7 +66,8 @@
 		(
 			[
 				{ value: 'all', label: m.sidebar_select_all() },
-				{ value: 'prompt', label: m.preambles_prompts() },
+				{ value: 'builtin', label: m.preambles_built_in_badge() },
+				{ value: 'prompt', label: m.preambles_text() },
 				{ value: 'script', label: m.preambles_scripts() },
 				{ value: 'automatic', label: m.preambles_new_chats() },
 			] as const
@@ -364,10 +365,9 @@
 					</DropdownMenuContent></DropdownMenu
 				>
 			</Dialog.Header>
-			<div
-				class="shrink-0 max-sm:[&_[role=radiogroup]_label]:px-1 max-sm:[&_[role=radiogroup]_label]:flex-auto"
-			>
+			<div class="shrink-0">
 				<LibraryFilter
+					compact
 					bind:query
 					bind:filter
 					label={m.preambles_filter_label()}
@@ -387,11 +387,12 @@
 			{/if}
 			<LibraryTable
 				bodySlot="preambles-scroll-body"
-				columns="[--columns:minmax(0,1fr)_4.25rem_1.5rem] sm:[--columns:minmax(0,1fr)_18%_27%_2rem]"
+				columns="[--columns:minmax(0,1fr)_4.25rem_1.5rem] @min-[40rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_2rem] @min-[47rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_8.5rem_2rem] @min-[52rem]/library:[--columns:minmax(0,1fr)_10rem_12rem_8.5rem_2rem] @min-[64rem]/library:[--columns:minmax(0,1fr)_14rem_16rem_9.5rem_2rem]"
 			>
-				{#snippet head()}<span>{m.filetree_name()}</span><span class="hidden sm:block"
+				{#snippet head()}<span>{m.filetree_name()}</span><span class="hidden @min-[40rem]/library:block"
 						>{m.preambles_snippet_short_name_label()}</span
-					><span class="text-end">{m.preambles_new_chats()}</span><span></span>
+					><span class="text-end">{m.preambles_new_chats()}</span
+					><span class="hidden truncate ps-4 text-start @min-[47rem]/library:block @min-[64rem]/library:ps-6">{m.preambles_last_modified()}</span><span></span>
 				{/snippet}
 				{#if !preambles.hasLoaded && !preambles.error}<p class="flex gap-2 p-4 text-sm">
 						<Loader2 class="size-4 animate-spin" />{m.preambles_loading()}
@@ -401,18 +402,10 @@
 					>
 						{filtered ? m.preambles_no_matches() : m.preambles_empty()}
 					</p>{/if}
+				{#if filter === 'automatic' && visiblePreambles.length}
+					<p data-slot="preambles-automatic-order" class="px-4 pt-3 pb-4 text-xs text-muted-foreground sm:px-5">{m.preambles_order()}</p>
+				{/if}
 				{#each visiblePreambles as preamble, index (preamble.id)}
-					{#if index === 0 || (filter !== 'automatic' && preamble.builtIn !== visiblePreambles[index - 1]?.builtIn)}
-						<h3
-							class="border-b bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground sm:px-5"
-						>
-							{filter === 'automatic'
-								? m.preambles_order()
-								: preamble.builtIn
-									? m.preambles_built_in_badge()
-									: m.preambles_yours()}
-						</h3>
-					{/if}
 					<svelte:boundary>
 						<PreambleRow
 							{preamble}

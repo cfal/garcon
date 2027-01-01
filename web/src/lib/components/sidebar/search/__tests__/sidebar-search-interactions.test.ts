@@ -794,6 +794,7 @@ describe('sidebar search interactions', () => {
 		const onShowPreambles = vi.fn();
 		const onShowUsage = vi.fn();
 		const trigger = await openControlsMenu({
+			isMobile: true,
 			sidebarMenuSearches: [
 				createSavedSearch('search-1', 'Unread', 'status:unread'),
 				createSavedSearch('search-2', 'Active', 'status:active'),
@@ -829,7 +830,7 @@ describe('sidebar search interactions', () => {
 		expect(onShowScheduledPrompts).toHaveBeenCalledOnce();
 
 		await fireEvent.click(trigger);
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Prompts & scripts' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Snippets' }));
 		expect(onShowPreambles).toHaveBeenCalledOnce();
 
 		await fireEvent.click(trigger);

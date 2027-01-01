@@ -35,7 +35,7 @@ starts its first turn; fork-async returns after that turn is accepted.
 The selected permission mode may allow the agent to edit files and run tools.
 resume-async inherits saved permissions, including manualBypass and bypassPermissions.
 Same-agent resume requires explicit --permissions to start with either saved bypass mode.
-Through an executor gateway both commands need an in-scope chat, “Chat metadata, prompts and scripts”,
+Through an executor gateway both commands need an in-scope chat, “Chat metadata and snippets”,
 Transcripts and Execution (Start and resume). Steering and polling receipts also
 need Control (Control running chats). If polling fails on the same controller,
 execution may continue. Inspect the accepted chat and turn IDs on stderr
@@ -173,8 +173,8 @@ Options:
   --executor <local|uuid>      Execution target for start, scoped lists, native-session lookup, or browser tabs
   --cwd <path>                 Project directory for a new chat (default: current directory)
   --parent <chat-id>           Record an existing parent for a new delegated chat
-  --no-preamble               Start without automatic prompts and scripts
-  --preamble <alias|uuid>[:group]   Replace automatic prompts and scripts, in order. Repeat once per entry.
+  --no-preamble               Start without automatic snippets
+  --preamble <alias|uuid>[:group]   Replace automatic snippets, in order. Repeat once per entry.
   --agent <id>                 Agent ID; required for a new chat and scoped lists, optional for native-session lookup
   --provider <id|name>          Configured API provider ID or exact unique name
   --endpoint <id>              Endpoint ID within --provider
@@ -228,7 +228,7 @@ auto selects an endpoint only when exactly one role's endpoint is present under 
 Workspace options belong only to the controller. Runtime failures never switch roles.
 --executor changes the execution target, not the authenticated origin. Cross-executor
 starts require an explicit absolute --cwd on that target; it is sent unchanged.
-Existing-chat commands retain their owner and reject --executor. Listing and showing entries require “Chat metadata, prompts and scripts” and “All executors with shared search”.
+Existing-chat commands retain their owner and reject --executor. Listing and showing entries require “Chat metadata and snippets” and “All executors with shared search”.
 show prints a prompt or a script by alias or UUID. For prompts, --expand uses the saved default arguments.
 --arguments supplies your own words. --chat supplies the chat ID and project. --cwd supplies the project path.
 Any of these options expands the prompt. Scripts accept none of them.

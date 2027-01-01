@@ -17,7 +17,7 @@ Garcon follows your browser's language and uses English when it has no translati
 
 Changing an App preference on your laptop does not configure a phone or another browser profile. Clearing site data can remove these preferences and local recovery drafts.
 
-Use the gear in a file, workflow, prompt, script, or scheduled prompt editor to change font size and Vim mode across editors. Prompt and scheduled-prompt editors share word wrap and line number settings. By default, text wraps and line numbers are hidden. Python scripts use the code settings.
+Use the gear in a file, workflow, text snippet, script snippet, or scheduled prompt editor to change font size and Vim mode across editors. Text snippet and scheduled-prompt editors share word wrap and line number settings. By default, text wraps and line numbers are hidden. Python script snippets use the code settings.
 
 ## Server
 
@@ -33,7 +33,7 @@ Use the gear in a file, workflow, prompt, script, or scheduled prompt editor to 
 | Executors | Machine connections, availability, and [Script and CLI rules](/permissions/#script-rules) for each machine and for new executors |
 | Browser | Defaults and site rules for agent access, uploads and downloads in executor browser tabs |
 
-Open **More actions** in the sidebar to find **Prompts & scripts** and **Scheduled prompts**.
+Open **More actions** in the sidebar to find **Snippets** and **Scheduled prompts**.
 
 ## Generation placement
 

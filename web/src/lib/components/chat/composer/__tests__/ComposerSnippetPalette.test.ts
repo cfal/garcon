@@ -42,7 +42,7 @@ describe('Add to message palette window', () => {
 		expect(screen.getByTestId('load-count').textContent).toBe('1');
 	});
 
-	it('uses "Add a prompt" dialog and only prompt rows for onlyPrompts windows', async () => {
+	it('uses "Add a snippet" dialog and only prompt rows for onlyPrompts windows', async () => {
 		render(ComposerSnippetPaletteTestHost, {
 			count: 1,
 			extraPreambles: [extraScript],
@@ -50,9 +50,9 @@ describe('Add to message palette window', () => {
 			showThisChat: true,
 		});
 
-		expect(await screen.findByRole('dialog', { name: 'Add a prompt' })).toBeTruthy();
+		expect(await screen.findByRole('dialog', { name: 'Add a snippet' })).toBeTruthy();
 		expect(screen.queryByRole('option', { name: /garcon-amp/ })).toBeNull();
-		expect(screen.queryByRole('button', { name: /This chat/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /Automatic/ })).toBeNull();
 	});
 
 	it('prefills the search from the captured trigger query', async () => {
@@ -139,7 +139,7 @@ describe('Add to message palette window', () => {
 	it('does not keyboard-select while loading or after catalog load failure', async () => {
 		render(ComposerSnippetPaletteTestHost, { deferLoad: true });
 		const search = await screen.findByRole('combobox', { name: 'Search' });
-		await screen.findByText('Loading prompts and scripts...');
+		await screen.findByText('Loading snippets...');
 
 		await fireEvent.keyDown(search, { key: 'Enter' });
 		expect(screen.getByTestId('selected-id').textContent).toBe('');
@@ -149,7 +149,7 @@ describe('Add to message palette window', () => {
 		cleanup();
 
 		render(ComposerSnippetPaletteTestHost, { failLoads: true });
-		await screen.findByText('Prompts and scripts could not be loaded.');
+		await screen.findByText('Snippets could not be loaded.');
 		const failedSearch = await screen.findByRole('combobox', { name: 'Search' });
 		await fireEvent.keyDown(failedSearch, { key: 'Enter' });
 		expect(screen.getByTestId('selected-id').textContent).toBe('');
@@ -194,14 +194,14 @@ describe('Add to message palette window', () => {
 		});
 
 		const scriptOption = await screen.findByRole('option', { name: /amp/ });
-		expect(within(scriptOption).getByRole('img', { name: 'Script' })).toBeTruthy();
-		expect(within(scriptOption).getByRole('img', { name: 'In this chat' })).toBeTruthy();
+		expect(within(scriptOption).getByRole('img', { name: 'Script snippet' })).toBeTruthy();
+		expect(within(scriptOption).getByRole('img', { name: 'Automatic' })).toBeTruthy();
 		expect(scriptOption.textContent).toContain('Script: garcon-amp · Delegate research');
 		expect(scriptOption.querySelector('svg.lucide-code')).not.toBeNull();
 
 		const promptOption = screen.getByRole('option', { name: /item-0/ });
-		expect(within(promptOption).getByRole('img', { name: 'Prompt' })).toBeTruthy();
-		expect(within(promptOption).queryByRole('img', { name: 'In this chat' })).toBeNull();
+		expect(within(promptOption).getByRole('img', { name: 'Text snippet' })).toBeTruthy();
+		expect(within(promptOption).queryByRole('img', { name: 'Automatic' })).toBeNull();
 		expect(promptOption.querySelector('svg.lucide-file-text')).not.toBeNull();
 		expect(within(promptOption).queryByLabelText(/placeholder/)).toBeNull();
 	});
@@ -386,20 +386,20 @@ describe('Add to message palette window', () => {
 	});
 
 	it('shows the context hint as an informational banner and still allows inserting plain text', async () => {
-		render(ComposerSnippetPaletteTestHost, { contextHint: 'Set a project path to add prompts' });
-		await screen.findByText('Set a project path to add prompts');
+		render(ComposerSnippetPaletteTestHost, { contextHint: 'Set a project path to add snippets' });
+		await screen.findByText('Set a project path to add snippets');
 		await fireEvent.click(screen.getByRole('option', { name: /item-0/ }));
 		await waitFor(() => expect(screen.getByTestId('selected-id').textContent).not.toBe(''));
 	});
 
-	it('shows This chat button, opens library and Edit marked entry without cancel counts', async () => {
+	it('shows Automatic button, opens library and Edit marked entry without cancel counts', async () => {
 		render(ComposerSnippetPaletteTestHost, {
 			count: 2,
 			inChatIds: ['a', 'b'],
 			showThisChat: true,
 		});
 
-		await fireEvent.click(await screen.findByRole('button', { name: /This chat · 2/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Automatic · 2/ }));
 		await waitFor(() => expect(screen.getByTestId('this-chat-count').textContent).toBe('1'));
 		expect(screen.getByTestId('cancel-count').textContent).toBe('0');
 		cleanup();
@@ -413,7 +413,7 @@ describe('Add to message palette window', () => {
 		cleanup();
 
 		render(ComposerSnippetPaletteTestHost, { count: 1 });
-		await fireEvent.click(await screen.findByRole('button', { name: 'All prompts & scripts' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'All snippets' }));
 		await waitFor(() => expect(screen.getByTestId('library-count').textContent).toBe('1'));
 		expect(screen.getByTestId('cancel-count').textContent).toBe('0');
 	});

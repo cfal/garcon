@@ -268,7 +268,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
       await page.reload();
       await expectUsableWorkspace(page);
 
-      for (const [button, dialog] of [['Scheduled Tasks', 'Scheduled Prompts'], ['Prompts & scripts', 'Prompts & scripts']]) {
+      for (const [button, dialog] of [['Scheduled Tasks', 'Scheduled Prompts'], ['Snippets', 'Snippets']]) {
         phase(`final shortcut: ${button}`);
         await page.getByRole('button', { name: 'More actions', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();

@@ -30,7 +30,7 @@ const prompt = (overrides: Partial<Preamble> = {}): Preamble => ({
 	...overrides,
 });
 
-describe('prompt and script palette items', () => {
+describe('snippet palette items', () => {
 	it('classifies scripts, prompts and All calls by kind', () => {
 		expect(isScriptPreamble(base)).toBe(true);
 		expect(isScriptPreamble(prompt())).toBe(false);

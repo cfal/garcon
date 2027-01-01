@@ -94,7 +94,7 @@ test('expands eligible snippets/preambles locally, skips project preflight on fa
 
     await composer.pressSequentially(';;');
     const palette = page.getByRole('dialog', { name: 'Add to message', exact: true });
-    const localOption = palette.getByRole('option', { name: /^(?:Prompt|Script) local_review\b/ });
+    const localOption = palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) local_review\b/ });
     await localOption.waitFor();
     await browserExpect.poll(() => preambleGetDone >= 1).toBe(true);
 
@@ -163,10 +163,10 @@ test('expands eligible snippets/preambles locally, skips project preflight on fa
 
     await composer.fill('');
     await composer.pressSequentially(';;');
-    await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) local_review\b/ })).toContainText(
+    await browserExpect(palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) local_review\b/ })).toContainText(
       'Updated {{arguments}} for {{chat_id}}',
     );
-    await browserExpect(palette.getByRole('option', { name: /^(?:Prompt|Script) local_ctx\b/ })).toContainText(
+    await browserExpect(palette.getByRole('option', { name: /^(?:Text snippet|Script snippet) local_ctx\b/ })).toContainText(
       'Reconnected context for {{chat_id}}',
     );
     await palette.getByRole('button', { name: 'Close', exact: true }).click();
@@ -198,21 +198,21 @@ test('expands eligible snippets/preambles locally, skips project preflight on fa
     await scheduledEditor.getByRole('tab', { name: 'Prompt' }).click();
     const scheduledPrompt = scheduledEditor.getByRole('textbox', { name: 'Prompt', exact: true });
     expandCalls = 0;
-    const prompts = page.getByRole('dialog', { name: 'Add a prompt' });
-    await scheduledEditor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
-    await prompts.getByRole('option', { name: /^(?:Prompt|Script) date_review\b/ }).click();
+    const prompts = page.getByRole('dialog', { name: 'Add a snippet' });
+    await scheduledEditor.getByRole('button', { name: 'Add a snippet', exact: true }).click();
+    await prompts.getByRole('option', { name: /^(?:Text snippet|Script snippet) date_review\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveText('Summary on {{current_date}}');
     expect(expandCalls).toBe(0);
 
     await scheduledPrompt.fill('');
-    await scheduledEditor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
-    await prompts.getByRole('option', { name: /^(?:Prompt|Script) manual_ctx\b/ }).click();
+    await scheduledEditor.getByRole('button', { name: 'Add a snippet', exact: true }).click();
+    await prompts.getByRole('option', { name: /^(?:Text snippet|Script snippet) manual_ctx\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveText('Context for {{chat_id}} on {{current_date}}');
     expect(expandCalls).toBe(0);
 
     await scheduledPrompt.fill('');
-    await scheduledEditor.getByRole('button', { name: 'Add a prompt', exact: true }).click();
-    await prompts.getByRole('option', { name: /^(?:Prompt|Script) path_review\b/ }).click();
+    await scheduledEditor.getByRole('button', { name: 'Add a snippet', exact: true }).click();
+    await prompts.getByRole('option', { name: /^(?:Text snippet|Script snippet) path_review\b/ }).click();
     await browserExpect(scheduledPrompt).toHaveText(`Review in ${integration.executionDirs.project}`);
     expect(expandCalls).toBe(1);
 
@@ -222,8 +222,8 @@ test('expands eligible snippets/preambles locally, skips project preflight on fa
 
     phase('Phase 3: a concurrent edit to a different prompt lets the user retry the draft');
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Prompts & scripts', exact: true }).click();
-    const manager = page.getByRole('dialog', { name: 'Prompts & scripts', exact: true });
+    await page.getByRole('menuitem', { name: 'Snippets', exact: true }).click();
+    const manager = page.getByRole('dialog', { name: 'Snippets', exact: true });
     const edit = manager.getByRole('button', { name: 'Edit local_review', exact: true });
     const field = page.locator('.cm-content');
     const draft = 'Conflict retry {{arguments}}';

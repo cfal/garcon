@@ -36,7 +36,7 @@ test('scheduled chat and preamble directory pickers browse the selected worker',
     await fixture.page.waitForFunction(() => document.querySelector('#scheduled-project-path') === null);
 
     await app.clickButton('More actions');
-    await app.clickMenuItem('Prompts & scripts');
+    await app.clickMenuItem('Snippets');
     await newMarkdownPreamble(fixture, app, 'Synthetic worker rules', 'Synthetic worker instructions');
     await openPreambleSettings(fixture);
     await fixture.page.$$eval('input[type="radio"][name="preamble-scope"]', elements => (elements[1] as HTMLInputElement).click());

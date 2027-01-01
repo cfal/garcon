@@ -568,7 +568,7 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
           ),
         )
         .toBe(beforeSnippet.length);
-      await page.getByRole("option", { name: /^(?:Prompt|Script) review/ }).click();
+      await page.getByRole("option", { name: /^(?:Text snippet|Script snippet) review/ }).click();
       await browserExpect(textarea).toHaveValue(
         beforeSnippet + " appended snippet",
       );
@@ -587,7 +587,7 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(editor).toHaveCount(0);
       await browserExpect(textarea).toHaveValue("**context** ;;");
       await page.keyboard.type("rev");
-      await palette.getByRole("option", { name: /^(?:Prompt|Script) review/ }).click();
+      await palette.getByRole("option", { name: /^(?:Text snippet|Script snippet) review/ }).click();
       await browserExpect(textarea).toHaveValue(
         "**context**  appended snippet",
       );

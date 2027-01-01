@@ -54,6 +54,39 @@ describe('sidebar Workflows action', () => {
 		expect(onShowWorkflows).toHaveBeenCalledOnce();
 	});
 
+	it('orders Snippets, Workflows, Scheduled prompts, Settings and shows Usage on phone only', async () => {
+		const coreNames = ['Snippets', 'Workflows', 'Scheduled prompts', 'Usage', 'Settings'];
+		const menuCoreOrder = () => Array.from(document.querySelectorAll('[role="menuitem"]'))
+			.map((el) => el.textContent?.trim())
+			.filter((text) => coreNames.includes(text ?? ''));
+		const onShowUsage = vi.fn();
+		render(SidebarControlsRow, { ...controlsRowProps(vi.fn()), isMobile: false, onShowUsage });
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		await screen.findByRole('menu');
+		expect(menuCoreOrder()).toEqual(['Snippets', 'Workflows', 'Scheduled prompts', 'Settings']);
+		expect(screen.queryByRole('menuitem', { name: 'Usage' })).toBeNull();
+
+		cleanup();
+		render(SidebarControlsRow, { ...controlsRowProps(vi.fn()), isMobile: true, onShowUsage });
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		await screen.findByRole('menu');
+		expect(menuCoreOrder()).toEqual(['Snippets', 'Workflows', 'Scheduled prompts', 'Usage', 'Settings']);
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Usage' }));
+		expect(onShowUsage).toHaveBeenCalledOnce();
+
+		cleanup();
+		render(SidebarHost, { chats: [], isMobile: true, autoLoadSavedSearches: false });
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		await screen.findByRole('menu');
+		expect(menuCoreOrder()).toEqual(['Snippets', 'Workflows', 'Scheduled prompts', 'Usage', 'Settings']);
+
+		cleanup();
+		render(SidebarHost, { chats: [], isMobile: false, autoLoadSavedSearches: false });
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		await screen.findByRole('menu');
+		expect(menuCoreOrder()).toEqual(['Snippets', 'Workflows', 'Scheduled prompts', 'Settings']);
+	});
+
 	it('keeps the Workflows action reachable with an empty chat roster', async () => {
 		const onShowWorkflows = vi.fn();
 		render(SidebarHost, { chats: [], autoLoadSavedSearches: false, onShowWorkflows });

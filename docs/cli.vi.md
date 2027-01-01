@@ -169,7 +169,7 @@ Các yêu cầu thao tác thay đổi không được thử lại tự động. 
 
 ## Đích thực thi {#execution-targets}
 
-`--executor local|<uuid>` chọn nơi một cuộc trò chuyện mới chạy. Nó cũng giới hạn phạm vi các danh mục `list` (trừ prompt và script của toàn không gian làm việc) và `lookup-native-session`. Việc bỏ qua giữ mặc định của nguồn gốc đã xác thực: Local qua bộ điều khiển, hoặc trình thực thi gốc qua gateway của nó. Việc chọn cần quyền truy cập CLI thông thường của không gian làm việc, không cần quyền quản trị trình thực thi.
+`--executor local|<uuid>` chọn nơi một cuộc trò chuyện mới chạy. Nó cũng giới hạn phạm vi các danh mục `list` (trừ đoạn mẫu của toàn không gian làm việc) và `lookup-native-session`. Việc bỏ qua giữ mặc định của nguồn gốc đã xác thực: Local qua bộ điều khiển, hoặc trình thực thi gốc qua gateway của nó. Việc chọn cần quyền truy cập CLI thông thường của không gian làm việc, không cần quyền quản trị trình thực thi.
 
 ```bash
 garcon-cli executor list --json
@@ -435,7 +435,7 @@ Với `start` và `start-async`, bỏ qua cả `--preamble` và `--no-preamble` 
 
 Dùng `--no-preamble` cho một lựa chọn rỗng được chỉ định rõ. Thay vào đó, hãy lặp lại `--preamble <alias|uuid>` cho văn bản hoặc nhóm script mặc định, hoặc `--preamble <alias|uuid>:<group>` cho một nhóm script có tên. Ví dụ, `--preamble 11111111-1111-4111-8111-111111111111:member` chọn nhóm `member` của tệp đã cài. Thứ tự quan trọng. Chỉ chọn mỗi mục một lần bằng bí danh hoặc UUID v4 viết thường. Tên nhóm khớp `[a-z][a-z0-9_]{0,63}`. Hãy bỏ hậu tố cho nhóm mặc định vì `:default` không hợp lệ. Resume giữ lựa chọn hiện có của cuộc trò chuyện.
 
-`garcon-cli show <alias|uuid>` hiển thị prompt hoặc script đã lưu. Với prompt, dùng `--expand` để dùng đối số mặc định hoặc `--arguments <text>` để nhập đối số riêng. Cung cấp ngữ cảnh bằng `--chat <id>` hoặc `--cwd <path>`. Script không hỗ trợ các tùy chọn này.
+`garcon-cli show <alias|uuid>` hiển thị đoạn mẫu văn bản hoặc đoạn mẫu script đã lưu. Với đoạn mẫu văn bản, dùng `--expand` để dùng đối số mặc định hoặc `--arguments <text>` để nhập đối số riêng. Cung cấp ngữ cảnh bằng `--chat <id>` hoặc `--cwd <path>`. Đoạn mẫu script không hỗ trợ các tùy chọn này.
 
 ```bash
 garcon-cli \

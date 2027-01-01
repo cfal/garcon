@@ -169,7 +169,7 @@ garcon-cli executor delete <executor-id>
 
 ## 執行目標 {#execution-targets}
 
-`--executor local|<uuid>` 選擇新聊天在哪裡執行。它也會限定 `list` 的各種清單（工作區範圍的提示詞和腳本除外）和 `lookup-native-session`。省略時會保留已驗證來源的預設值：透過控制器時為本機；透過其閘道時則為來源執行器。選擇執行目標需要一般的工作區 CLI 存取權，不需要管理授權。
+`--executor local|<uuid>` 選擇新聊天在哪裡執行。它也會限定 `list` 的各種清單（工作區範圍的片段除外）和 `lookup-native-session`。省略時會保留已驗證來源的預設值：透過控制器時為本機；透過其閘道時則為來源執行器。選擇執行目標需要一般的工作區 CLI 存取權，不需要管理授權。
 
 ```bash
 garcon-cli executor list --json
@@ -433,9 +433,9 @@ garcon-cli --runtime controller start-async \
 
 對於 `start` 和 `start-async`，同時省略 `--preamble` 和 `--no-preamble` 時，伺服器會根據新聊天的專案、代理程式和標籤自動選擇項目。委派的聊天不會繼承上層聊天的標籤或選擇。
 
-若要明確選擇「不使用提示詞或腳本」，請使用 `--no-preamble`。或者，針對文字或預設的腳本群組重複指定 `--preamble <alias|uuid>`，或針對具名的腳本群組使用 `--preamble <alias|uuid>:<group>`。例如，`--preamble 11111111-1111-4111-8111-111111111111:member` 會選取已安裝檔案的 `member` 群組。順序很重要。每個項目只能選擇一次，可使用別名或小寫 UUID v4。群組名稱必須符合 `[a-z][a-z0-9_]{0,63}`。預設群組請省略後綴，因為 `:default` 是無效的。繼續聊天時會保留該聊天現有的選擇。
+若要明確選擇「不使用文字片段或腳本片段」，請使用 `--no-preamble`。或者，針對文字或預設的腳本群組重複指定 `--preamble <alias|uuid>`，或針對具名的腳本群組使用 `--preamble <alias|uuid>:<group>`。例如，`--preamble 11111111-1111-4111-8111-111111111111:member` 會選取已安裝檔案的 `member` 群組。順序很重要。每個項目只能選擇一次，可使用別名或小寫 UUID v4。群組名稱必須符合 `[a-z][a-z0-9_]{0,63}`。預設群組請省略後綴，因為 `:default` 是無效的。繼續聊天時會保留該聊天現有的選擇。
 
-`garcon-cli show <alias|uuid>` 顯示已儲存的提示詞或腳本。展開提示詞時，使用 `--expand` 套用預設引數，或用 `--arguments <text>` 指定引數。可用 `--chat <id>` 或 `--cwd <path>` 提供上下文。腳本不支援這些選項。
+`garcon-cli show <alias|uuid>` 顯示已儲存的文字片段或腳本片段。展開文字片段時，使用 `--expand` 套用預設引數，或用 `--arguments <text>` 指定引數。可用 `--chat <id>` 或 `--cwd <path>` 提供上下文。腳本片段不支援這些選項。
 
 ```bash
 garcon-cli \

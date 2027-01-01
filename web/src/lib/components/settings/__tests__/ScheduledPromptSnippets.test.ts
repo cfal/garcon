@@ -66,8 +66,8 @@ function renderEditor(initial: Preamble[] = [pathPrompt]) {
 
 async function openList() {
 	await screen.findByRole('textbox', { name: 'Prompt' });
-	await fireEvent.click(screen.getByRole('button', { name: 'Add a prompt' }));
-	return screen.findByRole('dialog', { name: 'Add a prompt' });
+	await fireEvent.click(screen.getByRole('button', { name: 'Add a snippet' }));
+	return screen.findByRole('dialog', { name: 'Add a snippet' });
 }
 
 async function openArguments(alias = 'path-review') {
@@ -121,7 +121,7 @@ describe('scheduled prompt insert window interactions', () => {
 		expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(false);
 	});
 
-	it('keeps Add a prompt open when path check finishes after opening', async () => {
+	it('keeps Add a snippet open when path check finishes after opening', async () => {
 		const plainScheduled: Preamble = {
 			...pathPrompt,
 			id: '00000000-0000-4000-8000-0000000000c9',
@@ -134,16 +134,16 @@ describe('scheduled prompt insert window interactions', () => {
 		preambles.applySnapshot({ revision: 1, preambles: [plainScheduled] });
 		const { rerender } = render(ScheduledPromptSnippetsTestHost, { preambles, pathReady: false });
 		await screen.findByRole('textbox', { name: 'Prompt' });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add a prompt' }));
-		await screen.findByRole('dialog', { name: 'Add a prompt' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Add a snippet' }));
+		await screen.findByRole('dialog', { name: 'Add a snippet' });
 		await rerender({ preambles, pathReady: true });
-		const dialog = screen.queryByRole('dialog', { name: 'Add a prompt' });
+		const dialog = screen.queryByRole('dialog', { name: 'Add a snippet' });
 		expect(dialog).not.toBeNull();
 		await fireEvent.click(await screen.findByRole('option', { name: /plain-sched/ }));
 		await waitFor(() => expect(screen.getByTestId('prompt-draft').textContent).toContain('Plain scheduled body'));
 	});
 
-	it('hides scripts and shows only prompts with Add a prompt title and button', async () => {
+	it('hides scripts and shows only prompts with Add a snippet title and button', async () => {
 		const scriptP: Preamble = {
 			...pathPrompt,
 			id: '00000000-0000-4000-8000-0000000000c8',
@@ -154,10 +154,10 @@ describe('scheduled prompt insert window interactions', () => {
 		};
 		renderEditor([pathPrompt, scriptP]);
 		await openList();
-		expect(screen.getByRole('dialog', { name: 'Add a prompt' })).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Add a snippet' })).toBeTruthy();
 		expect(screen.queryByRole('option', { name: /amp/ })).toBeNull();
 		expect(screen.getByRole('option', { name: /path-review/ })).toBeTruthy();
-		expect(screen.queryByRole('button', { name: /This chat/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /Automatic/ })).toBeNull();
 	});
 
 	it('keeps arguments and retries with the refreshed prompt after a delayed expansion', async () => {
@@ -177,7 +177,7 @@ describe('scheduled prompt insert window interactions', () => {
 		env.get.mockReturnValueOnce(refresh.promise);
 		resolve({ ...response, sourceUpdatedAt: updated.updatedAt });
 
-		await screen.findByText('That prompt changed. Select it again.');
+		await screen.findByText('That snippet changed. Select it again.');
 		expect(screen.getByRole('dialog')).toBeTruthy();
 		expect((screen.getByRole('textbox', { name: 'Arguments' }) as HTMLTextAreaElement).value).toBe('API');
 		expect(screen.getByTestId('prompt-draft').textContent).toBe('Before ');
@@ -207,7 +207,7 @@ describe('scheduled prompt insert window interactions', () => {
 			selection: { anchor: 9 },
 			userEvent: 'input.type',
 		});
-		const palette = await screen.findByRole('dialog', { name: 'Add a prompt' });
+		const palette = await screen.findByRole('dialog', { name: 'Add a snippet' });
 		await fireEvent.click(within(palette).getByRole('option', { name: /path-review/ }));
 		const field = (await screen.findByRole('textbox', {
 			name: 'Arguments',
@@ -243,7 +243,7 @@ describe('scheduled prompt insert window interactions', () => {
 				selection: { anchor: 9 },
 				userEvent: 'input.type',
 			});
-			expect(await screen.findByRole('dialog', { name: 'Add a prompt' })).toBeTruthy();
+			expect(await screen.findByRole('dialog', { name: 'Add a snippet' })).toBeTruthy();
 		},
 	);
 
@@ -263,7 +263,7 @@ describe('scheduled prompt insert window interactions', () => {
 		preambles.applySnapshot({ revision: 2, preambles: [updated] });
 		await clickAdd();
 
-		expect(await screen.findByText('That prompt changed. Select it again.')).toBeTruthy();
+		expect(await screen.findByText('That snippet changed. Select it again.')).toBeTruthy();
 		expect(screen.getByRole('dialog')).toBeTruthy();
 		expect((screen.getByRole('textbox', { name: 'Arguments' }) as HTMLTextAreaElement).value).toBe('draft arguments');
 		expect(screen.getByTestId('prompt-draft').textContent).toBe('Before ');

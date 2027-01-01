@@ -248,10 +248,10 @@ test('a schedule link leaves a library draft open above the scheduled prompt', a
     await page.getByRole('dialog').getByRole('button', { name: 'New', exact: true }).click();
     await page.locator('#scheduled-prompt-name').fill('Keep schedule draft');
     await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Draft schedule prompt');
-    await page.getByRole('button', { name: 'Add a prompt', exact: true }).click();
-    await page.getByRole('button', { name: 'All prompts & scripts' }).click();
-    await page.getByRole('dialog', { name: 'Prompts & scripts', exact: true }).getByRole('button', { name: 'New', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Prompt' }).click();
+    await page.getByRole('button', { name: 'Add a snippet', exact: true }).click();
+    await page.getByRole('button', { name: 'All snippets' }).click();
+    await page.getByRole('dialog', { name: 'Snippets', exact: true }).getByRole('button', { name: 'New', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Text snippet' }).click();
     const title = page.getByRole('textbox', { name: 'Title', exact: true });
     await title.fill('Work in progress');
     const before = page.url();
@@ -266,9 +266,9 @@ test('a schedule link leaves a library draft open above the scheduled prompt', a
     await linked;
     await browserExpect(page).toHaveURL(before);
     await browserExpect(title).toHaveValue('Work in progress');
-    await page.getByRole('button', { name: 'Back to prompts and scripts', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to snippets', exact: true }).click();
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
-    const preambles = page.getByRole('dialog', { name: 'Prompts & scripts', exact: true });
+    const preambles = page.getByRole('dialog', { name: 'Snippets', exact: true });
     await browserExpect(preambles.locator('#preamble-title')).toHaveCount(0);
     await preambles.locator('[data-slot="dialog-close"]').click();
     await browserExpect(preambles).not.toBeVisible();

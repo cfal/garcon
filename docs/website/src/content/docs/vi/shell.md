@@ -37,7 +37,7 @@ Các thao tác này chạy trên bộ điều khiển và có thể hoạt độ
 
 **Bắt đầu bằng một dấu cách để bỏ qua các thao tác của ô soạn tin nhắn.** Trong Notes, dấu cách vẫn nằm lại trong ghi chú. Trong Shell, shell vẫn diễn giải đầu vào đó thành lệnh. Đầu vào từ CLI, đầu vào khởi tạo tự động, đầu ra in ra và Tải lại không bao giờ kích hoạt những thao tác ô soạn này.
 
-Ô soạn tin nhắn không khám phá lệnh nhà cung cấp hay kỹ năng trong các chế độ này. Garcon giữ nguyên nội dung nhắc tệp và không tự động thêm prompt hay script. Tệp đính kèm bị tắt. Hãy kiểm tra prompt đã chèn và văn bản đã tinh chỉnh trước khi chạy.
+Ô soạn tin nhắn không khám phá lệnh nhà cung cấp hay kỹ năng trong các chế độ này. Garcon giữ nguyên nội dung nhắc tệp và không tự động thêm đoạn mẫu. Tệp đính kèm bị tắt. Hãy kiểm tra đoạn mẫu đã chèn và văn bản đã tinh chỉnh trước khi chạy.
 
 ## Notes {#notes}
 

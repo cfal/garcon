@@ -51,7 +51,7 @@ Ambos comandos de reanudación necesitan un chat dentro del ámbito, **Metadatos
 
 | Tarea | Comandos |
 | --- | --- |
-| Catálogos | `list agents`, `list models`, `list providers`, detección de prompts y scripts |
+| Catálogos | `list agents`, `list models`, `list providers`, detección de fragmentos |
 | Ejecución | `start`, `start-async`, `resume`, `resume-async`, `fork`, `fork-async`, `wait`, `status`, `stop` |
 | Contexto | `chats`, `search`, `read`, `export`, `handoff`, `lookup-native-session` |
 | Organización | Operaciones de cambio de nombre, etiquetado, archivado y metadatos descritas en la ayuda de la CLI |

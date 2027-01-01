@@ -961,7 +961,7 @@ describe('script group transitions', () => {
 				shell.openChatPreambleSelection(chatId, transcriptViewId);
 			},
 		});
-		const dialog = await screen.findByRole('dialog', { name: 'Prompts & scripts in this chat' });
+		const dialog = await screen.findByRole('dialog', { name: 'Automatic snippets' });
 		await within(dialog).findByRole('searchbox', { name: 'Search' });
 		expect(slot('chat-preamble-selection-scroll-body')).toBeTruthy();
 		expect(slots('chat-preamble-selection-manage-catalog')).toHaveLength(0);

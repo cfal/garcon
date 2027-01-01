@@ -10,6 +10,7 @@
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import { scheduledInstantLabel, scheduledRunOutcomeLabel } from '$lib/scheduling/schedule-labels';
+	import { QUIET_BADGE_PILL_CLASS } from '$lib/components/shared/pill-class';
 	import type { ScheduledPromptMoveDirection } from '$lib/scheduling/scheduled-prompts-store.svelte';
 
 	import ScheduledRunOutcomeIcon from '$lib/components/settings/ScheduledRunOutcomeIcon.svelte';
@@ -101,7 +102,10 @@
 	bind:this={row}
 	data-slot="scheduled-prompt-row"
 	data-enabled={enabled}
-	class={['row border-b border-border/65 px-4 hover:bg-muted/40 sm:px-5', focal && 'bg-accent/60']}
+	class={[
+			'group/row row border-b border-border/65 px-4 transition-colors duration-200 sm:px-5',
+			focal ? 'bg-accent/60 hover:bg-accent/60' : 'hover:bg-sidebar-chat-item-hover-bg',
+		]}
 >
 	<button
 		id={'scheduled-prompt-' + prompt.id}
@@ -111,16 +115,16 @@
 		aria-describedby={`${uid}-text ${uid}-where ${uid}-when`}
 		onclick={onOpen}
 	>
-		<span class="flex min-w-0 items-center gap-3 max-sm:items-start">
+		<span class="flex min-w-0 items-center gap-2 sm:gap-3">
 			{#if schedule.type === 'once'}<CalendarClock
-					class="size-4 shrink-0 text-muted-foreground max-sm:mt-0.5"
+					class="size-4 shrink-0 text-muted-foreground"
 				/>
-			{:else}<Repeat class="size-4 shrink-0 text-muted-foreground max-sm:mt-0.5" />{/if}
+			{:else}<Repeat class="size-4 shrink-0 text-muted-foreground" />{/if}
 			<span class="min-w-0 flex-1">
 				<span class="flex min-w-0 items-center gap-2">
 					<span class="truncate text-sm font-medium" {title}>{title}</span>
 					{#if byWorkflow}<span
-							class="shrink-0 rounded-full bg-tag-purple px-2 py-0.5 text-xs text-tag-purple-foreground"
+							class={QUIET_BADGE_PILL_CLASS}
 							title={m.scheduled_prompts_workflow_restriction()}
 							>{m.scheduled_prompts_workflow_badge()}</span
 						>{/if}
@@ -130,11 +134,11 @@
 					class="hidden truncate text-xs text-muted-foreground @min-[60rem]/library:block"
 					>{preview}</span
 				>
-				<span class="block truncate text-xs text-foreground @min-[40rem]/library:hidden">
+				<span class="block truncate text-xs text-muted-foreground @min-[40rem]/library:hidden">
 					{@render nextRun()}<span class="text-muted-foreground">&nbsp;· {soon ?? cadence}</span>
 				</span>
 				<span
-					class="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground @min-[60rem]/library:hidden"
+					class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground @min-[60rem]/library:hidden"
 				>
 					<ScheduledPromptTarget {view} />
 					{#if lastRun}<span class="flex shrink-0 items-center gap-1 @min-[40rem]/library:hidden"

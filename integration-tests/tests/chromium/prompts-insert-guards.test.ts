@@ -32,7 +32,7 @@ test('a prompt that can no longer be selected can still be removed from a chat',
       },
     });
     await input.fill(';;');
-    await picker.getByRole('button', { name: /This chat/ }).click();
+    await picker.getByRole('button', { name: /Automatic/ }).click();
     await fixture.page.locator('[data-slot="chat-preamble-selection-reserved-note"]').waitFor();
     const remove = fixture.page.getByRole('switch', { name: 'Remove review' });
     await browserExpect(remove).toBeChecked();
@@ -76,7 +76,7 @@ test('Escape cancels the initial alias lookup even if the draft stays identical'
     await page.getByRole('button', { name: 'Add to message', exact: true }).click();
     const menuItem = page.getByRole('menuitem', { name: /Add to message/ });
     if (await menuItem.isVisible()) await menuItem.click();
-    await picker.getByRole('option', { name: /^Prompt review/ }).waitFor();
+    await picker.getByRole('option', { name: /^Text snippet review/ }).waitFor();
     expect(await input.inputValue()).toBe('/s review here');
   });
 });

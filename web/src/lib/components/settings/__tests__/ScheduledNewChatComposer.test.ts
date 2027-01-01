@@ -228,7 +228,7 @@ describe('ScheduledNewChatComposer', () => {
 		expect(configuration?.contains(projectPath)).toBe(true);
 		expect(preambles).toBeTruthy();
 		expect(
-			screen.getByTitle('Defaults are evaluated when each scheduled chat is created.'),
+			screen.getByTitle('Automatic snippets are evaluated each time a scheduled chat is created.'),
 		).toBeTruthy();
 		expect(screen.getByText('None')).toBeTruthy();
 
@@ -243,8 +243,8 @@ describe('ScheduledNewChatComposer', () => {
 		renderComposer({ onAppShell: (value) => (appShell = value) });
 		appShell.openScheduledPrompts();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Change prompts and scripts' }));
-		expect(screen.getByRole('dialog', { name: 'Prompts & scripts in this chat' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Change automatic snippets' }));
+		expect(screen.getByRole('dialog', { name: 'Automatic snippets' })).toBeTruthy();
 		expect(screen.getByText('For every new chat of this schedule.')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Manage preambles' })).toBeNull();
 		appShell.openPreamblesOverScheduledPrompts();

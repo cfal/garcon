@@ -22,7 +22,7 @@ also remain available.
 
 Literal-input rules still apply to both formats. `/md`, `/markdown`, shell syntax,
 and Garcon control envelopes are note text. The app commands listed below are
-intercepted in both Notes formats. Notes do not accept attachments or add prompts or scripts automatically.
+intercepted in both Notes formats. Notes do not accept attachments or add snippets automatically.
 Native Reload restores saved notes and their original formats.
 
 Changing modes requires an idle chat with no queued user or control input.
@@ -54,7 +54,7 @@ every other inherited variable is preserved.
 Commands must contain well-formed Unicode and no NUL bytes. They are literal,
 including whitespace, absolute executable paths, and
 `@file` text. Garcon does not interpret provider slash commands, expand file mentions,
-or add prompts or scripts automatically. Attachments and automatic resend are disabled. Explicit prompt insertion,
+or add snippets automatically. Attachments and automatic resend are disabled. Explicit snippet insertion,
 prose refinement, and title generation remain available. These are authoring
 actions, not shell-aware validation; inspect their results before submitting.
 Automatic chat titles use the same configured generation model and settings as

@@ -358,7 +358,7 @@ describe('PreamblesStore', () => {
 		const store = make(read);
 		await store.loadInBackground();
 		expect(store.status).toBe('error');
-		expect(store.error).toBe('Failed to load prompts and scripts');
+		expect(store.error).toBe('Failed to load snippets');
 		await store.ensureLoaded();
 		expect(store.status).toBe('ready');
 		expect(store.error).toBeNull();

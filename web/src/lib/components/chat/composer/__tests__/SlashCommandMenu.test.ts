@@ -188,7 +188,7 @@ describe('SlashCommandMenu', () => {
 			onClose: vi.fn(),
 		});
 		expect(screen.getByText('/s')).toBeTruthy();
-		expect(screen.getByText('Insert a prompt or attach a script by alias')).toBeTruthy();
+		expect(screen.getByText('Insert a text snippet or attach a script snippet by alias')).toBeTruthy();
 		expect(screen.queryByText('/snippet')).toBeNull();
 		expect(screen.queryByText('/snippets')).toBeNull();
 	});
