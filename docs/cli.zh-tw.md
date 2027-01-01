@@ -42,7 +42,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 - `GARCON_CURSOR_BINARY`：Cursor Agent CLI 覆寫。
 - `GARCON_FX_BINARY`：所選執行器上的 Vercel fx 程式設計代理程式 CLI 覆寫。預設為 PATH 上的 `fx`。請參閱 [Vercel fx](fx.md)。
 - `CURSOR_API_KEY`：用於原生工作階段的 Cursor Agent API 金鑰。
-- `GARCON_ANTIGRAVITY_BINARY`：Antigravity CLI（`agy`）覆寫；預設為 `PATH` 上的 `agy`。
+- `GARCON_ANTIGRAVITY_BINARY`：Antigravity CLI（`agy`）覆寫；預設為 `PATH` 上的 `agy`。如果包裝程式攔截了 ACP 命令，請將此變數設為執行器上 `agy` 執行檔的絕對路徑。
 - `GARCON_ANTIGRAVITY_AUTH_METHOD`：Antigravity 登入方式：`oauth-personal`、`gemini-api-key` 或 `agent-platform`。當設定了 `GEMINI_API_KEY` 時預設為 `gemini-api-key`，否則為 `oauth-personal`。不再支援 `oauth-business`；企業帳號請使用 `oauth-personal`。
 - `GEMINI_API_KEY`：用於 Antigravity 工作階段的 Gemini API 金鑰。請參閱 [Antigravity](antigravity.md)。
 - `GARCON_PI_BINARY` / `PI_BINARY`：此執行器上的 Pi 可執行檔。聊天、單次查詢與模型探索都會使用相同的覆寫路徑，或使用服務 `PATH` 上的 `pi`。參考用的 CLI 版本為 Pi 1.12.0；Garcon 不會安裝 Pi SDK。

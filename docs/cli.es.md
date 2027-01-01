@@ -42,7 +42,7 @@ Opciones y variables de entorno comunes:
 - `GARCON_CURSOR_BINARY`: sobrescritura de la CLI de Cursor Agent.
 - `GARCON_FX_BINARY`: sobrescritura de la CLI del agente de programación Vercel fx en el ejecutor seleccionado. Por defecto, `fx` en PATH. Consulta [Vercel fx](fx.md).
 - `CURSOR_API_KEY`: clave de API de Cursor Agent para las sesiones nativas.
-- `GARCON_ANTIGRAVITY_BINARY`: sobrescritura de la CLI de Antigravity (`agy`); por defecto, `agy` en `PATH`.
+- `GARCON_ANTIGRAVITY_BINARY`: sobrescritura de la CLI de Antigravity (`agy`); por defecto, `agy` en `PATH`. Si un programa intermediario intercepta los comandos de ACP, indica la ruta absoluta del binario `agy` del ejecutor.
 - `GARCON_ANTIGRAVITY_AUTH_METHOD`: método de inicio de sesión de Antigravity: `oauth-personal`, `gemini-api-key` o `agent-platform`. Por defecto, `gemini-api-key` cuando `GEMINI_API_KEY` está definida; en caso contrario, `oauth-personal`. `oauth-business` ya no es compatible; usa `oauth-personal` para cuentas de empresa.
 - `GEMINI_API_KEY`: clave de API de Gemini para las sesiones de Antigravity. Consulta [Antigravity](antigravity.md).
 - `GARCON_PI_BINARY` / `PI_BINARY`: ejecutable de Pi en este ejecutor. El chat, las consultas únicas y la detección de modelos usan la misma sobrescritura o `pi` en el `PATH` del servicio. La CLI de referencia es Pi 1.12.0; Garcon no instala el SDK de Pi.

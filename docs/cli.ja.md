@@ -42,7 +42,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 - `GARCON_CURSOR_BINARY`: Cursor Agent CLI の上書き。
 - `GARCON_FX_BINARY`: 選択した実行環境上の Vercel fx コーディングエージェント CLI の上書き。デフォルトは PATH 上の `fx` です。[Vercel fx](fx.md) を参照してください。
 - `CURSOR_API_KEY`: ネイティブセッション用の Cursor Agent API キー。
-- `GARCON_ANTIGRAVITY_BINARY`: Antigravity CLI（`agy`）の上書き。デフォルトは `PATH` 上の `agy` です。
+- `GARCON_ANTIGRAVITY_BINARY`: Antigravity CLI（`agy`）の上書き。デフォルトは `PATH` 上の `agy` です。ラッパーが ACP コマンドを処理してしまう場合は、実行環境上の `agy` 本体の絶対パスを指定してください。
 - `GARCON_ANTIGRAVITY_AUTH_METHOD`: Antigravity のサインイン方法。`oauth-personal`、`gemini-api-key`、`agent-platform` のいずれかです。`GEMINI_API_KEY` が設定されている場合は `gemini-api-key`、それ以外は `oauth-personal` がデフォルトです。`oauth-business` はサポートされなくなりました。エンタープライズアカウントには `oauth-personal` を使ってください。
 - `GEMINI_API_KEY`: Antigravity セッション用の Gemini API キー。[Antigravity](antigravity.md) を参照してください。
 - `GARCON_PI_BINARY` / `PI_BINARY`: この実行環境上の Pi の実行ファイル。チャット、単発のクエリ、モデルの検出はすべて、同じ上書きまたはサービスの `PATH` 上の `pi` を使います。参照 CLI は Pi 1.12.0 です。Garcon は Pi SDK をインストールしません。

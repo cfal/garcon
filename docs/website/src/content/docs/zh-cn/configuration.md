@@ -52,7 +52,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | --- | --- |
 | `CLAUDE_BINARY` | Claude Code 可执行文件路径 |
 | `GARCON_CODEX_CLI` | Codex 可执行文件路径 |
-| `GARCON_ANTIGRAVITY_BINARY` | Google Antigravity CLI 路径 |
+| `GARCON_ANTIGRAVITY_BINARY` | Google Antigravity CLI 路径。如果包装程序拦截了 ACP 命令，请指定执行器上 `agy` 的绝对路径。 |
 | `GARCON_ANTIGRAVITY_AUTH_METHOD` | `oauth-personal`、`gemini-api-key` 或 `agent-platform`（`oauth-personal` 同时涵盖企业账号） |
 | `GEMINI_API_KEY` | Antigravity 使用的 API 密钥 |
 | `GARCON_CURSOR_BINARY` | Cursor Agent 可执行文件路径 |
