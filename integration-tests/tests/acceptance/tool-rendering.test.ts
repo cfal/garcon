@@ -1,0 +1,43 @@
+import { join } from 'node:path';
+import { expect } from 'playwright/test';
+import { journey, reviewPause } from '../../acceptance/journey.js';
+import { runScriptedProvider } from '../../acceptance/provider.js';
+import { openChat } from '../../acceptance/chat.js';
+import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
+import { liveClaudeStartRequest } from '../../support/live-claude.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+
+journey('tool-rendering', async (fixture, show) => {
+  const { page, integration } = fixture;
+  const chatId = integration.newChatId();
+  const projectPath = integration.executionDirs.project;
+  const turn = await integration.client.startChat(liveClaudeStartRequest({
+    chatId, projectPath, command: 'Help prepare the release.', permissionMode: 'bypassPermissions',
+  }));
+  await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+  const composer = await openChat(fixture, chatId);
+  await show(async () => {
+    await composer.fill('Create a draft status file, check it and mark it ready.');
+    await composer.press('Enter');
+    const answer = page.locator('[data-chat-row-id]').getByText('Release status updated.');
+    await expect(answer).toBeInViewport();
+    expect(await Bun.file(join(projectPath, 'status.txt')).text()).toBe('Ready\n');
+    const { messages } = await integration.client.getMessages(chatId);
+    expect(messages.map(row => row.message.type).filter(type => type.endsWith('-tool-use')))
+      .toEqual(['bash-tool-use', 'read-tool-use', 'edit-tool-use']);
+    const group = page.locator('[data-chat-tool-group-count="3"]');
+    await expect(group).toBeInViewport();
+    if (await group.getAttribute('aria-expanded') === 'false') await group.describe('Show tool activity').click();
+    await expect(page.locator('[data-chat-row-id]').getByText('status.txt', { exact: true }).first()).toBeInViewport();
+    await reviewPause(1600);
+  });
+}, async run => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  const { model } = environment;
+  model.scriptTurn([claudeText('Which file should I update?')]);
+  model.scriptTurn([claudeToolUse('toolu_create', 'Bash', { command: 'echo Draft > status.txt' })]);
+  model.scriptTurn([claudeToolUse('toolu_read', 'Read', { file_path: 'status.txt' })]);
+  model.scriptTurn([claudeToolUse('toolu_edit', 'Edit', { file_path: 'status.txt', old_string: 'Draft', new_string: 'Ready' })]);
+  model.scriptTurn([claudeText('Release status updated.')]);
+  await runScriptedProvider(environment, run);
+});

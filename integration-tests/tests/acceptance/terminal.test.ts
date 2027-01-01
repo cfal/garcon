@@ -1,0 +1,25 @@
+import { expect } from 'playwright/test';
+import { journey, reviewPause } from '../../acceptance/journey.js';
+import { openChat, seed } from '../../acceptance/chat.js';
+import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
+
+journey('terminal', async (fixture, show) => {
+  const { page, integration: { client } } = fixture;
+  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
+  await client.waitForTurnTerminal(chatId, turnId);
+  await openChat(fixture, chatId);
+  await show(async () => {
+    await clickWorkspaceWindowAddAction(page, 'New Terminal');
+    const input = page.locator('.xterm-helper-textarea').describe('Terminal');
+    await input.focus();
+    await input.pressSequentially("printf 'Release %s\\n' ready", { delay: 40 });
+    await input.press('Enter');
+    const screen = page.locator('.xterm-screen');
+    await expect(screen).toContainText('Release ready');
+    await reviewPause(1800);
+    await page.waitForFunction(() => localStorage.getItem('workspace_layout_v2')?.includes('"terminalId"'));
+    await page.reload();
+    await page.getByRole('tab', { name: /Local 1/ }).first().describe('Reopen terminal').click();
+    await expect(screen).toContainText('Release ready');
+  });
+});

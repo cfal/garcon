@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { missingPrerequisite } from '../acceptance-binaries.js';
 import { resolve } from 'node:path';
 import {
   baselineScenarioId,
@@ -75,7 +76,7 @@ test('a shared foundation file selects the representative scenarios and keeps di
 });
 
 test('an uncovered product file selects the baseline and is reported as a gap', () => {
-  const path = 'web/src/lib/agents/agents.ts';
+  const path = 'web/src/lib/new-surface/index.ts';
   const gap = `${path} has no acceptance scenario; the baseline scenario "${baselineScenarioId}" runs instead.`;
   expect(selectScenarios([path])).toEqual({
     scenarios: [{ id: baselineScenarioId, reasons: [`${path} (no scenario covers it)`] }],
@@ -126,7 +127,7 @@ test('an empty change selects nothing', () => {
 
 test('selection follows catalog order and merges repeated paths', () => {
   const queue = 'web/src/lib/components/chat/queue/QueueControls.svelte';
-  const agent = 'web/src/lib/agents/agents.ts';
+  const agent = 'web/src/lib/new-surface/index.ts';
   const result = selectScenarios([agent, queue, agent, 'docs/ci.md', queue]);
   expect(result.scenarios.map(({ id }) => id)).toEqual(['chat-send', 'queue-edit']);
   expect(result.scenarios[1]?.reasons).toEqual([queue]);
@@ -140,4 +141,18 @@ test('every non-test web source file selects a scenario', () => {
   const product = trackedFiles().filter(file => file.startsWith('web/src/') && !isTest(file));
   expect(product.length).toBeGreaterThan(1000);
   expect(product.filter(file => selectScenarios([file]).scenarios.length === 0)).toEqual([]);
+});
+
+test('each scripted provider identifies a missing binary before setup', async () => {
+  const empty = resolve(root, 'absent-integration-install');
+  for (const scenario of scenarios) {
+    const provider = scenario.id.startsWith('provider-') ? scenario.id.slice('provider-'.length)
+      : scenario.id === 'steer-and-stop' ? 'codex'
+      : ['tool-rendering', 'permissions'].includes(scenario.id) ? 'claude' : null;
+    if (provider) {
+      const reason = await missingPrerequisite(scenario, empty);
+      expect(reason).toContain(scenario.id + ' requires ' + (provider === 'opencode' && process.platform !== 'linux' ? 'Linux' : provider));
+    }
+  }
+  expect(await missingPrerequisite(scenarios.find(entry => entry.id === 'chat-send')!, empty)).toBeNull();
 });

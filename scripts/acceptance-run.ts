@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AcceptanceReport, AcceptanceResult } from '../integration-tests/acceptance/report.js';
+import { missingPrerequisite } from './acceptance-binaries.js';
 import { scenarios } from '../integration-tests/acceptance/catalog.js';
 
 const { values } = parseArgs({
@@ -23,7 +24,6 @@ if (values.list) {
 const selected = scenarios.filter(entry => values.all || ids.has(entry.id));
 if (!selected.length) throw new Error('Choose --scenario ID, --all or --list');
 
-await import('./prepare-integration-binaries.js');
 const cwd = join(import.meta.dir, '../integration-tests');
 const artifacts = join(cwd, 'artifacts/acceptance');
 const report = join(artifacts, 'report.json');
@@ -36,7 +36,22 @@ if (values.record) {
 }
 const directory = values.record ? await mkdtemp(join(artifacts, '.run-')) : '';
 try {
-  for (const { id, title, expectation, viewport, backend = 'local' } of selected) {
+  for (const scenario of selected) {
+    const { id, title, expectation, viewport, backend = 'local' } = scenario;
+    const error = await missingPrerequisite(scenario, cwd);
+    if (error) {
+      console.error(error);
+      process.exitCode = 1;
+      if (directory) {
+        results.scenarios.push({
+          id, title, expectation, viewport, backend, browserVersion: null, clip: null,
+          result: 'failed', durationMs: 0, error,
+        });
+        await Bun.write(report, JSON.stringify(results, null, 2));
+      }
+      continue;
+    }
+    await import('./prepare-integration-binaries.js');
     const started = performance.now();
     const child = Bun.spawn([
       process.execPath, 'test', '--max-concurrency=1', '--timeout=' + timeout,
