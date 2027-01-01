@@ -3,10 +3,12 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect } from 'bun:test';
 import { assertBombadilNotInterrupted, BombadilRunError, bombadilArtifactRoot, runBombadil } from '../bombadil/run.js';
-import { SEED_TURNS_PER_CHAT } from '../bombadil/campaign-catalog.js';
+import { SEED_TURNS_PER_CHAT, type ViewportSize } from '../bombadil/campaign-catalog.js';
+import { ACTIVE_STEP_COUNT } from '../bombadil/active.js';
 import { appendCampaignSummaryRecord, buildCampaignSummary } from '../bombadil/summary.js';
 import type { TraceSummary } from '../bombadil/trace.js';
-import { terminalOutcomesMatch, type ExpectedTurn } from '../bombadil/settlement.js';
+import { terminalOutcomesComplete, terminalOutcomesMatch, type ExpectedTurn } from '../bombadil/settlement.js';
+import { draftsMatch } from '../bombadil/properties.js';
 import type { AcceptedTurn, BrowserConfig, Campaign } from '../bombadil/browser.js';
 import { assistantContents, userContents, userMessages } from './chat-assertions.js';
 import { withIntegrationFixture } from './integration-fixture.js';
@@ -17,9 +19,24 @@ const campaignPrompts: Record<Campaign, string[]> = {
   navigation: [],
   submission: ['bombadilclick', 'bombadilenter'],
   queue: ['bombadilheld', 'bombadilafterstop'],
+  active: ['activeheld', 'activeedited'],
 };
 
-export async function runBombadilCampaign(campaign: Campaign, instrument = false): Promise<void> {
+const heldPlan: Record<Campaign, { held: string | null; followUp: string | null }> = {
+  navigation: { held: null, followUp: null },
+  submission: { held: null, followUp: null },
+  queue: { held: 'bombadilheld', followUp: 'bombadilafterstop' },
+  active: { held: 'activeheld', followUp: 'activeedited' },
+};
+
+export interface CampaignRunOptions {
+  campaign: Campaign;
+  instrument?: boolean;
+  viewport?: ViewportSize;
+  seconds?: number;
+}
+
+export async function runBombadilCampaign({ campaign, instrument = false, viewport, seconds }: CampaignRunOptions): Promise<void> {
   assertBombadilNotInterrupted();
   const signal = AbortSignal.timeout(120_000);
   await requireCurrentWebBuild();
@@ -64,10 +81,11 @@ export async function runBombadilCampaign(campaign: Campaign, instrument = false
       }
       const beforeA = await client.getMessages(chatA, { limit: 200 });
       const beforeB = await client.getMessages(chatB, { limit: 200 });
-      const held = campaign === 'queue' ? fakeProviders.openAi.holdNext({ lastUserText: 'bombadilheld' }) : null;
-      if (held) {
+      const plan = heldPlan[campaign];
+      const held = plan.held ? fakeProviders.openAi.holdNext({ lastUserText: plan.held }) : null;
+      if (held && plan.held) {
         held.allowAbort();
-        const started = await client.runDirectChat({ chatId: chatA, content: 'bombadilheld', agent: directAgents.openAi });
+        const started = await client.runDirectChat({ chatId: chatA, content: plan.held, agent: directAgents.openAi });
         if (!started.turnId) throw new Error('Held command is missing its turn identity');
         expectedTurns.push({ chatId: chatA, turnId: started.turnId, outcome: 'interrupted' });
         await held.received;
@@ -75,6 +93,7 @@ export async function runBombadilCampaign(campaign: Campaign, instrument = false
       try {
         const config: BrowserConfig = {
           origin: fixture.garcon.baseUrl, token: fixture.garcon.authToken!, runId: crypto.randomUUID(), chatA, chatB, campaign,
+          mobile: (viewport?.width ?? 1440) <= 768,
         };
         const specification = join(privateDirectory, 'entry.ts');
         await writeFile(specification, `import { createSpecification } from ${JSON.stringify(join(ROOT, 'integration-tests/bombadil/specification.ts'))};
@@ -91,14 +110,15 @@ export const invariants = specification.properties;
         const summary = await runBombadil({
           origin: `${config.origin}/chat/${chatA}`,
           specification, privateDirectory, artifacts, instrument, signal,
-          seconds: campaign === 'queue' ? 60 : 35,
+          seconds: seconds ?? (campaign === 'queue' ? 60 : 35), viewport,
           redact: [config.token, privateDirectory],
           reproduce: process.env.BOMBADIL_REPRODUCE,
-          sources: ['browser.ts', 'properties.ts', 'specification.ts'].map(name => join(ROOT, 'integration-tests/bombadil', name)),
+          sources: ['browser.ts', 'properties.ts', 'specification.ts', ...(campaign === 'active' ? ['active.ts'] : [])]
+            .map(name => join(ROOT, 'integration-tests/bombadil', name)),
         });
         traceSummary = summary;
         console.log(`Bombadil ${campaign}: ${summary.states} states, ${summary.actions} actions, largest capture gap ${Math.round(summary.maxCaptureGapMs)}ms`);
-        const explorationStage = { navigation: 9, submission: 15, queue: 25 }[campaign];
+        const explorationStage = { navigation: 9, submission: 15, queue: 25, active: ACTIVE_STEP_COUNT }[campaign];
         const prefix = summary.observations.filter(({ stage }) => typeof stage === 'number' && stage < explorationStage);
         expect(prefix.length).toBeGreaterThan(0);
         expect(prefix.every(({ randomActions }) => randomActions === 0)).toBe(true);
@@ -115,22 +135,28 @@ export const invariants = specification.properties;
         if (campaign === 'navigation') expect(afterA).toEqual(beforeA);
         const prompts = [...userContents(beforeA.messages), ...campaignPrompts[campaign]];
         expect(userContents(afterA.messages)).toEqual(prompts);
-        const providerPrompts = prompts.map(prompt => prompt === 'bombadilafterstop' ? 'bombadilheld\n\nbombadilafterstop' : prompt);
-        const replies = providerPrompts.filter(prompt => prompt !== 'bombadilheld').map(prompt => `echo:${prompt}`);
+        const providerPrompts = prompts.map(prompt => plan.followUp && prompt === plan.followUp && plan.held
+          ? `${plan.held}\n\n${prompt}` : prompt);
+        const replies = providerPrompts.filter(prompt => plan.held === null || prompt !== plan.held).map(prompt => `echo:${prompt}`);
         expect(assistantContents(afterA.messages)).toEqual(replies);
         const requestedPrompts = fakeProviders.openAi.requests().map(request => request.lastUserText).sort();
         expect(requestedPrompts).toEqual([...providerPrompts, ...userContents(beforeB.messages)].sort());
         expect(fakeProviders.anthropic.requests()).toHaveLength(0);
         expect(fakeProviders.openAiResponses.diagnosticRequests()).toHaveLength(0);
         const acceptedTurns = summary.observations.at(-1)?.acceptedTurns as AcceptedTurn[];
-        const submitted = userMessages(afterA.messages.slice(beforeA.messages.length)).filter(message => message.content !== 'bombadilheld');
+        const submitted = userMessages(afterA.messages.slice(beforeA.messages.length))
+          .filter(message => plan.held === null || message.content !== plan.held);
         const committedInputs = submitted.map(message => {
           const clientMessageId = message.metadata?.clientMessageId;
           if (!clientMessageId) throw new Error('Committed input is missing its submission identity');
           return { chatId: chatA, clientMessageId };
         });
-        expect(acceptedTurns.map(({ chatId, clientMessageId }) => ({ chatId, clientMessageId }))).toEqual(committedInputs);
-        expectedTurns.push(...acceptedTurns.map(turn => ({ ...turn, outcome: 'finished' as const })));
+        if (campaign === 'active') {
+          expect(acceptedTurns).toEqual([]);
+        } else {
+          expect(acceptedTurns.map(({ chatId, clientMessageId }) => ({ chatId, clientMessageId }))).toEqual(committedInputs);
+          expectedTurns.push(...acceptedTurns.map(turn => ({ ...turn, outcome: 'finished' as const })));
+        }
         for (const { chatId, turnId, outcome } of expectedTurns) {
           expect(await client.waitForTurnTerminal(chatId, turnId)).toMatchObject({ type: 'agent-run-finished', outcome, exitCode: 0 });
         }
@@ -143,7 +169,12 @@ export const invariants = specification.properties;
           expect(queue.entries).toEqual([]);
           expect(queue.pause).toBeNull();
         }
-        expect(terminalOutcomesMatch(expectedTurns, client.events())).toBe(true);
+        if (campaign === 'active') {
+          expect(draftsMatch(summary.observations.at(-1)?.drafts as Record<string, string> | undefined, { [chatA]: 'draftAlphaFinal', [chatB]: 'draftBravo' })).toBe(true);
+          expect(terminalOutcomesComplete(expectedTurns, expectedTurns.length + 1, { chatId: chatA, count: 1 }, client.events())).toBe(true);
+        } else {
+          expect(terminalOutcomesMatch(expectedTurns, client.events())).toBe(true);
+        }
         await writeFile(join(artifacts, 'assertions.json'), JSON.stringify({ passed: true, prompts, view: afterA.transcriptViewId }));
       } finally {
         held?.releaseEcho();

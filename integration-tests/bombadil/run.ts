@@ -6,6 +6,7 @@ import { isolatedEnvironment } from '../support/garcon-process.js';
 import { withTimeout } from '../support/deferred.js';
 import { OwnedBrowserProcesses } from './processes.js';
 import { readTrace, requireCoverage, type TraceSummary } from './trace.js';
+import type { ViewportSize } from './campaign-catalog.js';
 
 export const BOMBADIL_VERSION = '0.7.10';
 export const BOMBADIL_REVISION = '832faf4d953e2c56d1d901aca1bb2c3c3170221d';
@@ -37,6 +38,7 @@ export interface RunOptions {
   artifacts: string;
   seconds: number;
   startupSeconds?: number;
+  viewport?: ViewportSize;
   instrument?: boolean;
   signal?: AbortSignal;
   deadlineMs?: number;
@@ -89,8 +91,9 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   } else {
     command.push('--exit-on-violation');
   }
+  const viewport = options.viewport ?? VIEWPORT;
   command.push(
-    '--width', String(VIEWPORT.width), '--height', String(VIEWPORT.height),
+    '--width', String(viewport.width), '--height', String(viewport.height),
     `--instrument-javascript=${options.instrument ? 'files,inline' : ''}`,
     '--output-path', join(options.artifacts, 'trace'),
   );
@@ -233,7 +236,7 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
     observationMs: observationStartedAt === undefined ? null
       : Math.round((observationEndedAt ?? performance.now()) - observationStartedAt),
     instrument: options.instrument ?? false,
-    viewport: [VIEWPORT.width, VIEWPORT.height],
+    viewport: [viewport.width, viewport.height],
     reproduce: options.reproduce ?? null,
     noSandbox: process.env.BOMBADIL_NO_SANDBOX === '1', exitCode, canceled, forcedCleanup, actionFailure,
     summary: summary && { ...summary, observations: summary.observations.slice(-1) },

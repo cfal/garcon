@@ -268,7 +268,7 @@ test('Bombadil prepares once and runs contracts and every backend with isolated 
 
   const setupEnd = explore.steps.indexOf(webBuildStep);
   const continueIf = "${{ !cancelled() && steps.web-build.outcome == 'success' }}";
-  const contractRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/summary.test.ts tests/bombadil/replay.test.ts tests/bombadil/leftover-check.test.ts';
+  const contractRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/summary.test.ts tests/bombadil/replay.test.ts tests/bombadil/leftover-check.test.ts tests/bombadil/active-contract.test.ts';
   const campaignRun = 'exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts';
   const campaignStepRun = `bun bombadil/leftover-check.ts && ${campaignRun}`;
   expect(runs).not.toContain('bun run test:bombadil');

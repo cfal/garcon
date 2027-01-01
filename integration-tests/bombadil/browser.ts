@@ -1,6 +1,6 @@
 import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../contract/chat-command-contracts.js';
 
-export type Campaign = 'navigation' | 'submission' | 'queue';
+export type Campaign = 'navigation' | 'submission' | 'queue' | 'active';
 export interface BrowserConfig {
   origin: string;
   token: string;
@@ -8,6 +8,7 @@ export interface BrowserConfig {
   chatA: string;
   chatB: string;
   campaign: Campaign;
+  mobile?: boolean;
 }
 
 export interface BrowserObservation {
@@ -24,6 +25,7 @@ export interface BrowserObservation {
   randomActions: number;
   scrollChanges: number;
   acceptedTurns: AcceptedTurn[];
+  drafts?: Record<string, string>;
 }
 
 export type AcceptedTurn = {
@@ -116,8 +118,22 @@ export function commandPanel(document: Document): HTMLElement | null {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-conversation-panel-command-owner="true"]')).find(visible) ?? null;
 }
 
-export const controlNames = ['chatA', 'chatB', 'composer', 'send', 'queue', 'stop', 'edit', 'editor', 'save', 'menu', 'remove'] as const;
+export const controlNames = ['chatA', 'chatB', 'composer', 'send', 'queue', 'stop', 'edit', 'editor', 'save', 'menu', 'remove', 'drawer', 'resumeQueue'] as const;
 export type Control = typeof controlNames[number];
+
+export function draftStorageKey(chatId: string): string {
+  return `chat_draft_${chatId}`;
+}
+
+export function readDraftMap(storage?: Pick<Storage, 'length' | 'key' | 'getItem'>): Record<string, string> {
+  const store = storage ?? localStorage;
+  const result: Record<string, string> = {};
+  for (let i = 0; i < store.length && Object.keys(result).length < 16; i++) {
+    const key = store.key(i);
+    if (key && key.startsWith('chat_draft_')) result[key.slice('chat_draft_'.length)] = store.getItem(key) ?? '';
+  }
+  return result;
+}
 
 export function findControl(document: Document, config: BrowserConfig, control: Control): HTMLElement | null {
   const panel = commandPanel(document);
@@ -129,6 +145,12 @@ export function findControl(document: Document, config: BrowserConfig, control: 
       return document.querySelector<HTMLElement>('textarea[placeholder="Reply..."]');
     case 'editor':
       return document.querySelector<HTMLElement>('#queued-input-draft');
+    case 'drawer':
+      return Array.from(document.querySelectorAll<HTMLElement>('nav[aria-label="Workspace navigation"] button'))
+        .find(button => button.textContent?.trim() === 'Menu') ?? null;
+    case 'resumeQueue':
+      return panel?.querySelector<HTMLElement>('button[aria-label="Resume queue"]')
+        ?? document.querySelector<HTMLElement>('button[aria-label="Resume queue"]');
     case 'save':
       return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button'))
         .find(button => button.textContent?.trim() === 'Save edit') ?? null;

@@ -45,6 +45,6 @@ export const campaignCases: readonly CampaignCase[] = [
   },
 ];
 
-export const CAMPAIGN_IDS = ['navigation', 'submission', 'queue'] as const;
+export const CAMPAIGN_IDS = ['navigation', 'submission', 'queue', 'active'] as const;
 export const EXECUTION_BACKENDS = ['local', 'remote-controller-dials', 'remote-executor-dials'] as const;
 export type ReplayBackend = typeof EXECUTION_BACKENDS[number];

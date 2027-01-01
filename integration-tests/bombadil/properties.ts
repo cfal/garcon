@@ -20,6 +20,12 @@ export function uniqueQueueEntries(queues: string[][]): boolean {
   return queues.every(entries => new Set(entries).size === entries.length);
 }
 
+export function draftsMatch(actual: Record<string, string> | undefined, expected: Record<string, string>): boolean {
+  if (!actual || typeof actual !== 'object') return false;
+  const expectedKeys = Object.keys(expected);
+  return Object.keys(actual).length === expectedKeys.length && expectedKeys.every(key => actual[key] === expected[key]);
+}
+
 export function completedWorkflow(observation: BrowserObservation | undefined, ready: boolean): boolean {
   return observation?.complete === true && ready && observation.documentWsOpen
     && observation.scrollChanges > 0 && observation.documents > observation.reloadBaseline

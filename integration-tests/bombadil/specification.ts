@@ -1,6 +1,7 @@
 import { always } from '@antithesishq/bombadil';
 import { actions, extract, registerCustomAction, type ActionTemplate } from '@antithesishq/bombadil/browser';
-import { bootstrap, commandPanel, controlNames, findControl, observerKey, requireTarget, visible, type BrowserConfig, type Control } from './browser.ts';
+import { bootstrap, commandPanel, controlNames, findControl, observerKey, readDraftMap, requireTarget, visible, type BrowserConfig, type Control } from './browser.ts';
+import { buildActiveSteps, type Step as ActiveStep } from './active.ts';
 import { completedWorkflow, uniqueQueueEntries, validPanels } from './properties.ts';
 
 function persistObservation(window: Window): void {
@@ -50,6 +51,7 @@ export function createSpecification(config: BrowserConfig) {
       queues: Array.from(document.querySelectorAll('[data-queue-status-summary]')).filter(visible).map(queue =>
         Array.from(queue.querySelectorAll('[data-queue-entry-id]')).map(row => row.getAttribute('data-queue-entry-id')!)),
       queueText: panel?.querySelector('[data-queue-status-summary]')?.textContent?.slice(0, 2_000) ?? '',
+      drafts: readDraftMap(),
     };
   });
   const checkpoint = registerCustomAction('garcon-checkpoint', async (_document, window, stage: number) => {
@@ -62,11 +64,11 @@ export function createSpecification(config: BrowserConfig) {
     progress.stage = stage;
     persistObservation(window);
   });
-  const activate = registerCustomAction('garcon-control', async (document, window, control: Control, stage: number) => {
+  const activate = registerCustomAction('garcon-control', async (document, window, control: Control, stage: number, expectedChat: string | null) => {
     const progress = window.__bombadil!;
     try {
-      if (control !== 'chatA' && control !== 'chatB'
-        && commandPanel(document)?.getAttribute('data-conversation-panel-chat-id') !== config.chatA) {
+      if (expectedChat != null && expectedChat !== ''
+        && commandPanel(document)?.getAttribute('data-conversation-panel-chat-id') !== expectedChat) {
         throw new Error('Command owner changed');
       }
       const element = requireTarget(document, findControl(document, config, control));
@@ -82,10 +84,12 @@ export function createSpecification(config: BrowserConfig) {
     }
     persistObservation(window);
   });
-  const explore = registerCustomAction('garcon-explore', async (document, window, choice: 'chatA' | 'chatB' | 'scroll') => {
+  const explore = registerCustomAction('garcon-explore', async (document, window, choice: 'chatA' | 'chatB' | 'scroll' | 'drawer') => {
     const progress = window.__bombadil!;
     try {
-      if (choice === 'scroll') {
+      if (choice === 'drawer') {
+        requireTarget(document, findControl(document, config, 'drawer')).click();
+      } else if (choice === 'scroll') {
         const viewport = commandPanel(document)?.querySelector('[data-chat-scroll-viewport]');
         if (!viewport) throw new Error('Missing transcript viewport');
         const before = viewport.scrollTop;
@@ -94,7 +98,7 @@ export function createSpecification(config: BrowserConfig) {
       } else {
         requireTarget(document, findControl(document, config, choice)).click();
       }
-      if (progress.stage >= steps.length) progress.randomActions++;
+      if (progress.stage >= steps.length && progress.randomActions < 30) progress.randomActions++;
     } catch (error) {
       progress.actionErrors.push(String(error));
     }
@@ -109,29 +113,41 @@ export function createSpecification(config: BrowserConfig) {
   type Step = (snapshot: Snapshot, next: number) => ActionTemplate[];
   const waitUntil = (predicate: (snapshot: Snapshot) => boolean): Step => (snapshot, next) =>
     predicate(snapshot) ? [checkpoint(next)] : ['Wait'];
+  const actOn = (control: Control, stage: number, owner?: string | null): ActionTemplate =>
+    activate(control, stage, owner === undefined
+      ? (control === 'chatA' || control === 'chatB' || control === 'drawer' ? null : config.chatA)
+      : owner);
   const click = (control: Control): Step => (snapshot, next) =>
-    snapshot.controls.includes(control) ? [activate(control, next)] : ['Wait'];
-  const enterText = (value: string, target: 'composer' | 'editor' = 'composer'): Step => (snapshot, next) => {
+    snapshot.controls.includes(control) ? [actOn(control, next)] : ['Wait'];
+  const enterTextFor = (value: string, target: 'composer' | 'editor', owner: string): ActiveStep => (snapshot, next) => {
     if (snapshot[target] === value) return [checkpoint(next)];
     if (snapshot.focused !== target || (snapshot[target] !== '' && !snapshot[`${target}Selected`])) {
-      return [activate(target, snapshot.stage)];
+      return [actOn(target, snapshot.stage, owner)];
     }
     return [{ TypeText: { text: { Regexp: value } } }];
   };
+  const enterText = (value: string, target: 'composer' | 'editor' = 'composer'): Step =>
+    (snapshot, next) => enterTextFor(value, target, config.chatA)(snapshot, next);
   const readyFor = (chatId: string) => (snapshot: Snapshot) => snapshot.ready && snapshot.chatId === chatId && snapshot.documentWsOpen;
   const hasReply = (prompt: string) => (snapshot: Snapshot) => snapshot.panels.some(panel => panel.chatId === config.chatA
     && panel.text.replace(/\s/g, '').includes(`echo:${prompt}`.replace(/\s/g, '')));
-  const steps: Step[] = [
-    waitUntil(readyFor(config.chatA)),
-    click('chatB'),
-    waitUntil(readyFor(config.chatB)),
-    click('chatA'),
-    waitUntil(readyFor(config.chatA)),
-    (_snapshot, next) => [prepareReload(next)],
-    (snapshot, next) => snapshot.documents <= snapshot.reloadBaseline ? ['Reload'] : [checkpoint(next)],
-    waitUntil(readyFor(config.chatA)),
-    (snapshot, next) => snapshot.scrollChanges > 0 ? [checkpoint(next)] : [explore('scroll')],
-  ];
+  const steps: Step[] = config.campaign === 'active'
+    ? buildActiveSteps({
+        chatA: config.chatA, chatB: config.chatB,
+        checkpoint: next => checkpoint(next), prepareReload: next => prepareReload(next), scroll: () => explore('scroll'),
+        actOn, typeStep: (value, target, owner = config.chatA) => enterTextFor(value, target, owner),
+      })
+    : [
+      waitUntil(readyFor(config.chatA)),
+      click('chatB'),
+      waitUntil(readyFor(config.chatB)),
+      click('chatA'),
+      waitUntil(readyFor(config.chatA)),
+      (_snapshot, next) => [prepareReload(next)],
+      (snapshot, next) => snapshot.documents <= snapshot.reloadBaseline ? ['Reload'] : [checkpoint(next)],
+      waitUntil(readyFor(config.chatA)),
+      (snapshot, next) => snapshot.scrollChanges > 0 ? [checkpoint(next)] : [explore('scroll')],
+    ];
   if (config.campaign === 'submission') {
     steps.push(
       enterText('bombadilclick'),
@@ -177,9 +193,23 @@ export function createSpecification(config: BrowserConfig) {
     actions: actions(() => {
       const snapshot = observation.current;
       if (snapshot.stage < steps.length) return steps[snapshot.stage](snapshot, snapshot.stage + 1);
+      if (config.campaign === 'active') {
+        if (!snapshot.documentWsOpen || snapshot.complete) return ['Wait'];
+        if (!snapshot.ready) {
+          if (snapshot.controls.includes('chatA')) return [explore('chatA')];
+          if (snapshot.controls.includes('drawer')) return [explore('drawer')];
+          return ['Wait'];
+        }
+        if (snapshot.randomActions >= 30) return [finish()];
+        const choices: ActionTemplate[] = ['Wait', explore('scroll')];
+        for (const control of ['chatA', 'chatB', 'drawer'] as const) {
+          if (snapshot.controls.includes(control)) choices.push(explore(control));
+        }
+        return choices;
+      }
       if (!snapshot.ready || !snapshot.documentWsOpen || snapshot.complete) return ['Wait'];
       if (snapshot.randomActions >= 30) return [finish()];
-      return ['Wait', explore('scroll'), ...(['chatA', 'chatB'] as const)
+      return ['Wait', explore('scroll'), ...(['chatA', 'chatB', 'drawer'] as const)
         .filter(control => snapshot.controls.includes(control)).map(control => explore(control))];
     }),
   };
