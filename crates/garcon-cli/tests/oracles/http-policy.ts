@@ -282,10 +282,11 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
       }
       return Response.json({ catalog: { agents: [], apiProviders: [] } });
     case '/api/v1/preambles':
-      return Response.json({ revision: mode === 'list-preambles-malformed' ? -1 : 1, preambles: mode === 'list-preambles' ? [{
-        id: '3502b645-222b-49d2-ac39-1c91f9fb1174', enabled: true, title: 'Synthetic guidance', content: 'Synthetic guidance content',
-        scope: { type: 'global' }, agentIds: [], tagFilter: { mode: 'all', tags: [] }, createdAt: startedAt, updatedAt: startedAt,
-      }] : [] });
+      return Response.json({ revision: mode === 'list-preambles-malformed' ? -1 : 1, prompts: [{
+        id: '3502b645-222b-49d2-ac39-1c91f9fb1174', title: 'Synthetic guidance', alias: null, automatic: true,
+        scope: { type: 'global' }, agentIds: [], tagFilter: { mode: 'all', tags: [] }, builtIn: false,
+        defaultArguments: null, about: 'Synthetic guidance content',
+      }] });
     case '/api/v1/app/settings':
       if (request.method === 'PUT') {
         const { features } = JSON.parse(body);
@@ -370,6 +371,12 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
         transcriptViewId: 'view-1', ordinal: 4, presentation: submitted.presentation, format: submitted.format, title: submitted.title,
         disclosure: submitted.disclosure, status: 'appended', timestamp: startedAt });
     }
+    case '/api/v1/chats/preambles':
+      if (mode === 'status-degraded') return new Response(null, { status: 503 });
+      return Response.json({ success: true, chatId, transcriptViewId: 'view', canonicalProjectPath: '/project',
+        selection: { revision: 1, orderedPreambleIds: ['123:role', '456'] }, projection: { catalogRevision: 1, unavailable: [],
+        eligiblePreambles: [{ id: '123:role', title: 'Example', alias: 'team' }, { id: '456', title: 'Plain title' }],
+      } });
     case '/api/v1/chats/snapshot': {
       if (mode.endsWith('status-missing')) return Response.json({ error: 'Synthetic missing chat', errorCode: 'SESSION_NOT_FOUND' }, { status: 404 });
       if (mode === 'status-invalid') return Response.json({});
@@ -1600,9 +1607,9 @@ try {
     ['list-models', 'list', 'models', '--agent', 'codex', '--json'],
     ['list-permissions', 'list', 'permissions', '--agent', 'codex'],
     ['list-reasoning', 'list', 'reasoning-efforts', '--agent', 'codex', '--json'],
-    ['list-preambles', 'list', 'preambles', '--json'],
-    ['list-preambles', 'list', 'preambles'],
-    ['list-preambles-malformed', 'list', 'preambles', '--json'],
+    ['list-preambles', 'list', 'prompts', '--json'],
+    ['list-preambles', 'list', 'prompts'],
+    ['list-preambles-malformed', 'list', 'prompts', '--json'],
     ...['agents', 'models'].map((resource) => [`list-no-execution-policy-${resource}`, 'list', resource, '--agent', 'codex']),
     ['list-selection-label', 'list', 'models', '--agent', 'codex'],
     ['list-selection-label-json', 'list', 'models', '--agent', 'codex', '--json'],

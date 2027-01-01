@@ -45,6 +45,7 @@ fn matches_bun_composition_cases() {
                         enabled: !entry.disabled,
                         title: "Synthetic".into(),
                         snippet_short_name: None,
+                        default_arguments: None,
                         script: None,
                         content: "x".repeat(entry.size as usize),
                         scope: match entry.path {

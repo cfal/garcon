@@ -76,7 +76,6 @@ describe('ChatPreambleSelectionController', () => {
 		expect(controller.status).toBe('ready');
 		expect(controller.draftIds).toEqual([ID_A]);
 		expect(controller.dirty).toBe(false);
-		expect(controller.canonicalProjectPath).toBe('/repo');
 	});
 
 	it('ignores a stale load response after retargeting', async () => {
@@ -273,7 +272,7 @@ describe('ChatPreambleSelectionController', () => {
 			.mockResolvedValueOnce(loadResponse([ID_A], 3))
 			.mockResolvedValueOnce({
 				...loadResponse([ID_A], 3),
-				projection: { catalogRevision: 2, eligiblePreambles: [], unavailable: [{ id: ID_A, reason: 'out-of-scope' }] },
+				projection: { catalogRevision: 2, eligiblePreambles: [], unavailable: [{ id: ID_A, reason: 'missing' }] },
 			})
 			.mockResolvedValueOnce(loadResponse([ID_B], 4));
 		const { controller } = makeController({ load });

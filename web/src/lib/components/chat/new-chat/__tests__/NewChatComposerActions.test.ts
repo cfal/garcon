@@ -226,7 +226,7 @@ describe('NewChatForm composer actions', () => {
 			(screen.getByRole('button', { name: 'Refining prompt...' }) as HTMLButtonElement).disabled,
 		).toBe(true);
 		expect(
-			(screen.getByRole('button', { name: 'Add to prompt' }) as HTMLButtonElement).disabled,
+			(screen.getByRole('button', { name: 'Add to message' }) as HTMLButtonElement).disabled,
 		).toBe(true);
 		expect(
 			(

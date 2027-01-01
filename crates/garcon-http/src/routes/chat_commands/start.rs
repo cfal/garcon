@@ -52,6 +52,18 @@ fn decode_browser_start(
         .map_err(validation)?)
 }
 
+fn restricted_start_error(mut error: Box<dyn Error>, names: &[String]) -> Box<dyn Error> {
+    if let Some(domain) = error.downcast_mut::<super::DomainError>()
+        && domain.code == super::ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID
+    {
+        domain.message = match names {
+            [name] => format!("Prompt or script {name} can't be used."),
+            _ => "The selected prompts or scripts can't be used.".into(),
+        };
+    }
+    error
+}
+
 pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> {
     let start = Route::shared(Default::default(), move |mut request, context| {
         let commands = commands.clone();
@@ -79,9 +91,17 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                         )
                         .await?
                 } else {
+                    let restricted =
+                        context.is_forwarded_cli() && !context.cli_has_workspace_read();
+                    let names =
+                        restricted.then(|| input.ordered_preamble_ids.clone().unwrap_or_default());
                     commands
                         .submit_start_with_authority(input, context.executor_authority())
-                        .await?
+                        .await
+                        .map_err(|error| match names {
+                            Some(names) => restricted_start_error(error, &names),
+                            None => error,
+                        })?
                 };
                 let relationships = PartialChatRelationships {
                     parent_chat_id: result
@@ -129,6 +149,18 @@ pub(super) fn start_failure(error: Box<dyn Error>) -> RouteResult {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn restricted_start_reports_only_the_supplied_reference() {
+        let error = super::super::DomainError::new(
+            super::super::ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+            "Private title and parser details".to_owned(),
+            422,
+            false,
+        );
+        let error = restricted_start_error(Box::new(error), &["review".into()]);
+        assert_eq!(error.to_string(), "Prompt or script review can't be used.");
+    }
 
     fn body() -> serde_json::Value {
         json!({

@@ -26,7 +26,7 @@ async function exposeLightpandaTranscript(fixture: E2eFixture): Promise<void> {
   await fixture.page.waitForFunction(
     () => [...document.querySelectorAll<HTMLElement>(
       '[data-chat-message-type="transcript-notice"]',
-    )].some((element) => element.textContent?.includes('Preambles applied')),
+    )].some((element) => element.textContent?.includes('Sent to the agent')),
     { timeout: 20_000 },
   );
 }
@@ -90,9 +90,10 @@ describe('Lightpanda preambles', () => {
       );
 
       await app.clickButton('More actions');
-      await app.waitForMenuItemEnabled('Preambles');
-      await app.clickMenuItem('Preambles');
+      await app.waitForMenuItemEnabled('Prompts & scripts');
+      await app.clickMenuItem('Prompts & scripts');
       await newMarkdownPreamble(fixture, app, 'Global UI rules', 'SYNTHETIC_GLOBAL_UI_BODY');
+      await openPreambleSettings(fixture);
       await savePreamble(app);
       await app.waitForText('Global UI rules');
 
@@ -125,16 +126,16 @@ describe('Lightpanda preambles', () => {
         'input[type="radio"][name="preamble-scope"]',
         (elements) => (elements[1] as HTMLInputElement | undefined)?.click(),
       );
-      await app.clickButton('Add project path');
+      await app.clickButton('Add folder');
       await selectDirectory(fixture, 'primary', primaryProjectPath);
       await fixture.page.evaluate(() => {
         const label = [...document.querySelectorAll<HTMLLabelElement>('label')]
-          .find((element) => element.textContent?.includes('Apply to nested paths'));
+          .find((element) => element.textContent?.includes('Also in folders below it'));
         const checkbox = label?.querySelector<HTMLInputElement>('input[type="checkbox"]');
         if (!checkbox) throw new Error('Missing nested-path checkbox.');
         checkbox.click();
       });
-      await app.clickButton('Add project path');
+      await app.clickButton('Add folder');
       await selectDirectory(fixture, 'secondary', secondaryProjectPath);
       await savePreamble(app);
       await app.waitForText('Project UI rules');
@@ -153,7 +154,7 @@ describe('Lightpanda preambles', () => {
       });
 
       await app.fill(
-        'input[placeholder="Filter by title, text, or project path"]',
+        'input[placeholder="Search name, text or project"]',
         fixture.integration.dirs.project,
       );
       await app.waitForText('Project UI rules');
@@ -161,10 +162,20 @@ describe('Lightpanda preambles', () => {
       const actions = 'button[aria-label="More actions for Project UI rules"]';
       await openPreambleMenu(fixture, actions);
       expect(await fixture.page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
-        .find(element => element.textContent?.trim() === 'Move up')?.getAttribute('aria-disabled'))).toBe('true');
-      await fixture.page.keyboard.press('Escape');
-      await app.fill('input[placeholder="Filter by title, text, or project path"]', '');
+        .some(element => element.textContent?.trim() === 'Move up'))).toBe(false);
+      await fixture.page.$eval(actions, (element) => {
+        element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      });
+      await fixture.page.waitForSelector('[role="menuitem"]', { hidden: true });
+      await app.fill('input[placeholder="Search name, text or project"]', '');
       await app.waitForText('Global UI rules');
+      await fixture.page.$$eval('[role="radiogroup"] input[type="radio"]', (inputs) => {
+        const automatic = inputs.find((input) => (input as HTMLInputElement).value === 'automatic');
+        if (!automatic) throw new Error('Missing automatic filter.');
+        (automatic as HTMLInputElement).checked = true;
+        automatic.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await app.waitForText('New chats get these in this order');
       await openPreambleMenu(fixture, actions);
       await app.waitForMenuItemEnabled('Move up');
       const [reordered] = await Promise.all([
@@ -201,7 +212,7 @@ describe('Lightpanda preambles', () => {
         const rows = [...document.querySelectorAll<HTMLElement>('[data-chat-message-type]')];
         const noticeIndex = rows.findIndex((element) =>
           element.dataset.chatMessageType === 'transcript-notice'
-          && element.textContent?.includes('Preambles applied'));
+          && element.textContent?.includes('Sent to the agent'));
         const userIndex = rows.findIndex((element) =>
           element.dataset.chatMessageType === 'user-message'
           && element.textContent?.trim() === 'visible UI boundary prompt');
@@ -216,12 +227,12 @@ describe('Lightpanda preambles', () => {
         };
       })).toEqual({
         adjacent: true,
-        titles: ['Preambles applied', 'Project UI rules', 'Global UI rules'],
+        titles: ['Sent to the agent', 'Project UI rules', 'Global UI rules'],
       });
 
       await app.clickButton('More actions');
-      await app.waitForMenuItemEnabled('Preambles');
-      await app.clickMenuItem('Preambles');
+      await app.waitForMenuItemEnabled('Prompts & scripts');
+      await app.clickMenuItem('Prompts & scripts');
       await app.waitForText('Global UI rules');
       await app.waitForButtonEnabled('Edit Global UI rules');
       await app.clickButton('Edit Global UI rules');
@@ -230,9 +241,9 @@ describe('Lightpanda preambles', () => {
       await app.waitForText('Global UI rules renamed');
 
       await openPreambleMenu(fixture, actions);
-      await app.clickMenuItem('Remove preamble');
-      await app.waitForButton('Remove preamble');
-      await app.clickButton('Remove preamble', { last: true });
+      await app.clickMenuItem('Delete Project UI rules');
+      await app.waitForButton('Delete');
+      await app.clickButton('Delete', { last: true });
       await fixture.page.waitForFunction(
         () => ![...document.querySelectorAll<HTMLElement>('[data-slot="preamble-row"]')]
           .some((element) => element
@@ -258,7 +269,7 @@ describe('Lightpanda preambles', () => {
       const reloadedNotice = await fixture.page.evaluate(() => {
         const notice = [...document.querySelectorAll<HTMLElement>(
           '[data-chat-message-type="transcript-notice"]',
-        )].find((element) => element.textContent?.includes('Preambles applied'));
+        )].find((element) => element.textContent?.includes('Sent to the agent'));
         return notice?.innerText ?? '';
       });
       expect(reloadedNotice).toContain('Project UI rules');
@@ -275,13 +286,13 @@ describe('Lightpanda preambles', () => {
       await fixture.page.goto(`${fixture.integration.garcon.baseUrl}${share.shareUrl}`, {
         waitUntil: [],
       });
-      await app.waitForText('Preambles applied');
+      await app.waitForText('Sent to the agent');
       await app.waitForText('Project UI rules');
       await app.waitForText('Global UI rules');
       expect(await fixture.page.evaluate(() => {
         const rows = [...document.querySelectorAll<HTMLElement>('main .chat-message')];
         const noticeIndex = rows.findIndex((element) =>
-          element.textContent?.includes('Preambles applied'));
+          element.textContent?.includes('Sent to the agent'));
         const userIndex = rows.findIndex((element) =>
           element.textContent?.trim() === 'visible UI boundary prompt');
         return noticeIndex >= 0 && userIndex === noticeIndex + 1;

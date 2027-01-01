@@ -1,6 +1,6 @@
 ---
 title: "Scheduled prompts"
-description: "Schedule one-off or recurring agent prompts, select execution targets, expand snippets and control future dispatch with pause and resume."
+description: "Schedule one-off or recurring agent prompts, select execution targets, expand prompts and control future dispatch with pause and resume."
 ---
 
 Scheduled prompts retain future execution configuration on the controller. They can continue an existing chat or create a new chat with a saved executor, directory and model selection.
@@ -30,11 +30,11 @@ If the chat is busy, has pending input or has a paused queue, **Wait** saves the
 - The saved owner and mode must still match. Recreate the schedule to target a different mode. Editing the existing schedule keeps the original capture.
 - Missed, skipped and failed one-offs are never retried. Only the dispatched input enters native history, without the `/in` wrapper.
 
-## Names, titles and snippets
+## Names, titles and prompts
 
 An optional Task Name labels the list only. For new-chat tasks, **Set custom chat title** supports `{{chat_id}}`, `{{current_date}}` and `{{current_date_local}}`. Existing-chat schedules do not rename their target.
 
-Insert snippets in the schedule editor so date and chat-ID tokens resolve at dispatch. Arguments and project path expand at insertion; later snippet changes do not rewrite the saved task. UTC and controller-local dates come from the same dispatch instant, not the browser or executor clock.
+Insert prompts in the schedule editor so date and chat-ID tokens resolve at dispatch. Arguments and project path expand at insertion; later prompt changes do not rewrite the saved task. UTC and controller-local dates come from the same dispatch instant, not the browser or executor clock.
 
 ## Pause and resume
 

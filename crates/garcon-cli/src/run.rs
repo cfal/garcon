@@ -116,6 +116,7 @@ impl InterruptedCommand {
             Command::Handoff(_) => Self::Handoff,
             Command::TranscriptSearch(TranscriptSearchAction::Status)
             | Command::List(_)
+            | Command::Show(_)
             | Command::Chats(_)
             | Command::Search(_)
             | Command::Read(_)
@@ -470,6 +471,9 @@ async fn dispatch(
         command => {
             let client = connected_client(&mut selector, signal).await?;
             match command {
+                Command::Show(command) => {
+                    crate::commands::library::show(command, &client, output, signal_ref).await?
+                }
                 Command::List(command) => {
                     run_catalog_query(&command, &client, output, signal_ref).await?
                 }

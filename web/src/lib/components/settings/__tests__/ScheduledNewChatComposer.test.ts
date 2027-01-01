@@ -230,7 +230,7 @@ describe('ScheduledNewChatComposer', () => {
 		expect(
 			screen.getByTitle('Defaults are evaluated when each scheduled chat is created.'),
 		).toBeTruthy();
-		expect(screen.getByText('No preambles currently apply')).toBeTruthy();
+		expect(screen.getByText('None')).toBeTruthy();
 
 		await fireEvent.click(selectWorktree);
 		expect(startup.worktreePicker.open).toHaveBeenCalledOnce();
@@ -243,14 +243,15 @@ describe('ScheduledNewChatComposer', () => {
 		renderComposer({ onAppShell: (value) => (appShell = value) });
 		appShell.openScheduledPrompts();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit preambles' }));
-		expect(screen.getByRole('dialog', { name: 'Chat preambles' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Change prompts and scripts' }));
+		expect(screen.getByRole('dialog', { name: 'Prompts & scripts in this chat' })).toBeTruthy();
 		expect(
 			screen.getByText(
-				'Choose the preambles for chats created by this task. Defaults are evaluated at each run.',
+				'Choose prompts and scripts for chats created by this task. Defaults are evaluated at each run.',
 			),
 		).toBeTruthy();
-		await fireEvent.click(screen.getByRole('button', { name: 'Manage preambles' }));
+		expect(screen.queryByRole('button', { name: 'Manage preambles' })).toBeNull();
+		appShell.openPreamblesOverScheduledPrompts();
 
 		expect(appShell.showScheduledPrompts).toBe(true);
 		expect(appShell.showPreambles).toBe(true);

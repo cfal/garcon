@@ -1,6 +1,6 @@
 ---
 title: "Prompt theo lịch"
-description: "Đặt lịch prompt tác nhân chạy một lần hoặc lặp lại, chọn đích thực thi, mở rộng đoạn mẫu và kiểm soát việc gửi tương lai bằng tạm dừng và tiếp tục."
+description: "Đặt lịch prompt tác nhân chạy một lần hoặc lặp lại, chọn đích thực thi, mở rộng prompt và kiểm soát việc gửi tương lai bằng tạm dừng và tiếp tục."
 ---
 
 Prompt theo lịch giữ cấu hình thực thi tương lai trên bộ điều khiển. Chúng có thể tiếp tục một cuộc trò chuyện hiện có hoặc tạo cuộc trò chuyện mới với trình thực thi, thư mục và mô hình đã lưu.
@@ -30,11 +30,11 @@ Trong mọi chế độ cuộc trò chuyện, **`/in` luôn bỏ qua việc gử
 - Chủ sở hữu và chế độ đã lưu phải vẫn khớp. Hãy tạo lại lịch để nhắm tới chế độ khác. Khi bạn sửa lịch hiện có, chủ sở hữu và chế độ đã ghi nhận ban đầu vẫn giữ nguyên.
 - Các tác vụ chạy một lần bị lỡ, bị bỏ qua và thất bại không bao giờ được thử lại. Chỉ đầu vào đã gửi mới vào lịch sử gốc, không kèm phần vỏ `/in`.
 
-## Tên, tiêu đề và đoạn mẫu {#names-titles-and-snippets}
+## Tên, tiêu đề và prompt {#names-titles-and-prompts}
 
 Tên tác vụ tùy chọn chỉ dùng gắn nhãn trong danh sách. Với tác vụ tạo cuộc trò chuyện mới, **Đặt tiêu đề cuộc trò chuyện tùy chỉnh** hỗ trợ `{{chat_id}}`, `{{current_date}}` và `{{current_date_local}}`. Lịch trên cuộc trò chuyện hiện có không đổi tên đích của nó.
 
-Hãy chèn đoạn mẫu trong trình soạn lịch để token ngày và ID cuộc trò chuyện được phân giải lúc gửi. Đối số và đường dẫn dự án mở rộng lúc chèn; thay đổi đoạn mẫu sau đó không viết lại tác vụ đã lưu. Ngày UTC và ngày theo giờ bộ điều khiển lấy từ cùng một thời điểm gửi, không lấy từ đồng hồ trình duyệt hay trình thực thi.
+Hãy chèn prompt trong trình soạn lịch để token ngày và ID cuộc trò chuyện được phân giải lúc gửi. Đối số và đường dẫn dự án mở rộng lúc chèn; thay đổi prompt sau đó không viết lại tác vụ đã lưu. Ngày UTC và ngày theo giờ bộ điều khiển lấy từ cùng một thời điểm gửi, không lấy từ đồng hồ trình duyệt hay trình thực thi.
 
 ## Tạm dừng và tiếp tục {#pause-and-resume}
 

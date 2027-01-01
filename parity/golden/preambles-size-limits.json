@@ -32,8 +32,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123786,
-          "sha256": "87593b09cca5f4becae1ede975d39f3189f146d18da9c06b520b82d821e9d596"
+          "length": 123753,
+          "sha256": "cf60330e80cb5b315e115791778792eaaa17314e65c81e6f18b4be5d74cac8e5"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -184,8 +184,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 125905,
-          "sha256": "9390fcf378137a230d73a09d920143ebea702db3eee5ccb63f818dfccbae8ff0"
+          "length": 125872,
+          "sha256": "2df20935284637f31841f686eed0a06c3fa5918550cc93b5de6e3ebf967eb265"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -206,8 +206,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 126462,
-          "sha256": "73908f730256a86bca8f3eac96616a9598f7ec5f05be331ba6909599ee9faaa3"
+          "length": 126429,
+          "sha256": "4a3392112816840434c64c1e4093fa94fd6b863cbbd14b91b930a2333d6a795b"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -228,8 +228,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 126855,
-          "sha256": "e149ad693f3a5f4fe6f727c49e39a2f9d4432c5c57fa0ca34032ca3194e602ed"
+          "length": 126822,
+          "sha256": "3573b600ccfd2533981d7fb44dba2dc8404582fa40de23d599cd9955799ef4e8"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -250,8 +250,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127131,
-          "sha256": "eab6ba4ed603071d7ff2fb56cf95b8cf946e6aa44385e59931ae0e8fd997f304"
+          "length": 127098,
+          "sha256": "5ac8d8b5b9fed1a5abb8d4ba209e65275127a50897b8e86136501bee57405024"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -272,8 +272,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 110381,
-          "sha256": "80c3146f4bf9ab03a753fb743eb713a958b544799d8b471da53ab63ae5c37040"
+          "length": 110483,
+          "sha256": "cd8f7654315fba12e5ce27ba51c8a43cf40eb98c8c1933841f87893d61c8ba8f"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -320,8 +320,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 110598,
-          "sha256": "30213ed59d9ce5de92dda607d93fbb2125a3fc76d0234491f30fe67db945942f"
+          "length": 110700,
+          "sha256": "c7e550f93cb3f8c8d5af55ea0ea3a041d680cc0c88873e7d59d719cd6666049a"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -368,8 +368,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 110599,
-          "sha256": "f6e7f0f9d261183edd11303a9f52a9576762f50418c9039da0754257dbd113a1"
+          "length": 110701,
+          "sha256": "07b914c105e624a9979d20b6b700d98d4ddcf04b75a5e84f77bce69a1465057f"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -390,8 +390,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 142804,
-          "sha256": "fb071a45153b09d1206e731c4e86308ab6fdf58fe1d523668c45f8d255fb6501"
+          "length": 142906,
+          "sha256": "9b8c68a3f862c4ebc72b5d7c2046dd7a24101ea4a224f111ff96bd5928e36af7"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -464,8 +464,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 170242,
-          "sha256": "5a3207affa1d9d94fd6eeb4e0a69fee28ee9cf27d0e14c375a175566e97356e2"
+          "length": 170255,
+          "sha256": "e6177a41a960d29fc6e1703b0cf03b4c248308ad6335df85e8815ba3d5c5f8db"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2717,7 +2717,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
+                  "title": "garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2735,7 +2735,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-message",
+                  "title": "garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2753,7 +2753,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-schedule",
+                  "title": "garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2771,7 +2771,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-ticket",
+                  "title": "garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2789,7 +2789,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-amp",
+                  "title": "garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2807,7 +2807,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-manager",
+                  "title": "garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2825,7 +2825,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-workflow",
+                  "title": "garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -2842,7 +2842,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: all calls",
+                  "title": "All calls",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -3165,7 +3165,7 @@
               ],
               "retiredPreambleIds": [],
               "revision": 11,
-              "version": 4
+              "version": 5
             }
           },
           "workspace/preambles/cd0161e4-f5ab-4f2e-ab25-1db7347d742b/content.txt": {

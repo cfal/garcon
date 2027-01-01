@@ -1,9 +1,9 @@
 use std::{error::Error, path::Path, rc::Rc};
 
+use crate::chat_surface::StartedChatSurface;
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
-    project_resolution::ProjectResolution,
-    ws_events::{PreamblesInvalidatedMessage, SnippetsInvalidatedMessage},
+    project_resolution::ProjectResolution, ws_events::PreamblesInvalidatedMessage,
 };
 use garcon_http::ws::CHAT_TOPIC;
 use garcon_http::{
@@ -12,8 +12,10 @@ use garcon_http::{
     routes::{
         chat_preambles::create_chat_preamble_routes,
         commands::create_commands_routes,
-        preambles::{create_preamble_mutation_routes, create_preamble_routes},
-        snippets::{create_snippet_mutation_routes, create_snippet_routes},
+        preambles::{
+            create_preamble_expansion_routes, create_preamble_mutation_routes,
+            create_preamble_routes,
+        },
     },
 };
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
@@ -23,17 +25,10 @@ use garcon_stores::preambles::{
     project_path_service::{ProjectInspectOptions, ProjectInspector},
     service::PreambleService,
 };
-use garcon_stores::snippets::{
-    service::{SnippetChat, SnippetService},
-    setup::{SnippetAndPreambleStores, initialize_snippet_and_preamble_stores},
-    short_name_coordinator::SnippetShortNameCoordinator,
-};
-
-use crate::chat_surface::StartedChatSurface;
+use garcon_stores::preambles::{setup::initialize_preamble_store, store::PreambleStore};
 
 pub(super) struct CatalogConfiguration {
-    pub stores: SnippetAndPreambleStores,
-    short_names: Rc<SnippetShortNameCoordinator>,
+    pub preambles: Rc<PreambleStore>,
 }
 
 impl CatalogConfiguration {
@@ -41,14 +36,8 @@ impl CatalogConfiguration {
         workspace_dir: &Path,
         clock: &dyn Clock,
     ) -> Result<Self, Box<dyn Error>> {
-        let stores = initialize_snippet_and_preamble_stores(workspace_dir, clock, None).await?;
-        let short_names = Rc::new(SnippetShortNameCoordinator::new(
-            stores.snippets.clone(),
-            stores.preambles.clone(),
-        ));
         Ok(Self {
-            stores,
-            short_names,
+            preambles: initialize_preamble_store(workspace_dir, clock, None).await?,
         })
     }
 
@@ -57,54 +46,10 @@ impl CatalogConfiguration {
         chats: &StartedChatSurface,
         clock: Rc<dyn Clock>,
     ) -> Result<RouteMap<Route>, Box<dyn Error>> {
-        let snippets = Rc::new(SnippetService {
-            store: self.stores.snippets.clone(),
-            preambles: self.stores.preambles.clone(),
-            short_names: self.short_names.clone(),
-            get_chat: Rc::new({
-                let registry = chats.registry();
-                move |id| {
-                    registry.get_chat(id).map(|chat| SnippetChat {
-                        project_path: chat.project_path,
-                        executor_id: chat.executor_id.as_option().cloned(),
-                    })
-                }
-            }),
-            inspect_project: Rc::new({
-                let manager = chats.executors().clone();
-                move |path, executor| {
-                    let manager = manager.clone();
-                    Box::pin(async move {
-                        manager
-                            .inspect_project(path, executor.as_deref(), None)
-                            .await
-                    })
-                }
-            }),
-            clock: clock.clone(),
-            new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
-            on_invalidated: Rc::new({
-                let sockets = Rc::downgrade(&chats.sockets);
-                move |reason| {
-                    let Some(sockets) = sockets.upgrade() else {
-                        return;
-                    };
-                    match serde_json::to_vec(&SnippetsInvalidatedMessage::new(reason)) {
-                        Ok(payload) => {
-                            sockets.publish(CHAT_TOPIC, &payload.into());
-                        }
-                        Err(error) => create_logger("snippets").error(&format!(
-                            "Failed to serialize snippets invalidation: {error}"
-                        )),
-                    }
-                }
-            }),
-        });
         let inspect = Rc::new(CatalogProjectInspector(chats.executors().clone()));
         let preambles = Rc::new(PreambleService {
-            store: self.stores.preambles.clone(),
+            store: self.preambles.clone(),
             inspect_project: inspect.clone(),
-            short_names: self.short_names.clone(),
             retain: chats.retain_executor_references().clone(),
             clock,
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
@@ -131,30 +76,30 @@ impl CatalogConfiguration {
                 chats.executors().clone(),
                 chats.agent_registry().clone(),
             ),
-            &create_snippet_routes(&self.stores.snippets),
-            &create_snippet_mutation_routes(&snippets),
-            &create_preamble_routes(&self.stores.preambles),
+            &create_preamble_routes(&self.preambles),
             &create_preamble_mutation_routes(&preambles),
+            &create_preamble_expansion_routes(&preambles, {
+                let registry = chats.registry();
+                move |id| {
+                    registry
+                        .get_chat(id)
+                        .map(|chat| (chat.project_path, chat.executor_id))
+                }
+            }),
             &create_chat_preamble_routes(
                 &chats.preamble_selection,
-                self.stores.preambles.clone(),
+                self.preambles.clone(),
                 inspect,
             ),
         ])?)
     }
 
     pub(crate) async fn drain(&self) {
-        self.short_names.drain().await;
-        self.stores.snippets.drain().await;
-        self.stores.preambles.drain().await;
+        self.preambles.drain().await;
     }
 
-    pub(crate) fn persistence(&self) -> [garcon_stores::persistence::Persistence; 3] {
-        [
-            self.short_names.persistence(),
-            self.stores.snippets.persistence(),
-            self.stores.preambles.persistence(),
-        ]
+    pub(crate) fn persistence(&self) -> [garcon_stores::persistence::Persistence; 1] {
+        [self.preambles.persistence()]
     }
 }
 

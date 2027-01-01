@@ -384,6 +384,8 @@ class PreambleScope(TypedDict):
 
 class PreambleSummary(TypedDict):
     id: str
+    kind: Literal["prompt", "script"]
+    alias: NotRequired[str]
     title: str
     scope: PreambleScope
     is_default: bool

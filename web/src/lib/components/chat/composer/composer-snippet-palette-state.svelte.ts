@@ -3,24 +3,24 @@ import type {
 	SnippetInsertionHandler,
 	SnippetInsertionResult,
 } from '$lib/chat/composer/snippet-insertion.js';
-import type {
-	PaletteItem,
-	SelectableScript,
-	SelectableSnippet,
-} from '$lib/snippets/selectable-snippet.js';
-import { searchSnippets } from '$lib/snippets/search-snippets.js';
-import { snippetTemplateUsesArguments, type Snippet } from '$shared/snippets';
+import { searchPaletteItems, type PaletteItem } from '$lib/snippets/selectable-snippet.js';
+import { promptTemplate } from '$lib/snippets/local-snippet-expansion.js';
+import { expandTemplate, TemplateExpansionTooLongError } from '$shared/template-tokens';
+import { SNIPPET_EXPANDED_MAX_LENGTH, snippetTemplateUsesArguments } from '$shared/snippets';
+import * as m from '$lib/paraglide/messages.js';
 
 interface ComposerSnippetPaletteStateOptions {
-	get snippets(): readonly PaletteItem[];
+	get items(): readonly PaletteItem[];
 	get interactionKey(): string;
-	get contextAvailable(): boolean;
+	readonly words?: string;
 	onOpenChange(open: boolean): void;
 	onInsert: SnippetInsertionHandler;
-	onAttach(script: SelectableScript): boolean;
+	onAttach(item: PaletteItem): void;
 	onCancelled?: () => void;
 	onReturnFocus(): void;
-	onEditSnippets(): void;
+	onOpenLibrary(): void;
+	onEditItem(item: PaletteItem): void;
+	onThisChat?: (() => void) | undefined;
 }
 
 export class ComposerSnippetPaletteState {
@@ -31,27 +31,23 @@ export class ComposerSnippetPaletteState {
 	#suppressCancelOnClose = false;
 
 	query = $state('');
-	highlightedSnippetKey = $state<string | null>(null);
-	argumentsItem = $state<SelectableSnippet | null>(null);
+	highlightedItemKey = $state<string | null>(null);
+	argumentsItem = $state<PaletteItem | null>(null);
 	argumentsDraft = $state('');
-	argumentsDraftIsFreshDefault = $state(false);
-	argumentsDialogOpen = $state(false);
+	#submission = $state<symbol>();
+	readonly argumentsSubmitting = $derived(this.#submission !== undefined);
 
-	#filteredSnippets = $derived.by(() =>
-		searchSnippets(this.#options.snippets, this.query, (item) =>
-			item.source === 'script' ? `${item.title} ${item.body}` : item.body,
-		),
-	);
+	#filteredItems = $derived.by(() => searchPaletteItems(this.#options.items, this.query));
 
 	#highlightedIndex = $derived.by(() => {
-		const selectedIndex = this.#filteredSnippets.findIndex(
-			(snippet) => snippet.key === this.highlightedSnippetKey,
+		const selectedIndex = this.#filteredItems.findIndex(
+			(item) => item.key === this.highlightedItemKey,
 		);
-		return selectedIndex >= 0 ? selectedIndex : this.#filteredSnippets.length > 0 ? 0 : -1;
+		return selectedIndex >= 0 ? selectedIndex : this.#filteredItems.length > 0 ? 0 : -1;
 	});
 
-	#highlightedSnippet = $derived(
-		this.#highlightedIndex >= 0 ? (this.#filteredSnippets[this.#highlightedIndex] ?? null) : null,
+	#highlightedItem = $derived(
+		this.#highlightedIndex >= 0 ? (this.#filteredItems[this.#highlightedIndex] ?? null) : null,
 	);
 
 	constructor(uid: string, options: ComposerSnippetPaletteStateOptions) {
@@ -59,30 +55,39 @@ export class ComposerSnippetPaletteState {
 		this.#options = options;
 	}
 
-	get filteredSnippets(): readonly PaletteItem[] {
-		return this.#filteredSnippets;
+	get filteredItems(): readonly PaletteItem[] {
+		return this.#filteredItems;
 	}
 
-	get highlightedSnippet(): PaletteItem | null {
-		return this.#highlightedSnippet;
+	get highlightedItem(): PaletteItem | null {
+		return this.#highlightedItem;
 	}
 
-	get argumentsSnippet(): Snippet | null {
-		return this.argumentsItem?.source === 'snippet' ? this.argumentsItem.snippet : null;
+	get argumentsDialogOpen(): boolean {
+		return this.argumentsItem !== null;
 	}
 
-	get contextAvailable(): boolean {
-		return this.#options.contextAvailable;
+	get argumentsPreview(): string {
+		if (!this.argumentsItem) return '';
+		try {
+			return expandTemplate(
+				promptTemplate(this.argumentsItem.preamble.content, this.argumentsDraft),
+				['arguments'],
+				{ arguments: this.argumentsDraft },
+				SNIPPET_EXPANDED_MAX_LENGTH,
+			);
+		} catch (error) {
+			if (error instanceof TemplateExpansionTooLongError) return m.prompts_expanded_too_long();
+			throw error;
+		}
 	}
 
 	syncOpen(open: boolean, initialQuery: string): void {
-		if (open && !this.#wasOpen) {
-			this.query = initialQuery;
-			this.highlightedSnippetKey = null;
-			this.#suppressCancelOnClose = false;
-		} else if (!open && this.#wasOpen) {
-			this.query = '';
-		}
+		if (open === this.#wasOpen) return;
+		this.closeArguments();
+		this.query = open ? initialQuery : '';
+		this.highlightedItemKey = null;
+		if (open) this.#suppressCancelOnClose = false;
 		this.#wasOpen = open;
 	}
 
@@ -93,23 +98,20 @@ export class ComposerSnippetPaletteState {
 		}
 		if (interactionKey === this.#previousInteractionKey) return;
 		this.#previousInteractionKey = interactionKey;
-		this.argumentsDialogOpen = false;
-		this.argumentsItem = null;
-		this.argumentsDraft = '';
-		this.argumentsDraftIsFreshDefault = false;
+		this.closeArguments();
 		if (open) this.#options.onOpenChange(false);
 	}
 
 	resetHighlight(): void {
-		this.highlightedSnippetKey = null;
+		this.highlightedItemKey = null;
 	}
 
-	highlight(snippetKey: string): void {
-		this.highlightedSnippetKey = snippetKey;
+	highlight(itemKey: string): void {
+		this.highlightedItemKey = itemKey;
 	}
 
-	optionIdFor(snippetKey: string): string {
-		return `${this.#uid}-option-${encodeURIComponent(snippetKey)}`;
+	optionIdFor(itemKey: string): string {
+		return `${this.#uid}-option-${encodeURIComponent(itemKey)}`;
 	}
 
 	handleSearchKeyDown(event: KeyboardEvent): void {
@@ -125,49 +127,41 @@ export class ComposerSnippetPaletteState {
 			this.#moveHighlight(0);
 		} else if (event.key === 'End') {
 			event.preventDefault();
-			this.#moveHighlight(this.#filteredSnippets.length - 1);
+			this.#moveHighlight(this.#filteredItems.length - 1);
 		} else if (event.key === 'Enter') {
 			event.preventDefault();
-			if (this.#highlightedSnippet) this.selectSnippet(this.#highlightedSnippet);
+			if (this.#highlightedItem) this.selectItem(this.#highlightedItem);
 		}
 	}
 
-	selectSnippet(snippet: PaletteItem): void {
-		if (!this.contextAvailable) return;
-		if (snippet.source === 'script' && this.#options.onAttach(snippet)) {
+	selectItem(item: PaletteItem): void {
+		const words = this.#options.words ?? '';
+		if (item.source === 'script') {
+			this.#suppressCancelOnClose = true;
+			this.#options.onAttach(item);
+			flushSync(() => this.#options.onOpenChange(false));
 			this.query = '';
-			this.#moveHighlight(this.#filteredSnippets.findIndex(({ key }) => key === snippet.key));
 			return;
 		}
-		this.#suppressCancelOnClose = true;
-		flushSync(() => this.#options.onOpenChange(false));
-		if (snippet.source === 'script') return;
-		if (snippet.source === 'snippet' && snippetTemplateUsesArguments(snippet.snippet.template)) {
-			queueMicrotask(() => {
-				this.argumentsItem = snippet;
-				this.argumentsDraft = snippet.snippet.defaultArguments;
-				this.argumentsDraftIsFreshDefault = true;
-				this.argumentsDialogOpen = true;
-			});
+		if (snippetTemplateUsesArguments(item.preamble.content)) {
+			this.argumentsItem = item;
+			this.argumentsDraft = words || item.defaultArguments;
 			return;
 		}
-		queueMicrotask(() => void this.#settleInsertion(snippet, ''));
+		this.#closeSuppressed();
+		queueMicrotask(() => void this.#settleInsertion(item, words));
 	}
 
 	closeArguments(): void {
-		this.argumentsDialogOpen = false;
-	}
-
-	submitArguments(_snippet: Snippet, argumentsText: string): void {
-		if (this.argumentsItem) void this.#settleInsertion(this.argumentsItem, argumentsText);
-	}
-
-	settleArgumentsCancel(): void {
-		this.argumentsDialogOpen = false;
+		this.#submission = undefined;
 		this.argumentsItem = null;
 		this.argumentsDraft = '';
-		this.argumentsDraftIsFreshDefault = false;
-		this.#options.onCancelled?.();
+	}
+
+	submitArguments(argumentsText: string): void {
+		const item = this.argumentsItem;
+		if (!item || this.argumentsSubmitting) return;
+		void this.#submitArgumentsFor(item, argumentsText);
 	}
 
 	handlePaletteCloseAutoFocus(event: Event): void {
@@ -180,41 +174,69 @@ export class ComposerSnippetPaletteState {
 		queueMicrotask(() => this.#options.onCancelled?.());
 	}
 
-	editSnippets(): void {
+	editHighlighted(): void {
+		const item = this.highlightedItem;
+		if (!item) return;
+		this.editItem(item);
+	}
+
+	editItem(item: PaletteItem): void {
+		this.#closeSuppressed();
+		queueMicrotask(() => this.#options.onEditItem(item));
+	}
+
+	openLibrary(): void {
+		this.#closeSuppressed();
+		queueMicrotask(() => this.#options.onOpenLibrary());
+	}
+
+	openThisChat(): void {
+		this.#closeSuppressed();
+		queueMicrotask(() => this.#options.onThisChat?.());
+	}
+
+	#closeSuppressed(): void {
 		this.#suppressCancelOnClose = true;
-		this.#options.onOpenChange(false);
-		queueMicrotask(this.#options.onEditSnippets);
+		flushSync(() => this.#options.onOpenChange(false));
 	}
 
 	#moveHighlight(nextIndex: number): void {
-		if (this.#filteredSnippets.length === 0) return;
-		const bounded = Math.max(0, Math.min(nextIndex, this.#filteredSnippets.length - 1));
-		const snippet = this.#filteredSnippets[bounded];
-		if (!snippet) return;
-		this.highlightedSnippetKey = snippet.key;
-		const optionId = this.optionIdFor(snippet.key);
+		if (this.#filteredItems.length === 0) return;
+		const bounded = Math.max(0, Math.min(nextIndex, this.#filteredItems.length - 1));
+		const item = this.#filteredItems[bounded];
+		if (!item) return;
+		this.highlightedItemKey = item.key;
+		const optionId = this.optionIdFor(item.key);
 		void tick().then(() => {
 			document.getElementById(optionId)?.scrollIntoView({ block: 'nearest' });
 		});
 	}
 
-	async #settleInsertion(snippet: SelectableSnippet, argumentsText: string): Promise<void> {
+	async #settleInsertion(
+		item: PaletteItem,
+		argumentsText: string,
+	): Promise<SnippetInsertionResult> {
+		return this.#options.onInsert(item, argumentsText);
+	}
+
+	async #submitArgumentsFor(item: PaletteItem, argumentsText: string): Promise<void> {
+		const attempt = Symbol();
+		this.#submission = attempt;
 		const interactionAtInsert = this.#options.interactionKey;
-		const result: SnippetInsertionResult = await this.#options.onInsert(snippet, argumentsText);
-		if (this.#options.interactionKey !== interactionAtInsert) return;
-		if (
-			result === 'failed' &&
-			snippet.source === 'snippet' &&
-			snippetTemplateUsesArguments(snippet.snippet.template)
-		) {
-			this.argumentsItem = snippet;
-			this.argumentsDraft = argumentsText;
-			this.argumentsDraftIsFreshDefault = false;
-			this.argumentsDialogOpen = true;
-			return;
+		try {
+			const result = await this.#options.onInsert(item, argumentsText);
+			if (attempt !== this.#submission || this.#options.interactionKey !== interactionAtInsert) {
+				return;
+			}
+			if (result === 'failed') {
+				const fresh = this.#options.items.find((entry) => entry.key === item.key);
+				if (fresh) this.argumentsItem = fresh;
+				return;
+			}
+			this.closeArguments();
+			this.#closeSuppressed();
+		} finally {
+			if (attempt === this.#submission) this.#submission = undefined;
 		}
-		this.argumentsItem = null;
-		this.argumentsDraft = '';
-		this.argumentsDraftIsFreshDefault = false;
 	}
 }

@@ -33,7 +33,6 @@ use crate::scheduled_prompts::ScheduledPromptsInvalidationReason;
 use crate::settings::{
     InvalidExecutorId, RemoteSettingsSnapshot, normalize_remote_settings_snapshot,
 };
-use crate::snippets::SnippetsInvalidationReason;
 use crate::ws_revision_invalidations::{RevisionInvalidationMessage, parse_revision_invalidation};
 use crate::ws_value_parsing::{
     canonical_chat_id, non_negative_int, required_path, required_str, str,
@@ -535,7 +534,6 @@ chat_event_messages! {
     ScheduledPromptsInvalidatedMessage(ScheduledPromptsInvalidated, "scheduled-prompts-invalidated") {
         reason: ScheduledPromptsInvalidationReason,
     }
-    SnippetsInvalidatedMessage(SnippetsInvalidated, "snippets-invalidated") { reason: SnippetsInvalidationReason, }
     PreamblesInvalidatedMessage(PreamblesInvalidated, "preambles-invalidated") { reason: PreamblesInvalidationReason, }
     ChatPreamblesInvalidatedMessage(ChatPreamblesInvalidated, "chat-preambles-invalidated") {
         chat_id: String,
@@ -967,15 +965,6 @@ pub fn parse_server_ws_message(
                 _ => return Ok(None),
             };
             Message::ScheduledPromptsInvalidated(ScheduledPromptsInvalidatedMessage::new(reason))
-        }
-        SnippetsInvalidatedMessage::TYPE => {
-            let reason = match data["reason"].as_str() {
-                Some("created") => SnippetsInvalidationReason::Created,
-                Some("updated") => SnippetsInvalidationReason::Updated,
-                Some("removed") => SnippetsInvalidationReason::Removed,
-                _ => return Ok(None),
-            };
-            Message::SnippetsInvalidated(SnippetsInvalidatedMessage::new(reason))
         }
         PreamblesInvalidatedMessage::TYPE => {
             let reason = match data["reason"].as_str() {

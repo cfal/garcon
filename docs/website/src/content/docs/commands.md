@@ -11,13 +11,13 @@ Type `/` in a conversation composer to see built-ins and discovered agent comman
 
 <h2 id="composer">Composer input</h2>
 
-Ordinary chat text becomes a prompt or joins the queue when the agent is busy. Attachments and file mentions add context. Snippets insert editable text.
+Ordinary chat text becomes a prompt or joins the queue when the agent is busy. Attachments and file mentions add context. Prompts insert editable text.
 
 In a saved [Shell or Notes chat](/shell/#literal-input), the composer handles `/rename`, `/move`, `/tag`, `/in`, bare `/fork` and confirmed `/clear`. Leading whitespace bypasses these actions. Shell can still execute the input. **`/in` can schedule an unattended command.** Check [Scheduled prompts](/schedules/#delayed-shell-commands-and-notes) for pending work.
 
 <h2 id="skills">Skills and reusable instructions</h2>
 
-[Garcon Skills](/skills/) teaches agents how to use visible coordination interfaces. [Preambles](/preambles/) add reusable instructions to chat context. Installing a skill does not enable server commands, grant workspace access or start a specialist by itself.
+[Garcon Skills](/skills/) teaches agents how to use visible coordination interfaces. [Prompts & scripts](/prompts-and-scripts/) add reusable instructions to chat context. Installing a skill does not enable server commands, grant workspace access or start a specialist by itself.
 
 <h2 id="agent-commands">Agent-authored commands</h2>
 

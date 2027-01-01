@@ -1057,6 +1057,7 @@ async fn trace(scenario: &str) -> Value {
                             content: "private preamble body".into(),
                             enabled: true,
                             snippet_short_name: None,
+                            default_arguments: None,
                             scope: PreambleScope::Global,
                             agent_ids: vec![],
                             tag_filter: PreambleTagFilter {

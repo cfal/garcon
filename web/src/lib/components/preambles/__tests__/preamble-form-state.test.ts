@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PREAMBLE_FILE_CONTEXT_SEPARATOR, type Preamble } from '$shared/preambles';
+import { globalPreamble } from './preamble-fixtures.js';
 import { PreambleFormState } from '../preamble-form-state.svelte';
 
 describe('PreambleFormState', () => {
@@ -12,7 +13,7 @@ describe('PreambleFormState', () => {
 		form.scopeType = 'global';
 
 		expect(form.buildDefinition()).toEqual({
-			enabled: true,
+			enabled: false,
 			title: 'Repository conventions',
 			content: 'Keep exact whitespace.\n',
 			agentIds: [],
@@ -21,8 +22,8 @@ describe('PreambleFormState', () => {
 		});
 	});
 
-	it('defaults new preambles to enabled and preserves an edited disabled value', () => {
-		expect(new PreambleFormState().enabled).toBe(true);
+	it('defaults new entries to manual and preserves an edited disabled value', () => {
+		expect(new PreambleFormState().enabled).toBe(false);
 		expect(new PreambleFormState(null, true).enabled).toBe(false);
 
 		const form = new PreambleFormState({
@@ -59,6 +60,25 @@ describe('PreambleFormState', () => {
 		expect(form.canSave).toBe(false);
 		form.snippetShortName = '';
 		expect(form.buildDefinition()).not.toHaveProperty('snippetShortName');
+	});
+
+	it('saves defaults only for active argument tokens in prompts', () => {
+		const form = new PreambleFormState();
+		form.title = 'Review';
+		form.buffer.replaceContent('Review {{arguments}}');
+		form.defaultArguments = 'staged';
+		expect(form.buildDefinition().defaultArguments).toBe('staged');
+		form.buffer.replaceContent('Review \\{{arguments}}');
+		expect(form.buildDefinition()).not.toHaveProperty('defaultArguments');
+		form.buffer.replaceContent('Review {{arguments}}');
+		form.defaultArguments = 'x'.repeat(32001);
+		expect(form.canSave).toBe(false);
+	});
+
+	it('rejects UUID aliases', () => {
+		const form = new PreambleFormState();
+		form.snippetShortName = '00000000-0000-4000-8000-000000000001';
+		expect(form.snippetShortNameError).not.toBeNull();
 	});
 
 	it('allows optional short names on scripts and keeps their source', () => {
@@ -113,14 +133,48 @@ describe('PreambleFormState', () => {
 		});
 
 		expect(form.toggleAgent('codex')).toBe(true);
-		expect(form.addTag(' Release Ready ')).toBe(true);
-		expect(form.addTag('release-ready')).toBe(false);
+		form.tagInput = ' Release Ready ';
+		expect(form.addTag()).toBe(true);
+		form.tagInput = 'release-ready';
+		expect(form.addTag()).toBe(false);
 		expect(form.buildDefinition()).toMatchObject({
 			agentIds: ['unavailable-agent'],
 			tagFilter: {
 				mode: 'all',
 				tags: ['backend', 'review-needed', 'release-ready'],
 			},
+		});
+	});
+
+	it('keeps the saved folders if no usable draft folder remains while disabled', () => {
+		const scope = {
+			type: 'project-paths' as const,
+			rules: [{ projectPath: '/original', includeNested: true }],
+		};
+		const form = new PreambleFormState({ ...globalPreamble('one', 'Notes', 'Check'), scope });
+		form.enabled = false;
+		form.pathRules[0].projectPath = ' ';
+		expect(form.buildDefinition().scope).toEqual(scope);
+		form.pathRules = [];
+		expect(form.buildDefinition().scope).toEqual(scope);
+	});
+
+	it('keeps one nonblank folder per executor when Automatic is switched off', () => {
+		const form = new PreambleFormState();
+		form.scopeType = 'project-paths';
+		form.addPath(' ');
+		expect(form.buildDefinition().scope).toEqual({ type: 'global' });
+		form.addPath('/docs');
+		form.addPath('/docs');
+		form.addPath('/docs');
+		form.pathRules[2].executorId = 'local';
+		form.pathRules[3].executorId = 'remote';
+		expect(form.buildDefinition().scope).toEqual({
+			type: 'project-paths',
+			rules: [
+				{ projectPath: '/docs', includeNested: false },
+				{ projectPath: '/docs', executorId: 'remote', includeNested: false },
+			],
 		});
 	});
 
@@ -154,6 +208,8 @@ describe('PreambleFormState', () => {
 		form.addPath('/workspace/project');
 		form.addPath('/workspace/project');
 
+		expect(form.contentError).toBeNull();
+		form.enabled = true;
 		expect(form.contentError).toContain('reserved');
 		expect(form.pathRules.every((rule) => form.pathRuleError(rule.key)?.includes('unique'))).toBe(
 			true,

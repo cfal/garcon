@@ -11,7 +11,9 @@
 		summaryReadyLabel?: string;
 		summaryEmptyLabel?: string;
 		onClear?: () => void;
-		onOpenCatalog?: (returnFocus: () => void) => void;
+		selectionKind?: 'new-chat' | 'scheduled';
+		pickerOpen?: boolean;
+		onPickerSettled?: (applied: boolean) => void;
 	}
 
 	let {
@@ -20,10 +22,15 @@
 		summaryReadyLabel,
 		summaryEmptyLabel,
 		onClear,
-		onOpenCatalog,
+		selectionKind,
+		pickerOpen = $bindable(false),
+		onPickerSettled,
 	}: Props = $props();
 	const preamblesCatalog = getPreambles();
-	let pickerOpen = $state(false);
+	let settled = false;
+	$effect(() => {
+		if (pickerOpen) settled = false;
+	});
 	let observedSelection: NewChatPreambleSelectionState | null = null;
 	let observedPreambleCatalogRevision: number | null = null;
 	let refreshedPreambleCatalogRevision: number | null = null;
@@ -79,7 +86,9 @@
 		retryable={selection.canLoadAutomaticPreview}
 		readyLabel={summaryReadyLabel}
 		emptyLabel={summaryEmptyLabel}
-		onEdit={() => (pickerOpen = true)}
+		onEdit={() => {
+			pickerOpen = true;
+		}}
 		{onClear}
 		onRetry={() => void selection.refreshPreview()}
 	/>
@@ -90,14 +99,23 @@
 		defaultsIds={(selection.preview?.eligiblePreambles ?? []).map((entry) => entry.id)}
 		previewLoading={selection.previewLoading}
 		canLoadAutomaticPreview={selection.canLoadAutomaticPreview}
-		executorId={selection.executorId}
-		canonicalProjectPath={selection.projectPath}
 		projection={selection.preview}
 		description={pickerDescription}
-		{onOpenCatalog}
-		onClose={() => (pickerOpen = false)}
-		onApplyExplicit={(ids) => selection.setExplicit(ids)}
-		onApplyDefaults={() => selection.resetToDefaults()}
+		selectionKind={selectionKind ?? (summaryReadyLabel === '' ? 'scheduled' : 'new-chat')}
+		onClose={() => {
+			pickerOpen = false;
+			if (!settled) onPickerSettled?.(false);
+		}}
+		onApplyExplicit={(ids) => {
+			settled = true;
+			selection.setExplicit(ids);
+			onPickerSettled?.(true);
+		}}
+		onApplyDefaults={() => {
+			settled = true;
+			selection.resetToDefaults();
+			onPickerSettled?.(true);
+		}}
 		onLoadAutomaticPreview={() => selection.loadAutomaticPreview()}
 		onRefreshPreview={() => selection.refreshPreview()}
 	/>

@@ -329,12 +329,16 @@ impl RegisteredInputTranscript {
                 .has_matching_input_submission(chat_id, &view, &detail)
                 .map_err(map_input_submission_error)?;
         let preambles = if !duplicate && boundary.is_some() {
-            let eligible =
+            let mut eligible =
                 self.preambles
                     .resolve_for_input(chat_id, &session, options.script_guidance());
             if !eligible.is_empty() && trim_start(&detail.message.content).starts_with('/') {
                 return Err(DomainError::new(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED, "Matching preambles haven\u{2019}t been sent yet. Start with a regular message before using provider slash commands.", 422, false).into());
             }
+            garcon_stores::preambles::selection::fill_prompt_variables(
+                &mut eligible,
+                &session.project_path,
+            )?;
             self.preambles.assert_composition(chat_id, &eligible)?;
             eligible
         } else {

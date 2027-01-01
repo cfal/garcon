@@ -54,7 +54,7 @@ fn iterates_saved_order_rather_than_catalog_order() {
         preamble(A, "First", "first body", Value::Null),
         preamble(B, "Second", "second body", Value::Null),
     ]);
-    let resolved = resolve_preamble_selection(&selection(&[B, A]), &catalog, "/repo", None);
+    let resolved = resolve_preamble_selection(&selection(&[B, A]), &catalog);
     assert_eq!(
         resolved
             .eligible
@@ -72,8 +72,7 @@ fn applies_explicitly_selected_disabled_entries_while_retaining_missing_ids() {
         preamble(A, "Eligible", "eligible body", Value::Null),
         preamble(B, "Disabled", "disabled body", json!({"enabled":false})),
     ]);
-    let resolved =
-        resolve_preamble_selection(&selection(&[MISSING, A, B]), &catalog, "/repo", None);
+    let resolved = resolve_preamble_selection(&selection(&[MISSING, A, B]), &catalog);
     assert_eq!(
         resolved
             .eligible
@@ -104,7 +103,7 @@ fn script_marker_requires_explicit_selection_and_renders_only_current_guidance()
         [A]
     );
     let saved = selection(&[&marker.id, A]);
-    let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None).eligible;
+    let resolved = resolve_preamble_selection(&saved, &catalog).eligible;
     assert_eq!(
         render_selected_script_preamble(resolved.clone(), || None),
         std::slice::from_ref(&legacy)
@@ -126,19 +125,16 @@ fn script_marker_requires_explicit_selection_and_renders_only_current_guidance()
 }
 
 #[test]
-fn keeps_project_scope_authoritative_for_manual_only_entries() {
+fn manual_selection_ignores_automatic_project_rules() {
     let catalog = snapshot([preamble(
         A,
         "Scoped",
         "scoped body",
         json!({"enabled":false,"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
     )]);
-    let resolved = resolve_preamble_selection(&selection(&[A]), &catalog, "/repo", None);
-    assert!(resolved.eligible.is_empty());
-    assert_eq!(
-        json!(resolved.unavailable),
-        json!([{"id":A,"reason":"out-of-scope"}])
-    );
+    let resolved = resolve_preamble_selection(&selection(&[A]), &catalog);
+    assert_eq!(resolved.eligible, catalog.preambles);
+    assert!(resolved.unavailable.is_empty());
 }
 
 #[test]
@@ -152,7 +148,7 @@ fn projects_eligible_titles_and_unavailable_reasons_for_the_ui() {
         revision: 1,
         ordered_preamble_ids: vec![A.into(), MISSING.into()],
     };
-    let projection = project_preamble_selection(&selection, &catalog, "/repo", None);
+    let projection = project_preamble_selection(&selection, &catalog);
     assert_eq!(
         json!(projection),
         json!({
@@ -181,9 +177,7 @@ fn includes_a_disabled_preamble_in_an_explicit_new_chat_selection() {
     .unwrap();
     assert_eq!(selected.ordered_preamble_ids, [B]);
     assert_eq!(
-        json!(project_preamble_selection(
-            &selected, &catalog, "/repo", None
-        )),
+        json!(project_preamble_selection(&selected, &catalog)),
         json!({
             "catalogRevision":2,"eligiblePreambles":[{"id":B,"title":"Manual only"}],"unavailable":[],
         })
@@ -265,7 +259,7 @@ fn uses_agent_and_any_all_tag_filters_only_for_automatic_new_chat_defaults() {
     )
     .unwrap();
     assert_eq!(selected.ordered_preamble_ids, [B]);
-    let resolved = resolve_preamble_selection(&selected, &catalog, "/repo", None);
+    let resolved = resolve_preamble_selection(&selected, &catalog);
     assert_eq!(
         resolved
             .eligible
@@ -427,15 +421,8 @@ fn matches_the_recorded_preamble_selection_cases() {
             "resolvePreambleSelection" => {
                 let selection = argument(args, 0)?;
                 let catalog = recorded_catalog(&args[1]);
-                let path: String = argument(args, 2)?;
-                let executor_id = args.get(3).and_then(Value::as_str);
-                serde_json::to_value(resolve_preamble_selection(
-                    &selection,
-                    &catalog,
-                    &path,
-                    executor_id,
-                ))
-                .map_err(|error| CaseError::undeliverable(error.to_string()))
+                serde_json::to_value(resolve_preamble_selection(&selection, &catalog))
+                    .map_err(|error| CaseError::undeliverable(error.to_string()))
             }
             "assertPreambleSelectionComposition" => {
                 let chat_id: String = argument(args, 0)?;
@@ -545,9 +532,9 @@ fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
         &[],
     )
     .unwrap();
-    let projection = project_preamble_selection(&saved, &catalog, "/repo", None);
+    let projection = project_preamble_selection(&saved, &catalog);
     assert_eq!(projection.eligible_preambles[0].id, named);
-    let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
+    let resolved = resolve_preamble_selection(&saved, &catalog);
     assert!(render_selected_script_preamble(resolved.eligible.clone(), || None).is_empty());
     let permitted = render_selected_script_preamble(resolved.eligible, || Some("Allowed".into()));
     assert_eq!(permitted[0].id, A);
@@ -557,8 +544,7 @@ fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
     assert!(content.contains("<garcon-script>"));
     assert!(!content.contains("Owner only") && !content.contains("return body"));
     assert!(catalog.preambles[0].definition.content.is_empty());
-    let libraries =
-        script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None).unwrap();
+    let libraries = script_libraries_for_entries(&saved, &catalog.preambles).unwrap();
     assert_eq!(libraries[0].group, "member");
     assert_eq!(libraries[0].exports, ["send_note"]);
     assert!(!libraries[0].source.contains("preamble("));
@@ -566,7 +552,7 @@ fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
         resolve_chat_preamble_selection(&catalog, &for_chat("synthetic", &[]), CHAT, None, &[])
             .unwrap();
     assert_eq!(
-        resolve_preamble_selection(&defaults, &catalog, "/repo", None).eligible[0]
+        resolve_preamble_selection(&defaults, &catalog).eligible[0]
             .definition
             .content,
         "Owner only"
@@ -574,7 +560,7 @@ fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
 }
 
 #[test]
-fn rejects_bad_groups_collisions_and_out_of_scope_scripts() {
+fn rejects_bad_groups_and_collisions_but_allows_scripts_from_other_projects() {
     let catalog = snapshot([
         preamble(A, "First", "", json!({"script":ROLES})),
         preamble(B, "Second", "", json!({"script":ROLES})),
@@ -601,18 +587,18 @@ fn rejects_bad_groups_collisions_and_out_of_scope_scripts() {
     }
     let stale = selection(&[MISSING]);
     assert!(
-        script_libraries_for_entries(&stale, &catalog.preambles, "/repo", None)
+        script_libraries_for_entries(&stale, &catalog.preambles)
             .unwrap()
             .is_empty()
     );
-    assert!(script_requirements(&stale, &catalog, "/repo", None).is_err());
+    assert!(script_requirements(&stale, &catalog).is_err());
     let scoped = snapshot([preamble(
         A,
         "Scoped",
         "",
         json!({"script":ROLES,"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
     )]);
-    assert!(validate_selection_update(&selection(&[A]), &[], &scoped, "/repo", None).is_err());
+    assert!(validate_selection_update(&selection(&[A]), &[], &scoped).is_ok());
 }
 
 #[test]
@@ -622,9 +608,9 @@ fn bounds_selected_source_independently_of_guidance() {
         let source=format!("def {name}():\n    return '{}'\npreamble(name='Notes', groups={{'default': {{'exports': [{name}]}}}})\n","x".repeat(180_000));
         preamble(id,"Notes","",json!({"script":source}))
     }));
-    assert!(validate_selection_update(&selection(&[A, B]), &[], &catalog, "/repo", None).is_ok());
+    assert!(validate_selection_update(&selection(&[A, B]), &[], &catalog).is_ok());
     let error: Box<dyn std::error::Error> =
-        validate_selection_update(&selection(&[A, B, C]), &[], &catalog, "/repo", None)
+        validate_selection_update(&selection(&[A, B, C]), &[], &catalog)
             .unwrap_err()
             .into();
     assert_eq!(
@@ -647,7 +633,7 @@ preamble(name="Notes", groups={
         preamble(B, "Other", "", json!({"script":ROLES})),
         preamble(C, "Text", "ordinary", Value::Null),
     ]);
-    let requirements = |ids: &[&str]| script_requirements(&selection(ids), &catalog, "/repo", None);
+    let requirements = |ids: &[&str]| script_requirements(&selection(ids), &catalog);
     assert_eq!(requirements(&[]).unwrap(), None);
     assert_eq!(requirements(&[C]).unwrap(), None);
     assert_eq!(
@@ -668,7 +654,7 @@ preamble(name="Notes", groups={
 }
 
 #[test]
-fn strict_requirements_reject_export_collisions_and_unavailable_text() {
+fn strict_requirements_reject_export_collisions_but_allow_text_from_other_projects() {
     let catalog = snapshot([
         preamble(A, "Notes", "", json!({"script":ROLES})),
         preamble(B, "Other", "", json!({"script":ROLES})),
@@ -679,14 +665,11 @@ fn strict_requirements_reject_export_collisions_and_unavailable_text() {
             json!({"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
         ),
     ]);
-    for saved in [
-        selection(&[&format!("{A}:member"), &format!("{B}:member")]),
-        selection(&[C]),
-    ] {
-        assert!(script_requirements(&saved, &catalog, "/repo", None).is_err());
-    }
+    let saved = selection(&[&format!("{A}:member"), &format!("{B}:member")]);
+    assert!(script_requirements(&saved, &catalog).is_err());
+    assert!(script_requirements(&selection(&[C]), &catalog).is_ok());
     assert!(
-        script_libraries_for_entries(&selection(&[C]), &catalog.preambles, "/repo", None)
+        script_libraries_for_entries(&selection(&[C]), &catalog.preambles)
             .unwrap()
             .is_empty()
     );
@@ -696,16 +679,12 @@ fn strict_requirements_reject_export_collisions_and_unavailable_text() {
 fn strict_selection_reports_the_first_invalid_entry() {
     let catalog = snapshot([preamble(A, "Text", "ordinary", Value::Null)]);
     for (ids, expected) in [
-        ([A, A, MISSING], "Select only one group per preamble"),
-        (
-            [MISSING, A, A],
-            "Requested preamble is missing or out of scope",
-        ),
+        ([A, A, MISSING], "Select each prompt or script only once"),
+        ([MISSING, A, A], "Requested prompt or script is missing"),
     ] {
-        let error: Box<dyn std::error::Error> =
-            script_requirements(&selection(&ids), &catalog, "/repo", None)
-                .unwrap_err()
-                .into();
+        let error: Box<dyn std::error::Error> = script_requirements(&selection(&ids), &catalog)
+            .unwrap_err()
+            .into();
         assert_eq!(as_domain_error(error.as_ref()).unwrap().message, expected);
     }
 }
@@ -719,9 +698,9 @@ fn validation_and_pinning_apply_the_same_expanded_source_limit() {
     let catalog = snapshot([preamble(A, "Size", "", json!({"script":source}))]);
     let saved = selection(&[A]);
     for error in [
-        script_requirements(&saved, &catalog, "/repo", None).unwrap_err(),
-        validate_selection_update(&saved, &[], &catalog, "/repo", None).unwrap_err(),
-        script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None).unwrap_err(),
+        script_requirements(&saved, &catalog).unwrap_err(),
+        validate_selection_update(&saved, &[], &catalog).unwrap_err(),
+        script_libraries_for_entries(&saved, &catalog.preambles).unwrap_err(),
     ] {
         let error: Box<dyn std::error::Error> = error.into();
         assert_eq!(
@@ -737,7 +716,7 @@ fn projection_keeps_the_first_group_when_saved_ids_share_a_base() {
     let named = format!("{A}:member");
     for [first, duplicate] in [[named.as_str(), A], [A, named.as_str()]] {
         let saved = selection(&[first, duplicate]);
-        let projection = project_preamble_selection(&saved, &catalog, "/repo", None);
+        let projection = project_preamble_selection(&saved, &catalog);
         assert_eq!(
             json!(projection.eligible_preambles),
             json!([{"id": first, "title": "Notes"}])
@@ -746,7 +725,7 @@ fn projection_keeps_the_first_group_when_saved_ids_share_a_base() {
             json!(projection.unavailable),
             json!([{"id": duplicate, "reason": "missing"}])
         );
-        let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
+        let resolved = resolve_preamble_selection(&saved, &catalog);
         assert_eq!(resolved.eligible[0].id, A);
         assert_eq!(resolved.unavailable, projection.unavailable);
     }
@@ -759,20 +738,17 @@ fn unavailable_text_can_stay_selected_but_cannot_be_added() {
     catalog.preambles[0].definition.text_error = Some("Combined limit".into());
     assert!(default_ordered_preamble_ids(&catalog, &for_chat("example", &[])).is_empty());
     let saved = selection(&[A]);
-    let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
+    let resolved = resolve_preamble_selection(&saved, &catalog);
     assert!(resolved.eligible.is_empty());
     assert_eq!(
         resolved.unavailable[0].reason,
         PreambleSelectionUnavailableReason::Missing
     );
     assert_eq!(resolved.unavailable.len(), 1);
-    assert!(validate_selection_update(&saved, &[], &catalog, "/repo", None).is_err());
+    assert!(validate_selection_update(&saved, &[], &catalog).is_err());
+    assert!(validate_selection_update(&saved, &saved.ordered_preamble_ids, &catalog).is_ok());
     assert!(
-        validate_selection_update(&saved, &saved.ordered_preamble_ids, &catalog, "/repo", None)
-            .is_ok()
-    );
-    assert!(
-        script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None)
+        script_libraries_for_entries(&saved, &catalog.preambles)
             .unwrap()
             .is_empty()
     );
@@ -786,4 +762,166 @@ fn unavailable_text_can_stay_selected_but_cannot_be_added() {
         )
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn interrupted_cleanup_repeats_without_changing_kept_selections() {
+    let root = tempfile::tempdir().unwrap();
+    let chats = root.path().join("chats.json");
+    let schedules = root.path().join("scheduled-prompts.json");
+    let entries = [
+        preamble(
+            A,
+            "Role",
+            "",
+            json!({"script":ROLES,"scope":{"type":"project-paths","rules":[
+                {"projectPath":"/repo","includeNested":true}
+            ]}}),
+        ),
+        preamble(B, "Notes", "Text", Value::Null),
+    ];
+    let role = format!("{A}:member");
+    let saved = selection(&[B, &role, MISSING]);
+    let file = json!({"sessions":{
+        "one":{"projectPath":"/repo","executorId":"remote","preambleSelection":saved},
+        "two":{"projectPath":"/repo/sub","preambleSelection":saved},
+        "three":{"preambleSelection":saved}
+    }});
+    tokio::fs::write(&chats, file.to_string()).await.unwrap();
+    tokio::fs::write(&schedules, "{").await.unwrap();
+    assert!(
+        remove_skipped_selections(root.path(), &entries)
+            .await
+            .is_err()
+    );
+    let read =
+        |file| garcon_js::json::from_strict_slice::<Value>(&std::fs::read(file).unwrap()).unwrap();
+    let sessions = read(&chats);
+    assert_eq!(
+        sessions["sessions"]["one"]["preambleSelection"],
+        json!(selection(&[B, MISSING]))
+    );
+    assert_eq!(sessions["sessions"]["two"], file["sessions"]["two"]);
+    assert_eq!(
+        sessions["sessions"]["three"]["preambleSelection"],
+        json!(selection(&[B, MISSING]))
+    );
+    let prompts = json!({"prompts":[
+        {"target":{"type":"new-chat","projectPath":"/other","preambleChoice":{"mode":"explicit","orderedPreambleIds":[role]}}},
+        {"target":{"type":"new-chat","projectPath":"/other","preambleChoice":{"mode":"defaults"}}}
+    ]});
+    tokio::fs::write(&schedules, prompts.to_string())
+        .await
+        .unwrap();
+    remove_skipped_selections(root.path(), &entries)
+        .await
+        .unwrap();
+    assert_eq!(read(&chats), sessions);
+    let after = read(&schedules);
+    assert_eq!(
+        after["prompts"][0]["target"]["preambleChoice"],
+        json!({"mode":"explicit","orderedPreambleIds":[]})
+    );
+    assert_eq!(after["prompts"][1], prompts["prompts"][1]);
+}
+
+#[test]
+fn defaults_count_toward_the_budget_and_project_paths_are_checked_at_selection() {
+    let row = preamble(
+        A,
+        "Large",
+        "{{arguments}}{{arguments}}",
+        json!({"defaultArguments":"a".repeat(32_000)}),
+    );
+    assert!(
+        crate::preambles::catalog_budget::composition_violation(&[row])
+            .unwrap()
+            .is_some()
+    );
+    let manual = preamble(A, "Path", "{{project_path}}", json!({"enabled":false}));
+    let path = "x".repeat(64_001);
+    let mut context = for_chat("codex", &[]);
+    context.canonical_project_path = &path;
+    assert!(
+        resolve_chat_preamble_selection(
+            &snapshot([manual]),
+            &context,
+            CHAT,
+            Some(&[A.into()]),
+            &[]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn budget_checks_each_automatic_path_even_with_the_same_selection() {
+    let row = preamble(
+        A,
+        "Path",
+        &"{{project_path}}".repeat(1000),
+        json!({
+            "scope":{"type":"project-paths","rules":[
+                {"projectPath":"/short","includeNested":false},
+                {"projectPath":format!("/{}", "x".repeat(64)),"includeNested":false}
+            ]}
+        }),
+    );
+    assert!(
+        crate::preambles::catalog_budget::composition_violation(&[row])
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn cleanup_matches_resolved_scheduled_projects_in_executor_format() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = garcon_base::path_boundary::realpath(root.path())
+        .await
+        .unwrap();
+    let real = workspace.join("real");
+    std::fs::create_dir(&real).unwrap();
+    let stored = real.to_str().unwrap().replace('\\', "/");
+    #[cfg(unix)]
+    let link = {
+        let link = workspace.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        link
+    };
+    #[cfg(not(unix))]
+    let link = real;
+    let rules = [(stored.as_str(), None), ("C:/repo", Some("remote"))].map(
+        |(path, executor)| json!({"projectPath":path,"includeNested":false,"executorId":executor}),
+    );
+    let entries = [preamble(
+        A,
+        "Notes",
+        "Text",
+        json!({"scope":{"type":"project-paths","rules":rules}}),
+    )];
+    let target = |path: &str, executor: Value| {
+        json!({"target":{"type":"new-chat","projectPath":path,"executorId":executor,
+            "preambleChoice":{"mode":"explicit","orderedPreambleIds":[A]}}})
+    };
+    let link = link.to_str().unwrap().replace('\\', "/");
+    let prompts = json!({"prompts":[
+        target(&link, Value::Null),
+        target(&format!("{link}/"), json!("local")),
+        target("C:/repo/", json!("remote")),
+        target("/other", Value::Null),
+    ]});
+    let file = workspace.join("scheduled-prompts.json");
+    std::fs::write(&file, prompts.to_string()).unwrap();
+    remove_skipped_selections(&workspace, &entries)
+        .await
+        .unwrap();
+    let after: Value = garcon_js::json::from_strict_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let kept: Vec<_> = after["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|prompt| &prompt["target"]["preambleChoice"]["orderedPreambleIds"])
+        .collect();
+    assert_eq!(kept, [&json!([A]), &json!([A]), &json!([A]), &json!([])]);
 }

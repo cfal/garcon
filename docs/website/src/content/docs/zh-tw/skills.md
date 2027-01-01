@@ -19,7 +19,7 @@ cd garcon-skills
 
 若要移除，請在簽出目錄中執行 `./unlink.sh`，它只會移除指回該目錄的符號連結。在控制器上安裝並不會把技能安裝到遠端執行器上；請在代理程式實際執行的機器上重複設定。
 
-Garcon 隨附了用於 Captain、Amp 專門角色、獨立代理程式、委派任務、訊息、排程、工單、受管理團隊和工作流程的 `Script:` 前置指令。對於在 Garcon 聊天內進行的工作，建議優先選擇對應的[前置指令](/zh-tw/preambles/#shipped-preambles)；它不需要另外安裝配套技能。這個套件則適用於以 CLI 為基礎的工作流程，以及 Garcon 尚未提供為前置指令的技能。
+Garcon 隨附了用於 Captain、Amp 專門角色、獨立代理程式、委派任務、訊息、排程、工單、受管理團隊和工作流程的腳本。對於在 Garcon 聊天內進行的工作，建議優先選擇對應的[提示詞和腳本](/zh-tw/prompts-and-scripts/)；它不需要另外安裝配套技能。這個套件則適用於以 CLI 為基礎的工作流程，以及 Garcon 尚未提供為提示詞和腳本的技能。
 
 ## 選擇工作流程 {#choose-a-workflow}
 
@@ -41,8 +41,8 @@ Garcon 隨附了用於 Captain、Amp 專門角色、獨立代理程式、委派�
 
 技能使用精確的即時清單值，並回傳可見的聊天、訊息或結果。它們不會授予略過權限、不會同步檔案，也不保證工作成功。請檢視每一個結果和實際的差異。
 
-## 技能與前置指令的差別 {#skills-versus-preambles}
+## 技能與提示詞和腳本的差別 {#skills-versus-prompts-and-scripts}
 
-[前置指令](/zh-tw/preambles/)可以為聊天提供指令或 Python 函式。而技能可能還需要在執行器上有本機檔案或啟動器。
+[提示詞和腳本](/zh-tw/prompts-and-scripts/)可以為聊天提供指令或 Python 函式。而技能可能還需要在執行器上有本機檔案或啟動器。
 
 在使用舊版的 XML 範例之前，請先將已安裝的技能對照目前的[代理程式指令控制](/zh-tw/agent-commands/)。

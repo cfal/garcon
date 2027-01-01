@@ -15,7 +15,7 @@ it('keeps the script rule sheet full width until the fine-pointer breakpoint', a
 	});
 	const dialog = await screen.findByRole('dialog');
 	expect(dialog.querySelector('[data-script-rule="preamble_data"]')?.textContent).toContain(
-		'Change preamble data across chats',
+		'Change stored script data across chats',
 	);
 	expect(dialog.classList.contains('w-[var(--app-width,100%)]')).toBe(true);
 	expect(dialog.classList.contains('max-w-none')).toBe(true);

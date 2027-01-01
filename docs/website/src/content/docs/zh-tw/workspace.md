@@ -39,7 +39,7 @@ description: "依可用空間排列最多 25 個桌面視窗、在分頁與專�
 
 ## 鍵盤與外觀 {#keyboard-and-appearance}
 
-開啟**設定 > 應用程式 > 快速鍵**即可檢視、變更或停用快速鍵綁定。指令面板預設為 Cmd/Ctrl+P。佈景主題與行動版導覽請使用**外觀**；檔案開啟位置與片段觸發字串請使用**行為**。
+開啟**設定 > 應用程式 > 快速鍵**即可檢視、變更或停用快速鍵綁定。指令面板預設為 Cmd/Ctrl+P。佈景主題與行動版導覽請使用**外觀**；檔案開啟位置與提示詞觸發字串請使用**行為**。
 
 關於具體操作的詳細說明，請繼續閱讀[聊天控制項](/zh-tw/chats/)、[Git 檢視](/zh-tw/git/)或[工單](/zh-tw/tickets/)。
 
@@ -50,7 +50,7 @@ description: "依可用空間排列最多 25 個桌面視窗、在分頁與專�
 <p id="first-chat"><a href="/zh-tw/getting-started/#start-your-first-chat">開始第一個聊天</a>，明確指定專案與模型。</p>
 <p id="control"><a href="/zh-tw/queues-and-steering/">控制執行中的輪次</a>：佇列、引導、暫停與停止。</p>
 <p id="organize"><a href="/zh-tw/boards/">聊天看板</a>、<a href="/zh-tw/canvases/">畫布</a>和<a href="/zh-tw/chat-map/">聊天地圖</a>從不同角度組織工作。</p>
-<p id="context"><a href="/zh-tw/preambles/">前置指令</a>、<a href="/zh-tw/snippets/">片段</a>與<a href="/zh-tw/executors/handoffs/">分叉和交接</a>用來管理上下文。</p>
+<p id="context"><a href="/zh-tw/prompts-and-scripts/">提示詞和腳本</a>與<a href="/zh-tw/executors/handoffs/">分叉和交接</a>用來管理上下文。</p>
 <p id="search"><a href="/zh-tw/search/">尋找聊天</a>，結合篩選器與對話記錄搜尋。</p>
 <p id="review"><a href="/zh-tw/git/">檢視 Git 變更</a>並<a href="/zh-tw/pull-requests/">瀏覽 Pull Request</a>。</p>
 <p id="shortcuts"><a href="/zh-tw/keyboard-shortcuts/">鍵盤快速鍵</a>可依瀏覽器個別設定。</p>

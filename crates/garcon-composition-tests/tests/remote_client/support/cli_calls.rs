@@ -189,7 +189,15 @@ pub(crate) async fn call_every_client_method(
         offset: 0,
     }) => ["POST /api/v1/chats/catalog"]);
     call!(get_settings() => ["GET /api/v1/app/settings"]);
-    call!(get_preambles() => ["GET /api/v1/preambles"]);
+    call!(get_preambles(garcon_cli::client::LibraryQuery::List("prompts")) => ["GET /api/v1/preambles"]);
+    call!(chat_selection(TAGGED_CHAT) => ["GET /api/v1/chats/preambles"]);
+    call!(expand_prompt(&garcon_contract::preambles::ExpandPreambleRequest {
+        id: "review".into(),
+        arguments: garcon_contract::snippets::SnippetArgumentsInput::Default,
+        context: garcon_contract::preambles::PreambleExpansionContext::Cli {
+            chat_id: None, project_path: None,
+        },
+    }) => ["POST /api/v1/preambles/expand"]);
     call!(list_executors() => ["GET /api/v1/executors"]);
     call!(create_executor(&CreateExecutorRequest {
         label: "fixture".into(),

@@ -24,12 +24,12 @@ async function openEditor({ page, integration }: ChromiumFixture, kind: string) 
   return editor;
 }
 
-for (const kind of ['Workflow', 'Markdown', 'Python', 'Scheduled']) {
+for (const kind of ['Workflow', 'Prompt', 'Script', 'Scheduled']) {
   test(kind + ' editor settings and keyboard ownership', async () => {
     await withChromiumFixture('editor-settings-' + kind, async fixture => {
       const { page } = fixture;
       const editor = await openEditor(fixture, kind);
-      const text = kind === 'Scheduled' || kind === 'Markdown';
+      const text = kind === 'Scheduled' || kind === 'Prompt';
       const gear = page.getByRole('button', { name: 'Editor settings' }).last();
       const lines = page.locator('.cm-lineNumbers:visible');
       const check = async (wrap: boolean, numbers: boolean) => {
@@ -88,14 +88,14 @@ for (const kind of ['Workflow', 'Markdown', 'Python', 'Scheduled']) {
       await toggle('Vim mode');
       await page.keyboard.press('Escape');
       await expect(page.locator('.cm-vim-panel:visible')).toHaveCount(1);
-      if (kind === 'Markdown') await page.getByRole('textbox', { name: 'Title' }).fill('Vim test');
+      if (kind === 'Prompt') await page.getByRole('textbox', { name: 'Title' }).fill('Vim test');
       await editor.click();
       await editor.press(':');
       await expect(page.locator('.cm-vim-panel input')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.locator('.cm-vim-panel input')).toHaveCount(0);
       await expect(editor).toBeFocused();
-      if (kind === 'Python') {
+      if (kind === 'Script') {
         for (const key of ['i', 'v']) {
           await editor.press(key);
           await page.keyboard.press('Escape');
@@ -131,7 +131,7 @@ for (const kind of ['Workflow', 'Markdown', 'Python', 'Scheduled']) {
           await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
             .some(key => key.startsWith('workflow_python_draft_v1_') && localStorage.getItem(key)?.includes('Manual')))).toBe(true);
           await page.clock.resume();
-        } else if (kind === 'Markdown') {
+        } else if (kind === 'Prompt') {
           await page.keyboard.type(':w');
           await page.keyboard.press('Enter');
           await expect(page.getByText('Saved', { exact: true })).toBeVisible();
@@ -168,9 +168,9 @@ test('code and text wrapping and numbering stay independent across editors', asy
       await page.getByRole('menuitemcheckbox', { name: option }).click();
       await page.keyboard.press('Escape');
     };
-    await change('Markdown', 'Line numbers');
-    await change('Python', 'Word wrap');
-    await change('Python', 'Line numbers');
+    await change('Prompt', 'Line numbers');
+    await change('Script', 'Word wrap');
+    await change('Script', 'Line numbers');
     const prompt = await openEditor(fixture, 'Scheduled');
     await expect(prompt).toHaveClass(/cm-lineWrapping/);
     await expect(page.locator('.cm-lineNumbers')).toBeVisible();
@@ -184,12 +184,14 @@ test('code and text wrapping and numbering stay independent across editors', asy
 test('scheduled snippets replace a trigger with empty or CRLF text in one edit', async () => {
   await withChromiumFixture('editor-settings-snippets', async fixture => {
     const { page, integration } = fixture;
-    for (const [expectedRevision, shortName, template] of [
+    const { revision } = await integration.client.get<{revision:number}>('/api/v1/preambles');
+    for (const [offset, shortName, template] of [
       [0, 'empty', '{{arguments}}'],
       [1, 'lines', 'First\r\nSecond{{arguments}}'],
     ] as const) {
-      await integration.client.post('/api/v1/snippets', {
-        expectedRevision, snippet: { shortName, template, defaultArguments: '' },
+      await integration.client.post('/api/v1/preambles', {
+        expectedRevision: revision + offset,
+        preamble: { enabled: false, title: shortName, snippetShortName: shortName, content: template, scope: { type: 'global' } },
       });
     }
     const editor = await openEditor(fixture, 'Scheduled');
@@ -202,9 +204,10 @@ test('scheduled snippets replace a trigger with empty or CRLF text in one edit',
     for (const shortName of ['empty', 'lines']) {
       await editor.press('Control+a');
       await editor.pressSequentially('Before ;;');
-      const palette = page.getByRole('dialog', { name: 'Insert Snippet', exact: true });
-      await palette.getByRole('option', { name: new RegExp('^' + shortName) }).click();
-      await page.getByRole('button', { name: 'Insert snippet', exact: true }).click();
+      const palette = page.getByRole('dialog', { name: 'Add a prompt', exact: true });
+      await palette.getByRole('option', { name: new RegExp('^Prompt ' + shortName + '\\b') }).click();
+      await page.getByRole('dialog', { name: shortName, exact: true })
+        .getByRole('button', { name: 'Add', exact: true }).click();
       await expect(editor).toBeFocused();
       await expect(editor.locator('.cm-line')).toHaveText(shortName === 'empty' ? ['Before'] : ['Before First', 'Second']);
       await editor.press('Control+z');

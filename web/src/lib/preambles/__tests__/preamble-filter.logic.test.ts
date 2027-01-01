@@ -37,17 +37,28 @@ describe('preamble filter', () => {
 			preamble({ id: PREAMBLE_A, title: 'Shared title' }),
 			preamble({ id: PREAMBLE_B, title: 'Shared title' }),
 		];
-		expect(filterPreambles(items, 'shared').map((item) => item.id)).toEqual([
+		expect(filterPreambles(items, 'shared').all.map((item) => item.id)).toEqual([
 			PREAMBLE_A,
 			PREAMBLE_B,
 		]);
-		expect(filterPreambles(items, '   ')).toEqual(items);
+		expect(filterPreambles(items, '   ').all).toEqual(items);
 	});
 
 	it('finds preambles by assigned short name', () => {
 		const item = preamble({ script: 'return 1', content: '', snippetShortName: 'amp' });
 		expect(matchesPreambleFilter(item, 'AMP')).toBe(true);
 		expect(matchesPreambleFilter(preamble({ snippetShortName: undefined }), 'amp')).toBe(false);
+	});
+
+	it('groups personal entries first except when showing automatic order', () => {
+		const script = preamble({ builtIn: true, content: '', script: 'import review' });
+		const text = preamble({ id: PREAMBLE_B, defaultArguments: 'staged' });
+		const manual = preamble({ enabled: false });
+		const items = [script, text, manual];
+		expect(filterPreambles(items, '').all).toEqual([text, manual, script]);
+		expect(filterPreambles(items, '').automatic).toEqual([script, text]);
+		expect(filterPreambles(items, 'review').script).toEqual([script]);
+		expect(filterPreambles(items, 'staged').prompt).toEqual([text]);
 	});
 
 	it('keeps disabled preambles searchable', () => {

@@ -1,6 +1,6 @@
 ---
 title: "Prompts programados"
-description: "Programa prompts de agente únicos o recurrentes, elige destinos de ejecución, expande fragmentos y controla los envíos futuros con pausa y reanudación."
+description: "Programa prompts de agente únicos o recurrentes, elige destinos de ejecución, expande prompts y controla los envíos futuros con pausa y reanudación."
 ---
 
 Los prompts programados conservan la configuración de ejecución futura en el controlador. Pueden continuar un chat existente o crear un chat nuevo con un ejecutor, un directorio y una selección de modelo guardados.
@@ -30,11 +30,11 @@ Si el chat está ocupado, tiene entrada pendiente o tiene la cola en pausa, **Es
 - El propietario y el modo guardados deben seguir coincidiendo. Vuelve a crear la programación para dirigirla a un modo diferente. Editar la programación existente conserva la captura original.
 - Las ejecuciones únicas perdidas, omitidas o fallidas nunca se reintentan. Solo la entrada enviada entra en el historial nativo, sin el envoltorio `/in`.
 
-## Nombres, títulos y fragmentos {#names-titles-and-snippets}
+## Nombres, títulos y prompts {#names-titles-and-prompts}
 
 Un nombre de tarea opcional etiqueta únicamente la lista. Para las tareas de chat nuevo, **Establecer un título de chat personalizado** admite `{{chat_id}}`, `{{current_date}}` y `{{current_date_local}}`. Las programaciones de chat existente no cambian el nombre de su destino.
 
-Inserta fragmentos en el editor de programación para que los tokens de fecha y de ID de chat se resuelvan en el momento del envío. Los argumentos y la ruta del proyecto se expanden en la inserción; los cambios posteriores de fragmentos no reescriben la tarea guardada. Las fechas UTC y locales del controlador provienen del mismo instante de envío, no del reloj del navegador ni del ejecutor.
+Inserta prompts en el editor de programación para que los tokens de fecha y de ID de chat se resuelvan en el momento del envío. Los argumentos y la ruta del proyecto se expanden en la inserción; los cambios posteriores de prompts no reescriben la tarea guardada. Las fechas UTC y locales del controlador provienen del mismo instante de envío, no del reloj del navegador ni del ejecutor.
 
 ## Pausa y reanudación {#pause-and-resume}
 

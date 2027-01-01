@@ -1,405 +1,165 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Preamble } from '$shared/preambles';
-import { SNIPPET_ARGUMENTS_MAX_LENGTH, SNIPPET_EXPANDED_MAX_LENGTH, type Snippet } from '$shared/snippets';
 import {
-	findLoadedSelectableSnippetByShortName,
-	hasLoadedShortNameConflict,
-	isSelectedSnippetStaleInLoadedCatalog,
-	staleSelectionRefreshSources,
-	tryExpandSelectableSnippetLocally,
-} from '../local-snippet-expansion.js';
-import {
-	mismatchedSnippetSources,
-	preambleToSelectable,
-	snippetToSelectable,
-} from '../selectable-snippet.js';
+	isPromptSelectionStale,
+	tryExpandSelectablePromptLocally,
+	type PreambleCatalogLookup,
+} from '../local-snippet-expansion';
+import { paletteItemForPreamble } from '../selectable-snippet';
 
-function makeSnippet(overrides: Partial<Snippet> = {}): Snippet {
-	return {
-		id: 'snippet-1',
-		shortName: 'review',
-		template: 'Review {{arguments}}',
-		defaultArguments: 'changes',
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
-		...overrides,
-	};
-}
+const base: Preamble = {
+	id: '00000000-0000-4000-8000-000000000001',
+	enabled: false,
+	title: 'Review a change',
+	snippetShortName: 'review',
+	content: 'Review {{arguments}} in {{project_path}}',
+	defaultArguments: 'open PRs',
+	scope: { type: 'global' },
+	agentIds: [],
+	tagFilter: { mode: 'any', tags: [] },
+	createdAt: '2026-01-01T00:00:00.000Z',
+	updatedAt: '2026-01-01T00:00:00.000Z',
+};
 
-function makePreamble(overrides: Partial<Preamble> = {}): Preamble {
-	return {
-		id: '00000000-0000-4000-8000-000000000001',
-		enabled: false,
-		title: 'Manual context',
-		snippetShortName: 'context',
-		content: 'Context {{chat_id}}',
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
-		...overrides,
-	};
-}
+const immediate = (chatId = 'chat-1') => ({
+	kind: 'immediate' as const,
+	getChatId: () => chatId,
+});
 
-describe('tryExpandSelectableSnippetLocally', () => {
-	it('expands immediate snippets with defaults, explicit arguments, escaped tokens, and lazy chat_id', () => {
-		const getChatId = vi.fn(() => 'chat-123');
-		const snippet = snippetToSelectable(
-			makeSnippet({
-				template: 'Chat {{chat_id}}: {{arguments}} (\\{{project_path}} \\{{current_date}})',
-				defaultArguments: 'staged',
-			}),
-		);
-
+describe('local prompt expansion', () => {
+	it('keeps template variables in appended words literal in a schedule', () => {
+		const item = paletteItemForPreamble({ ...base, content: 'Review' });
 		expect(
-			tryExpandSelectableSnippetLocally(snippet, { type: 'default' }, { kind: 'immediate', getChatId }),
-		).toEqual({
-			kind: 'expanded',
-			expandedText: 'Chat chat-123: staged ({{project_path}} {{current_date}})',
-		});
-		expect(getChatId).toHaveBeenCalledTimes(1);
-
-		expect(
-			tryExpandSelectableSnippetLocally(
-				snippet,
-				{ type: 'value', value: 'custom' },
-				{ kind: 'immediate', getChatId },
-			),
-		).toEqual({
-			kind: 'expanded',
-			expandedText: 'Chat chat-123: custom ({{project_path}} {{current_date}})',
-		});
-
-		const noChatId = snippetToSelectable(makeSnippet({ template: 'Plain {{arguments}}' }));
-		expect(
-			tryExpandSelectableSnippetLocally(noChatId, { type: 'default' }, { kind: 'immediate', getChatId }),
-		).toEqual({ kind: 'expanded', expandedText: 'Plain changes' });
-		expect(getChatId).toHaveBeenCalledTimes(2);
-	});
-
-	it('falls back in immediate mode for active project_path or date tokens', () => {
-		const getChatId = vi.fn(() => 'chat-123');
-		for (const template of ['In {{project_path}}', 'On {{current_date}}', 'Local {{current_date_local}}']) {
-			expect(
-				tryExpandSelectableSnippetLocally(
-					snippetToSelectable(makeSnippet({ template })),
-					{ type: 'value', value: '' },
-					{ kind: 'immediate', getChatId },
-				),
-			).toEqual({ kind: 'fallback' });
-		}
-		expect(getChatId).not.toHaveBeenCalled();
-	});
-
-	it('expands scheduled snippets locally for dates and deferred chat_id while falling back for project_path', () => {
-		const item = snippetToSelectable(
-			makeSnippet({
-				template: 'Run {{arguments}} on {{current_date}} for {{chat_id}} and \\{{chat_id}}',
-			}),
-		);
-		expect(
-			tryExpandSelectableSnippetLocally(
+			tryExpandSelectablePromptLocally(
 				item,
 				{ type: 'value', value: '{{chat_id}}' },
 				{ kind: 'scheduled' },
 			),
-		).toEqual({
+		).toEqual({ kind: 'expanded', expandedText: 'Review\n\n\\{{chat_id}}' });
+	});
+
+	it('expands {{arguments}} from default or typed value and replaces active chat_id', () => {
+		const item = paletteItemForPreamble({
+			...base,
+			content: 'Review {{arguments}} on {{chat_id}}',
+		});
+		const def = tryExpandSelectablePromptLocally(item, { type: 'default' }, immediate());
+		expect(def).toEqual({ kind: 'expanded', expandedText: 'Review open PRs on chat-1' });
+
+		const val = tryExpandSelectablePromptLocally(
+			item,
+			{ type: 'value', value: 'the login page' },
+			immediate(),
+		);
+		expect(val).toEqual({
 			kind: 'expanded',
-			expandedText: 'Run \\{{chat_id}} on {{current_date}} for {{chat_id}} and \\{{chat_id}}',
+			expandedText: 'Review the login page on chat-1',
+		});
+	});
+
+	it('appends typed words after a blank line when the text has no active {{arguments}}', () => {
+		const item = paletteItemForPreamble({
+			...base,
+			content: 'Check the diff.\nSecond line.',
+			defaultArguments: undefined,
+		});
+		const result = tryExpandSelectablePromptLocally(
+			item,
+			{ type: 'value', value: 'only src/ files' },
+			immediate(),
+		);
+		expect(result).toEqual({
+			kind: 'expanded',
+			expandedText: 'Check the diff.\nSecond line.\n\nonly src/ files',
 		});
 
+		const defaultResult = tryExpandSelectablePromptLocally(item, { type: 'default' }, immediate());
+		expect(defaultResult).toEqual({
+			kind: 'expanded',
+			expandedText: 'Check the diff.\nSecond line.',
+		});
+	});
+
+	it('does not append trailing words when {{arguments}} takes them or when only escaped token remains', () => {
+		const usesArgs = paletteItemForPreamble({ ...base, content: 'Do {{arguments}} now' });
 		expect(
-			tryExpandSelectableSnippetLocally(
-				snippetToSelectable(makeSnippet({ template: 'Path {{project_path}}' })),
-				{ type: 'value', value: '' },
-				{ kind: 'scheduled' },
+			tryExpandSelectablePromptLocally(usesArgs, { type: 'value', value: 'x' }, immediate()),
+		).toEqual({ kind: 'expanded', expandedText: 'Do x now' });
+
+		const escapedOnly = paletteItemForPreamble({ ...base, content: 'Literal \\{{arguments}}' });
+		expect(
+			tryExpandSelectablePromptLocally(escapedOnly, { type: 'value', value: 'typed' }, immediate()),
+		).toEqual({ kind: 'expanded', expandedText: 'Literal {{arguments}}\n\ntyped' });
+	});
+
+	it('falls back to the server for project_path and immediate dates, and validates length', () => {
+		expect(
+			tryExpandSelectablePromptLocally(
+				paletteItemForPreamble(base),
+				{ type: 'default' },
+				immediate(),
 			),
 		).toEqual({ kind: 'fallback' });
-	});
-
-	it('returns local validation and length errors matching server semantics', () => {
-		const item = snippetToSelectable(makeSnippet({ template: '{{arguments}}{{chat_id}}' }));
-		expect(
-			tryExpandSelectableSnippetLocally(
-				item,
-				{ type: 'value', value: 'report\\' },
-				{ kind: 'scheduled' },
-			),
-		).toMatchObject({
-			kind: 'error',
-			message: expect.stringContaining('Add a separator'),
+		const dated = paletteItemForPreamble({ ...base, content: 'Today {{current_date}}' });
+		expect(tryExpandSelectablePromptLocally(dated, { type: 'default' }, immediate())).toEqual({
+			kind: 'fallback',
 		});
 
-		expect(
-			tryExpandSelectableSnippetLocally(
-				item,
-				{ type: 'value', value: 'x'.repeat(SNIPPET_ARGUMENTS_MAX_LENGTH + 1) },
-				{ kind: 'scheduled' },
-			),
-		).toEqual({ kind: 'error', message: 'Snippet is invalid' });
+		const tooLong = tryExpandSelectablePromptLocally(
+			paletteItemForPreamble({ ...base, content: 'Plain text' }),
+			{ type: 'value', value: 'a'.repeat(32_001) },
+			immediate(),
+		);
+		expect(tooLong.kind).toBe('error');
+	});
 
-		const oversized = snippetToSelectable(makeSnippet({ template: '{{arguments}}{{arguments}}{{arguments}}' }));
+	it('keeps chat_id and dates literal in scheduled mode while filling arguments and escaping runtime tokens', () => {
+		const item = paletteItemForPreamble({
+			...base,
+			content: 'On {{current_date}} run {{arguments}} for {{chat_id}}',
+			defaultArguments: 'standup',
+		});
 		expect(
-			tryExpandSelectableSnippetLocally(
-				oversized,
-				{ type: 'value', value: 'x'.repeat(Math.floor(SNIPPET_EXPANDED_MAX_LENGTH / 2)) },
-				{ kind: 'immediate', getChatId: () => 'chat-1' },
-			),
+			tryExpandSelectablePromptLocally(item, { type: 'default' }, { kind: 'scheduled' }),
 		).toEqual({
-			kind: 'error',
-			message: `Expanded snippet exceeds ${SNIPPET_EXPANDED_MAX_LENGTH} characters`,
+			kind: 'expanded',
+			expandedText: 'On {{current_date}} run standup for {{chat_id}}',
 		});
-	});
-
-	it('expands named preambles with preamble semantics and falls back only on active immediate dates', () => {
-		const getChatId = vi.fn(() => 'chat-999');
-		const literalPreamble = preambleToSelectable(
-			makePreamble({
-				content: 'Chat {{chat_id}} / {{arguments}} / {{project_path}} / \\{{current_date}}',
-			}),
-		)!;
 		expect(
-			tryExpandSelectableSnippetLocally(
-				literalPreamble,
-				{ type: 'value', value: 'ignored' },
-				{ kind: 'immediate', getChatId },
+			tryExpandSelectablePromptLocally(
+				item,
+				{ type: 'value', value: 'literal {{chat_id}}' },
+				{ kind: 'scheduled' },
 			),
 		).toEqual({
 			kind: 'expanded',
-			expandedText: 'Chat chat-999 / {{arguments}} / {{project_path}} / {{current_date}}',
+			expandedText: 'On {{current_date}} run literal \\{{chat_id}} for {{chat_id}}',
 		});
-		expect(
-			tryExpandSelectableSnippetLocally(
-				literalPreamble,
-				{ type: 'value', value: 'ignored' },
-				{ kind: 'scheduled' },
-			),
-		).toEqual({ kind: 'expanded', expandedText: literalPreamble.body });
-
-		const datedPreamble = preambleToSelectable(makePreamble({ content: 'Today {{current_date}}' }))!;
-		expect(
-			tryExpandSelectableSnippetLocally(datedPreamble, { type: 'default' }, { kind: 'immediate', getChatId }),
-		).toEqual({ kind: 'fallback' });
-		expect(
-			tryExpandSelectableSnippetLocally(datedPreamble, { type: 'default' }, { kind: 'scheduled' }),
-		).toEqual({ kind: 'expanded', expandedText: 'Today {{current_date}}' });
-	});
-});
-
-describe('catalog helpers', () => {
-	it('omits a preamble whose text could not be read', () => {
-		expect(preambleToSelectable(makePreamble({ content: '' }))).toBeNull();
 	});
 
-	it('finds loaded snippets and named preambles by short name', () => {
-		const snippet = makeSnippet({ shortName: 'alpha' });
-		const preamble = makePreamble({ snippetShortName: 'beta' });
-
+	it('detects stale prompts against the loaded catalog and server source metadata', () => {
+		const item = paletteItemForPreamble(base);
+		const fresh: PreambleCatalogLookup = { hasLoaded: true, preambles: [base] };
+		expect(isPromptSelectionStale(item, fresh)).toBe(false);
 		expect(
-			findLoadedSelectableSnippetByShortName('alpha', {
-				snippets: { hasLoaded: true, snippets: [snippet] },
-				preambles: { hasLoaded: true, preambles: [preamble] },
-			}),
-		).toMatchObject({ source: 'snippet', id: snippet.id });
-
-		expect(
-			findLoadedSelectableSnippetByShortName('beta', {
-				snippets: { hasLoaded: false, snippets: [snippet] },
-				preambles: { hasLoaded: true, preambles: [preamble] },
-			}),
-		).toMatchObject({ source: 'preamble', id: preamble.id });
-
-		expect(
-			findLoadedSelectableSnippetByShortName('alpha', {
-				snippets: { hasLoaded: false, snippets: [snippet] },
-				preambles: { hasLoaded: true, preambles: [preamble] },
-			}),
-		).toBeNull();
-
-		const duplicatePreamble = makePreamble({ snippetShortName: 'alpha' });
-		expect(
-			hasLoadedShortNameConflict('alpha', {
-				snippets: { hasLoaded: true, snippets: [snippet] },
-				preambles: { hasLoaded: true, preambles: [duplicatePreamble] },
-			}),
-		).toBe(true);
-		expect(
-			findLoadedSelectableSnippetByShortName('alpha', {
-				snippets: { hasLoaded: true, snippets: [snippet] },
-				preambles: { hasLoaded: true, preambles: [duplicatePreamble] },
-			}),
-		).toBeNull();
-	});
-
-	it('identifies changed sources across same-source and cross-source responses', () => {
-		const item = snippetToSelectable(makeSnippet());
-		expect(
-			mismatchedSnippetSources(item, {
-				source: 'snippet',
+			isPromptSelectionStale(item, fresh, {
 				sourceId: item.id,
-				sourceUpdatedAt: item.updatedAt,
+				sourceUpdatedAt: '2026-01-01T00:00:00Z',
 			}),
-		).toEqual([]);
+		).toBe(false);
 		expect(
-			mismatchedSnippetSources(item, {
-				source: 'snippet',
+			isPromptSelectionStale(item, fresh, {
 				sourceId: item.id,
 				sourceUpdatedAt: '2026-01-02T00:00:00.000Z',
 			}),
-		).toEqual(['snippet']);
+		).toBe(true);
+		expect(isPromptSelectionStale(item, { hasLoaded: false, preambles: [base] })).toBe(true);
+		expect(isPromptSelectionStale(item, { hasLoaded: true, preambles: [] })).toBe(true);
 		expect(
-			mismatchedSnippetSources(item, {
-				source: 'preamble',
-				sourceId: 'other',
-				sourceUpdatedAt: item.updatedAt,
-			}),
-		).toEqual(['snippet', 'preamble']);
-	});
-
-	it('detects when a selected palette item is deleted or changed in loaded catalogs', () => {
-		const snippet = makeSnippet();
-		const selected = snippetToSelectable(snippet);
-		const selectedPreamble = preambleToSelectable(makePreamble())!;
-
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(selected, {
-				snippets: { hasLoaded: true, snippets: [snippet] },
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toBe(false);
-
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(selected, {
-				snippets: { hasLoaded: false, snippets: [] },
-				preambles: { hasLoaded: true, preambles: [] },
+			isPromptSelectionStale(item, {
+				hasLoaded: true,
+				preambles: [{ ...base, updatedAt: '2026-01-02T00:00:00.000Z' }],
 			}),
 		).toBe(true);
-
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(selected, {
-				snippets: null,
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toBe(false);
-
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(selectedPreamble, {
-				snippets: { hasLoaded: true, snippets: [] },
-				preambles: null,
-			}),
-		).toBe(false);
-
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(selected, {
-				snippets: { hasLoaded: true, snippets: [] },
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toBe(true);
-
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(selected, {
-				snippets: { hasLoaded: true, snippets: [{ ...snippet, defaultArguments: 'other' }] },
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toBe(true);
-
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(selectedPreamble, {
-				snippets: { hasLoaded: true, snippets: [{ ...snippet, shortName: 'context' }] },
-				preambles: { hasLoaded: true, preambles: [makePreamble()] },
-			}),
-		).toBe(true);
-		expect(
-			isSelectedSnippetStaleInLoadedCatalog(
-				snippetToSelectable({ ...snippet, shortName: 'context' }),
-				{
-					snippets: { hasLoaded: true, snippets: [{ ...snippet, shortName: 'context' }] },
-					preambles: { hasLoaded: true, preambles: [makePreamble()] },
-				},
-			),
-		).toBe(true);
-	});
-
-	it('orders cross-catalog conflicts before same-source mismatches in staleSelectionRefreshSources', () => {
-		const snippet = makeSnippet();
-		const selected = snippetToSelectable(snippet);
-		const matchingResponse = {
-			source: 'snippet' as const,
-			sourceId: selected.id,
-			sourceUpdatedAt: selected.updatedAt,
-		};
-
-		expect(
-			staleSelectionRefreshSources(selected, {
-				snippets: { hasLoaded: true, snippets: [snippet] },
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toBeNull();
-		expect(
-			staleSelectionRefreshSources(
-				selected,
-				{
-					snippets: { hasLoaded: true, snippets: [snippet] },
-					preambles: { hasLoaded: true, preambles: [] },
-				},
-				matchingResponse,
-			),
-		).toBeNull();
-		expect(
-			staleSelectionRefreshSources(selected, {
-				snippets: null,
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toBeNull();
-
-		expect(
-			staleSelectionRefreshSources(selected, {
-				snippets: { hasLoaded: false, snippets: [] },
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toEqual([]);
-		expect(
-			staleSelectionRefreshSources(selected, {
-				snippets: { hasLoaded: true, snippets: [] },
-				preambles: { hasLoaded: true, preambles: [] },
-			}),
-		).toEqual([]);
-
-		expect(
-			staleSelectionRefreshSources(
-				selected,
-				{
-					snippets: { hasLoaded: true, snippets: [snippet] },
-					preambles: {
-						hasLoaded: true,
-						preambles: [makePreamble({ snippetShortName: snippet.shortName })],
-					},
-				},
-				{ ...matchingResponse, sourceUpdatedAt: '2026-01-02T00:00:00.000Z' },
-			),
-		).toEqual(['snippet', 'preamble']);
-
-		expect(
-			staleSelectionRefreshSources(
-				selected,
-				{
-					snippets: { hasLoaded: true, snippets: [snippet] },
-					preambles: { hasLoaded: true, preambles: [] },
-				},
-				{ ...matchingResponse, sourceUpdatedAt: '2026-01-02T00:00:00.000Z' },
-			),
-		).toEqual(['snippet']);
-
-		expect(
-			staleSelectionRefreshSources(
-				selected,
-				{
-					snippets: { hasLoaded: true, snippets: [snippet] },
-					preambles: { hasLoaded: true, preambles: [] },
-				},
-				{ source: 'preamble', sourceId: 'other', sourceUpdatedAt: selected.updatedAt },
-			),
-		).toEqual(['snippet', 'preamble']);
 	});
 });

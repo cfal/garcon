@@ -587,7 +587,7 @@ test('installed workflow guide combines parallel reviews and verifies a fix afte
   await withIntegrationFixture('workflow-guide', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
-    const guide = catalog.preambles.find(entry => entry.title === 'Script: garcon-workflow');
+    const guide = catalog.preambles.find(entry => entry.title === 'garcon-workflow');
     if (!guide?.script) throw new Error('Missing workflow guide');
     const blocks = Array.from(guide.script.matchAll(/~~~python\n([\s\S]*?)\n~~~/gu), match => match[1]);
     expect(blocks).toHaveLength(4);

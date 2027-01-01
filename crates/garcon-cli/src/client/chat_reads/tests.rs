@@ -432,3 +432,40 @@ async fn reads_settled_turn_receipts_by_state_and_refuses_those_that_break_its_r
         );
     }
 }
+
+#[tokio::test]
+async fn status_keeps_the_snapshot_when_the_selection_reply_is_invalid() {
+    use crate::commands::chat_status::{StatusCliCommand, run_chat_status};
+    let mut runtime = FakeRuntime::start().await;
+    let client = runtime.client().await;
+    for json in [false, true] {
+        let command = StatusCliCommand {
+            connection: crate::args::connection_options::CliConnectionOptions {
+                config_dir: String::new(),
+                runtime: garcon_contract::cli_runtime_paths::RuntimeSelection::Auto,
+            },
+            chat_id: CHAT_ID.parse().unwrap(),
+            message_limit: 1,
+            json,
+        };
+        let mut bytes = Vec::new();
+        let mut output = crate::output::CliOutput::new(&mut bytes, std::io::sink(), false);
+        let (result, _) = runtime
+            .serve(
+                [
+                    Reply::ok(snapshot(1, available_transcript())),
+                    Reply::ok(json!({})),
+                ],
+                run_chat_status(&command, &client, &mut output, None),
+            )
+            .await;
+        result.unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains(CHAT_ID));
+        if json {
+            assert!(text.contains("\"promptsAndScripts\": null"));
+        } else {
+            assert!(text.contains("prompts & scripts: unavailable"));
+        }
+    }
+}

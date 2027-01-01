@@ -1,10 +1,11 @@
 import { CommandRequestValidationError } from './command-request-validation.js';
 import { CHAT_ID_TEMPLATE_TOKEN, RUNTIME_TEMPLATE_VARIABLES, expandTemplate, type RuntimeTemplateValues } from './template-tokens.js';
 import { isAgentId, type AgentId } from './agents.js';
-import { isSnippetShortName } from './snippets.js';
+import { isSnippetShortName, SNIPPET_ARGUMENTS_MAX_LENGTH, SNIPPET_EXPANDED_MAX_LENGTH, type SnippetArgumentsInput, type SnippetExpansionContext } from './snippets.js';
 import { normalizeTagSlug } from './tags.js';
 
 export const PREAMBLE_SCRIPT_MAX_BYTES = 256 * 1024;
+export const PREAMBLE_CATALOG_MAX_COUNT = 200;
 export const PREAMBLE_MAX_COUNT = 100;
 export const PREAMBLE_TITLE_MAX_CODE_POINTS = 120;
 export const PREAMBLE_CONTENT_MAX_LENGTH = 32_000;
@@ -164,34 +165,21 @@ export interface ChatPreambleSelection {
   readonly orderedPreambleIds: readonly PreambleId[];
 }
 
-export type PreambleSelectionUnavailableReason = 'missing' | 'out-of-scope';
-
 interface PreambleSelectionReference {
+  readonly alias?: string;
   readonly id: PreambleId;
   readonly title: string;
 }
 
 interface UnavailablePreambleSelectionReference {
   readonly id: PreambleId;
-  readonly reason: PreambleSelectionUnavailableReason;
+  readonly reason: 'missing';
 }
 
 export interface PreambleSelectionProjection {
   readonly catalogRevision: number;
   readonly eligiblePreambles: readonly PreambleSelectionReference[];
   readonly unavailable: readonly UnavailablePreambleSelectionReference[];
-}
-
-const PREAMBLE_SELECTION_UNAVAILABLE_REASONS = [
-  'missing',
-  'out-of-scope',
-] as const;
-
-function isPreambleSelectionUnavailableReason(
-  value: unknown,
-): value is PreambleSelectionUnavailableReason {
-  return typeof value === 'string'
-    && (PREAMBLE_SELECTION_UNAVAILABLE_REASONS as readonly string[]).includes(value);
 }
 
 interface PreambleProjectPathRule {
@@ -214,10 +202,42 @@ interface PreambleTagFilter {
   readonly tags: readonly string[];
 }
 
+export type PreambleExpansionContext = SnippetExpansionContext
+  | { type: 'cli'; chatId?: string; projectPath?: string };
+
+export interface ExpandPreambleRequest {
+  id: string;
+  arguments: SnippetArgumentsInput;
+  context: PreambleExpansionContext;
+}
+
+export interface ExpandPreambleResponse {
+  success: true;
+  sourceId: string;
+  sourceUpdatedAt: string;
+  contextProjectPath: string;
+  contextExecutorId: string;
+  expandedText: string;
+}
+
+export function normalizeExpandPreambleResponse(value: unknown): ExpandPreambleResponse | null {
+  const raw = asRecord(value);
+  const contextExecutorId = parseExecutorId(raw?.contextExecutorId);
+  const sourceUpdatedAt = timestamp(raw?.sourceUpdatedAt);
+  if (!raw || raw.success !== true || !isPreambleId(raw.sourceId) || !sourceUpdatedAt
+    || typeof raw.contextProjectPath !== 'string' || !contextExecutorId
+    || typeof raw.expandedText !== 'string' || raw.expandedText.length > SNIPPET_EXPANDED_MAX_LENGTH) return null;
+  return {
+    success: true, sourceId: raw.sourceId, sourceUpdatedAt, contextExecutorId,
+    contextProjectPath: raw.contextProjectPath, expandedText: raw.expandedText,
+  };
+}
+
 export interface PreambleDefinition {
   readonly enabled: boolean;
   readonly title: string;
   readonly snippetShortName?: string;
+  readonly defaultArguments?: string;
   readonly content: string;
   readonly script?: string;
   readonly scope: PreambleScope;
@@ -236,6 +256,7 @@ export interface PreambleDefinitionInput {
   readonly enabled: boolean;
   readonly title: string;
   readonly snippetShortName?: string;
+  readonly defaultArguments?: string;
   readonly content: string;
   readonly script?: string;
   readonly scope: PreambleScope;
@@ -250,6 +271,7 @@ export interface RestorablePreamble {
 }
 
 export interface PreamblesSnapshot {
+  readonly readOnlyReason?: string;
   readonly revision: number;
   readonly preambles: readonly Preamble[];
   readonly restorablePreambles?: readonly RestorablePreamble[];
@@ -375,10 +397,11 @@ function normalizePreambleSelectionReference(
   value: unknown,
 ): PreambleSelectionReference | null {
   const raw = asRecord(value);
-  if (!raw || !hasOnlyKeys(raw, ['id', 'title'])) return null;
+  if (!raw || !hasOnlyKeys(raw, ['id', 'title', 'alias'])) return null;
+  if (raw.alias !== undefined && !isSnippetShortName(raw.alias)) return null;
   if (!isPreambleSelectionId(raw.id)) return null;
   const title = normalizePreambleTitle(raw.title);
-  return title ? { id: raw.id, title } : null;
+  return title ? { id: raw.id, title, ...(raw.alias === undefined ? {} : { alias: raw.alias }) } : null;
 }
 
 function normalizeUnavailablePreambleSelectionReference(
@@ -389,7 +412,7 @@ function normalizeUnavailablePreambleSelectionReference(
     !raw
     || !hasOnlyKeys(raw, ['id', 'reason'])
     || !isPreambleSelectionId(raw.id)
-    || !isPreambleSelectionUnavailableReason(raw.reason)
+    || raw.reason !== 'missing'
   ) return null;
   return { id: raw.id, reason: raw.reason };
 }
@@ -404,7 +427,7 @@ export function normalizePreambleSelectionProjection(
     || !Number.isSafeInteger(raw.catalogRevision)
     || (raw.catalogRevision as number) < 0
     || !Array.isArray(raw.eligiblePreambles)
-    || raw.eligiblePreambles.length > PREAMBLE_MAX_COUNT
+    || raw.eligiblePreambles.length > PREAMBLE_CATALOG_MAX_COUNT
     || !Array.isArray(raw.unavailable)
     || raw.unavailable.length > PREAMBLE_MAX_COUNT
   ) return null;
@@ -519,6 +542,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     'enabled',
     'title',
     'snippetShortName',
+    'defaultArguments',
     'content',
     'script',
     'scope',
@@ -551,7 +575,8 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
         ? raw.content.trim().length === 0
         : !nonEmptyString(raw.script) || raw.content !== '')
     || raw.content.length > PREAMBLE_CONTENT_MAX_LENGTH
-    || raw.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)
+    || (raw.defaultArguments !== undefined && (raw.script !== undefined
+      || typeof raw.defaultArguments !== 'string' || raw.defaultArguments.length > SNIPPET_ARGUMENTS_MAX_LENGTH))
     || !scope
     || !agentIds
     || !tagFilter
@@ -562,6 +587,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     enabled: raw.enabled,
     title,
     ...(snippetShortName === undefined ? {} : { snippetShortName }),
+    ...(raw.defaultArguments === undefined ? {} : { defaultArguments: raw.defaultArguments }),
     content: raw.content,
     ...(typeof raw.script === 'string' ? { script: raw.script } : {}),
     scope,
@@ -589,11 +615,12 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
   const raw = asRecord(value);
   if (
     !raw
-    || !hasOnlyKeys(raw, ['revision', 'preambles', 'restorablePreambles', 'scriptErrors', 'textErrors'])
+    || !hasOnlyKeys(raw, ['revision', 'preambles', 'restorablePreambles', 'scriptErrors', 'textErrors', 'readOnlyReason'])
+    || (raw.readOnlyReason !== undefined && !nonEmptyString(raw.readOnlyReason))
     || !Number.isSafeInteger(raw.revision)
     || (raw.revision as number) < 0
     || !Array.isArray(raw.preambles)
-    || raw.preambles.length > PREAMBLE_MAX_COUNT
+    || raw.preambles.length > PREAMBLE_CATALOG_MAX_COUNT
   ) return null;
   const restorablePreambles = raw.restorablePreambles === undefined
     ? []
@@ -627,6 +654,7 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
   return {
     revision: raw.revision as number,
     preambles,
+    ...(raw.readOnlyReason === undefined ? {} : { readOnlyReason: raw.readOnlyReason as string }),
     ...(raw.restorablePreambles === undefined ? {} : { restorablePreambles }),
     ...(raw.textErrors === undefined ? {} : { textErrors: textErrors as Record<string, string> }),
     ...(raw.scriptErrors === undefined

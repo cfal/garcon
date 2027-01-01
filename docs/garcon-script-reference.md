@@ -293,18 +293,17 @@ These three catalog calls need no rule.
   endpoint_id?`. Choose `model`, `provider_id` and `endpoint_id` from the same
   item.
 - `list_preambles(*, limit?, offset?)` returns `{items, total, next_offset?}` with up
-  to 25 items by default (maximum 100 per page). It lists only preambles that
-  can be selected manually for a chat on this executor: global preambles and
-  project-scoped preambles with at least one rule on this executor. Each item
-  has `id, title, scope, is_default` and, for a Python preamble, `description?`
-  and `groups?` (group names). Preamble text, script source and group guidance
+  to 25 items by default (maximum 100 per page). It lists prompts and scripts from all
+  projects. Each item has `id, title, kind, alias?, scope, is_default`. The
+  kind is `prompt` or `script`. Scripts can also include `description` and
+  `groups` (group names). Prompt text, script source and group guidance
   are never returned. `scope` is `{"type":"global"}` or
   `{"type":"project-paths","rules":[{"project_path":"/p","include_nested":true}]}`
   Only rules for the caller’s executor appear, with `executor_id` for a remote executor.
   `is_default` is the preamble's automatic-inclusion setting: matching new
   chats include it by default, while manual selection works even when
-  `is_default` is False. Pass `id` for `default` group or text preambles, or
-  `"<id>:<group>"` for a named group, in `start_chat(..., preambles=[...])`.
+  `is_default` is False. Pass an alias or ID for a prompt or default group, or
+  append `:group` for a named group, in `start_chat(..., preambles=[...])`.
 
 - `start_child_chat(prompt, *, title?, project_path?, tags?, copy_history?, agent_id?, executor_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, ref?, message_title?, type?, color?, collapsible?)`
   starts a direct child with inherited settings by default. A single-line

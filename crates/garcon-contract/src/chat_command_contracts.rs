@@ -474,9 +474,14 @@ fn optional_preamble_ids(
         .as_value()
         .as_array()
         .ok_or_else(|| ValidationError::new(format!("{field} must be an array")))?;
-    parse_preamble_selection_ids(ids.iter().map(Value::as_str))
-        .map(Some)
-        .map_err(|message| ValidationError::new(format!("{field} {message}")))
+    let values = ids.iter().map(Value::as_str);
+    if field == "orderedPreambleIds" {
+        crate::preambles::parse_preamble_references(values)
+    } else {
+        parse_preamble_selection_ids(values)
+    }
+    .map(Some)
+    .map_err(|message| ValidationError::new(format!("{field} {message}")))
 }
 
 fn property<'a>(body: &'a Map<String, Value>, name: &str) -> &'a Value {

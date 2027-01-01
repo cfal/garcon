@@ -21,7 +21,7 @@ fn chat_status_text_matches_the_original() {
                 serde_json::from_value(connection.into_owned())
                     .map_err(|error| CaseError::undeliverable(error.to_string()))?;
             Ok(json!(
-                format_chat_status(&snapshot, connection.as_ref()).unwrap()
+                format_chat_status(&snapshot, connection.as_ref(), None).unwrap()
             ))
         },
     );

@@ -108,13 +108,32 @@ fn tty_sanitizes_final_text_but_not_machine_output_or_documents() {
         let mut output = CliOutput::new(&mut stdout, &mut stderr, tty);
         output.completed("\u{1b}First\n\tSecond").unwrap();
         output.document("# Transcript\n\n\u{1b}Second\n").unwrap();
+        output.source("\u{1b}Source\n").unwrap();
         output.result("AGENT\n---\n\n").unwrap();
         output.diagnostic("submission: \u{1b}unavailable").unwrap();
         let final_prefix = if tty { "\\u001b" } else { "\u{1b}" };
         assert_eq!(
             std::str::from_utf8(&stdout).unwrap(),
-            format!("{final_prefix}First\n\tSecond\n# Transcript\n\n\u{1b}Second\nAGENT\n---\n")
+            format!(
+                "{final_prefix}First\n\tSecond\n# Transcript\n\n\u{1b}Second\n{final_prefix}Source\nAGENT\n---\n"
+            )
         );
         assert_eq!(&stderr, b"submission: \\u001bunavailable\n");
     }
+}
+
+#[test]
+fn closed_output_pipe_finishes_quietly() {
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut output = CliOutput::new(Closed, std::io::sink(), false);
+    output.result("ALIAS AUTOMATIC TITLE ABOUT").unwrap();
+    output.source("First line\nSecond line").unwrap();
 }

@@ -94,7 +94,8 @@
 
 <Dialog.Root {open} {requestClose}>
 	<Dialog.Content
-		class="flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col rounded-none border-0 p-0 sm:h-auto sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-3xl sm:rounded-lg sm:border"
+		layout="phone-sheet"
+		class="flex flex-col max-sm:border-0 p-0 sm:h-auto sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-3xl sm:rounded-lg"
 	>
 		<Dialog.Header class="border-b border-border px-6 py-4">
 			<Dialog.Title>{dialog.title}</Dialog.Title>

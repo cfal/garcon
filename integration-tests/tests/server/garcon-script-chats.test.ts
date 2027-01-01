@@ -359,7 +359,7 @@ test('Python list_preambles returns selectable metadata without contents', async
       '})',
     ].join('\n');
     const pythonId = await save('Lookup role', {
-      enabled: false, title: 'Lookup role', content: '', script: pythonScript, scope: { type: 'global' },
+      enabled: false, title: 'Lookup role', snippetShortName: 'lookup', content: '', script: pythonScript, scope: { type: 'global' },
     });
     const textId = await save('Plain lookup note', {
       enabled: false, title: 'Plain lookup note', content: 'PLAIN-PREAMBLE-SECRET-BODY', scope: { type: 'global' },
@@ -378,11 +378,11 @@ test('Python list_preambles returns selectable metadata without contents', async
     expect(result.status).toBe('ok');
     const byId = new Map(result.value.items.map(item => [item.id, item]));
     expect(byId.get(pythonId)).toMatchObject({
-      id: pythonId, title: 'Lookup role', is_default: false,
+      id: pythonId, kind: 'script', alias: 'lookup', title: 'Lookup role', is_default: false,
       description: 'Role description for lookup', scope: { type: 'global' },
     });
     expect([...(byId.get(pythonId)!.groups as string[])].sort()).toEqual(['default', 'member']);
-    expect(byId.get(textId)).toMatchObject({ id: textId, is_default: false, scope: { type: 'global' } });
+    expect(byId.get(textId)).toMatchObject({ id: textId, kind: 'prompt', is_default: false, scope: { type: 'global' } });
     expect(byId.get(projectId)).toMatchObject({ id: projectId, is_default: true, scope: { type: 'project-paths' } });
     for (const item of result.value.items) {
       expect('content' in item).toBe(false);

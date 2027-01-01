@@ -3,12 +3,13 @@ Usage:
   garcon-cli [connection options] executor <list|show|create|update|enable|disable|delete|connection|wait|providers|assign-provider|unassign-provider> [executor-id] [options]
   garcon-cli [connection options] ticket <create|list|read|update|claim|release|close|reopen|comment|comment-edit|comment-delete|link|unlink|history> [ticket-id] [options]
   garcon-cli [connection options] browser <tabs|open|close|navigate|back|forward|reload|snapshot|click|hover|type|press|select|scroll|upload|evaluate|wait|screenshot|dialog|release> [tab-id] [arguments] [--executor <local|uuid>] [--json]
-  garcon-cli [options] start [--parent <chat-id>] [--no-preamble | --preamble <uuid[:group]>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
-  garcon-cli [options] start-async [--parent <chat-id>] [--no-preamble | --preamble <uuid[:group]>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
+  garcon-cli [options] start [--parent <chat-id>] [--no-preamble | --preamble <alias|uuid>[:group]...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
+  garcon-cli [options] start-async [--parent <chat-id>] [--no-preamble | --preamble <alias|uuid>[:group]...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
   garcon-cli [options] resume <chat-id> [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
   garcon-cli [options] resume-async <chat-id> [--allow-steer] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <message>
   garcon-cli [connection options] fork <source-chat-id> [--allow-handoff-fork] [--json] [<message>|-]
   garcon-cli [connection options] fork-async <source-chat-id> [--allow-handoff-fork] [--json] <message|->
+  garcon-cli [options] show <alias|uuid> [--expand] [--arguments <text>] [--chat <id> | --cwd <path>] [--json]
   garcon-cli [options] list <resource>
   garcon-cli [options] stop <chat-id> [--json]
   garcon-cli [connection options] permission-decision <chat-id> <occurrence-id> <allow|deny> --run <run-id> --server-instance <instance-id> [--json]
@@ -34,7 +35,7 @@ starts its first turn; fork-async returns after that turn is accepted.
 The selected permission mode may allow the agent to edit files and run tools.
 resume-async inherits saved permissions, including manualBypass and bypassPermissions.
 Same-agent resume requires explicit --permissions to start with either saved bypass mode.
-Through an executor gateway both commands need an in-scope chat, Chat metadata,
+Through an executor gateway both commands need an in-scope chat, “Chat metadata, prompts and scripts”,
 Transcripts and Execution (Start and resume). Steering and polling receipts also
 need Control (Control running chats). If polling fails on the same controller,
 execution may continue. Inspect the accepted chat and turn IDs on stderr
@@ -142,7 +143,8 @@ Ticket management:
 
 List resources:
   agents
-  preambles                 Lists IDs, titles, enabled state, and scope
+  prompts                   Lists prompts and their aliases
+  scripts                   Lists scripts, aliases and groups
   providers                 Optionally filter with --agent or --provider
   endpoints                 Requires --provider; optionally filter with --agent or --endpoint
   models                    Requires --agent; optionally filter with --provider and --endpoint
@@ -171,8 +173,8 @@ Options:
   --executor <local|uuid>      Execution target for start, scoped lists, native-session lookup, or browser tabs
   --cwd <path>                 Project directory for a new chat (default: current directory)
   --parent <chat-id>           Record an existing parent for a new delegated chat
-  --no-preamble               Disable all preambles for this new chat
-  --preamble <uuid[:group]>   Select in order, once per UUID. Omit the group for default.
+  --no-preamble               Start without automatic prompts and scripts
+  --preamble <alias|uuid>[:group]   Replace automatic prompts and scripts, in order. Repeat once per entry.
   --agent <id>                 Agent ID; required for a new chat and scoped lists, optional for native-session lookup
   --provider <id|name>          Configured API provider ID or exact unique name
   --endpoint <id>              Endpoint ID within --provider
@@ -226,6 +228,9 @@ auto selects an endpoint only when exactly one role's endpoint is present under 
 Workspace options belong only to the controller. Runtime failures never switch roles.
 --executor changes the execution target, not the authenticated origin. Cross-executor
 starts require an explicit absolute --cwd on that target; it is sent unchanged.
-Existing-chat commands retain their owner and reject --executor. Preambles are workspace-scoped.
+Existing-chat commands retain their owner and reject --executor. Listing and showing entries require “Chat metadata, prompts and scripts” and “All executors with shared search”.
+show prints a prompt or a script by alias or UUID. For prompts, --expand uses the saved default arguments.
+--arguments supplies your own words. --chat supplies the chat ID and project. --cwd supplies the project path.
+Any of these options expands the prompt. Scripts accept none of them.
 Use -- before prompt text that begins with an option-like token.
 The cli tag records creation through garcon-cli; resume, resume-async, and stop never add it.

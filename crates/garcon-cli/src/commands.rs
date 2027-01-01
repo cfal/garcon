@@ -15,6 +15,7 @@ pub mod chat_status;
 pub mod chat_wait;
 pub mod consultation;
 pub mod executor;
+pub mod library;
 pub mod receipt_poller;
 pub mod schedule;
 pub mod ticket;

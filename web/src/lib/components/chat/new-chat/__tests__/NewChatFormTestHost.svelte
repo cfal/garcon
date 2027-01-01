@@ -15,7 +15,6 @@
 		setChatSessions,
 		setNotifications,
 		setPreambles,
-		setSnippets,
 		setTransientLayers,
 	} from '$lib/context';
 	import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
@@ -26,7 +25,6 @@
 	import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
 	import type { PreamblesSnapshot } from '$shared/preambles';
 	import type { ChatId } from '$shared/chat-id';
-	import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
@@ -134,10 +132,43 @@
 	setChatSessions(new ChatSessionsStore());
 
 	setNotifications(notifications);
-	const preambleDeps = untrack(() => (loadPreambles ? { get: loadPreambles } : {}));
-	const preambles = new PreamblesStore(preambleDeps);
+	const reviewPrompt = {
+		id: '00000000-0000-4000-8000-0000000000a1',
+		enabled: false,
+		title: 'Review prompt',
+		snippetShortName: 'review',
+		content: untrack(() => snippetTemplate),
+		...(untrack(() => snippetDefaultArguments)
+			? { defaultArguments: untrack(() => snippetDefaultArguments) }
+			: {}),
+		scope: { type: 'global' } as const,
+		agentIds: [],
+		tagFilter: { mode: 'any' as const, tags: [] },
+		createdAt: '2026-01-01T00:00:00.000Z',
+		updatedAt: '2026-01-01T00:00:00.000Z',
+	};
 	const initialPreambleSnapshot = untrack(() => preambleSnapshot);
-	if (initialPreambleSnapshot) preambles.applySnapshot(initialPreambleSnapshot);
+	const customLoad = untrack(() => loadPreambles);
+	const preambleDeps = customLoad
+		? { get: customLoad }
+		: {
+				get: async () => {
+					snippetLoadCount += 1;
+					return {
+						revision: 2,
+						preambles: [reviewPrompt, ...(initialPreambleSnapshot?.preambles ?? [])],
+					};
+				},
+			};
+	const preambles = new PreamblesStore(preambleDeps);
+	if (initialPreambleSnapshot && !customLoad) {
+		preambles.applySnapshot({
+			revision: initialPreambleSnapshot.revision || 1,
+			preambles: [reviewPrompt, ...initialPreambleSnapshot.preambles],
+		});
+	} else if (initialPreambleSnapshot) {
+		preambles.applySnapshot(initialPreambleSnapshot);
+	}
 	untrack(() => onPreambles?.(preambles));
 	setPreambles(preambles);
 	setCanonicalWorkspaceLayout();
@@ -203,27 +234,6 @@
 	): ModelOption | null {
 		return findModelForSelection(modelsForAgent(agentId), model, endpointId);
 	}
-
-	setSnippets(
-		createSnippetsStore({
-			get: async () => {
-				snippetLoadCount += 1;
-				return {
-					revision: 1,
-					snippets: [
-						{
-							id: 'snippet-review',
-							shortName: 'review',
-							template: snippetTemplate,
-							defaultArguments: snippetDefaultArguments,
-							createdAt: '2026-01-01T00:00:00.000Z',
-							updatedAt: '2026-01-01T00:00:00.000Z',
-						},
-					],
-				};
-			},
-		}),
-	);
 
 	setModelCatalog(untrack(() => catalog) ?? {
 		forExecutor() { return this; },

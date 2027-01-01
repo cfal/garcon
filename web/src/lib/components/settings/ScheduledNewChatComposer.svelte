@@ -218,7 +218,6 @@
 					pickerDescription={m.scheduled_prompts_preamble_selection_description()}
 					summaryReadyLabel=""
 					summaryEmptyLabel={m.scheduled_prompts_preamble_none_current()}
-					onOpenCatalog={(returnFocus) => appShell.openPreamblesOverScheduledPrompts(returnFocus)}
 				/>
 			</div>
 		</div>

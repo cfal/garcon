@@ -101,7 +101,7 @@ impl Library {
         let role = self
             .groups
             .get(group)
-            .ok_or_else(|| format!("Unknown preamble group {group}"))?;
+            .ok_or_else(|| format!("This script has no group called {group:?}"))?;
         if !valid_library_id(id) {
             return Err("Invalid preamble ID".into());
         }

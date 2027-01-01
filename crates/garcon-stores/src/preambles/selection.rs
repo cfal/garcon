@@ -1,3 +1,6 @@
+mod upgrade;
+pub use upgrade::remove_skipped_selections;
+
 use std::collections::{HashMap, HashSet};
 
 use garcon_contract::{
@@ -18,9 +21,7 @@ use serde::Serialize;
 
 use super::{
     Result, bundled,
-    matching::{
-        NewChatPreambleContext, preamble_matches_new_chat_defaults, preamble_scope_matches,
-    },
+    matching::{NewChatPreambleContext, preamble_matches_new_chat_defaults},
     scripts,
 };
 
@@ -51,22 +52,14 @@ pub(super) fn preamble_lookup<'a>(
 pub fn resolve_preamble_selection(
     selection: &ChatPreambleSelection,
     catalog: &PreamblesSnapshot,
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
 ) -> ResolvedPreambleSelection {
-    let (eligible, unavailable) = resolve_entries(
-        selection,
-        catalog,
-        canonical_project_path,
-        executor_id,
-        |_, entry, role| {
-            let mut selected = entry.clone();
-            if let Some(role) = role {
-                selected.definition.content = scripts::guidance(role);
-            }
-            selected
-        },
-    );
+    let (eligible, unavailable) = resolve_entries(selection, catalog, |_, entry, role| {
+        let mut selected = entry.clone();
+        if let Some(role) = role {
+            selected.definition.content = scripts::guidance(role);
+        }
+        selected
+    });
     ResolvedPreambleSelection {
         eligible,
         unavailable,
@@ -76,8 +69,6 @@ pub fn resolve_preamble_selection(
 fn resolve_entries<T>(
     selection: &ChatPreambleSelection,
     catalog: &PreamblesSnapshot,
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
     project: impl Fn(&str, &Preamble, Option<&LibraryGroup>) -> T,
 ) -> (Vec<T>, Vec<UnavailablePreambleSelectionReference>) {
     let by_id = preamble_lookup(&catalog.preambles, selection.ordered_preamble_ids.len());
@@ -93,11 +84,6 @@ fn resolve_entries<T>(
             None => PreambleSelectionUnavailableReason::Missing,
             Some((preamble, _)) if preamble.definition.unavailable() => {
                 PreambleSelectionUnavailableReason::Missing
-            }
-            Some((preamble, _))
-                if !preamble_scope_matches(preamble, canonical_project_path, executor_id) =>
-            {
-                PreambleSelectionUnavailableReason::OutOfScope
             }
             Some((preamble, group)) => {
                 let role = preamble
@@ -143,14 +129,10 @@ enum SelectionPurpose<'a> {
 pub fn script_requirements(
     selection: &ChatPreambleSelection,
     catalog: &PreamblesSnapshot,
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
 ) -> Result<Option<ScriptRequirements>> {
     select_scripts(
         selection,
         &catalog.preambles,
-        canonical_project_path,
-        executor_id,
         SelectionPurpose::StrictRequirements,
     )
 }
@@ -159,14 +141,10 @@ pub fn validate_selection_update(
     selection: &ChatPreambleSelection,
     retained: &[PreambleId],
     catalog: &PreamblesSnapshot,
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
 ) -> Result<()> {
     select_scripts(
         selection,
         &catalog.preambles,
-        canonical_project_path,
-        executor_id,
         SelectionPurpose::Validate(retained),
     )
     .map(drop)
@@ -175,15 +153,11 @@ pub fn validate_selection_update(
 pub(super) fn script_libraries_for_entries(
     selection: &ChatPreambleSelection,
     entries: &[Preamble],
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
 ) -> Result<Vec<ScriptLibrary>> {
     let mut libraries = Vec::new();
     select_scripts(
         selection,
         entries,
-        canonical_project_path,
-        executor_id,
         SelectionPurpose::Collect(&mut libraries),
     )?;
     Ok(libraries)
@@ -192,8 +166,6 @@ pub(super) fn script_libraries_for_entries(
 fn select_scripts(
     selection: &ChatPreambleSelection,
     entries: &[Preamble],
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
     mut purpose: SelectionPurpose<'_>,
 ) -> Result<Option<ScriptRequirements>> {
     if selection.ordered_preamble_ids.len() > PREAMBLE_MAX_COUNT {
@@ -208,9 +180,14 @@ fn select_scripts(
         let (id, group) = split_preamble_selection(value)
             .ok_or_else(|| invalid_selection("Invalid preamble selection"))?;
         if !seen.insert(id) {
-            return Err(invalid_selection("Select only one group per preamble").into());
+            return Err(invalid_selection("Select each prompt or script only once").into());
         }
         let entry = by_id(id);
+        if matches!(purpose, SelectionPurpose::Collect(_))
+            && entry.is_some_and(|entry| entry.definition.unavailable())
+        {
+            continue;
+        }
         if let SelectionPurpose::Validate(retained) = purpose
             && let Some(entry) = entry
             && entry.definition.unavailable()
@@ -227,16 +204,12 @@ fn select_scripts(
             }
         }
         let source = entry.and_then(|entry| entry.definition.script.as_ref());
-        if (matches!(purpose, SelectionPurpose::StrictRequirements) || source.is_some())
-            && !entry.is_some_and(|entry| {
-                preamble_scope_matches(entry, canonical_project_path, executor_id)
-            })
-        {
-            return Err(invalid_selection("Requested preamble is missing or out of scope").into());
+        if matches!(purpose, SelectionPurpose::StrictRequirements) && entry.is_none() {
+            return Err(invalid_selection("Requested prompt or script is missing").into());
         }
         let Some(source) = source else {
             if group != "default" {
-                return Err(invalid_selection("Named group requires a script preamble").into());
+                return Err(invalid_selection("Only scripts have groups").into());
             }
             continue;
         };
@@ -278,19 +251,14 @@ fn select_scripts(
 pub fn project_preamble_selection(
     selection: &ChatPreambleSelection,
     catalog: &PreamblesSnapshot,
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
 ) -> PreambleSelectionProjection {
-    let (eligible_preambles, unavailable) = resolve_entries(
-        selection,
-        catalog,
-        canonical_project_path,
-        executor_id,
-        |id, entry, _| PreambleSelectionReference {
+    let (eligible_preambles, unavailable) = resolve_entries(selection, catalog, |id, entry, _| {
+        PreambleSelectionReference {
+            alias: entry.definition.snippet_short_name.clone(),
             id: id.to_owned(),
             title: entry.definition.title.clone(),
-        },
-    );
+        }
+    });
     PreambleSelectionProjection {
         catalog_revision: catalog.revision,
         eligible_preambles,
@@ -315,10 +283,7 @@ pub fn render_selected_script_preamble(
     mut eligible: Vec<Preamble>,
     render: impl FnOnce() -> Option<String>,
 ) -> Vec<Preamble> {
-    if eligible
-        .iter()
-        .any(|entry| bundled::is_script_marker(entry) || entry.definition.script.is_some())
-    {
+    if eligible.iter().any(Preamble::is_script) {
         match render() {
             Some(content) if content.is_empty() => {
                 eligible.retain(|entry| !bundled::is_script_marker(entry));
@@ -331,12 +296,44 @@ pub fn render_selected_script_preamble(
                     marker.definition.content = content;
                 }
             }
-            None => eligible.retain(|entry| {
-                !bundled::is_script_marker(entry) && entry.definition.script.is_none()
-            }),
+            None => eligible.retain(|entry| !entry.is_script()),
         }
     }
     eligible
+}
+
+fn invalid_composition() -> DomainError {
+    DomainError::new(
+        ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+        PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE,
+        422,
+        false,
+    )
+}
+
+pub(super) fn fill_prompt(
+    prompt: &garcon_contract::preambles::PreambleDefinition,
+    project_path: &str,
+) -> Result<String> {
+    Ok(
+        garcon_contract::snippet_template::expand_scheduled_snippet_template(
+            &prompt.content,
+            prompt.default_arguments.as_deref().unwrap_or_default(),
+            project_path,
+        )
+        .map_err(|_| invalid_composition())?,
+    )
+}
+
+pub fn fill_prompt_variables(entries: &mut [Preamble], project_path: &str) -> Result<()> {
+    for entry in entries {
+        if entry.definition.script.is_some() || bundled::is_script_marker(entry) {
+            continue;
+        }
+        let prompt = &mut entry.definition;
+        prompt.content = fill_prompt(prompt, project_path)?;
+    }
+    Ok(())
 }
 
 pub fn assert_preamble_selection_composition(chat_id: &str, eligible: &[Preamble]) -> Result<()> {
@@ -355,13 +352,7 @@ pub fn assert_preamble_selection_composition(chat_id: &str, eligible: &[Preamble
     if prefix.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR)
         || utf16::len(&prefix) > PREAMBLE_COMBINED_MAX_LENGTH
     {
-        return Err(DomainError::new(
-            ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
-            PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE,
-            422,
-            false,
-        )
-        .into());
+        return Err(invalid_composition().into());
     }
     Ok(())
 }
@@ -380,19 +371,9 @@ pub fn resolve_chat_preamble_selection(
             <[PreambleId]>::to_vec,
         ),
     };
-    validate_selection_update(
-        &selection,
-        retained,
-        catalog,
-        context.canonical_project_path,
-        context.executor_id,
-    )?;
-    let resolved = resolve_preamble_selection(
-        &selection,
-        catalog,
-        context.canonical_project_path,
-        context.executor_id,
-    );
+    validate_selection_update(&selection, retained, catalog)?;
+    let mut resolved = resolve_preamble_selection(&selection, catalog);
+    fill_prompt_variables(&mut resolved.eligible, context.canonical_project_path)?;
     assert_preamble_selection_composition(chat_id, &resolved.eligible)?;
     Ok(selection)
 }

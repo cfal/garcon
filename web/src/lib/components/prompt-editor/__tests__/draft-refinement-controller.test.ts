@@ -9,8 +9,6 @@ import { PromptComposerUiState } from '$lib/components/chat/composer/prompt-comp
 import { createNewChatPromptRefinementController } from '$lib/components/chat/new-chat/new-chat-prompt-refinement-controller.js';
 import { NewChatComposerEditorState } from '$lib/components/chat/new-chat/new-chat-composer-editor-state.svelte.js';
 import { createQueuedInputRefinementController } from '$lib/components/chat/queue/queued-input-refinement-controller.js';
-import { createSnippetTemplateRefinementController } from '$lib/components/snippets/snippet-template-refinement-controller.js';
-import { SnippetFormState } from '$lib/components/snippets/snippet-form-state.svelte.js';
 import { PromptEditorDialogState } from '$lib/prompt-editor/prompt-editor-dialog-state.svelte.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
@@ -19,7 +17,7 @@ import * as m from '$lib/paraglide/messages.js';
 
 vi.mock('$lib/api/prompt-refinement.js', () => ({ refinePrompt: vi.fn<typeof refinePrompt>() }));
 
-const owners = ['composer', 'new chat', 'queue', 'snippet'] as const;
+const owners = ['composer', 'new chat', 'queue'] as const;
 type Owner = (typeof owners)[number];
 
 function editorFocus(editor: PromptEditorDialogState | NewChatComposerEditorState) {
@@ -169,31 +167,6 @@ function setup(owner: Owner) {
 					},
 				};
 			}
-			case 'snippet': {
-				const form = new SnippetFormState(() => []);
-				form.template = 'original';
-				const controller = createSnippetTemplateRefinementController(
-					Object.assign(common, {
-						form,
-						editor: expanded,
-						isCurrentForm: () => key === 'initial',
-					}),
-				);
-				return {
-					controller,
-					get text() {
-						return form.template;
-					},
-					set text(value: string) {
-						form.template = value;
-					},
-					...editorFocus(expanded),
-					revise() {
-						form.template = 'temporary';
-						form.template = 'original';
-					},
-				};
-			}
 		}
 	}
 	const adapter = createAdapter();
@@ -203,7 +176,7 @@ function setup(owner: Owner) {
 		controller.handleAction();
 		expect(controller.pending).toBe(true);
 		expect(refinePrompt).toHaveBeenCalledWith(
-			{ draft: 'original', target: owner === 'snippet' ? 'snippet-template' : 'prompt' },
+			{ draft: 'original', target: 'prompt' },
 			expect.anything(),
 		);
 	}
@@ -262,7 +235,7 @@ describe.each(owners)('%s refinement', (owner) => {
 
 	it('requires an unblocked nonblank draft within the owner limit', () => {
 		const { adapter, controller } = fixture;
-		const max = owner === 'snippet' ? 32000 : 64000;
+		const max = 64000;
 		adapter.text = '  ';
 		expect(controller.canStart).toBe(false);
 		adapter.text = 'x'.repeat(max + 1);
@@ -339,17 +312,17 @@ describe.each(owners)('%s refinement', (owner) => {
 		fixture.start();
 		fixture.block();
 		await fixture.finish();
-		expect(fixture.adapter.text).toBe(owner === 'snippet' ? 'better' : 'original');
+		expect(fixture.adapter.text).toBe('original');
 	});
 
-	it('only suppresses stale failures for a replaced snippet form', async () => {
+	it('reports failures after retargeting', async () => {
 		fixture.start();
 		fixture.retarget();
 		fixture.pending.reject(new Error('failed'));
 		await fixture.pending.promise.catch(() => undefined);
 		await tick();
 		await tick();
-		const expected = owner === 'snippet' ? 0 : 1;
+		const expected = 1;
 		expect(fixture.notifications.error).toHaveBeenCalledTimes(expected);
 		expect(fixture.focus).toHaveBeenCalledTimes(expected);
 	});
@@ -366,12 +339,7 @@ describe.each(owners)('%s refinement', (owner) => {
 		const { adapter, transientLayers, textarea } = fixture;
 		fixture.start();
 		const layer = fixture.attachLayer();
-		const prefix =
-			owner === 'queue'
-				? 'queued-input-refinement'
-				: owner === 'snippet'
-					? 'snippet-template-refinement'
-					: 'prompt-refinement';
+		const prefix = owner === 'queue' ? 'queued-input-refinement' : 'prompt-refinement';
 		expect(layer.id.startsWith(prefix + '-')).toBe(true);
 		expect(transientLayers.topVisibleKind()).toBe('prompt-transform');
 		expect(transientLayers.handleEscape(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(

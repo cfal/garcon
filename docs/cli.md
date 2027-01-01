@@ -315,7 +315,7 @@ claiming rollback. An offline target remains configurable through a healthy orig
 ## Execution Targets
 
 `--executor local|<uuid>` selects where a new chat runs. It also scopes `list`
-catalogs (except workspace-wide preambles) and `lookup-native-session`. Omission
+catalogs (except workspace-wide prompts and scripts) and `lookup-native-session`. Omission
 preserves the authenticated origin's default: Local through the controller,
 or the originating executor through its gateway. Selection requires ordinary
 workspace CLI access, not the administrative management grant.
@@ -440,7 +440,7 @@ other targets. `projectPath` must be absolute on the target host, including when
 targeting another executor. Paths are sent unchanged: no local `realpath`, `~`
 expansion, or controller-side interpretation of a worker path. The target must
 be ready when creating or updating a new-chat definition so the controller can
-validate execution modes, project existence, and preamble scope. Reads, enable,
+validate execution modes, project existence, and automatic selection rules. Reads, enable,
 disable, and delete do not need a ready target; a disconnected gateway origin
 still cannot access the controller and never falls back to Local.
 
@@ -474,7 +474,7 @@ unknown outcome, and 130 for interruption.
 The existing API returns a full snapshot even for mutations. Large catalogs can
 exceed the gateway's 8 MiB reply limit: reads fail, and mutation outcomes become
 unknown. Client-side history limits do not reduce the wire payload. No run-now,
-reorder, attachments, snippet expansion, or durable history is provided. In-band
+reorder, attachments, prompt expansion, or durable history is provided. In-band
 `<garcon-schedule>` remains a separate current-chat creation interface over the
 same scheduler; CLI management does not add an action wrapper to prompt text.
 Published workflow schedules appear in list and history, but only the authenticated browser can preview, enroll, update or re-enable their execution consent. Authoring a schedule for a saved workflow from the Workflows dialog is deferred. CLI create and update cannot write a published workflow target. The browser-only `POST /api/v1/scheduled-prompts/workflows/update-preview` and `PUT /api/v1/scheduled-prompts/workflows` routes move a schedule to a newer save with fresh preview and approval. Successful workflow schedule history entries use `started-workflow` and `workflowRunId`.
@@ -721,21 +721,25 @@ inherit execution settings, or make either chat wait for the other. `--parent` i
 creation-only and cannot be used with `resume`. Use `set-parent` to edit delegation
 later.
 
-`garcon-cli list preambles` marks a preamble as `unavailable` when the controller reports a text or script error. With `--json`, the CLI returns the controller’s catalog unchanged.
+`garcon-cli list prompts` and `garcon-cli list scripts` mark an entry as `unavailable` when the controller reports a text or script error. The lists leave out texts and Python source, also with `--json`.
 Repair the file or save a replacement before selecting it in a new chat.
 
-For `start` and `start-async`, omit both preamble flags to let the server
+For `start` and `start-async`, omit both `--preamble` and `--no-preamble` to let the server
 match defaults using the new chat's project, agent, and tags. A delegated
-start does not inherit the parent's tags or preamble selection.
+start does not inherit the parent's tags or selection.
 
 Use `--no-preamble` for an explicit empty selection. Alternatively, repeat
-`--preamble <uuid>` for text or the default script group, or
-`--preamble <uuid>:<group>` for a named script group. For example,
+`--preamble <alias|uuid>` for text or the default script group, or
+`--preamble <alias|uuid>:<group>` for a named script group. For example,
 `--preamble 11111111-1111-4111-8111-111111111111:member` selects the
-installed file's `member` group. Order matters. Each lowercase UUID v4 can
-appear once. Group names match `[a-z][a-z0-9_]{0,63}`. Omit the suffix for
+installed file's `member` group. Order matters. Select each entry only once,
+by alias or lowercase UUID v4. Group names match `[a-z][a-z0-9_]{0,63}`. Omit the suffix for
 the default group because `:default` is invalid. Resume keeps the chat's
 existing selection.
+
+`garcon-cli show <alias|uuid>` prints the saved prompt or script. For prompts,
+use `--expand` with the default arguments or `--arguments <text>` with your own.
+Supply context with `--chat <id>` or `--cwd <path>`. Scripts accept none of these options.
 
 ```bash
 garcon-cli \

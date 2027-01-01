@@ -242,10 +242,9 @@ only while measured content remains underfilled; non-combined paging and
 switch-time restoration keep their previous behavior. Tool grouping remains
 a client-only projection: each member keeps its ledger address and order.
 
-Revision 38 treats catalog `enabled` as an automatic new-chat default flag,
-not a per-chat eligibility gate. An explicitly selected, in-scope preamble
-applies even when automatic inclusion is off. Missing and out-of-scope IDs
-remain selected but are skipped.
+Revision 38 limits catalog `enabled` to automatic new-chat defaults.
+Project limits also apply only to automatic selection. A manually selected
+preamble works in every project. Missing IDs remain selected but are skipped.
 
 Revision 37 reconciles Direct history with the implementation shipped in
 [PR #549, commit `61ebb144a`](https://github.com/cfal/garcon/commit/61ebb144a68a64e5a446fea14b61e2aae2caf962).
@@ -259,8 +258,7 @@ corrects documentation only; it introduces no runtime or storage migration.
 
 Revision 36 adds ordered per-chat preamble selection while retaining the
 workspace catalog as the body, enablement, and project-scope authority. Every
-chat stores an explicit revisioned ID list in `chats.json`; missing, disabled,
-and out-of-scope IDs stay selected but are skipped. New independent chats use
+chat stores an explicit revisioned ID list in `chats.json`. New independent chats use
 server-resolved defaults when the creation request omits the list, while an
 explicit empty list means none. Forks and continuations copy the source's
 current list at revision zero, and in-place agent switches preserve the list
@@ -1247,12 +1245,10 @@ Selection bodies, titles, scopes, paths, and catalog snapshots never enter the
 registry. A `selection-change` pending boundary stores the current ownership
 epoch and selection revision; every registry mutation verifies that binding.
 
-The workspace catalog remains authoritative for definitions and project scope;
-`enabled` controls only automatic new-chat defaults.
-Its version-2 file stores active ordered definitions plus permanent retired-ID
-tombstones. Resolution iterates the chat list, looks up each active catalog
-record, and classifies it as eligible, missing, or out of scope. An explicitly
-selected in-scope record is eligible regardless of its `enabled` value.
+The workspace catalog stores ordered definitions and permanently retired IDs.
+Project limits and `enabled` govern automatic selection for new chats only.
+Resolution looks up each ID in chat order. A manually selected entry applies
+in every chat, even when automatic selection is off.
 Unavailable IDs remain in the list and contribute no prefix, application
 notice, or slash-command block. Filtering the catalog through a selection set
 is forbidden because it would restore catalog order instead of chat order.
@@ -2059,9 +2055,9 @@ The guarantee is durable before provider dispatch, not durable at send:
 - An **immediate input** (starting a turn now) is validated under the
   ownership and pending-ownership fences, appended, and committed before
   provider dispatch. If its binding has a pending preamble boundary, core
-  resolves the chat's saved selection against one current catalog snapshot and
-  the canonical project path, preserving selected-ID order and skipping
-  unavailable references. It validates the exact selected composition,
+  resolves the chat's saved selection against one current catalog snapshot
+  in chat order, skipping unavailable references. It uses the canonical
+  project path to expand `{{project_path}}`. It validates the exact composition,
   including target-chat expansion, size, and reserved-separator safety. A
   nonempty eligible set plus an otherwise-unhandled slash-leading input is rejected
   before admission and leaves the boundary armed; otherwise the input commits
@@ -3390,7 +3386,7 @@ relevant-entry definition under the 10.2 obligation.
 | --- | --- |
 | Crash before an input's acceptance commit | Input never existed; the client retries with the same `clientMessageId` and it appends once. |
 | Crash after an input's commit, before dispatch | Accepted loss: a retry returns the existing row and never re-dispatches; the row shows the will-send-with-next-message affordance and the next fresh input's scan is the recovery path. |
-| Pending preamble boundary with enabled matches receives an otherwise-unhandled slash command | Typed `PREAMBLE_SLASH_COMMAND_BLOCKED`; no input, notice, prefix, or dispatch; the prepared target and boundary remain available for a later ordinary input. An identical command retry returns the same typed rejection. |
+| Pending preamble boundary with eligible selections receives an otherwise-unhandled slash command | Typed `PREAMBLE_SLASH_COMMAND_BLOCKED`; no input, notice, prefix, or dispatch; the prepared target and boundary remain available for a later ordinary input. An identical command retry returns the same typed rejection. |
 | Candidate preamble catalog exceeds the combined budget after `{{chat_id}}` expansion | Mutation fails before persistence; every valid chat ID is 16 digits, so the fixed validation sample exactly bounds runtime output. |
 | Catalog deletion commits | The active UUID moves to the permanent tombstone set in the same revisioned write; saved chat references remain `missing` and can never resolve to another record. |
 | Catalog rename completes but directory sync is unknown | The candidate and tombstones remain installed, catalog mutation fences, and clients receive the typed unknown outcome; no later mutation can resurrect an ID. |
@@ -3398,8 +3394,8 @@ relevant-entry definition under the 10.2 obligation.
 | Process fails after selection registry commit and before update-notice commit | The new selection and boundary remain authoritative; that one `Preambles updated` row may be absent permanently and is never synthesized. |
 | Update-notice append fails after registry commit | Typed partial failure reports `selectionCommitted: true`; core does not restore the old selection or fabricate a row. |
 | Selection registry rename completes but durability is unknown | The candidate remains installed, another Save fences until reconciliation, and the client must refresh before editing. |
-| Selected ID is missing or out of scope | The ID stays saved with its reason and is skipped without failing admission. |
-| Selected ID has `enabled: false` and is in scope | The ID remains eligible when explicitly selected; `enabled` only affects automatic new-chat defaults. |
+| Selected ID is missing | The ID stays saved. The projection reports `missing` and admission skips the entry. |
+| Selected entry has `enabled: false` or a different project | The entry remains eligible. Both filters apply only to automatic new-chat defaults. |
 | Selected-order composition is unsafe at Save or explicit creation | Typed `PREAMBLE_SELECTION_COMPOSITION_INVALID`; no selection or target is persisted. |
 | Catalog/path changes make a saved order unsafe at admission | Direct input stores nothing; a prepared target remains available; a queued entry receives the recoverable failure and later entries continue; the boundary stays armed. |
 | Crash after a preamble boundary input commits but before the registry clear is durable | The input's private boundary proof suppresses reapplication and repairs the stale pending boundary only for the matching ownership epoch. |
@@ -3787,7 +3783,7 @@ The catalog cites this revision, but its inventory is not repeated here.
   title-only notice and rejects private fields;
   `TLV5-PREAMBLE.02-STORE-UNIT-01` proves the adjacent atomic row group,
   boundary proof, receipt, transient prefix, and stored-body exclusion;
-  `TLV5-PREAMBLE.03-SERVER-01` exercises ordered enabled matching and
+  `TLV5-PREAMBLE.03-SERVER-01` exercises ordered selection and
   exactly-once application across new chat, fork, continuation, and in-place
   agent-switch boundaries through the server boundary;
   `TLV5-PREAMBLE.04-NATIVE-UNIT-01` proves exact receipt sanitation, including
@@ -3797,8 +3793,8 @@ The catalog cites this revision, but its inventory is not repeated here.
   `TLV5-PREAMBLE.05-READ-FOLDS-CORE-UNIT-01` proves presentation/export
   inclusion and exclusion from every conversational fold; and
   `TLV5-PREAMBLE.06-LIGHTPANDA-01` exercises catalog management, enabled
-  state, scoped rules, the accessible chat-ID legend, and application-row
-  rendering through the SPA. Shared/store and scripted-provider cases prove
+  state, project rules for automatic selection, the accessible chat-ID legend,
+  and application-row rendering through the SPA. Shared/store and scripted-provider cases prove
   active `{{chat_id}}` expansion, escaped literal handling, target-chat
   selection across boundary kinds, and expanded combined-budget enforcement.
   Supporting focused cases cover zero-match proof durability, blocked slash
@@ -4246,9 +4242,9 @@ Direct plan without requiring another implementation or migration.
     ordinary input after a lifecycle or selection-change boundary. New
     independent chats use server defaults when selection is omitted; explicit
     empty means none; forks and continuations clone source-current IDs at
-    revision zero; agent switches preserve selection. `enabled` filters only
-    automatic defaults; selected in-scope entries apply even when it is false.
-    Missing and out-of-scope IDs remain selected but are skipped. Each active `{{chat_id}}`
+    revision zero; agent switches preserve selection. Project limits and `enabled` filter only
+    automatic defaults. Manual selections apply in every project.
+    Missing IDs remain selected but are skipped. Each active `{{chat_id}}`
     in an eligible body expands to that target chat's 16-digit ID, escaped tokens
     become literal, and unsupported variables remain unchanged; catalog
     validation applies the same fixed-length rendering before persistence. A nonempty slash-leading provider
@@ -4264,7 +4260,7 @@ Direct plan without requiring another implementation or migration.
     proof. Provider integrations retain their existing opaque-prompt and
     normalized-history contracts without provider-specific preamble logic.
 26. Preamble catalog identity is canonical server-generated UUID v4 with
-    permanent version-2 tombstones. Existing-chat Save is registry-first and
+    permanent tombstones. Existing-chat Save is registry-first and
     provider-independent: it never changes current work, arms the next ordinary
     input, and appends a distinct idempotent title-only update notice. Save and
     direct/queued admission serialize through one internal lock. The accepted

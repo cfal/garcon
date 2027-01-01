@@ -66,7 +66,7 @@ export class AppShellStore {
 	showScheduledPrompts = $state(false);
 	scheduledPromptFocusId = $state<string | null>(null);
 	showPreambles = $state(false);
-	showSnippets = $state(false);
+	preambleEditId = $state<string>();
 	showOnboardingWizard = $state(false);
 	chatPreambleSelectionTarget = $state<ChatPreambleSelectionTarget | null>(null);
 	settingsTab = $state<SettingsTab>('appearance');
@@ -93,8 +93,8 @@ export class AppShellStore {
 	#newChatDialogSeed = createActionSignal();
 	#sidebarSearch = createActionSignal();
 	#scheduledPromptReturnFocus: (() => void) | null = null;
-	#snippetsReturnFocus: (() => void) | null = null;
 	#preamblesReturnFocus: (() => void) | null = null;
+	#chatPreambleSelectionSettled: ((saved: boolean, selectedIds?: readonly string[]) => void) | null = null;
 	#permissionTargetToken = 0;
 	#settingsDiscardToken = 0;
 	#pendingSettingsDiscardAction: (() => void) | null = null;
@@ -166,7 +166,6 @@ export class AppShellStore {
 	}
 
 	#openSettings(nextTab: SettingsTab, target?: PermissionSettingsTarget): void {
-		this.dismissSnippets();
 		this.closeScheduledPrompts();
 		this.showOnboardingWizard = false;
 		this.dismissPreambles();
@@ -191,7 +190,6 @@ export class AppShellStore {
 
 	openOnboardingWizard(): void {
 		this.#leaveScheduledPrompts(() => {
-			this.dismissSnippets();
 			this.showSettings = false;
 			this.permissionTarget = null;
 			this.closeScheduledPrompts();
@@ -212,7 +210,6 @@ export class AppShellStore {
 	}
 
 	#prepareScheduledPrompts(): void {
-		this.dismissSnippets();
 		this.dismissPreambles();
 		this.showSettings = false;
 		this.permissionTarget = null;
@@ -250,82 +247,54 @@ export class AppShellStore {
 		this.#scheduledPromptReturnFocus = null;
 	}
 
-	openPreambles(returnFocus?: () => void): void {
+	openPreambles(returnFocus?: () => void, id?: string): void {
 		this.#leaveScheduledPrompts(() => {
-			this.dismissSnippets();
-			this.showSettings = false;
-			this.permissionTarget = null;
 			this.closeScheduledPrompts();
-			this.showOnboardingWizard = false;
-			this.#preamblesReturnFocus = returnFocus ?? null;
-			this.showPreambles = true;
+			this.#showPreambles(returnFocus, id);
 		});
 	}
 
-	openPreamblesOverScheduledPrompts(returnFocus?: () => void): void {
-		this.#guardSettingsExit(() => {
-			this.dismissSnippets();
-			this.showSettings = false;
-			this.permissionTarget = null;
-			this.showOnboardingWizard = false;
-			this.#preamblesReturnFocus = returnFocus ?? null;
-			this.showPreambles = true;
-		});
+	openPreamblesOverScheduledPrompts(returnFocus?: () => void, id?: string): void {
+		this.#guardSettingsExit(() => this.#showPreambles(returnFocus, id));
+	}
+
+	#showPreambles(returnFocus?: () => void, id?: string): void {
+		this.showSettings = false;
+		this.permissionTarget = null;
+		this.showOnboardingWizard = false;
+		this.#preamblesReturnFocus = returnFocus ?? null;
+		this.preambleEditId = id;
+		this.showPreambles = true;
 	}
 
 	closePreambles(): void {
-		this.showPreambles = false;
 		const returnFocus = this.#preamblesReturnFocus;
-		this.#preamblesReturnFocus = null;
+		this.dismissPreambles();
 		if (returnFocus) queueMicrotask(returnFocus);
 	}
 
 	dismissPreambles(): void {
 		this.showPreambles = false;
+		this.preambleEditId = undefined;
 		this.#preamblesReturnFocus = null;
 	}
 
-	openChatPreambleSelection(chatId: string, transcriptViewId: string): void {
+	openChatPreambleSelection(
+		chatId: string,
+		transcriptViewId: string,
+		onSettled?: (saved: boolean, selectedIds?: readonly string[]) => void,
+	): void {
+		this.#chatPreambleSelectionSettled?.(false);
+		this.#chatPreambleSelectionSettled = onSettled ?? null;
 		this.chatPreambleSelectionTarget = { chatId, transcriptViewId };
 	}
 
-	closeChatPreambleSelection(): void {
+	closeChatPreambleSelection(saved = false, selectedIds?: readonly string[]): void {
+		const onSettled = this.#chatPreambleSelectionSettled;
+		this.#chatPreambleSelectionSettled = null;
 		this.chatPreambleSelectionTarget = null;
-	}
-
-	openSnippets(returnFocus?: () => void): void {
-		this.#leaveScheduledPrompts(() => {
-			this.showSettings = false;
-			this.permissionTarget = null;
-			this.closeScheduledPrompts();
-			this.showOnboardingWizard = false;
-			this.dismissPreambles();
-			this.#snippetsReturnFocus = returnFocus ?? null;
-			this.showSnippets = true;
-		});
-	}
-
-	closeSnippets(): void {
-		this.showSnippets = false;
-		const returnFocus = this.#snippetsReturnFocus;
-		this.#snippetsReturnFocus = null;
-		if (returnFocus) queueMicrotask(returnFocus);
-	}
-
-	openSnippetsOverScheduledPrompts(returnFocus?: () => void): void {
-		this.#guardSettingsExit(() => {
-			this.showSettings = false;
-			this.permissionTarget = null;
-			this.showOnboardingWizard = false;
-			this.dismissPreambles();
-			this.#snippetsReturnFocus = returnFocus ?? null;
-			this.showSnippets = true;
-		});
-	}
-
-	dismissSnippets(): void {
-		this.showSnippets = false;
-		this.#snippetsReturnFocus = null;
+		if (selectedIds === undefined) onSettled?.(saved);
+		else onSettled?.(saved, selectedIds);
 	}
 
 	setSettingsTab(tab: string): void {

@@ -3,10 +3,7 @@ use garcon_contract::snippets::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{
-    bun::bun_fixtures,
-    helpers::{plain, recorded_cases},
-};
+use crate::{bun::bun_fixtures, helpers::recorded_cases};
 
 #[test]
 fn snippets_cases_match() {
@@ -19,27 +16,10 @@ fn snippets_cases_match() {
             };
             let value = unknown(function, args.first())?;
             match function {
-                "compareSnippetShortNames" => Ok(json!(compare_snippet_short_names(
-                    string_arg(0)?,
-                    string_arg(1)?
-                ) as i8)),
                 "hasSameSnippetTemplateTokenSignature" => Ok(json!(
                     has_same_snippet_template_token_signature(string_arg(0)?, string_arg(1)?)
                 )),
                 "isSnippetShortName" => Ok(json!(is_snippet_short_name(&value))),
-                "isSnippetsInvalidationReason" => {
-                    Ok(json!(is_snippets_invalidation_reason(&value)))
-                }
-                "normalizeExpandSnippetRequest" => {
-                    Ok(plain(normalize_expand_snippet_request(&value)))
-                }
-                "normalizeSnippet" => Ok(plain(normalize_snippet(&value))),
-                "normalizeSnippetArgumentsInput" => {
-                    Ok(plain(normalize_snippet_arguments_input(&value)))
-                }
-                "normalizeSnippetDefinitionInput" => {
-                    Ok(plain(normalize_snippet_definition_input(&value)))
-                }
                 "snippetTemplateTokenSignature" => {
                     Ok(json!(snippet_template_token_signature(string_arg(0)?)))
                 }
@@ -52,11 +32,6 @@ fn snippets_cases_match() {
                 "snippetTemplateUsesProjectPath" => {
                     Ok(json!(snippet_template_uses_project_path(string_arg(0)?)))
                 }
-                "sortSnippetsByShortName" => {
-                    let snippets = Vec::<Snippet>::deserialize(value.as_ref())
-                        .map_err(|error| CaseError::undeliverable(error.to_string()))?;
-                    Ok(json!(sort_snippets_by_short_name(&snippets)))
-                }
                 _ => Err(CaseError::unhandled(function)),
             }
         },
@@ -64,12 +39,11 @@ fn snippets_cases_match() {
 }
 
 #[test]
-fn snippet_generator_and_record_boundary_match_bun() {
+fn snippet_tokens_match_bun() {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Fixtures {
         tokens: Vec<(String, Value)>,
-        inherited: (Value, Value),
     }
 
     let output = bun_fixtures("snippet-fixtures.ts");
@@ -82,6 +56,4 @@ fn snippet_generator_and_record_boundary_match_bun() {
             "{template}"
         );
     }
-    let (input, expected) = fixtures.inherited;
-    assert_eq!(plain(normalize_snippet_definition_input(&input)), expected);
 }

@@ -21,8 +21,6 @@
 		loadPreambles,
 		draftIds,
 		projection = null,
-		executorId = 'local',
-		canonicalProjectPath = '/workspace/project',
 		choice = { mode: 'defaults' },
 		defaultsIds = draftIds,
 		previewLoading = false,
@@ -46,8 +44,6 @@
 		loadPreambles?: () => Promise<PreamblesSnapshot>;
 		draftIds: readonly PreambleId[];
 		projection?: PreambleSelectionProjection | null;
-		executorId?: string;
-		canonicalProjectPath?: string;
 		choice?: { mode: 'defaults' } | { mode: 'explicit'; orderedPreambleIds: readonly PreambleId[] };
 		defaultsIds?: readonly PreambleId[];
 		previewLoading?: boolean;
@@ -82,8 +78,6 @@
 	<ChatPreambleSelectionPanel
 		{draftIds}
 		{projection}
-		{executorId}
-		{canonicalProjectPath}
 		{onMove}
 		{onRemove}
 		{onAdd}
@@ -96,8 +90,6 @@
 		{previewLoading}
 		{canLoadAutomaticPreview}
 		{projection}
-		{executorId}
-		{canonicalProjectPath}
 		{onClose}
 		{onApplyExplicit}
 		{onApplyDefaults}

@@ -24,7 +24,6 @@ describe('workspace event routing over the socket', () => {
 			preambleSelections: { publish: vi.fn() },
 			remoteSettings: { applySnapshot: vi.fn() },
 			scheduledPrompts: { refreshIfLoaded: vi.fn() },
-			snippets: { refreshIfLoaded: vi.fn() },
 			ticketsInvalidations,
 			chatSessions: { quietRefreshChats: vi.fn(async () => undefined) },
 			workflows: { invalidate: vi.fn() },
@@ -44,8 +43,6 @@ describe('workspace event routing over the socket', () => {
 			{ type: 'preambles-invalidated', reason: 'updated' },
 			{ type: 'chat-preambles-invalidated', chatId: '1700000000000001', revision: 3 },
 			{ type: 'scheduled-prompts-invalidated', reason: 'executed' },
-			{ type: 'snippets-invalidated', reason: 'updated' },
-			{ type: 'snippets-invalidated', reason: 'unknown' },
 			{ type: 'tickets-invalidated', revision: 4 },
 			{ type: 'tickets-invalidated', revision: -1 },
 			{ type: 'tickets-invalidated', revision: 5, content: 'unexpected body' },
@@ -81,7 +78,6 @@ describe('workspace event routing over the socket', () => {
 			});
 			expect(targets.remoteSettings.applySnapshot).toHaveBeenCalledExactlyOnceWith(snapshot);
 			expect(targets.scheduledPrompts.refreshIfLoaded).toHaveBeenCalledOnce();
-			expect(targets.snippets.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(receivedTicket).toHaveBeenCalledExactlyOnceWith({ kind: 'collection', revision: 4 });
 			expect(targets.chatSessions.quietRefreshChats).toHaveBeenCalledOnce();
 			expect(targets.workflows.invalidate).toHaveBeenCalledExactlyOnceWith();
@@ -91,9 +87,7 @@ describe('workspace event routing over the socket', () => {
 			expect(rows).toHaveBeenCalledOnce();
 
 			unsubscribe();
-			fixture.send({ type: 'snippets-invalidated', reason: 'updated' });
 			fixture.send({ type: 'workflows-invalidated', revision: 11 });
-			expect(targets.snippets.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(targets.chatSessions.quietRefreshChats).toHaveBeenCalledOnce();
 			expect(targets.workflows.invalidate).toHaveBeenCalledOnce();
 		} finally {
@@ -156,7 +150,6 @@ describe('workspace workflow invalidation socket ordering', () => {
 			preambleSelections: { publish: () => undefined },
 			remoteSettings: { applySnapshot: (snapshot) => snapshot },
 			scheduledPrompts: { refreshIfLoaded: async () => undefined },
-			snippets: { refreshIfLoaded: async () => undefined },
 			ticketsInvalidations: { publish: () => undefined },
 			chatSessions: { quietRefreshChats },
 			workflows: { invalidate },

@@ -1,3 +1,4 @@
+import * as refinementApi from '$lib/api/prompt-refinement.js';
 import { EditorView } from '@codemirror/view';
 import { tick } from 'svelte';
 import * as client from '$lib/api/client.js';
@@ -7,6 +8,7 @@ import { ApiError } from '$lib/api/client';
 import type { PreamblesStore, PreamblesStoreDeps } from '$lib/preambles/preambles-store.svelte';
 import {
 	PREAMBLE_ERROR_CODES,
+	PREAMBLE_FILE_CONTEXT_SEPARATOR,
 	type Preamble,
 	type PreamblesMutationResponse,
 	type PreamblesSnapshot,
@@ -52,6 +54,113 @@ const changeTitle = () =>
 	fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Revised' } });
 
 describe('PreamblesSection', () => {
+	it('keeps a read-only catalog available for inspection until a writable refresh', async () => {
+		const entry = globalPreamble('one', 'Notes', 'Keep this text');
+		const snapshot = { revision: 1, preambles: [entry], readOnlyReason: 'Disk <full>' };
+		const update = vi.fn();
+		render(PreamblesSectionTestHost, {
+			snapshot,
+			deps: { update, get: async () => ({ revision: 2, preambles: [entry] }) },
+		});
+		expect(screen.getByRole('alert').textContent).toContain("Changes can't be saved. Disk <full>");
+		const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+		expect(button('New').disabled).toBe(true);
+		expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(true);
+		await fireEvent.keyDown(button('More actions for Notes'), { key: 'Enter' });
+		const remove = await screen.findByRole('menuitem', { name: 'Delete Notes' });
+		expect(remove.getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.keyDown(remove, { key: 'Escape' });
+		await fireEvent.click(button('Edit Notes'));
+		const editor = await sourceEditor(entry.content);
+		expect(editor.state.readOnly).toBe(true);
+		expect(screen.getByRole('alert').textContent).toContain("Changes can't be saved. Disk <full>");
+		expect(button('Import').disabled).toBe(true);
+		expect(button('Save').disabled).toBe(true);
+		await fireEvent.click(button('Back to prompts and scripts'));
+		await fireEvent.click(button('Refresh prompts and scripts'));
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		expect(button('New').disabled).toBe(false);
+		expect(update).not.toHaveBeenCalled();
+	});
+
+	it('looks up the marked entry in the completed refresh', async () => {
+		const pending = Promise.withResolvers<PreamblesSnapshot>();
+		render(PreamblesSectionTestHost, {
+			snapshot: { revision: 1, preambles: [] },
+			deps: { get: () => pending.promise },
+			onStore: (store) => void store.refresh(),
+			onContexts: ({ appShell }) => appShell.openPreambles(undefined, 'one'),
+		});
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
+		pending.resolve({ revision: 2, preambles: [globalPreamble('one', 'Notes', 'Fresh')] });
+		await sourceEditor('Fresh');
+	});
+
+	it('ignores composing Enter and saves default arguments on Command+Enter', async () => {
+		const entry = globalPreamble('one', 'Notes', 'Check {{arguments}}');
+		const update = vi.fn().mockResolvedValue({
+			success: true,
+			snapshot: { revision: 2, preambles: [{ ...entry, defaultArguments: 'draft' }] },
+		});
+		show([entry], { update });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
+		await settings();
+		const args = screen.getByRole('textbox', { name: 'Default arguments' });
+		await fireEvent.input(args, { target: { value: 'draft' } });
+		await fireEvent.keyDown(args, { key: 'Enter', metaKey: true, isComposing: true });
+		expect(update).not.toHaveBeenCalled();
+		await fireEvent.keyDown(args, { key: 'Enter', metaKey: true });
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+	});
+
+	it('opens a marked prompt directly, edits defaults and returns to the library', async () => {
+		const entry = {
+			...globalPreamble('one', 'Review', 'Review {{arguments}}'),
+			defaultArguments: 'staged',
+		};
+		render(PreamblesSectionTestHost, {
+			snapshot: { revision: 1, preambles: [entry] },
+			onContexts: ({ appShell }) => appShell.openPreambles(undefined, 'one'),
+		});
+		await sourceEditor(entry.content);
+		await settings();
+		expect(screen.getByDisplayValue('staged')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Back to prompts and scripts' }));
+		expect(screen.getByRole('button', { name: 'Edit Review' })).toBeTruthy();
+	});
+
+	it('refines a prompt through the template target and keeps its variables', async () => {
+		const refine = vi
+			.spyOn(refinementApi, 'refinePrompt')
+			.mockResolvedValue({ success: true, refinedPrompt: 'Review {{arguments}}' });
+		show([globalPreamble('one', 'Notes', 'Check {{arguments}}')]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
+		await sourceEditor('Check {{arguments}}');
+		await fireEvent.click(screen.getByRole('button', { name: 'Refine prompt' }));
+		await sourceEditor('Review {{arguments}}');
+		expect(refine.mock.calls[0]?.[0]).toEqual({
+			draft: 'Check {{arguments}}',
+			target: 'snippet-template',
+		});
+	});
+
+	it('cancels refinement and ignores a late result', async () => {
+		const pending = Promise.withResolvers<{ success: true; refinedPrompt: string }>();
+		const refine = vi.spyOn(refinementApi, 'refinePrompt').mockReturnValue(pending.promise);
+		show([globalPreamble('one', 'Notes', 'Original')]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
+		const editor = await sourceEditor('Original');
+		await fireEvent.click(screen.getByRole('button', { name: 'Refine prompt' }));
+		expect(editor.state.readOnly).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel prompt refinement' }));
+		expect(refine.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+		pending.resolve({ success: true, refinedPrompt: 'Late' });
+		await tick();
+		expect(editor.state.doc.toString()).toBe('Original');
+		expect(editor.state.readOnly).toBe(false);
+	});
+
 	it('keeps the dialog maximized and asks before discarding a draft', async () => {
 		show([globalPreamble('one', 'One', 'Text')]);
 		const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
@@ -61,10 +170,10 @@ describe('PreamblesSection', () => {
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
 			target: { value: 'Draft' },
 		});
-		await click('Back to preambles');
+		await click('Back to prompts and scripts');
 		await click('Keep editing');
 		expect(screen.getByDisplayValue('Draft')).toBeTruthy();
-		await click('Back to preambles');
+		await click('Back to prompts and scripts');
 		await click('Discard');
 		await click('Restore dialog');
 		expect(screen.getByRole('button', { name: 'Edit One' })).toBeTruthy();
@@ -80,24 +189,33 @@ describe('PreamblesSection', () => {
 					{
 						...created,
 						agentIds: ['codex'],
-						tagFilter: { mode: 'all', tags: ['review-needed'] },
+						tagFilter: { mode: 'all', tags: ['review-needed', 'web'] },
 					},
 				],
 			},
 		});
 		show([], { create }, 0);
 
-		await choose('New', 'Markdown');
+		await choose('New', 'Prompt');
 		await settings();
+		expect(screen.queryByText('Projects')).toBeNull();
+		await fireEvent.click(screen.getByRole('switch', { name: 'Automatic in new chats' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Toggle Codex' }));
-		await fireEvent.click(screen.getByRole('radio', { name: 'All of these tags' }));
-		const tagInput = screen.getByRole('combobox', { name: 'Add a preamble tag filter' });
+		expect(screen.queryByText('When I ask for it')).toBeNull();
+		expect(screen.getByText('The agent gets it at the start, beside your message.')).toBeTruthy();
+		const tagInput = screen.getByRole('combobox', { name: 'Add a tag filter' });
 		await fireEvent.input(tagInput, { target: { value: 'Review Needed' } });
 		await fireEvent.keyDown(tagInput, { key: 'Enter' });
+		expect(screen.queryByRole('radio', { name: 'All of these tags' })).toBeNull();
+		await fireEvent.input(tagInput, { target: { value: 'web' } });
+		await fireEvent.blur(tagInput);
+		expect(screen.queryByRole('radio', { name: 'All of these tags' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'All of these tags' }));
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
 			target: { value: 'Filtered conventions' },
 		});
-		await fireEvent.click(screen.getByRole('tab', { name: 'Editor' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'Text' }));
 		(await sourceEditor()).dispatch({ changes: { from: 0, insert: 'Use filtered conventions.' } });
 		await tick();
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -110,9 +228,82 @@ describe('PreamblesSection', () => {
 				content: 'Use filtered conventions.',
 				scope: { type: 'global' },
 				agentIds: ['codex'],
-				tagFilter: { mode: 'all', tags: ['review-needed'] },
+				tagFilter: { mode: 'all', tags: ['review-needed', 'web'] },
 			},
 		});
+	});
+
+	it('keeps pending tags until Add, Any or Save and refuses a duplicate', async () => {
+		const entry = globalPreamble('one', 'Notes', 'Text');
+		const update = vi.fn().mockResolvedValue({
+			success: true,
+			snapshot: { revision: 2, preambles: [entry] },
+		});
+		show([entry], { update });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
+		await settings();
+		const input = screen.getByRole<HTMLInputElement>('combobox', { name: 'Add a tag filter' });
+		const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+		await fireEvent.input(input, { target: { value: '   ' } });
+		expect(save.disabled).toBe(true);
+		await fireEvent.input(input, { target: { value: 'web' } });
+		expect(save.disabled).toBe(false);
+		await fireEvent.click(screen.getByRole('button', { name: 'Any tag' }));
+		expect(input.value).toBe('');
+		expect(save.disabled).toBe(true);
+		await fireEvent.input(input, { target: { value: 'web' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await fireEvent.input(input, { target: { value: 'Web' } });
+		await fireEvent.click(save);
+		expect(screen.getAllByText(/Enter a unique valid tag/)).toBeTruthy();
+		expect(update).not.toHaveBeenCalled();
+		await fireEvent.input(input, { target: { value: 'Release Ready' } });
+		await fireEvent.click(screen.getByRole('tab', { name: 'Text' }));
+		await fireEvent.click(save);
+		expect(update.mock.calls[0]?.[0].preamble.tagFilter.tags).toEqual(['web', 'release-ready']);
+	});
+
+	it('ignores an invalid pending tag when automatic use is switched off', async () => {
+		const entry = { ...globalPreamble('one', 'Notes', 'Text'), enabled: false };
+		const update = vi.fn().mockResolvedValue({
+			success: true,
+			snapshot: { revision: 2, preambles: [{ ...entry, title: 'Revised' }] },
+		});
+		show([entry], { update });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
+		await settings();
+		const automatic = screen.getByRole('switch', { name: 'Automatic in new chats' });
+		const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+		await fireEvent.click(automatic);
+		await fireEvent.input(screen.getByRole('combobox', { name: 'Add a tag filter' }), {
+			target: { value: 'x'.repeat(256) },
+		});
+		await fireEvent.click(save);
+		expect(screen.getAllByText(/Enter a unique valid tag/)).toBeTruthy();
+		await fireEvent.click(automatic);
+		expect(screen.queryByText(/Enter a unique valid tag/)).toBeNull();
+		expect(save.disabled).toBe(true);
+		await changeTitle();
+		await fireEvent.click(save);
+		expect(update.mock.calls[0]?.[0].preamble).toMatchObject({
+			enabled: false,
+			title: 'Revised',
+			tagFilter: { tags: [] },
+		});
+	});
+
+	it('keeps separator text editable but never automatic', async () => {
+		show([
+			{
+				...globalPreamble('one', 'Manual', 'A' + PREAMBLE_FILE_CONTEXT_SEPARATOR + 'B'),
+				enabled: false,
+			},
+		]);
+		expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Manual' }));
+		await settings();
+		expect(screen.getByText(/reserved file-context/)).toBeTruthy();
+		expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(true);
 	});
 
 	it('shows Manual for all calls while a custom text can be switched on', async () => {
@@ -128,7 +319,7 @@ describe('PreamblesSection', () => {
 				store = value;
 			},
 		});
-		expect(screen.getByText('Manual')).toBeTruthy();
+		expect(screen.getByText('By hand')).toBeTruthy();
 		expect(screen.queryByRole('switch')).toBeNull();
 		store.applySnapshot({
 			revision: 2,
@@ -137,14 +328,48 @@ describe('PreamblesSection', () => {
 		expect(await screen.findByRole('switch')).toBeTruthy();
 	});
 
+	it('offers Settings for All calls only after saving a custom copy', async () => {
+		const entry = {
+			...globalPreamble('5bdf6aa6-6abe-4e97-8e40-be733a45c340', 'All calls', 'Marker'),
+			builtIn: true as const,
+			enabled: false,
+		};
+		const custom = globalPreamble(entry.id, entry.title, 'Edited');
+		show([entry], {
+			update: vi
+				.fn()
+				.mockResolvedValueOnce({ success: true, snapshot: { revision: 2, preambles: [custom] } })
+				.mockResolvedValueOnce({ success: true, snapshot: { revision: 3, preambles: [entry] } }),
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit All calls' }));
+		const editor = await sourceEditor('Marker');
+		expect(screen.getAllByRole('tab')).toHaveLength(1);
+		editor.dispatch({ changes: { from: 0, to: 6, insert: 'Edited' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+		expect(screen.getByRole('textbox', { name: 'Alias' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('tab', { name: 'Text' }));
+		editor.dispatch({ changes: { from: 0, to: 6, insert: entry.content } });
+		await settings();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(screen.queryByRole('tab', { name: 'Settings' })).toBeNull());
+		expect(screen.getByRole('tab', { name: 'Text' }).getAttribute('aria-selected')).toBe('true');
+		expect(screen.queryByRole('textbox', { name: 'Alias' })).toBeNull();
+	});
+
+	it('separates phone metadata without a trailing dot when a script has no preview', () => {
+		show([{ ...projectPreamble('one', 'Notes', ''), script: 'pass', snippetShortName: 'notes' }]);
+		const button = screen.getByRole('button', { name: 'Edit Notes' });
+		expect(button.textContent?.trim()).toMatch(/\/s notes · workspace\/project$/);
+	});
+
 	it('shows both insertion shortcuts for a short name without prefixing the name', async () => {
 		const entry = { ...globalPreamble('one', 'Notes', 'Text'), snippetShortName: 'review' };
 		show([entry]);
-		const tip = screen.getByTitle(/\/s review to insert this text/);
-		expect(tip.textContent).toBe('review');
+		expect(screen.getAllByText('/s review').length).toBeGreaterThan(0);
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
 		await settings();
-		expect(screen.getByText(/\/s review to insert this text/)).toBeTruthy();
+		expect(screen.getByText(/\/s review .*;;/)).toBeTruthy();
 	});
 
 	it('saves a built-in edit in place and restores the shipped version from the editor', async () => {
@@ -170,7 +395,7 @@ describe('PreamblesSection', () => {
 			'true',
 		);
 		expect(await sourceEditor()).toBe(editor);
-		await choose('More actions', 'Restore built-in preambles');
+		await choose('More actions', 'Restore built-in scripts');
 		await fireEvent.click(screen.getByRole('checkbox'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }));
 		await screen.findByDisplayValue('Original');
@@ -196,9 +421,13 @@ describe('PreamblesSection', () => {
 			name: 'Edit Script: example',
 			description: /Built in/,
 		});
-		expect(document.querySelectorAll('[data-slot="preamble-built-in"]')).toHaveLength(1);
-		expect(within(edit).getByText('Built in')).toBeTruthy();
-		expect(screen.getByRole('radio', { name: 'Built in' })).toBeTruthy();
+		expect(screen.getByRole('heading', { name: 'Built in' })).toBeTruthy();
+		expect(screen.getByRole('radio', { name: 'Scripts 1' })).toBeTruthy();
+		expect(
+			screen
+				.getAllByRole('article')
+				.map((row) => row.querySelector('[data-slot="preamble-row-title"]')?.textContent),
+		).toEqual(['Custom', 'Script: example']);
 		await fireEvent.click(edit);
 		await waitFor(
 			() => {
@@ -206,6 +435,18 @@ describe('PreamblesSection', () => {
 			},
 			{ timeout: 5000 },
 		);
+	});
+
+	it('shows script descriptions and never uses Python as a subtitle', () => {
+		show([
+			{
+				...globalPreamble('one', 'Release', ''),
+				script: 'def collect(): pass\npreamble(\n    description="Collect changes",\n)',
+			},
+			{ ...globalPreamble('two', 'Check', ''), script: 'def check(): pass' },
+		]);
+		expect(screen.getAllByText('Collect changes').length).toBeGreaterThan(0);
+		expect(screen.queryByText(/^def /)).toBeNull();
 	});
 
 	it('shows the scoped project paths', () => {
@@ -246,7 +487,7 @@ describe('PreamblesSection', () => {
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
 		expect(automatic[0]?.getAttribute('aria-checked')).toBe('false');
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Broken' }));
-		await screen.findByRole('heading', { name: 'Edit Preamble' });
+		await screen.findByRole('heading', { name: 'Edit prompt or script' });
 		expect(screen.getByText('Missing content.txt')).toBeTruthy();
 		await settings();
 		expect(document.getElementById('preamble-enabled')?.getAttribute('aria-checked')).toBe('true');
@@ -286,6 +527,13 @@ describe('PreamblesSection', () => {
 		await settings();
 		expect(screen.getByRole('button', { name: 'Toggle Codex' })).toBeTruthy();
 		expect(screen.getByText('review-needed')).toBeTruthy();
+		for (const name of ['Any agent', 'Any tag']) {
+			const any = screen.getByRole('button', { name });
+			expect(any.getAttribute('aria-pressed')).toBe('false');
+			await fireEvent.click(any);
+			expect(any.getAttribute('aria-pressed')).toBe('true');
+		}
+		expect(screen.queryByText('review-needed')).toBeNull();
 		await fireEvent.click(document.getElementById('preamble-enabled')!);
 		expect(screen.queryByRole('button', { name: 'Toggle Codex' })).toBeNull();
 	});
@@ -305,6 +553,7 @@ describe('PreamblesSection', () => {
 		const filters = document.querySelector<HTMLElement>('[data-slot="preamble-agent-filters"]')!;
 		const buttons = within(filters).getAllByRole('button');
 		expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+			'Any agent',
 			'Toggle Claude',
 			'Toggle Codex',
 			'Toggle legacy-agent',
@@ -327,7 +576,7 @@ describe('PreamblesSection', () => {
 			],
 		};
 		render(PreamblesSectionTestHost, { snapshot });
-		const filter = screen.getByRole('searchbox', { name: 'Filter preambles' });
+		const filter = screen.getByRole('searchbox', { name: 'Search prompts and scripts' });
 
 		await fireEvent.input(filter, { target: { value: 'project checks' } });
 		expect(screen.queryByText('Global conventions')).toBeNull();
@@ -335,42 +584,67 @@ describe('PreamblesSection', () => {
 		await fireEvent.input(filter, { target: { value: '/WORKSPACE/PROJECT' } });
 		expect(screen.getByText('Project conventions')).toBeTruthy();
 		await fireEvent.input(filter, { target: { value: 'missing' } });
-		expect(screen.getByText('No matching preambles')).toBeTruthy();
-		await fireEvent.input(filter, { target: { value: '' } });
-		await fireEvent.click(screen.getByRole('radio', { name: 'Project' }));
+		expect(screen.getByText('No matching prompts and scripts')).toBeTruthy();
+		await fireEvent.input(filter, { target: { value: 'project checks' } });
+		await fireEvent.click(screen.getByRole('radio', { name: 'Automatic 1' }));
 		await fireEvent.keyDown(
 			screen.getByRole('button', { name: 'More actions for Project conventions' }),
 			{ key: 'Enter' },
 		);
-		expect(
-			(await screen.findByRole('menuitem', { name: 'Move down' })).getAttribute('aria-disabled'),
-		).toBe('true');
+		await screen.findByRole('menuitem', { name: 'Delete Project conventions' });
+		expect(screen.queryByRole('menuitem', { name: 'Move down' })).toBeNull();
+	});
+
+	it('keeps row failures outside the scrolling table', async () => {
+		show([globalPreamble('one', 'Notes', 'Check')], {
+			update: vi.fn().mockRejectedValue(new Error('Write failed')),
+		});
+		await fireEvent.click(screen.getByRole('switch'));
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain('Write failed');
+		expect(alert.closest('[data-slot="preambles-scroll-body"]')).toBeNull();
+	});
+
+	it('renders one bounded preview for long single-line prompts', () => {
+		show([globalPreamble('one', 'Notes', 'x'.repeat(32000))]);
+		const row = screen.getByRole('button', { name: 'Edit Notes' });
+		expect(row.textContent).toContain('x'.repeat(100));
+		expect(row.textContent!.length).toBeLessThan(300);
 	});
 
 	it('disables a preamble directly from its catalog row', async () => {
 		const enabled = {
-			...globalPreamble('global', 'Global conventions', 'Use the shared defaults.'),
+			...globalPreamble('global', 'Global conventions', 'Use the shared defaults. {{arguments}}'),
 			snippetShortName: 'global_context',
+			defaultArguments: 'staged',
 		};
 		const disabled = { ...enabled, enabled: false };
-		const update = vi.fn().mockResolvedValue({
-			success: true,
-			snapshot: { revision: 2, preambles: [disabled] },
-		});
+		const update = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValue({
+				success: true,
+				snapshot: { revision: 2, preambles: [disabled] },
+			});
 		show([enabled], { update });
 
-		await fireEvent.click(
-			screen.getByRole('switch', { name: 'Exclude Global conventions from defaults' }),
-		);
+		const toggle = screen.getByRole('switch', { name: 'Exclude Global conventions from defaults' });
+		toggle.focus();
+		await fireEvent.click(toggle);
+		await screen.findByText('offline');
+		expect(toggle.getAttribute('aria-checked')).toBe('true');
+		expect(document.activeElement).toBe(toggle);
+		await fireEvent.click(toggle);
 
-		expect(update).toHaveBeenCalledWith({
+		expect(update).toHaveBeenLastCalledWith({
 			expectedRevision: 1,
 			id: 'global',
 			preamble: {
 				enabled: false,
 				title: 'Global conventions',
 				snippetShortName: 'global_context',
-				content: 'Use the shared defaults.',
+				defaultArguments: 'staged',
+				content: 'Use the shared defaults. {{arguments}}',
 				scope: { type: 'global' },
 				agentIds: [],
 				tagFilter: { mode: 'any', tags: [] },
@@ -382,6 +656,22 @@ describe('PreamblesSection', () => {
 		).toBeTruthy();
 	});
 
+	it('marks an alias that another entry has until it is changed', async () => {
+		const original = globalPreamble('global', 'Global conventions', 'Use the shared defaults.');
+		show([original, { ...globalPreamble('other', 'Other', 'Text'), snippetShortName: 'review' }]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Global conventions' }));
+		await settings();
+		const alias = screen.getByRole('textbox', { name: 'Alias' });
+		const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		await fireEvent.input(alias, { target: { value: 'review' } });
+		expect(alias.getAttribute('aria-invalid')).toBe('true');
+		expect(screen.getByRole('alert').textContent).toContain('“review” is already taken');
+		expect(save.disabled).toBe(true);
+		await fireEvent.input(alias, { target: { value: 'review2' } });
+		expect(screen.queryByText(/already taken/)).toBeNull();
+		expect(save.disabled).toBe(false);
+	});
+
 	it('keeps a short-name conflict editable', async () => {
 		const original = globalPreamble('global', 'Global conventions', 'Use the shared defaults.');
 		const conflict = new ApiError(409, 'name conflict', 'PREAMBLE_SNIPPET_NAME_CONFLICT');
@@ -391,12 +681,14 @@ describe('PreamblesSection', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Global conventions' }));
 		await settings();
 		const shortName = await screen.findByRole('textbox', {
-			name: 'Alias (optional)',
+			name: 'Alias',
 		});
 		await fireEvent.input(shortName, { target: { value: 'existing' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-		expect(await screen.findByText(/name conflict/i)).toBeTruthy();
+		expect(await screen.findByText('The alias “existing” is already taken.')).toBeTruthy();
+		await fireEvent.input(shortName, { target: { value: 'available' } });
+		expect(screen.queryByText(/already taken/)).toBeNull();
 		expect(screen.queryByText(/changed while the editor was open/i)).toBeNull();
 		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(
 			false,
@@ -440,16 +732,16 @@ describe('PreamblesSection', () => {
 		const editor = await sourceEditor('a\nb\nc');
 		expect(editor.state.readOnly).toBe(false);
 		expect(screen.getByText('Saved')).toBeTruthy();
-		expect(screen.getByRole('textbox', { name: 'Preamble text' })).toBe(editor.contentDOM);
+		expect(screen.getByRole('textbox', { name: 'Prompt text' })).toBe(editor.contentDOM);
 		expect(
 			document.getElementById(editor.contentDOM.getAttribute('aria-describedby')!)?.textContent,
-		).toContain('Use {{chat_id}} for the chat receiving this preamble.');
+		).toContain('Use {{chat_id}} for the chat ID.');
 	});
 
 	it('keeps Markdown when the combined limit prevents saving', async () => {
 		const error = new ApiError(400, 'Combined limit exceeded', 'PREAMBLE_VALIDATION_FAILED');
 		show([], { create: vi.fn().mockRejectedValue(error) }, 0);
-		await choose('New', 'Markdown');
+		await choose('New', 'Prompt');
 		await changeTitle();
 		const editor = await sourceEditor('');
 		editor.dispatch({ changes: { from: 0, insert: 'Keep this draft' } });
@@ -461,7 +753,7 @@ describe('PreamblesSection', () => {
 
 	it('locks the tools during an import and rejects oversized Markdown before reading it', async () => {
 		show([], {}, 0);
-		await choose('New', 'Markdown');
+		await choose('New', 'Prompt');
 		await sourceEditor('');
 		const input = screen.getByLabelText('Import');
 		const large = new File(['x'.repeat(100_000)], 'large.md');
@@ -500,7 +792,7 @@ describe('PreamblesSection', () => {
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
 			target: { value: ' Revised ' },
 		});
-		await fireEvent.click(screen.getByRole('tab', { name: 'Editor' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'Text' }));
 		const editor = await sourceEditor('Text');
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(update.mock.calls[0]?.[0].preamble.scope.rules[0].projectPath).toBe('/workspace/link');
@@ -525,14 +817,9 @@ describe('PreamblesSection', () => {
 
 	it.each([
 		['a revision conflict', revisionConflict, 2, /changed while the editor was open/i],
-		[
-			'a conflict whose refresh fails',
-			revisionConflict,
-			null,
-			/changed while the editor was open/i,
-		],
+		['a conflict whose refresh fails', revisionConflict, null, /changed in another session/i],
 		['a removal at the same revision', notFound, 1, /"Global conventions" was already removed\./],
-	])('locks the editor after %s', async (_case, error, revision, message) => {
+	])('keeps the draft and locks only a stale editor after %s', async (_case, error, revision, message) => {
 		const original = globalPreamble('global', 'Global conventions', 'Use the shared defaults.');
 		const update = vi.fn().mockRejectedValue(error);
 		const get = vi.fn(async (): Promise<PreamblesSnapshot> => {
@@ -547,26 +834,36 @@ describe('PreamblesSection', () => {
 
 		expect(await screen.findByText(message)).toBeTruthy();
 		const save = await screen.findByRole<HTMLButtonElement>('button', { name: 'Save' });
-		expect(save.disabled).toBe(true);
+		expect(save.disabled).toBe(revision !== null);
+		expect(screen.getByDisplayValue('Revised')).toBeTruthy();
 		await fireEvent.keyDown((await sourceEditor()).contentDOM, { key: 's', ctrlKey: true });
-		expect(update).toHaveBeenCalledOnce();
+		expect(update).toHaveBeenCalledTimes(revision === null ? 2 : 1);
 		expect(update.mock.calls[0]?.[0]).toMatchObject({ expectedRevision: 1 });
-		expect(get).toHaveBeenCalledOnce();
 	});
 
 	it('disables catalog entry points while a row mutation is pending', async () => {
 		const { promise, resolve: resolveReorder } = Promise.withResolvers<PreamblesMutationResponse>();
 		const reorder = vi.fn(() => promise);
-		const first = globalPreamble('first', 'First conventions', 'First body.');
+		const first = { ...globalPreamble('first', 'First conventions', ''), script: 'pass' };
 		const second = globalPreamble('second', 'Second conventions', 'Second body.');
 		show([first, second], { reorder });
 
+		await fireEvent.click(screen.getByRole('radio', { name: 'Automatic 2' }));
 		await choose('More actions for Second conventions', 'Move up');
 		await waitFor(() => expect(reorder).toHaveBeenCalledOnce());
 		expect((screen.getByRole('button', { name: 'New' }) as HTMLButtonElement).disabled).toBe(true);
 		expect(
-			(screen.getByRole('button', { name: 'Refresh preambles' }) as HTMLButtonElement).disabled,
+			(screen.getByRole('button', { name: 'Refresh prompts and scripts' }) as HTMLButtonElement)
+				.disabled,
 		).toBe(true);
+
+		const menu = screen.getByRole('button', { name: 'More actions for First conventions' });
+		await fireEvent.keyDown(menu, { key: 'Enter' });
+		for (const name of ['Edit First conventions', 'Script data']) {
+			const item = await screen.findByRole('menuitem', { name });
+			expect(item.getAttribute('aria-disabled')).toBe('true');
+		}
+		await fireEvent.keyDown(menu, { key: 'Escape' });
 
 		resolveReorder({
 			success: true,
@@ -634,17 +931,18 @@ describe('PreamblesSection', () => {
 		const get = vi.fn().mockResolvedValue({ revision: 2, preambles: [updated] });
 		show([original], { get, remove });
 
-		await choose('More actions for Global conventions', 'Remove preamble');
-		await fireEvent.click(await screen.findByRole('button', { name: 'Remove preamble' }));
+		await choose('More actions for Global conventions', 'Delete Global conventions');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
 		expect(remove).toHaveBeenNthCalledWith(1, { expectedRevision: 1, id: 'global' });
 		expect(await screen.findByText(/Preambles changed/)).toBeTruthy();
-		expect(screen.getByRole('dialog', { name: 'Remove Preamble' }).isConnected).toBe(true);
-		expect(screen.getByText('Remove "Renamed externally"? This cannot be undone.')).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Delete entry' }).isConnected).toBe(true);
+		expect(screen.getByText('Delete "Renamed externally"? This cannot be undone.')).toBeTruthy();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove preamble' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete entry' })).toBeNull());
 		await waitFor(() =>
-			expect(screen.queryByRole('dialog', { name: 'Remove Preamble' })).toBeNull(),
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New' })),
 		);
 		expect(remove).toHaveBeenNthCalledWith(2, { expectedRevision: 2, id: 'global' });
 	});
@@ -658,72 +956,89 @@ describe('PreamblesSection', () => {
 		const get = vi.fn().mockResolvedValue({ revision, preambles: [] });
 		show([original], { get, remove });
 
-		await choose('More actions for Global conventions', 'Remove preamble');
-		await fireEvent.click(await screen.findByRole('button', { name: 'Remove preamble' }));
+		await choose('More actions for Global conventions', 'Delete Global conventions');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
-		await waitFor(() =>
-			expect(screen.queryByRole('dialog', { name: 'Remove Preamble' })).toBeNull(),
-		);
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete entry' })).toBeNull());
 		expect(await screen.findByText('"Global conventions" was already removed.')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Edit Global conventions' })).toBeNull();
 		expect(remove).toHaveBeenCalledOnce();
 		expect(get).toHaveBeenCalledOnce();
+		await waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New' })),
+		);
 	});
 
-	it('blocks edit saves and delete confirmations while preambles are refreshing', async () => {
-		const original = globalPreamble('global', 'Global conventions', 'Use the shared defaults.');
-		const edit = Promise.withResolvers<PreamblesSnapshot>();
-		const removal = Promise.withResolvers<PreamblesSnapshot>();
-		const get = vi.fn().mockReturnValueOnce(edit.promise).mockReturnValueOnce(removal.promise);
+	it('saves the visible editor even when an earlier Edit request completes late', async () => {
+		const a = globalPreamble('a', 'Alpha', 'First text');
+		const b = globalPreamble('b', 'Beta', 'Second text');
+		const reload = Promise.withResolvers<PreamblesSnapshot>();
 		const update = vi.fn().mockResolvedValue({
 			success: true,
-			snapshot: { revision: 2, preambles: [original] },
+			snapshot: { revision: 3, preambles: [a, { ...b, title: 'Edited Beta' }] },
 		});
-		const remove = vi.fn().mockResolvedValue({
+		let done!: Promise<void>;
+		render(PreamblesSectionTestHost, {
+			snapshot: { revision: 1, preambles: [a, b] },
+			deps: { get: () => reload.promise, update },
+			onStore: (store) => {
+				done = store.refreshInBackground();
+			},
+			onContexts: ({ appShell }) => appShell.openPreambles(undefined, 'a'),
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Beta' }));
+		const title = screen.getByRole('textbox', { name: 'Title' });
+		await fireEvent.input(title, { target: { value: 'Edited Beta' } });
+		reload.resolve({ revision: 2, preambles: [a, b] });
+		await done;
+		await tick();
+		expect(screen.getByDisplayValue('Edited Beta')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[0]).toMatchObject({
+			id: 'b',
+			expectedRevision: 2,
+			preamble: { title: 'Edited Beta', content: 'Second text' },
+		});
+	});
+
+	it('keeps a draft savable while the catalog refreshes and when only other entries change', async () => {
+		const original = globalPreamble('global', 'Global conventions', 'Use the shared defaults.');
+		const other = globalPreamble('other', 'Other', 'Other text.');
+		const refresh = Promise.withResolvers<PreamblesSnapshot>();
+		const update = vi.fn().mockResolvedValue({
 			success: true,
-			snapshot: { revision: 2, preambles: [] },
+			snapshot: { revision: 3, preambles: [{ ...original, title: 'Revised' }, other] },
 		});
 		let store!: PreamblesStore;
 		render(PreamblesSectionTestHost, {
 			snapshot: { revision: 1, preambles: [original] },
-			deps: { get, update, remove },
+			deps: { get: () => refresh.promise, update },
 			onStore: (value: PreamblesStore) => {
 				store = value;
 			},
 		});
-
+		const refreshing = store.refresh();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Global conventions' }));
 		await changeTitle();
-		const contentInput = (await sourceEditor()).contentDOM;
-		const pendingEditRefresh = store.refresh();
-		const saveButton = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
-		await waitFor(() => expect(saveButton.disabled).toBe(true));
+		const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		expect(save.disabled).toBe(false);
 
-		await fireEvent.keyDown(contentInput, { key: 's', ctrlKey: true });
-		expect(update).not.toHaveBeenCalled();
+		refresh.resolve({ revision: 2, preambles: [original, other] });
+		await refreshing;
+		expect(save.disabled).toBe(false);
+		expect(screen.queryByRole('alert')).toBeNull();
+		await fireEvent.click(save);
+		expect(update.mock.calls[0]?.[0]).toMatchObject({
+			expectedRevision: 2,
+			preamble: { title: 'Revised' },
+		});
+		await screen.findByText('Saved');
 
-		edit.resolve({ revision: 1, preambles: [original] });
-		await pendingEditRefresh;
-		await waitFor(() => expect(saveButton.disabled).toBe(false));
-		await fireEvent.click(screen.getByRole('button', { name: 'Back to preambles' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Preamble' })).toBeNull());
-
-		await choose('More actions for Global conventions', 'Remove preamble');
-		const pendingRemoveRefresh = store.refresh();
-		const removeButton = (await screen.findByRole('button', {
-			name: 'Remove preamble',
-		})) as HTMLButtonElement;
-		await waitFor(() => expect(removeButton.disabled).toBe(true));
-
-		removal.resolve({ revision: 1, preambles: [original] });
-		await pendingRemoveRefresh;
-		await waitFor(() => expect(removeButton.disabled).toBe(false));
-		await fireEvent.click(removeButton);
-		await waitFor(() =>
-			expect(screen.queryByRole('dialog', { name: 'Remove Preamble' })).toBeNull(),
-		);
-		expect(remove).toHaveBeenCalledWith({ expectedRevision: 1, id: 'global' });
+		await changeTitle();
+		store.applySnapshot({ revision: 4, preambles: [other] });
+		await screen.findByText(/changed while the editor was open/i);
+		expect(save.disabled).toBe(true);
 	});
 });
 
@@ -749,7 +1064,7 @@ describe('Python preamble editor', () => {
 	});
 
 	async function importSource(): Promise<EditorView> {
-		await fireEvent.change(screen.getByLabelText('Import .py'), {
+		await fireEvent.change(screen.getByLabelText('Import'), {
 			target: { files: [new File([source], 'shared.py', { type: 'text/x-python' })] },
 		});
 		return sourceEditor(source);
@@ -763,7 +1078,7 @@ describe('Python preamble editor', () => {
 				(body as { script: string }).script === source ? promise : preview,
 			);
 		show([], {}, 0);
-		await choose('New', 'Python');
+		await choose('New', 'Script');
 		const editor = await importSource();
 		await waitFor(() =>
 			expect(post).toHaveBeenCalledWith(
@@ -777,11 +1092,11 @@ describe('Python preamble editor', () => {
 		await screen.findByText('No problems');
 		reject(new ApiError(400, 'Obsolete error', 'PREAMBLE_VALIDATION_FAILED'));
 		await tick();
-		await fireEvent.click(screen.getByRole('tab', { name: /Preview groups/ }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'Groups' }));
 		expect(screen.getByText('Lead')).toBeTruthy();
 		expect(screen.getByText('report(body)')).toBeTruthy();
 		expect(screen.queryByText('Obsolete error')).toBeNull();
-		await fireEvent.click(screen.getByRole('tab', { name: 'Editor' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'Code' }));
 		expect(await sourceEditor(edited)).toBe(editor);
 		const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:shared');
 		let filename = '';
@@ -790,7 +1105,7 @@ describe('Python preamble editor', () => {
 		) {
 			filename = this.download;
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Export .py' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 		expect(filename).toBe('shared.py');
 		const file = url.mock.calls[0]![0] as Blob;
 		expect(file.type).toBe('text/x-python');
@@ -906,7 +1221,7 @@ describe('Python preamble editor', () => {
 		if (step === 'preview') post.mockRejectedValueOnce(error);
 		else create.mockRejectedValueOnce(error);
 		show([], { create }, 0);
-		await choose('New', 'Python');
+		await choose('New', 'Script');
 		const editor = await sourceEditor('');
 		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: draft } });
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
@@ -944,6 +1259,8 @@ describe('Python preamble editor', () => {
 			'/api/v1/preambles/preview',
 			{ script: source },
 		]);
-		await waitFor(() => expect(screen.queryByRole('heading', { name: 'Add Preamble' })).toBeNull());
+		await waitFor(() =>
+			expect(screen.queryByRole('heading', { name: 'New prompt or script' })).toBeNull(),
+		);
 	});
 });

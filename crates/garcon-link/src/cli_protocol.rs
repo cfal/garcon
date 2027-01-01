@@ -126,6 +126,17 @@ pub fn assert_cli_grants(
     use CliPermissionKey::*;
     let operation = request.operation.as_str();
     let body = request.body.as_value();
+    if matches!(
+        operation,
+        "GET /api/v1/preambles" | "POST /api/v1/preambles/expand"
+    ) && (!permissions.allows(ChatMetadata)
+        || !permissions.allows(WorkspaceRead)
+        || permissions.scope != CliTargetScope::AllExecutors)
+    {
+        return Err(denied(
+            "Enable “Chat metadata, prompts and scripts” and choose “All executors with shared search” to read the library.",
+        ));
+    }
     if request.operation.policy().management {
         return assert_cli_management(permissions);
     }
@@ -272,7 +283,15 @@ mod grants_tests {
             )
             .is_ok()
         );
+        let selection = request("GET /api/v1/chats/preambles", Value::Null);
+        assert!(assert_cli_grants(&selection, &effective).is_ok());
+        assert_eq!(
+            cli_target_check(selection.operation),
+            CliTargetCheck::Targeted
+        );
         for operation in [
+            "GET /api/v1/preambles",
+            "POST /api/v1/preambles/expand",
             "GET /api/v1/chats/snapshot",
             "POST /api/v1/chats/search-page",
             "POST /api/v1/chats/read-window",
@@ -549,6 +568,8 @@ pub const CLI_OPERATIONS: &[CliOperation] = {
         route("DELETE /api/v1/api-provider-assignments", WRITE_MANAGEMENT, Unscoped, &[]),
         route("GET /api/v1/models", READ, Targeted, &[ChatMetadata]),
         route("GET /api/v1/app/settings", READ, Unscoped, &[ChatMetadata]),
+        route("GET /api/v1/chats/preambles", READ, Targeted, &[ChatMetadata]),
+        route("POST /api/v1/preambles/expand", READ, Workspace, &[ChatMetadata, WorkspaceRead]),
         route("GET /api/v1/preambles", READ, Workspace, &[ChatMetadata, WorkspaceRead]),
         route("POST /api/v1/chats/catalog", READ, ScopedPage, &[ChatMetadata]),
         route("POST /api/v1/chats/read-window", READ, Targeted, &[Transcripts]),

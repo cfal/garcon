@@ -16,7 +16,7 @@ describe('promptRefinementErrorMessage', () => {
 			['PROMPT_REFINEMENT_UNSUPPORTED_EFFORT', 'cannot use this effort'],
 			['PROMPT_REFINEMENT_EMPTY_RESPONSE', 'returned no text'],
 			['PROMPT_REFINEMENT_OUTPUT_TOO_LONG', 'too long for this editor'],
-			['PROMPT_REFINEMENT_TOKEN_SIGNATURE_CHANGED', 'changed a snippet variable'],
+			['PROMPT_REFINEMENT_TOKEN_SIGNATURE_CHANGED', 'changed a prompt variable'],
 			['PROMPT_REFINEMENT_TIMEOUT', 'timed out'],
 			['RATE_LIMITED', 'being used too quickly'],
 		] as const;

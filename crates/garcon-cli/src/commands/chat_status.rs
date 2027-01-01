@@ -3,6 +3,7 @@ use std::io::Write;
 use garcon_contract::{
     ask_user_question_response::AskUserQuestionAnswerPayload,
     chat_id::ChatId,
+    chat_preamble_selection_contracts::ChatPreambleSelectionTargetResponse,
     chat_snapshot::{ChatSnapshotResponse, ChatSnapshotTranscript},
     chat_transient_feed::TransientFeedRow,
     chat_types::{ChatProcessingPhase, ToolUseChatMessage},
@@ -10,6 +11,7 @@ use garcon_contract::{
     queue_state::QueuePauseKind,
 };
 use serde::Serialize;
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -49,19 +51,68 @@ pub async fn run_chat_status(
                 error
             }
         })?;
+    let selection = client
+        .chat_selection(command.chat_id.as_str(), signal)
+        .await;
+    let names = status_selection(selection, signal)?;
     let text = if command.json {
-        serde_json::to_string_pretty(&snapshot)
+        serde_json::to_value(&snapshot).and_then(|mut value| {
+            value["promptsAndScripts"] = json!(names);
+            serde_json::to_string_pretty(&value)
+        })
     } else {
-        format_chat_status(&snapshot, Some(&command.connection))
+        let names = match names {
+            None => "unavailable".into(),
+            Some(names) if names.is_empty() => "none".into(),
+            Some(names) => terminal_line(&names.join(", ")),
+        };
+        format_chat_status(&snapshot, Some(&command.connection), Some(&names))
     }
     .map_err(output_error)?;
     output.result(&text).map_err(output_error)?;
     Ok(())
 }
 
+fn status_selection(
+    selection: Result<ChatPreambleSelectionTargetResponse, GarconClientError>,
+    signal: Option<&CancellationToken>,
+) -> Result<Option<Vec<String>>, GarconClientError> {
+    match selection {
+        Ok(target) => Ok(Some(selection_names(&target))),
+        Err(error)
+            if signal.is_some_and(CancellationToken::is_cancelled)
+                || error.diagnostic().exit_code == CliExitCode::Interrupted =>
+        {
+            Err(error)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+fn selection_names(target: &ChatPreambleSelectionTargetResponse) -> Vec<String> {
+    target
+        .selection
+        .ordered_preamble_ids
+        .iter()
+        .map(|id| {
+            let entry = target
+                .projection
+                .eligible_preambles
+                .iter()
+                .find(|row| row.id == *id);
+            let Some(entry) = entry else {
+                return id.clone();
+            };
+            let name = entry.alias.as_ref().unwrap_or(&entry.title);
+            format!("{name}{}", id.find(':').map_or("", |i| &id[i..]))
+        })
+        .collect()
+}
+
 pub fn format_chat_status(
     snapshot: &ChatSnapshotResponse,
     connection: Option<&CliConnectionOptions>,
+    prompts_and_scripts: Option<&str>,
 ) -> Result<String, serde_json::Error> {
     let chat = &snapshot.chat;
     let queue = &snapshot.control.queue;
@@ -109,8 +160,11 @@ pub fn format_chat_status(
                 chat.tags.join(", ")
             }
         ),
-        format!("queue: {}", queue.entries.len()),
     ]);
+    if let Some(names) = prompts_and_scripts {
+        lines.push(format!("prompts & scripts: {names}"));
+    }
+    lines.push(format!("queue: {}", queue.entries.len()));
     if let Some(entry) = &queue.steering_entry_id {
         lines.push(format!("queue steering: {entry}"));
     }
@@ -288,4 +342,17 @@ fn output_error(error: impl std::error::Error + 'static) -> CliError {
         CliExitCode::ConnectionFailure,
     )
     .with_cause(error)
+}
+
+#[test]
+fn cancelled_selection_read_propagates_the_body_error() {
+    let signal = CancellationToken::new();
+    signal.cancel();
+    let error = CliError::new(
+        CliErrorPhase::ChatStatus,
+        "Unreadable body",
+        CliExitCode::ConnectionFailure,
+    );
+    let result = status_selection(Err(error.into()), Some(&signal));
+    assert_eq!(result.unwrap_err().diagnostic().message, "Unreadable body");
 }

@@ -33,6 +33,11 @@ const EMPTY_DRAFT: ChatDraftView = Object.freeze({
 	revision: 0,
 });
 
+export function storedPreambles(value: unknown): readonly NamedPreamble[] | undefined {
+	return Array.isArray(value) && value.length &&
+		value.every(item => isPreambleId(item?.id) && typeof item.name === 'string') ? value : undefined;
+}
+
 const DRAFT_PREFIX = '\0garcon-draft:';
 
 function loadDraft(chatId: string): ChatDraftEntry {
@@ -42,10 +47,7 @@ function loadDraft(chatId: string): ChatDraftEntry {
 		const { text, preambles } = JSON.parse(raw.slice(DRAFT_PREFIX.length));
 		if (typeof text !== 'string') return new ChatDraftEntry(raw);
 		const draft = new ChatDraftEntry(text);
-		if (Array.isArray(preambles) && preambles.length &&
-			preambles.every(item => isPreambleId(item?.id) && typeof item.name === 'string')) {
-			draft.preambles = preambles;
-		}
+		draft.preambles = storedPreambles(preambles);
 		return draft;
 	} catch {
 		return new ChatDraftEntry(raw);

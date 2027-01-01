@@ -156,6 +156,7 @@ fn project_command(parsed: ParsedCommand) -> Value {
         Command::Executor(value) => return json!(value),
         Command::Browser(value) => return json!(value),
         Command::Ticket(value) => return json!(value),
+        Command::Show(value) => return json!(value),
         Command::List(value) => {
             flat = fields(json!(value));
             "list"

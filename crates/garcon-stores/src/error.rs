@@ -26,7 +26,6 @@ use crate::{
     executors::config_store::ExecutorConfigUpgradeError,
     preambles::{errors::PreambleDomainError, store::PreambleCatalogCommittedUnknownError},
     scheduled_prompts::store::ScheduledPromptDomainError,
-    snippets::{errors::SnippetDomainError, store::SnippetCatalogCommittedUnknownError},
 };
 
 pub type StoreResult<T> = Result<T, StoreError>;
@@ -86,7 +85,6 @@ macro_rules! store_error_variants {
             Ticket(TicketDomainError),
             TicketValidation(TicketValidationError),
             ChatBoard(ChatBoardDomainError),
-            Snippet(SnippetDomainError),
             Preamble(PreambleDomainError),
             ScheduledPrompt(ScheduledPromptDomainError),
             Canvas(CanvasError),
@@ -101,7 +99,6 @@ macro_rules! store_error_variants {
             TemplateExpansion(TemplateExpansionError),
             LoadChatBoards(LoadChatBoardsError),
             ChatBoardCommittedUnknown(ChatBoardCatalogCommittedUnknownError),
-            SnippetCommittedUnknown(SnippetCatalogCommittedUnknownError),
             PreambleCommittedUnknown(PreambleCatalogCommittedUnknownError),
             InvalidTime(InvalidTimeValue),
             Named(NamedError),
@@ -133,10 +130,6 @@ impl StoreError {
             .is_some()
     }
 
-    pub fn snippet_committed_unknown(&self) -> bool {
-        self.find::<SnippetCatalogCommittedUnknownError>().is_some()
-    }
-
     pub fn preamble_committed_unknown(&self) -> bool {
         self.find::<PreambleCatalogCommittedUnknownError>()
             .is_some()
@@ -153,7 +146,6 @@ impl StoreError {
             Self::Erased(error) => garcon_interface::domain_error::as_domain_error(error.as_ref()),
             Self::TicketValidation(_)
             | Self::ChatBoard(_)
-            | Self::Snippet(_)
             | Self::Preamble(_)
             | Self::ScheduledPrompt(_)
             | Self::Canvas(_)
@@ -168,7 +160,6 @@ impl StoreError {
             | Self::TemplateExpansion(_)
             | Self::LoadChatBoards(_)
             | Self::ChatBoardCommittedUnknown(_)
-            | Self::SnippetCommittedUnknown(_)
             | Self::PreambleCommittedUnknown(_)
             | Self::InvalidTime(_)
             | Self::Named(_)
@@ -205,9 +196,7 @@ impl From<&str> for StoreError {
 
 #[cfg(test)]
 mod tests {
-    use garcon_contract::{
-        error_codes::ErrorCode, preambles::PreambleErrorCode, snippets::SnippetErrorCode,
-    };
+    use garcon_contract::{error_codes::ErrorCode, preambles::PreambleErrorCode};
     use garcon_interface::{
         diagnostics::error_metadata,
         errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
@@ -264,11 +253,6 @@ mod tests {
             })
             .or_else(|| {
                 error
-                    .downcast_ref::<SnippetDomainError>()
-                    .map(|error| error.status)
-            })
-            .or_else(|| {
-                error
                     .downcast_ref::<PreambleDomainError>()
                     .map(|error| error.status)
             })
@@ -302,11 +286,6 @@ mod tests {
                 "ChatBoardCommittedUnknown",
                 || ChatBoardCatalogCommittedUnknownError(Box::new(io_failure())).into(),
                 StoreError::chat_board_committed_unknown,
-            ),
-            (
-                "SnippetCommittedUnknown",
-                || SnippetCatalogCommittedUnknownError(Box::new(io_failure())).into(),
-                StoreError::snippet_committed_unknown,
             ),
             (
                 "PreambleCommittedUnknown",
@@ -367,12 +346,6 @@ mod tests {
                 ),
             ),
             (
-                "Snippet",
-                SnippetDomainError::new(SnippetErrorCode::VALIDATION_FAILED, "Invalid", 400).into(),
-                |error| error.is::<SnippetDomainError>(),
-                ("Error", None, Some(400)),
-            ),
-            (
                 "Preamble",
                 PreambleDomainError::new(PreambleErrorCode::VALIDATION_FAILED, "Invalid", 400)
                     .into(),
@@ -429,12 +402,6 @@ mod tests {
                 "ChatBoardCommittedUnknown",
                 ChatBoardCatalogCommittedUnknownError(Box::new(io_failure())).into(),
                 |error| error.is::<ChatBoardCatalogCommittedUnknownError>(),
-                ("Error", None, None),
-            ),
-            (
-                "SnippetCommittedUnknown",
-                SnippetCatalogCommittedUnknownError(Box::new(io_failure())).into(),
-                |error| error.is::<SnippetCatalogCommittedUnknownError>(),
                 ("Error", None, None),
             ),
             (

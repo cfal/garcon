@@ -31,7 +31,6 @@ const COLOR_CLASSES: Record<TagColorVariant, string> = {
 };
 
 export const SCRIPT_TAG_CLASSES = COLOR_CLASSES.teal;
-export const TEXT_PREAMBLE_TAG_CLASSES = COLOR_CLASSES.blue;
 
 function hashTag(tag: string): number {
 	let sum = 0;

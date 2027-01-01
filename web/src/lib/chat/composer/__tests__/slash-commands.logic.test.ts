@@ -116,7 +116,6 @@ describe('BUILTIN_SLASH_COMMANDS', () => {
 		const rename = BUILTIN_SLASH_COMMANDS.find((command) => command.name === 'rename');
 		const move = BUILTIN_SLASH_COMMANDS.filter((command) => command.name === 'move');
 		const tag = BUILTIN_SLASH_COMMANDS.filter((command) => command.name === 'tag');
-		const snippet = BUILTIN_SLASH_COMMANDS.find((command) => command.name === 'snippet');
 		const snippetShort = BUILTIN_SLASH_COMMANDS.find((command) => command.name === 's');
 		expect(compact).toBeDefined();
 		expect(compact?.source).toBe('command');
@@ -139,8 +138,7 @@ describe('BUILTIN_SLASH_COMMANDS', () => {
 		expect(BUILTIN_SLASH_COMMANDS.some((command) => command.name.startsWith('move-to-'))).toBe(
 			false,
 		);
-		expect(snippet?.source).toBe('command');
-		expect(snippet?.description).toBeTruthy();
+		expect(BUILTIN_SLASH_COMMANDS.some((command) => command.name === 'snippet')).toBe(false);
 		expect(snippetShort?.source).toBe('command');
 		expect(snippetShort?.description).toBeTruthy();
 		expect(BUILTIN_SLASH_COMMANDS.some((command) => command.name === 'snippets')).toBe(false);
@@ -216,9 +214,33 @@ describe('parseTagCommand', () => {
 });
 
 describe('parseSnippetCommand', () => {
-	it('parses every supported spelling with a short name', () => {
-		for (const command of ['/snippet', '/s']) {
-			expect(parseSnippetCommand(`${command} review`)).toEqual({
+	it('parses only /s with an alias', () => {
+		expect(parseSnippetCommand('/s review')).toEqual({
+			kind: 'valid',
+			shortName: 'review',
+			arguments: { type: 'default' },
+		});
+		expect(parseSnippetCommand('/S REVIEW')).toEqual({
+			kind: 'valid',
+			shortName: 'REVIEW',
+			arguments: { type: 'default' },
+		});
+	});
+
+	it('treats omitted or whitespace-only arguments as default and trims surrounding spaces from words', () => {
+		expect(parseSnippetCommand('/s review')).toEqual({
+			kind: 'valid',
+			shortName: 'review',
+			arguments: { type: 'default' },
+		});
+		for (const input of [
+			'/s review ',
+			'/s review\t',
+			'/s review\n',
+			'/s review\r\n',
+			'/s review   ',
+		]) {
+			expect(parseSnippetCommand(input)).toEqual({
 				kind: 'valid',
 				shortName: 'review',
 				arguments: { type: 'default' },
@@ -226,23 +248,8 @@ describe('parseSnippetCommand', () => {
 		}
 	});
 
-	it('distinguishes omitted arguments from an explicit empty value', () => {
-		expect(parseSnippetCommand('/s review')).toEqual({
-			kind: 'valid',
-			shortName: 'review',
-			arguments: { type: 'default' },
-		});
-		for (const input of ['/s review ', '/s review\t', '/s review\n', '/s review\r\n']) {
-			expect(parseSnippetCommand(input)).toEqual({
-				kind: 'valid',
-				shortName: 'review',
-				arguments: { type: 'value', value: '' },
-			});
-		}
-	});
-
-	it('preserves raw explicit arguments after exactly one separator', () => {
-		expect(parseSnippetCommand('/snippet review API  boundaries\nthen concurrency')).toEqual({
+	it('keeps words after the alias as typed value arguments', () => {
+		expect(parseSnippetCommand('/s review API  boundaries\nthen concurrency')).toEqual({
 			kind: 'valid',
 			shortName: 'review',
 			arguments: { type: 'value', value: 'API  boundaries\nthen concurrency' },
@@ -252,19 +259,14 @@ describe('parseSnippetCommand', () => {
 			shortName: 'review',
 			arguments: { type: 'value', value: 'first\r\nsecond' },
 		});
-		expect(parseSnippetCommand('/snippet review   indented\n')).toEqual({
+		expect(parseSnippetCommand('/s review   indented')).toEqual({
 			kind: 'valid',
 			shortName: 'review',
-			arguments: { type: 'value', value: '  indented\n' },
-		});
-		expect(parseSnippetCommand('/snippet review\r\nsecond')).toEqual({
-			kind: 'valid',
-			shortName: 'review',
-			arguments: { type: 'value', value: 'second' },
+			arguments: { type: 'value', value: 'indented' },
 		});
 	});
 
-	it('rejects a missing name and keeps typed tokens without stripping prefixes', () => {
+	it('rejects a missing name and keeps typed tokens', () => {
 		expect(parseSnippetCommand('/s')).toEqual({ kind: 'invalid' });
 		expect(parseSnippetCommand('/s Script: Garcon-Amp')).toEqual({
 			kind: 'valid',
@@ -278,12 +280,14 @@ describe('parseSnippetCommand', () => {
 		});
 	});
 
-	it('does not claim similar or non-leading commands', () => {
+	it('no longer claims /snippet or similar or non-leading commands', () => {
+		expect(parseSnippetCommand('/snippet review')).toEqual({ kind: 'not-command' });
+		expect(parseSnippetCommand('/snippet review extra')).toEqual({ kind: 'not-command' });
 		expect(parseSnippetCommand('/snippets review')).toEqual({ kind: 'not-command' });
 		expect(parseSnippetCommand('/snippeting review')).toEqual({ kind: 'not-command' });
 		expect(parseSnippetCommand('/ss review')).toEqual({ kind: 'not-command' });
-		expect(parseSnippetCommand('please /snippet review')).toEqual({ kind: 'not-command' });
-		expect(parseSnippetCommand(' /snippet review')).toEqual({ kind: 'not-command' });
+		expect(parseSnippetCommand('please /s review')).toEqual({ kind: 'not-command' });
+		expect(parseSnippetCommand(' /s review')).toEqual({ kind: 'not-command' });
 	});
 });
 

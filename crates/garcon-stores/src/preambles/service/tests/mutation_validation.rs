@@ -9,8 +9,6 @@ use garcon_contract::preambles::{PREAMBLE_MAX_COUNT, PREAMBLE_PATH_RULE_MAX_COUN
 use garcon_js::ManualClock;
 use tokio::task::LocalSet;
 
-use crate::snippets::store::SnippetStore;
-
 use super::*;
 use crate::preambles::matching::applicable_preambles;
 
@@ -127,12 +125,10 @@ impl Fixture {
         let store = PreambleStore::open_with_writer(dir, writer.clone())
             .await
             .unwrap();
-        let snippets = SnippetStore::open(dir).await.unwrap();
         let events = Rc::new(RefCell::new(Vec::new()));
         let clock = Rc::new(ManualClock::new(1_735_776_000_000));
         let service = Rc::new(PreambleService {
             store: store.clone(),
-            short_names: Rc::new(SnippetShortNameCoordinator::new(snippets, store)),
             inspect_project,
             retain: Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))),
             clock: clock.clone(),

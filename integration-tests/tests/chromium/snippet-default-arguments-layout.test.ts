@@ -1,7 +1,7 @@
+import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { openComposerSnippets } from '../../support/composer-actions.js';
 import { describe, expect, test } from 'bun:test';
 import type { CDPSession, Locator, Page } from 'playwright';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 interface ViewportScenario {
@@ -55,23 +55,18 @@ async function openSnippetPalette(page: Page, newChat: Locator): Promise<Locator
     await directoryBrowser.waitFor({ state: 'detached' });
   }
   await openComposerSnippets(page, newChat);
-  const palette = page.getByRole('dialog', { name: 'Insert Snippet' });
+  const palette = page.getByRole('dialog', { name: 'Add to message' });
   await palette.waitFor();
   return palette;
 }
 
-async function dialogLayout(dialog: Locator, fieldName: string) {
-  return dialog.evaluate((element, accessibleFieldName) => {
-    const root = element as HTMLElement;
-    const header = root.querySelector<HTMLElement>('[data-slot="dialog-header"]');
-    const footer = root.querySelector<HTMLElement>('[data-slot="dialog-footer"]');
-    const body = root.querySelector<HTMLElement>('.overflow-y-auto');
-    const field = [...root.querySelectorAll<HTMLElement>('input, textarea')].find(
-      (candidate) =>
-        candidate.getAttribute('aria-label') === accessibleFieldName ||
-        ((candidate instanceof HTMLTextAreaElement || candidate instanceof HTMLInputElement) &&
-          candidate.labels?.[0]?.textContent?.trim() === accessibleFieldName),
-    );
+async function dialogLayout(dialog: Locator, step: 'list' | 'arguments') {
+  return dialog.evaluate((root, mode) => {
+    const header = root.querySelector('[data-slot="dialog-header"]');
+    const list = mode === 'list';
+    const body = root.querySelector(list ? '[role="listbox"]' : 'form > .overflow-y-auto');
+    const field = root.querySelector(list ? 'input[type="search"]' : 'textarea');
+    const footer = root.querySelector(list ? ':scope > div:last-of-type' : 'form > div:last-child');
     if (!header || !footer || !body || !field) throw new Error('Missing dialog layout element.');
     const rect = root.getBoundingClientRect();
     const headerRect = header.getBoundingClientRect();
@@ -91,14 +86,12 @@ async function dialogLayout(dialog: Locator, fieldName: string) {
       bodyBottom: bodyRect.bottom,
       footerTop: footerRect.top,
       footerBottom: footerRect.bottom,
-      bodyClientHeight: body.clientHeight,
-      bodyScrollHeight: body.scrollHeight,
       bodyOverflowY: getComputedStyle(body).overflowY,
       dialogOverflow: getComputedStyle(root).overflow,
       fieldFontSize: getComputedStyle(field).fontSize,
       documentOverflow: document.documentElement.scrollWidth - innerWidth,
     };
-  }, fieldName);
+  }, step);
 }
 
 function expectContainedLayout(
@@ -118,22 +111,13 @@ function expectContainedLayout(
 }
 
 describe('snippet default argument layouts', () => {
-  test('keeps management and review dialogs usable across desktop and mobile', async () => {
+  test('keeps the argument editor usable across desktop and mobile', async () => {
     await withChromiumFixture('snippet-default-arguments-layout', async (fixture, markPhase) => {
       const savedDefault = Array.from(
         { length: 8 },
-        (_, index) => `default line ${String(index + 1)}`,
+        (_, index) => `default line ${String(index + 1)} $&`,
       ).join('\n');
-      const snapshot = await fixture.integration.client.get<SnippetsSnapshot>('/api/v1/snippets');
-      await fixture.integration.client.post<SnippetsMutationResponse>('/api/v1/snippets', {
-        expectedRevision: snapshot.revision,
-        snippet: {
-          shortName: 'review',
-          template: 'Review {{arguments}} in {{project_path}}',
-          defaultArguments: savedDefault,
-        },
-      });
-
+      await addLibraryPrompt(fixture.integration.client, 'review', 'Review {{arguments}} in {{project_path}}', savedDefault);
       const cdp = await fixture.context.newCDPSession(fixture.page);
       for (const scenario of scenarios) {
         markPhase(`checking ${scenario.name} snippet dialogs`);
@@ -145,71 +129,12 @@ describe('snippet default argument layouts', () => {
         const newChat = await openNewChat(fixture.page, fixture.integration.dirs.project);
 
         const palette = await openSnippetPalette(fixture.page, newChat);
-        await palette.getByRole('button', { name: 'Edit snippets' }).click();
-        const manager = fixture.page.getByRole('dialog', { name: 'Snippets' });
-        await manager.waitFor();
-        const rowLayout = await manager
-          .locator('article')
-          .filter({ hasText: 'review' })
-          .evaluate((element) => {
-            const row = element as HTMLElement;
-            const actions = [...row.querySelectorAll<HTMLButtonElement>('button')].map((button) => {
-              const rect = button.getBoundingClientRect();
-              return { width: rect.width, height: rect.height };
-            });
-            const summary = [...row.querySelectorAll<HTMLElement>('p')].find((paragraph) =>
-              paragraph.textContent?.startsWith('Default:'),
-            );
-            return {
-              overflow: row.scrollWidth - row.clientWidth,
-              summaryLines: summary
-                ? Math.round(
-                    summary.getBoundingClientRect().height /
-                      Number.parseFloat(getComputedStyle(summary).lineHeight),
-                  )
-                : 0,
-              actions,
-            };
-          });
-        expect(rowLayout.overflow).toBeLessThanOrEqual(1);
-        expect(rowLayout.summaryLines).toBe(1);
-        expect(rowLayout.actions).toEqual([
-          { width: 32, height: 32 },
-          { width: 32, height: 32 },
-        ]);
-        const add = manager.getByRole('button', { name: 'Add snippet' });
-        expect(await add.isEnabled()).toBe(true);
-        await add.click();
-
-        const form = fixture.page.getByRole('dialog', { name: 'Add Snippet' });
-        await form.waitFor();
-        await form.getByRole('textbox', { name: 'Alias' }).fill('layout_test');
-        await form
-          .getByRole('textbox', { name: 'Snippet text' })
-          .fill(Array.from({ length: 20 }, () => 'Review {{arguments}}').join('\n'));
-        await form
-          .getByRole('textbox', { name: 'Default arguments (optional)' })
-          .fill(Array.from({ length: 12 }, () => 'staged changes').join('\n'));
-        const formLayout = await dialogLayout(form, 'Default arguments (optional)');
-        expectContainedLayout(formLayout, scenario);
-        expect(formLayout.fieldFontSize).toBe(scenario.touch ? '16px' : '14px');
-        if (scenario.touch) {
-          expect(formLayout.rect.width).toBeGreaterThanOrEqual(scenario.width - 1);
-          expect(formLayout.rect.height).toBeGreaterThanOrEqual(scenario.height - 1);
-        } else {
-          expect(formLayout.rect.width).toBeLessThanOrEqual(672);
-          expect(formLayout.rect.height).toBeLessThanOrEqual(672);
-        }
-        if (scenario.name === 'mobile landscape') {
-          expect(formLayout.bodyScrollHeight).toBeGreaterThan(formLayout.bodyClientHeight);
-        }
-        await form.getByRole('button', { name: 'Cancel' }).click();
-        await manager.getByRole('button', { name: 'Close' }).click();
-
-        const reopenedPalette = await openSnippetPalette(fixture.page, newChat);
-        await reopenedPalette.getByRole('option', { name: /^review/ }).click();
+        const listLayout = await dialogLayout(palette, 'list');
+        expectContainedLayout(listLayout, scenario);
+        expect(listLayout.fieldFontSize).toBe(scenario.touch ? '16px' : '14px');
+        await palette.getByRole('option', { name: /^(?:Prompt|Script) review/ }).click();
         const argumentsDialog = fixture.page.getByRole('dialog', {
-          name: 'Arguments for /snippet review',
+          name: 'review',
         });
         await argumentsDialog.waitFor();
         await fixture.page.waitForFunction((expected) => {
@@ -223,13 +148,16 @@ describe('snippet default argument layouts', () => {
             field.selectionEnd === expected.length
           );
         }, savedDefault);
-        const argumentsLayout = await dialogLayout(argumentsDialog, 'Arguments');
+        expect(await argumentsDialog.locator('[data-slot="composer-arguments-preview"]').textContent()).toBe(
+          `Review ${savedDefault} in {{project_path}}`,
+        );
+        const argumentsLayout = await dialogLayout(argumentsDialog, 'arguments');
         expectContainedLayout(argumentsLayout, scenario);
         expect(argumentsLayout.fieldFontSize).toBe(scenario.touch ? '16px' : '14px');
         expect(argumentsLayout.rect.width).toBeLessThanOrEqual(
           Math.min(512, scenario.width - (scenario.touch ? 8 : 0)) + 1,
         );
-        await argumentsDialog.getByRole('button', { name: 'Cancel' }).click();
+        await argumentsDialog.getByRole('button', { name: 'Close' }).click();
       }
       fixture.assertNoBrowserErrors();
     });

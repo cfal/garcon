@@ -46,6 +46,7 @@ async function renderController(
 	executorSnapshots: readonly ExecutorSnapshot[] = [localExecutor],
 	snapshot = makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 	getWsLastConnectedAt?: () => number | null,
+	onStartChat?: ConstructorParameters<typeof NewChatFormController>[0]['onStartChat'],
 ): Promise<{
 	controller: NewChatFormController;
 	executors: ExecutorsStore;
@@ -59,6 +60,7 @@ async function renderController(
 	let controller!: NewChatFormController;
 	const view = render(NewChatFormControllerTestHost, {
 		getWsLastConnectedAt,
+		onStartChat,
 		catalog,
 		executors,
 		remoteSettings,
@@ -333,4 +335,152 @@ describe('NewChatFormController', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(warnings).not.toHaveBeenCalled();
 	});
+
+	it('keeps draft scripts when switching to an executor without scripts and back', async () => {
+		const catalog = new ModelCatalogStore();
+		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const { controller } = await renderController(catalog, [localExecutor, remoteExecutor]);
+		const scriptId = '00000000-0000-4000-8000-0000000000b1';
+		controller.form.projectPath = '/workspace/project';
+		controller.form.validationStatus = 'valid';
+		controller.composer.draftScripts = [{ id: scriptId, name: 'release-notes' }];
+		await tick();
+		expect(controller.composer.attachedScripts).toHaveLength(1);
+
+		controller.form.executorId = remoteExecutor.id;
+		controller.form.projectPath = '/worker/project';
+		await tick();
+		expect(controller.composer.attachedScripts).toEqual([]);
+		expect(controller.composer.mergeDraftScriptIds([])).toEqual([]);
+		expect(controller.composer.draftScripts).toHaveLength(1);
+
+		controller.form.executorId = 'local';
+		controller.form.projectPath = '/workspace/project';
+		await tick();
+		expect(controller.composer.attachedScripts.map((item) => item.id)).toEqual([scriptId]);
+	});
+
+	it('allows /s via submit and Send while preview loads and holds only chat start', async () => {
+		const catalog = new ModelCatalogStore();
+		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const onStartChat = vi.fn();
+		const { controller } = await renderController(
+			catalog, [localExecutor, remoteExecutor], undefined, undefined, onStartChat,
+		);
+		controller.form.projectPath = '/workspace/project';
+		controller.form.validationStatus = 'valid';
+		controller.form.firstMessage = '/s review login';
+		controller.composer.draftScripts = [
+			{ id: '00000000-0000-4000-8000-0000000000b1', name: 'release-notes' },
+		];
+		controller.form.preambles.choice = { mode: 'defaults' };
+		controller.form.preambles.preview = null;
+		controller.form.preambles.previewLoading = true;
+		const expandCommand = vi.spyOn(controller.composer, 'expandCommand').mockImplementation(async () => {});
+		await waitFor(() => expect(controller.form.canSubmit).toBe(true));
+		await tick();
+
+		expect(controller.scriptPreviewPendingStart).toBe(true);
+		expect(controller.sendEnabled).toBe(true);
+		controller.submit();
+		expect(expandCommand).toHaveBeenCalledTimes(1);
+		expect(onStartChat).not.toHaveBeenCalled();
+
+		controller.form.firstMessage = 'Normal chat start';
+		expect(controller.sendEnabled).toBe(false);
+		controller.submit();
+		expect(onStartChat).not.toHaveBeenCalled();
+	});
+
+	it('returns unknown selectionCount while defaults load or failed preview so This chat shows …', async () => {
+		const catalog = new ModelCatalogStore();
+		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const { controller } = await renderController(catalog);
+		controller.form.projectPath = '/workspace/project';
+		controller.form.validationStatus = 'valid';
+		controller.form.preambles.choice = { mode: 'defaults' };
+		controller.form.preambles.preview = null;
+		controller.form.preambles.previewLoading = true;
+		expect(controller.composer.selectionCount).toBeUndefined();
+		controller.form.preambles.previewLoading = false;
+		controller.form.preambles.previewError = 'Offline';
+		expect(controller.composer.selectionCount).toBeUndefined();
+		controller.form.preambles.preview = {
+			catalogRevision: 1,
+			eligiblePreambles: [{ id: '00000000-0000-4000-8000-0000000000d1', title: 'House rules' }],
+			unavailable: [],
+		};
+		expect(controller.composer.selectionCount).toBe(1);
+	});
+
+	it('waits for the form automatic preview with scripts and never starts twice on double submit', async () => {
+		const catalog = new ModelCatalogStore();
+		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const onStartChat = vi.fn();
+		const { controller } = await renderController(
+			catalog, [localExecutor, remoteExecutor], undefined, undefined, onStartChat,
+		);
+		const scriptId = '00000000-0000-4000-8000-0000000000b1';
+		controller.form.projectPath = '/workspace/project';
+		controller.form.validationStatus = 'valid';
+		controller.form.firstMessage = 'Ship it';
+		controller.composer.draftScripts = [{ id: scriptId, name: 'release-notes' }];
+		controller.form.preambles.choice = { mode: 'defaults' };
+		controller.form.preambles.preview = null;
+		controller.form.preambles.previewLoading = true;
+		await waitFor(() => expect(controller.form.canSubmit).toBe(true));
+		await tick();
+
+		expect(controller.composer.attachedScripts).toHaveLength(1);
+		expect(controller.scriptPreviewPendingStart).toBe(true);
+		controller.submit();
+		controller.submit();
+		expect(onStartChat).not.toHaveBeenCalled();
+
+		controller.form.preambles.preview = {
+			catalogRevision: 1, eligiblePreambles: [], unavailable: [],
+		};
+		controller.form.preambles.previewLoading = false;
+		await tick();
+		expect(controller.scriptPreviewPendingStart).toBe(false);
+
+		controller.submit();
+		controller.submit();
+		expect(onStartChat).toHaveBeenCalledTimes(1);
+		const config = onStartChat.mock.calls[0][0] as { orderedPreambleIds?: string[] };
+		expect(config.orderedPreambleIds).toContain(scriptId);
+	});
+
+	it('keeps Start usable after a failed automatic preview and loads it again on submit', async () => {
+		const catalog = new ModelCatalogStore();
+		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const onStartChat = vi.fn();
+		const { controller } = await renderController(
+			catalog, [localExecutor, remoteExecutor], undefined, undefined, onStartChat,
+		);
+		controller.form.projectPath = '/workspace/project';
+		controller.form.validationStatus = 'valid';
+		controller.form.firstMessage = 'Ship it';
+		controller.composer.draftScripts = [
+			{ id: '00000000-0000-4000-8000-0000000000b1', name: 'release-notes' },
+		];
+		controller.form.preambles.choice = { mode: 'defaults' };
+		controller.form.preambles.preview = null;
+		controller.form.preambles.previewLoading = false;
+		controller.form.preambles.previewError = 'Preview offline';
+		await waitFor(() => expect(controller.form.canSubmit).toBe(true));
+		await tick();
+
+		const reload = vi.spyOn(controller.form.preambles, 'refreshPreview').mockResolvedValue();
+		expect(controller.scriptPreviewPendingStart).toBe(false);
+		controller.submit();
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(onStartChat).not.toHaveBeenCalled();
+	});
+
 });

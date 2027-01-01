@@ -46,7 +46,7 @@ Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. M
 | Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
 | Privileged | Ask before answering requests in other chats and allow the other actions |
 
-Each rule is **Allow**, **Ask** or **Deny**. **Allow** normally runs at once. Changing preamble data still requires approval unless the agent runs its own tools in Bypass Permissions. Direct API chats always need approval for these changes. **Ask** pauses for your decision in the chat. **Deny** is final.
+Each rule is **Allow**, **Ask** or **Deny**. **Allow** normally runs at once. Changing script data still requires approval unless the agent runs its own tools in Bypass Permissions. Direct API chats always need approval for these changes. **Ask** pauses for your decision in the chat. **Deny** is final.
 
 `run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Watching or reading a turn with `watch_turns` or `get_turn` requires `read_chats` even for a direct child.
 

@@ -19,7 +19,7 @@ Trình cài liên kết các kỹ năng vào `~/.claude/skills`, `~/.codex/skill
 
 Chạy `./unlink.sh` từ bản checkout để chỉ xóa các liên kết mềm trỏ ngược về checkout đó. Cài trên bộ điều khiển không cài kỹ năng trên các trình thực thi từ xa; hãy lặp lại bước thiết lập ở nơi tác nhân thực sự chạy.
 
-Garcon kèm theo các chỉ dẫn mở đầu `Script:` cho Captain, các chuyên gia Amp, tác nhân độc lập, tác vụ được ủy quyền, tin nhắn, lịch chạy, ticket, nhóm được quản lý và quy trình. Với công việc bên trong một cuộc trò chuyện Garcon, nên chọn [chỉ dẫn mở đầu](/vi/preambles/#shipped-preambles) tương ứng; nó không cần cài gói kỹ năng đi kèm. Dùng gói này cho các quy trình dựa trên CLI và cho các kỹ năng mà Garcon chưa cung cấp dưới dạng chỉ dẫn mở đầu.
+Garcon kèm theo các script cho Captain, các chuyên gia Amp, tác nhân độc lập, tác vụ được ủy quyền, tin nhắn, lịch chạy, ticket, nhóm được quản lý và quy trình. Với công việc bên trong một cuộc trò chuyện Garcon, nên chọn [prompt hoặc script](/vi/prompts-and-scripts/) tương ứng; nó không cần cài gói kỹ năng đi kèm. Dùng gói này cho các quy trình dựa trên CLI và cho các kỹ năng mà Garcon chưa cung cấp dưới dạng prompt và script.
 
 ## Chọn một quy trình {#choose-a-workflow}
 
@@ -41,8 +41,8 @@ Kiểm tra [quy tắc Script và quyền CLI của trình thực thi](/vi/permis
 
 Các kỹ năng dùng giá trị chính xác từ danh mục hiện tại và trả về cuộc trò chuyện, tin nhắn hoặc kết quả hiển thị. Chúng không cấp chế độ bỏ qua kiểm tra quyền, không đồng bộ tệp và không bảo đảm công việc thành công. Hãy kiểm tra từng kết quả và diff thực tế.
 
-## Kỹ năng so với chỉ dẫn mở đầu {#skills-versus-preambles}
+## Kỹ năng so với prompt và script {#skills-versus-prompts-and-scripts}
 
-[Chỉ dẫn mở đầu](/vi/preambles/) có thể cung cấp chỉ dẫn hoặc hàm Python cho một cuộc trò chuyện. Một kỹ năng còn có thể đòi hỏi tệp cục bộ hoặc trình khởi chạy trên trình thực thi.
+[Prompt và script](/vi/prompts-and-scripts/) có thể cung cấp chỉ dẫn hoặc hàm Python cho một cuộc trò chuyện. Một kỹ năng còn có thể đòi hỏi tệp cục bộ hoặc trình khởi chạy trên trình thực thi.
 
 Hãy đối chiếu kỹ năng đã cài với các [điều khiển lệnh tác nhân](/vi/agent-commands/) hiện tại trước khi dùng các ví dụ XML cũ.

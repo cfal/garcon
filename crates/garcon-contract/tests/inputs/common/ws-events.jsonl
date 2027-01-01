@@ -108,8 +108,6 @@
 {"fn":"parseServerWsMessage","args":[{"type":"scheduled-prompts-invalidated","reason":"log-appended"}]}
 {"fn":"parseServerWsMessage","args":[{"type":"scheduled-prompts-invalidated","reason":"updated"}]}
 {"fn":"parseServerWsMessage","args":[{"type":"scheduled-prompts-invalidated","reason":"renamed"}]}
-{"fn":"parseServerWsMessage","args":[{"type":"snippets-invalidated","reason":"removed"}]}
-{"fn":"parseServerWsMessage","args":[{"type":"snippets-invalidated","reason":"reordered"}]}
 {"fn":"parseServerWsMessage","args":[{"type":"preambles-invalidated","reason":"reordered"}]}
 {"fn":"parseServerWsMessage","args":[{"type":"preambles-invalidated","reason":"renamed"}]}
 {"fn":"parseServerWsMessage","args":[{"type":"chat-preambles-invalidated","chatId":"1000000000000001","revision":42}]}

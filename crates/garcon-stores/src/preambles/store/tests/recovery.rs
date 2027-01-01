@@ -21,7 +21,7 @@ async fn missing_text_is_isolated_reserved_and_repairable() {
         let wire = json!(store.snapshot());
         assert!(wire["textErrors"][LOCAL].is_string());
         assert_eq!(wire["preambles"][0]["enabled"], true);
-        assert!(store.get_by_snippet_short_name("example").is_some());
+        assert!(store.resolve_reference("example").is_some());
         store
             .reorder(vec![REMOTE.into(), LOCAL.into()], 2, no_references())
             .await

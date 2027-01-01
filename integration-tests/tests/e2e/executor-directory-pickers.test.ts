@@ -36,11 +36,11 @@ test('scheduled chat and preamble directory pickers browse the selected worker',
     await fixture.page.waitForFunction(() => document.querySelector('#scheduled-project-path') === null);
 
     await app.clickButton('More actions');
-    await app.clickMenuItem('Preambles');
+    await app.clickMenuItem('Prompts & scripts');
     await newMarkdownPreamble(fixture, app, 'Synthetic worker rules', 'Synthetic worker instructions');
     await openPreambleSettings(fixture);
     await fixture.page.$$eval('input[type="radio"][name="preamble-scope"]', elements => (elements[1] as HTMLInputElement).click());
-    await app.clickButton('Add project path');
+    await app.clickButton('Add folder');
     await fixture.page.$eval('[data-slot="directory-browser-dismiss"]', element => (element as HTMLElement).click());
     await selectExecutor(fixture.page, '[role="dialog"] [data-executor-picker]', 'Integration worker');
     await app.fill('input[aria-label="Project path"]', executionDirs.project);

@@ -645,7 +645,7 @@ test('installed Amp watches, replays ended turns and deletes specialists with in
   await withIntegrationFixture('script-amp', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const snapshot = await client.get<PreamblesSnapshot>(catalog);
-    const amp = snapshot.preambles.find(entry => entry.title === 'Script: garcon-amp');
+    const amp = snapshot.preambles.find(entry => entry.title === 'garcon-amp');
     if (!amp) throw new Error('Missing built-in Amp preamble');
     const parent = fixture.newChatId();
     const run = directScriptRunner(fixture, parent, 'amp', [amp.id]);

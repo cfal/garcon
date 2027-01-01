@@ -36,7 +36,7 @@ use garcon_contract::{
         canonical_transcript_entry_optional_categories, is_transcript_entry_optional_category,
     },
 };
-use garcon_js::trim;
+use garcon_js::{path::native, trim};
 use serde_json::json;
 
 use crate::{
@@ -85,6 +85,7 @@ pub enum Command {
     Browser(BrowserCliCommand),
     Ticket(TicketCliCommand),
     List(ListCliCommand),
+    Show(crate::commands::library::Show),
     Chats(ChatsCliCommand),
     Search(SearchCliCommand),
     Read(ReadCliCommand),
@@ -126,6 +127,8 @@ pub struct ParsedCommand {
 }
 
 const STRINGS: &[&str] = &[
+    "arguments",
+    "chat",
     "definition",
     "config-dir",
     "runtime",
@@ -158,6 +161,7 @@ const STRINGS: &[&str] = &[
     "answers",
 ];
 const BOOLEANS: &[&str] = &[
+    "expand",
     "force",
     "allow-steer",
     "allow-handoff-fork",
@@ -285,6 +289,32 @@ pub fn parse_cli_args(
         )?),
         "ticket" => Command::Ticket(parse_ticket_cli_command(&parsed, connection.clone(), cwd)?),
         "browser" => Command::Browser(parse_browser_cli_command(&parsed, connection.clone(), cwd)?),
+        "show" => {
+            reject_except(
+                &parsed,
+                verb,
+                &["expand", "arguments", "chat", "cwd", "json"],
+            )?;
+            let [name] = args else {
+                return Err(argument_error("show requires an alias or UUID"));
+            };
+            let chat = nonempty(&parsed, "chat")?
+                .map(|id| control_chat_id(id, verb))
+                .transpose()?;
+            let project = parsed.text("cwd");
+            require(
+                chat.is_none() || project.is_none(),
+                "--chat and --cwd cannot be combined",
+            )?;
+            Command::Show(crate::commands::library::Show {
+                name: (*name).into(),
+                json,
+                expand: parsed.flag("expand"),
+                arguments: parsed.text("arguments").map(str::to_owned),
+                chat,
+                cwd: project.map(|path| native::resolve(cwd, &[path])),
+            })
+        }
         "list" => parse_list(
             &parsed,
             connection.clone(),
@@ -563,14 +593,14 @@ fn parse_list(
         &["agent", "provider", "endpoint", "executor", "json"],
     )?;
     require(
-        resource != "preambles" || executor.is_none(),
-        "--executor cannot be used with list preambles",
+        !matches!(resource, "prompts" | "scripts") || executor.is_none(),
+        "--executor cannot be used with list prompts or list scripts",
     )?;
     require(
         endpoint.is_none() || provider.is_some(),
         "--endpoint requires --provider",
     )?;
-    if matches!(resource, "agents" | "preambles") {
+    if matches!(resource, "agents" | "prompts" | "scripts") {
         for (flag, value) in [
             ("agent", agent),
             ("provider", provider),

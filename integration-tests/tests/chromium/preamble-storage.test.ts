@@ -87,20 +87,20 @@ for (const viewport of viewports) {
       markPhase('opening the stored data from both places');
       const { dialog: manager } = await openPreambles(page, integration.garcon.baseUrl);
       await manager.getByRole('button', { name: 'Edit Team' }).waitFor();
-      const row = manager.locator('[data-slot="preamble-row"]').filter({ hasText: 'Team' });
+      const row = manager.locator('[data-slot="preamble-row"]').filter({ has: page.getByRole('button', { name: 'Edit Team', exact: true }) });
       await expectFits(row, viewport.width);
       await manager.getByRole('button', { name: 'More actions for Notes' }).click();
-      await page.getByRole('menuitem', { name: 'Move up' }).waitFor();
-      expect(await page.getByRole('menuitem', { name: 'Stored data' }).count()).toBe(0);
+      await page.getByRole('menuitem', { name: 'Delete Notes' }).waitFor();
+      expect(await page.getByRole('menuitem', { name: 'Script data' }).count()).toBe(0);
       await page.keyboard.press('Escape');
       await manager.getByRole('button', { name: 'Edit Team' }).click();
-      const form = page.getByRole('dialog', { name: 'Edit Preamble', exact: true });
+      const form = page.getByRole('dialog', { name: 'Edit prompt or script', exact: true });
       const storage = form;
-      await form.getByRole('tab', { name: viewport.touch ? 'Data' : 'Stored data', exact: true }).click();
+      await form.getByRole('tab', { name: 'Data', exact: true }).click();
       await storage.getByText('origin', { exact: true }).waitFor();
-      await form.getByRole('button', { name: 'Back to preambles' }).click();
+      await form.getByRole('button', { name: 'Back to prompts and scripts' }).click();
       await manager.getByRole('button', { name: 'More actions for Team' }).click();
-      await page.getByRole('menuitem', { name: 'Stored data' }).click();
+      await page.getByRole('menuitem', { name: 'Script data' }).click();
       await storage.getByText('origin', { exact: true }).waitFor();
       await expectFits(storage, viewport.width);
 
@@ -170,11 +170,11 @@ for (const viewport of viewports) {
       markPhase('clearing everything');
       const { dialog: again } = await openPreambles(page, integration.garcon.baseUrl);
       await again.getByRole('button', { name: 'More actions for Renamed' }).click();
-      await page.getByRole('menuitem', { name: 'Stored data' }).click();
+      await page.getByRole('menuitem', { name: 'Script data' }).click();
       await storage.getByRole('button', { name: 'Clear everything' }).click();
       await page.getByRole('dialog', { name: 'Clear Stored Data' })
         .getByRole('button', { name: 'Clear everything' }).click();
-      await storage.getByText('This preamble has no stored data.').waitFor();
+      await storage.getByText('No script data yet.').waitFor();
     }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'allow' }) });
   });
 }

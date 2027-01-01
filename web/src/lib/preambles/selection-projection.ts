@@ -1,71 +1,39 @@
-import { effectiveExecutorId } from '$shared/executors';
 import {
 	preambleCatalogId,
-	type Preamble,
 	type PreambleId,
 	type PreambleSelectionProjection,
-	type PreambleSelectionUnavailableReason,
 	type PreamblesSnapshot,
 } from '$shared/preambles';
-import { isWithinExecutorPath } from '$shared/executor-path.js';
 
 interface DraftSelectionRow {
 	readonly id: PreambleId;
 	readonly title: string | null;
-	readonly reason: PreambleSelectionUnavailableReason | null;
-}
-
-export interface ProjectedDraftSelection {
-	readonly rows: readonly DraftSelectionRow[];
-	readonly eligibleCount: number;
+	readonly missing: boolean;
 }
 
 export function projectDraftSelection(input: {
 	readonly draftIds: readonly PreambleId[];
 	readonly savedProjection: PreambleSelectionProjection | null;
 	readonly catalog: Pick<PreamblesSnapshot, 'preambles'> & { readonly revision?: number };
-	readonly canonicalProjectPath: string;
-	readonly executorId?: string | null;
-}): ProjectedDraftSelection {
-	const byId = new Map(input.catalog.preambles.map((preamble) => [preamble.id, preamble]));
-	const savedEligible = new Map(
-		(input.savedProjection?.eligiblePreambles ?? []).map((entry) => [entry.id, entry.title]),
+}): DraftSelectionRow[] {
+	const { catalog, savedProjection: saved } = input;
+	const byId = new Map(catalog.preambles.map((preamble) => [preamble.id, preamble]));
+	const savedTitles = new Map(
+		saved?.eligiblePreambles.map((entry) => [entry.id, entry.title]) ?? [],
 	);
-	const currentProjection = input.savedProjection &&
-		input.savedProjection.catalogRevision >= (input.catalog.revision ?? 0)
-		? input.savedProjection : null;
-	const savedUnavailable = new Map(
-		(currentProjection?.unavailable ?? []).map((entry) => [entry.id, entry.reason]),
+	const unavailable = new Set(
+		saved && saved.catalogRevision >= (catalog.revision ?? 0)
+			? saved.unavailable.map((entry) => entry.id)
+			: [],
 	);
-	const rows: DraftSelectionRow[] = [];
-	for (const id of input.draftIds) {
+	return input.draftIds.map((id) => {
 		const preamble = byId.get(preambleCatalogId(id));
-		const reason = savedUnavailable.get(id) ?? (preamble
-			? candidateUnavailableReason(preamble, input.canonicalProjectPath, input.executorId)
-			: 'missing');
-		rows.push({ id, title: preamble?.title ?? savedEligible.get(id) ?? null, reason });
-	}
-	return {
-		rows,
-		eligibleCount: rows.filter((row) => row.reason === null).length,
-	};
-}
-
-export function candidateUnavailableReason(
-	preamble: Preamble,
-	canonicalProjectPath: string,
-	executorId?: string | null,
-): PreambleSelectionUnavailableReason | null {
-	if (!preamble.content && !preamble.script) return 'missing';
-	if (preamble.scope.type === 'global') return null;
-	const target = effectiveExecutorId(executorId);
-	const matches = preamble.scope.rules.some((rule) =>
-		effectiveExecutorId(rule.executorId) === target &&
-		(rule.includeNested
-			? isWithinExecutorPath(rule.projectPath, canonicalProjectPath)
-			: rule.projectPath === canonicalProjectPath),
-	);
-	return matches ? null : 'out-of-scope';
+		return {
+			id,
+			title: preamble?.title ?? savedTitles.get(id) ?? null,
+			missing: unavailable.has(id) || !(preamble?.content || preamble?.script),
+		};
+	});
 }
 
 export function selectPreambleGroup(ids: readonly PreambleId[], selection: PreambleId): PreambleId[] {

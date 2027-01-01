@@ -9,7 +9,7 @@ Dùng tìm kiếm để mở một cuộc trò chuyện hoặc lần chạy quy 
 
 Chọn nút tìm kiếm ở đầu thanh bên, hoặc nhấn Primary+S khi đang ở một cuộc trò chuyện. Khi bạn gõ, kết quả liệt kê chung các cuộc trò chuyện và [lần chạy quy trình](/vi/workflows/#runs-in-the-sidebar) khớp. Chọn một kết quả, hoặc nhấn Enter trên dòng được tô sáng, để mở cuộc trò chuyện hoặc lần chạy đó trong khung chính. Sau đó truy vấn thu hẹp thanh bên cho đến khi bạn xóa nó. Dùng các phím mũi tên Up và Down để chuyển dòng được tô sáng. Escape đóng tìm kiếm và bỏ truy vấn đã gõ, còn thanh bên giữ nguyên bộ lọc hiện tại.
 
-Menu sắp xếp đặt kết quả theo **Phù hợp nhất**, **Hoạt động gần đây** hoặc **Thời gian tạo**. Khi đã bật [tìm kiếm bản ghi hội thoại](#enable-transcript-search), cuộc trò chuyện có bản ghi hội thoại khớp cũng xuất hiện với một đoạn trích của phần khớp và mở tại tin nhắn đó. Các tìm kiếm đã lưu được đánh dấu **Hiện trong hộp thoại tìm kiếm** xuất hiện dưới dạng nút phía trên danh sách kết quả.
+Menu sắp xếp đặt kết quả theo **Phù hợp nhất**, **Hoạt động gần đây** hoặc **Thời gian tạo**. Khi đã bật [tìm kiếm bản ghi hội thoại](#enable-transcript-search), cuộc trò chuyện có bản ghi hội thoại khớp cũng xuất hiện với một đoạn trích ngắn của phần khớp và mở tại tin nhắn đó. Các tìm kiếm đã lưu được đánh dấu **Hiện trong hộp thoại tìm kiếm** xuất hiện dưới dạng nút phía trên danh sách kết quả.
 
 ## Lọc danh sách cuộc trò chuyện {#filter-the-chat-list}
 

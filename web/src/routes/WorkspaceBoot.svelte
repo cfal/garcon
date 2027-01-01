@@ -28,7 +28,6 @@
 		setExecutors,
 		setApiProviders,
 		setChatPreambleSelectionInvalidationHub,
-		setSnippets,
 		setWorkspaceLayout,
 		setWorkspaceContext,
 		setProjectResolution,
@@ -66,7 +65,6 @@
 	setPreambles(runtime.preambles);
 	setExecutors(runtime.executors);
 	setChatPreambleSelectionInvalidationHub(runtime.chatPreambleSelectionInvalidationHub);
-	setSnippets(runtime.snippets);
 	setNavigation(runtime.navigation);
 	setChatSessions(runtime.chatSessions);
 	setAppShell(runtime.appShell);

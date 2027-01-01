@@ -639,7 +639,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -657,7 +657,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -675,7 +675,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
+                  "title": "garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -693,7 +693,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-message",
+                  "title": "garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -711,7 +711,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-schedule",
+                  "title": "garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -729,7 +729,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-ticket",
+                  "title": "garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -747,7 +747,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-amp",
+                  "title": "garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -765,7 +765,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-manager",
+                  "title": "garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -783,7 +783,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-workflow",
+                  "title": "garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -800,13 +800,13 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: all calls",
+                  "title": "All calls",
                   "updatedAt": "{{timestamp}}"
                 }
               ],
               "retiredPreambleIds": [],
               "revision": 1,
-              "version": 4
+              "version": 5
             }
           },
           "workspace/project-settings.json": {
@@ -1638,7 +1638,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-captain",
+                  "title": "garcon-captain",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1656,7 +1656,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-agent",
+                  "title": "garcon-agent",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1674,7 +1674,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
+                  "title": "garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1692,7 +1692,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-message",
+                  "title": "garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1710,7 +1710,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-schedule",
+                  "title": "garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1728,7 +1728,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-ticket",
+                  "title": "garcon-ticket",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1746,7 +1746,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-amp",
+                  "title": "garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1764,7 +1764,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-manager",
+                  "title": "garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1782,7 +1782,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-workflow",
+                  "title": "garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -1799,13 +1799,13 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: all calls",
+                  "title": "All calls",
                   "updatedAt": "{{timestamp}}"
                 }
               ],
               "retiredPreambleIds": [],
               "revision": 1,
-              "version": 4
+              "version": 5
             }
           },
           "workspace/project-settings.json": {
