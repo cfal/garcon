@@ -14,26 +14,27 @@ function remaining(deadline) {
 }
 
 export async function simctl(...args) {
-  return simctlWithTimeout(simctlTimeout, null, ...args);
+  return simctlWithTimeout(simctlTimeout, ...args);
 }
 
-export async function simctlWithTimeout(timeout, signal = null, ...args) {
-  if (signal?.aborted) return '';
+export async function simctlWithTimeout(timeout, ...args) {
+  return runSimctl({ timeout }, ...args);
+}
+
+async function runSimctl({ timeout, signal }, ...args) {
   const child = Bun.spawn(['xcrun', 'simctl', ...args], {
-    stdout: 'pipe', stderr: 'pipe', timeout, killSignal: 'SIGKILL', signal: signal ?? undefined,
+    stdout: 'pipe', stderr: 'pipe', timeout, killSignal: 'SIGKILL', signal,
   });
   const output = new Response(child.stdout).text();
   const errors = new Response(child.stderr).text();
   const code = await child.exited;
   const text = await output;
   const stderr = (await errors).trim();
-  const aborted = signal?.aborted ?? false;
-  const timedOut = !aborted && child.exitCode === null && child.signalCode === 'SIGKILL';
-  const status = aborted ? 'aborted' : timedOut ? `killed by SIGKILL (limit ${timeout}ms)` : `exited ${code}`;
-  const result = `simctl ${args[0]} ${status} ${stderr}`.trim();
+  const killed = child.exitCode === null && child.signalCode === 'SIGKILL';
+  const reason = signal?.aborted ? 'stopped' : `killed by SIGKILL (limit ${timeout}ms)`;
+  const result = `simctl ${args[0]} ${killed ? reason : `exited ${code}`} ${stderr}`.trim();
   console.log(result);
-  if (aborted) return text.trim();
-  if (timedOut || code !== 0) throw new Error(result);
+  if (killed || code !== 0) throw new Error(result);
   return text.trim();
 }
 
@@ -44,13 +45,12 @@ export async function run(cwd, ...cmd) {
 
 async function warmUpWebKit(device) {
   const started = Date.now();
-  const controller = new AbortController();
-  const { signal } = controller;
-  const abort = () => controller.abort();
+  const loading = new AbortController();
+  const { signal } = loading;
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname === '/loaded') abort();
+      if (new URL(request.url).pathname === '/loaded') loading.abort();
       return new Response('<script>fetch("/loaded")</script>', { headers: { 'Content-Type': 'text/html' } });
     },
   });
@@ -58,9 +58,9 @@ async function warmUpWebKit(device) {
   try {
     let openError;
     const open = async () => {
-      if (signal.aborted) return;
       try {
-        await simctlWithTimeout(Math.min(180_000, remaining(deadline)), signal, 'openurl', device, `http://127.0.0.1:${server.port}/`);
+        const timeout = Math.min(180_000, remaining(deadline));
+        await runSimctl({ timeout, signal }, 'openurl', device, `http://127.0.0.1:${server.port}/`);
         openError = undefined;
       } catch (error) {
         openError = error;
@@ -74,18 +74,17 @@ async function warmUpWebKit(device) {
       }
       if (!signal.aborted) await Bun.sleep(1000);
     }
-    const loaded = signal.aborted;
-    assert.ok(loaded, `Simulator WebKit did not load a page${openError ? `: ${openError.message}` : ''}`);
+    assert.ok(signal.aborted, `Simulator WebKit did not load a page${openError ? `: ${openError.message}` : ''}`);
   } finally {
-    await simctlWithTimeout(cleanupTimeout, null, 'terminate', device, 'com.apple.mobilesafari').catch(() => {});
+    await simctlWithTimeout(cleanupTimeout, 'terminate', device, 'com.apple.mobilesafari').catch(() => {});
     console.log(`WebKit warm-up took ${Date.now() - started}ms`);
     server.stop(true);
   }
 }
 
 async function retire(device) {
-  await simctlWithTimeout(cleanupTimeout, null, 'shutdown', device).catch(() => {});
-  await simctlWithTimeout(cleanupTimeout, null, 'delete', device).catch(() => {});
+  await simctlWithTimeout(cleanupTimeout, 'shutdown', device).catch(() => {});
+  await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
 }
 
 export async function withSimulator(family, label, exercise) {
@@ -111,7 +110,7 @@ export async function withSimulator(family, label, exercise) {
     await exercise(device);
   } catch (error) {
     if (device) {
-      await simctlWithTimeout(cleanupTimeout, null, 'io', device, 'screenshot', resolve(artifacts, `${label}-failure.png`)).catch(() => {});
+      await simctlWithTimeout(cleanupTimeout, 'io', device, 'screenshot', resolve(artifacts, `${label}-failure.png`)).catch(() => {});
     }
     throw error;
   } finally {

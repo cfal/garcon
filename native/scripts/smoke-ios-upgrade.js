@@ -33,7 +33,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         if (!expected) return new Response('Unknown route', { status: 400 });
         const file = resolve(artifacts, `${label}-${route}-${screenshots++}.png`);
         try {
-          await simctlWithTimeout(90_000, null, 'io', device, 'screenshot', file);
+          await simctlWithTimeout(90_000, 'io', device, 'screenshot', file);
           checkScreen(PNG.sync.read(await readFile(file)), expected);
         } catch (error) {
           return new Response('Screen check failed: ' + error.message, { status: 500 });

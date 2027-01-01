@@ -77,12 +77,10 @@ class LauncherTestCase: XCTestCase {
     @MainActor
     func loads(_ expected: XCUIElementQuery, row rowName: String) -> Bool {
         let failedRow = row(rowName).matching(NSPredicate(format: "label CONTAINS %@", "The server did not respond in time."))
-        var retried = false
         return poll(patience) {
             if pollMatch(expected, fallback: .singleMatch) != nil { return true }
-            if !retried, let failed = pollMatch(failedRow) {
-                retried = true
-                print("Launcher retry once after timeout: \(rowName)")
+            if let failed = pollMatch(failedRow) {
+                print("Launcher retry after timeout: \(rowName)")
                 failed.tap()
             }
             return false

@@ -54,7 +54,7 @@ Bun.sleep = async ms => {
 `;
 
 test.skipIf(process.platform === 'win32')('a simctl command that ignores SIGTERM is killed at its limit', () => {
-  const { code, output } = withFakeTools({ xcrun: "trap '' TERM\nfor _ in {1..50}; do sleep 0.1; done\n" }, "simctlWithTimeout(200, null, 'openurl')");
+  const { code, output } = withFakeTools({ xcrun: "trap '' TERM\nfor _ in {1..50}; do sleep 0.1; done\n" }, "simctlWithTimeout(200, 'openurl')");
   expect(code).toBe(1);
   expect(output).toContain('simctl openurl killed by SIGKILL (limit 200ms)');
 }, 30_000);
