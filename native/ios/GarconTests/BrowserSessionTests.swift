@@ -204,8 +204,8 @@ private extension BrowserSession {
 
     func openFragment(file: StaticString = #filePath, line: UInt = #line) async throws {
         let focused = "document.activeElement.id"
-        let before = try await webView.evaluateJavaScript("document.activeElement.blur(); \(focused)") as? String
-        XCTAssertEqual(before, "", file: file, line: line)
+        let before = try await webView.evaluateJavaScript("document.getElementById('query').focus(); \(focused)") as? String
+        XCTAssertEqual(before, "query", file: file, line: line)
         try await runScript("document.getElementById('fragment').click()")
         for _ in 0..<500 {
             if try await webView.evaluateJavaScript(focused) as? String == "details" { return }
