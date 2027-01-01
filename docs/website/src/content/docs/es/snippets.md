@@ -11,7 +11,7 @@ Elige **Nuevo > Fragmento de texto** o **Nuevo > Fragmento de script**. Ponle un
 
 Un **Alias** es opcional. Es el nombre corto usado con `/s`, `;;` y el botón de tijeras. Los alias son únicos en toda la biblioteca. Una entrada sin alias siempre se puede encontrar por su título. Si borras el alias de un fragmento de script integrado, queda vacío después de reiniciar y actualizar.
 
-Usa **Editar NOMBRE** para cambiar una entrada y **Eliminar NOMBRE** para quitarla de la biblioteca. **Restaurar fragmentos integrados** permite revertir una eliminación o cambios de título o código de una entrada integrada. Cambiar un alias no detiene las actualizaciones integradas.
+Haz clic en una fila o en **... > Editar** para editarla, y elige **Eliminar** para quitarla de la biblioteca. **Restaurar fragmentos integrados** permite revertir una eliminación o cambios de título o código de una entrada integrada. Cambiar un alias no detiene las actualizaciones integradas.
 
 ## Inserta a mano {#insert-by-hand}
 
@@ -19,11 +19,11 @@ Escribe `/s alias` con cualquier capitalización, o abre **Añadir al mensaje** 
 
 Un fragmento de texto se convierte en texto editable en el borrador. Revisa el texto expandido antes de enviarlo. Un fragmento de script aparece sobre el borrador y se une a la selección del chat al enviar el mensaje. Las entradas sin alias se ofrecen por título. Los fragmentos de script no se ofrecen en prompts programados ni en Shell, donde **Añadir un fragmento** solo inserta un fragmento de texto.
 
-`{{arguments}}` se rellena con tu entrada o el valor predeterminado guardado. Las palabras después de un alias se conservan. Un fragmento elegido a mano funciona en cualquier chat, independientemente de sus ajustes automáticos de proyecto, agente o etiquetas.
+`{{arguments}}` se rellena con tu entrada o el valor predeterminado guardado. Las palabras después de un alias se conservan.
 
 ## Usa fragmentos automáticamente {#use-snippets-automatically}
 
-Activa **Automático en chats nuevos** en los ajustes de una entrada. Elige dónde se aplica: todos los proyectos o carpetas y ejecutores seleccionados, con filtros opcionales de agente y etiquetas. Estos ajustes solo afectan al uso automático, nunca a la inserción manual.
+Activa **Activar automáticamente en chats nuevos** en los ajustes de una entrada. Elige dónde se aplica: todos los proyectos o carpetas y ejecutores seleccionados, con filtros opcionales de agente y etiquetas. Estos ajustes solo afectan al uso automático, nunca a la inserción manual.
 
 Los chats nuevos reciben fragmentos automáticos en el orden de la biblioteca. Abre **Fragmentos automáticos** para revisar o cambiar la selección de un chat en curso. Los cambios se aplican con el siguiente mensaje, incluidos los mensajes en cola y dirigidos. La transcripción marca la entrega como **Enviado al agente**; las filas anteriores no se reescriben. Quita un fragmento del chat para detener futuras entregas sin eliminarlo de la biblioteca.
 

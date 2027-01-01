@@ -2392,6 +2392,7 @@
 			}
 		}
 	],
+	"preambles_all_filter": "Todos",
 	"preambles_last_modified": "Última modificación",
 	"preambles_updated_label": "Fragmentos automáticos actualizados",
 	"preambles_yours": "Tuyos",
@@ -4882,7 +4883,6 @@
 	"prompts_expanded_too_long": "El texto expandido es demasiado largo.",
 	"prompts_automatic_place": "Chats nuevos · {place}",
 	"prompts_edit_marked": "Editar “{title}”",
-	"prompts_in_this_chat_badge": "Automático",
 	"prompts_arguments_too_long": "Los argumentos no pueden superar los 32.000 caracteres.",
 	"prompts_search": "Buscar",
 	"prompts_this_chat_count": "Automático · {count}",

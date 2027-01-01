@@ -39,7 +39,7 @@ impl GarconClient {
         let invalid = || {
             CliError::new(
                 CliErrorPhase::CatalogResolution,
-                "Invalid prompt expansion",
+                "Invalid snippet expansion",
                 CliExitCode::ConnectionFailure,
             )
         };
@@ -81,7 +81,7 @@ impl GarconClient {
         let invalid = || {
             CliError::new(
                 CliErrorPhase::ChatStatus,
-                "Invalid chat prompt and script selection",
+                "Invalid chat snippet selection",
                 CliExitCode::ConnectionFailure,
             )
         };
@@ -176,7 +176,7 @@ impl GarconClient {
         if !valid || strict_json::decode::<JsSafeU64>(&value["revision"]).is_err() {
             return Err(CliError::new(
                 phase,
-                "server returned an invalid prompt and script library",
+                "server returned an invalid snippet library",
                 CliExitCode::ConnectionFailure,
             )
             .into());

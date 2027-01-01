@@ -203,3 +203,121 @@ async fn failed_final_sync_fences_further_changes_until_restart() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn manual_edits_while_stopped_advance_updated_at_once_for_text_and_script() {
+    run_local(async {
+        let root = Workspace(tempfile::tempdir().unwrap());
+        let store = root.open().await;
+        store
+            .create(preamble(LOCAL), 0, no_references())
+            .await
+            .unwrap();
+        let mut script_entry = preamble(REMOTE);
+        script_entry.definition.content.clear();
+        script_entry.definition.title = "Script fixture".into();
+        script_entry.definition.script = Some(garcon_contract::preambles::ScriptSource::stored(
+            "preamble(name='Preview', groups={'default': {'guidance': 'Hello'}})\n",
+        ));
+        store
+            .create(script_entry, 1, no_references())
+            .await
+            .unwrap();
+        drop(store);
+
+        let text_path = root
+            .0
+            .path()
+            .join("preambles")
+            .join(LOCAL)
+            .join("content.txt");
+        let script_path = root
+            .0
+            .path()
+            .join("preambles")
+            .join(REMOTE)
+            .join("script.py");
+
+        let initial = root.open().await;
+        let text_t0 = initial
+            .snapshot()
+            .preambles
+            .iter()
+            .find(|p| p.id == LOCAL)
+            .unwrap()
+            .updated_at
+            .clone();
+        let script_t0 = initial
+            .snapshot()
+            .preambles
+            .iter()
+            .find(|p| p.id == REMOTE)
+            .unwrap()
+            .updated_at
+            .clone();
+        drop(initial);
+
+        fs::write(&text_path, b"Edited by hand while stopped")
+            .await
+            .unwrap();
+        let store = root.open().await;
+        let text_t1 = store
+            .snapshot()
+            .preambles
+            .iter()
+            .find(|p| p.id == LOCAL)
+            .unwrap()
+            .updated_at
+            .clone();
+        assert_ne!(text_t1, text_t0);
+        let revision_after_text = store.revision();
+        drop(store);
+
+        let reopened = root.open().await;
+        assert_eq!(
+            reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .find(|p| p.id == LOCAL)
+                .unwrap()
+                .updated_at,
+            text_t1
+        );
+        assert_eq!(reopened.revision(), revision_after_text);
+        drop(reopened);
+
+        fs::write(
+            &script_path,
+            b"preamble(name='Preview', groups={'default': {'guidance': 'Hello edited by hand'}})\n",
+        )
+        .await
+        .unwrap();
+        let store = root.open().await;
+        let script_t1 = store
+            .snapshot()
+            .preambles
+            .iter()
+            .find(|p| p.id == REMOTE)
+            .unwrap()
+            .updated_at
+            .clone();
+        assert_ne!(script_t1, script_t0);
+        let revision_after_script = store.revision();
+        drop(store);
+
+        let reopened = root.open().await;
+        assert_eq!(
+            reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .find(|p| p.id == REMOTE)
+                .unwrap()
+                .updated_at,
+            script_t1
+        );
+        assert_eq!(reopened.revision(), revision_after_script);
+    })
+    .await;
+}

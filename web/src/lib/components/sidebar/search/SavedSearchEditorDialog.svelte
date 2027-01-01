@@ -101,7 +101,7 @@
 <Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
 	<Dialog.Content
 		layout="phone-sheet"
-		class="overflow-y-auto max-sm:border-0 p-6 sm:h-auto sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-md sm:rounded-lg"
+		class="overflow-y-auto p-6 sm:max-w-md sm:rounded-lg"
 	>
 		<Dialog.Header>
 			<Dialog.Title>{dialogTitle}</Dialog.Title>

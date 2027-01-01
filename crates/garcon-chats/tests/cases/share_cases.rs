@@ -146,12 +146,14 @@ fn shared_text_puts_the_sent_names_under_one_heading() {
     let snapshot = script_snapshot(vec![json!({
         "type":"transcript-notice", "timestamp":"now", "content":"Preambles applied",
         "detail":{"type":"preamble-application","preambles":[
-            {"id":"3502b645-222b-49d2-ac39-1c91f9fb1174","title":"Review"}
+            {"id":"3502b645-222b-49d2-ac39-1c91f9fb1174","title":"Review"},
+            {"id":"80becfa6-c9c7-4b31-9190-fd23c0bedf9c","title":"Security"}
         ]}
     })]);
     let text = render_shared_chat_text(&snapshot).unwrap();
     assert!(
-        text.trim_end().ends_with("[Sent to the agent] now\nReview"),
+        text.trim_end()
+            .ends_with("[Sent to the agent] now\nReview; Security"),
         "{text}"
     );
 }

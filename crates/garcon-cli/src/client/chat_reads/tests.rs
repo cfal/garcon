@@ -463,7 +463,7 @@ async fn status_keeps_the_snapshot_when_the_selection_reply_is_invalid() {
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.contains(CHAT_ID));
         if json {
-            assert!(text.contains("\"promptsAndScripts\": null"));
+            assert!(text.contains("\"snippets\": null"));
         } else {
             assert!(text.contains("snippets: unavailable"));
         }

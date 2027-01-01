@@ -36,9 +36,9 @@
 {#if isIosWebKit()}
 	<div bind:this={ref} {dir} data-slot="scroll-area" class={cn('relative overflow-hidden', className)} {...restProps}>
 		<div
+			{...viewportAttributes}
 			bind:this={viewportRef}
 			data-slot="scroll-area-viewport"
-			{...viewportAttributes}
 			class={cn(viewportClass, containment, orientation === 'both' ? 'overflow-auto'
 				: orientation === 'horizontal' ? 'overflow-x-auto overflow-y-hidden' : 'overflow-y-auto overflow-x-hidden')}
 		>
@@ -55,9 +55,9 @@
 		{...restProps}
 	>
 		<ScrollAreaPrimitive.Viewport
+			{...viewportAttributes}
 			bind:ref={viewportRef}
 			data-slot="scroll-area-viewport"
-			{...viewportAttributes}
 			class={cn(viewportClass, containment)}
 		>
 			{@render children?.()}

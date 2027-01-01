@@ -78,7 +78,7 @@
 	const modifiedTitle = $derived(formatScheduledInstant(preamble.updatedAt));
 	const phoneDetails = $derived(
 		[
-			preamble.snippetShortName ? preamble.snippetShortName : '',
+			preamble.snippetShortName,
 			active && preamble.scope.type !== 'global' ? shortScope : '',
 		].filter(Boolean).join(' · '),
 	);
@@ -98,7 +98,7 @@
 	>
 		<PreambleKindIcon id={preamble.id} {script} class="size-4 text-muted-foreground" />
 		<span class="min-w-0">
-			<span class="flex h-5 min-w-0 items-center gap-1.5">
+			<span class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
 				<span data-slot="preamble-row-title" class="min-w-0 truncate text-sm font-medium" title={preamble.title}>{preamble.title}</span
 				>{#if preamble.builtIn}<span data-slot="preamble-built-in-pill" aria-hidden="true" class={QUIET_BADGE_PILL_CLASS}>{m.preambles_built_in_badge()}</span>{/if}
 			</span>

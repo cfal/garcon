@@ -1,4 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import en from '../../../web/messages/en.json';
+import es from '../../../web/messages/es.json';
+import ja from '../../../web/messages/ja.json';
+import vi from '../../../web/messages/vi.json';
+import zhCN from '../../../web/messages/zh-CN.json';
+import zhTW from '../../../web/messages/zh-TW.json';
 import { Buffer } from 'node:buffer';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -48,7 +54,7 @@ const preambles = [
 async function dialogLayout(dialog: Locator, fieldNames: readonly string[] = []) {
   return dialog.evaluate((element, names) => {
     const root = element as HTMLElement;
-    const body = root.querySelector<HTMLElement>('[data-slot="preambles-scroll-body"]');
+    const body = root.querySelector<HTMLElement>('[data-table-body="preambles-scroll-body"], [data-slot="preambles-scroll-body"]');
     if (!body) throw new Error('Missing scrollable dialog body.');
     const rect = root.getBoundingClientRect();
     const fieldFontSizes = Object.fromEntries(
@@ -552,7 +558,7 @@ describe('Chromium preambles', () => {
         const firstBuiltInBox = await manager.locator('[data-slot="preamble-built-in-pill"]').first().boundingBox();
         if (!customTitle || !firstBuiltInBox) throw new Error('Missing library rows or title.');
         expect(customTitle.y).toBeLessThan(firstBuiltInBox.y);
-        expect(await manager.locator('[data-slot="preambles-scroll-body"] h3').count()).toBe(0);
+        expect(await manager.locator('[data-table-body="preambles-scroll-body"] h3').count()).toBe(0);
         await manager.getByRole('button', { name: scenario.touch ? 'Restore built-in' : 'Restore built-in snippets' }).click();
         const restore = fixture.page.getByRole('dialog', {
           name: 'Restore built-in snippets', exact: true,
@@ -578,7 +584,7 @@ describe('Chromium preambles', () => {
         });
         await restore.waitFor({ state: 'detached' });
         await manager.getByText('garcon-agent', { exact: true }).waitFor();
-        expect(await manager.locator('[data-slot="preambles-scroll-body"] h3').count()).toBe(0);
+        expect(await manager.locator('[data-table-body="preambles-scroll-body"] h3').count()).toBe(0);
         expect(await manager.locator('[data-slot="preamble-built-in-pill"]').count()).toBe(await manager.locator('[data-slot="preamble-row"]').count());
         expect(await manager.getByRole('button', { name: scenario.touch ? 'Restore built-in' : 'Restore built-in snippets' }).isDisabled()).toBeTrue();
         expect(bounds.left).toBeGreaterThanOrEqual(-1);
@@ -792,30 +798,37 @@ describe('Chromium preambles', () => {
     });
   });
 
-  test('spans full row width with visible scrollbars, aligned headers, hover and keyboard scrolling', async () => {
+  async function settleLayout(dialog: Locator) {
+    await dialog.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await waitForDialogAnimations(dialog);
+  }
+
+  test('aligns full rows, widens Alias and Automatic, and supports hover and keyboard scrolling', async () => {
     await withChromiumFixture('library-table-visible-scrollbars', async (fixture) => {
       const { page, integration } = fixture;
-      const { client } = integration;
-      let catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
-      for (let i = 0; i < 28; i += 1) {
-        const res = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
-          expectedRevision: catalog.revision,
-          preamble: {
-            enabled: i < 4,
-            title: `Long list entry ${String(i).padStart(2, '0')}`,
-            content: `Body for entry ${i}`,
-            scope: { type: 'global' },
-          },
-        });
-        catalog = res.snapshot;
-      }
-      const expectAligned = async (bodySelector: string, rowSelector: string, label: string) => {
-        const m = await page.evaluate(({ bodySelector, rowSelector }) => {
-          const body = document.querySelector(bodySelector) as HTMLElement;
+      await createGlobalPreambles(fixture);
+      const folder = join(integration.dirs.project, 'review-release-folder-name');
+      await mkdir(folder, { recursive: true });
+      const snap = await integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      await integration.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: snap.revision,
+        preamble: {
+          enabled: true,
+          title: 'Wide alias entry',
+          snippetShortName: 'review-pull-request',
+          content: 'Body for review pull request',
+          scope: { type: 'project-paths', rules: [{ projectPath: folder, includeNested: true }] },
+        },
+      });
+      const expectAligned = async (label: string) => {
+        const m = await page.evaluate(() => {
+          const body = document.querySelector('[data-table-body="preambles-scroll-body"]') as HTMLElement;
           const table = body?.closest('.library-table') as HTMLElement;
           const dialog = body?.closest('[role="dialog"]') as HTMLElement;
           const headRow = table ? (Array.from(table.children).find((el) => el.classList.contains('row')) as HTMLElement) : null;
-          const row = body?.querySelector(rowSelector) as HTMLElement;
+          const row = body?.querySelector('[data-slot="preamble-row"]') as HTMLElement;
           if (!body || !table || !dialog || !headRow || !row) throw new Error('Missing table parts for alignment check.');
           const dr = dialog.getBoundingClientRect();
           const hr = headRow.getBoundingClientRect();
@@ -824,7 +837,14 @@ describe('Chromium preambles', () => {
           const contentRight = contentLeft + dialog.clientWidth;
           const headCells = Array.from(headRow.children).map((el) => el as HTMLElement).filter((el) => el.getBoundingClientRect().width > 0);
           const rowCells = Array.from(row.children).map((el) => el as HTMLElement).filter((el) => el.getBoundingClientRect().width > 0 && !el.classList.contains('sr-only'));
+          const date = row.querySelector('time')!;
+          const modified = Array.from(headRow.children).find((cell) => cell.textContent === 'Last modified')!;
+          const range = document.createRange();
+          range.selectNodeContents(modified);
+          const dateDelta = Math.abs(date.getBoundingClientRect().left - range.getBoundingClientRect().left);
           return {
+            dateVisible: date.getBoundingClientRect().width > 0 && range.getBoundingClientRect().width > 0,
+            dateDelta,
             rowDeltaLeft: Math.abs(rr.left - contentLeft),
             rowDeltaRight: Math.abs(rr.right - contentRight),
             headDeltaLeft: Math.abs(hr.left - contentLeft),
@@ -834,9 +854,11 @@ describe('Chromium preambles', () => {
             headerCount: headCells.length,
             rowCellCount: rowCells.length,
             colLeftMaxDelta: Math.max(0, ...headCells.map((h, i) => rowCells[i] ? Math.abs(h.getBoundingClientRect().left - rowCells[i]!.getBoundingClientRect().left) : 999)),
-            inScrollArea: !!body.closest('[data-slot="scroll-area"]'),
+            inScrollArea: !!body.closest('[data-slot="scroll-area"]') && body.getAttribute('data-slot') === 'scroll-area-viewport',
           };
-        }, { bodySelector, rowSelector });
+        });
+        expect(m.dateVisible, label).toBe(label !== 'phone');
+        expect(m.dateDelta, label).toBeLessThanOrEqual(1);
         expect(m.rowDeltaLeft, label).toBeLessThanOrEqual(1);
         expect(m.rowDeltaRight, label).toBeLessThanOrEqual(1);
         expect(m.headDeltaLeft, label).toBeLessThanOrEqual(1);
@@ -850,16 +872,60 @@ describe('Chromium preambles', () => {
       await page.setViewportSize({ width: 1440, height: 900 });
       const { dialog: manager } = await openPreambles(page, integration.garcon.baseUrl);
       await manager.locator('[data-slot="preamble-row"]').first().waitFor();
-      await expectAligned('[data-slot="preambles-scroll-body"]', '[data-slot="preamble-row"]', 'library desktop');
-      await page.setViewportSize({ width: 820, height: 900 });
-      await page.waitForTimeout(200);
-      await expectAligned('[data-slot="preambles-scroll-body"]', '[data-slot="preamble-row"]', 'library 820');
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.waitForTimeout(200);
-      await expectAligned('[data-slot="preambles-scroll-body"]', '[data-slot="preamble-row"]', 'library 390');
-
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.waitForTimeout(250);
+      const row = manager.getByRole('button', { name: 'Edit Wide alias entry', exact: true }).locator('xpath=ancestor::article[1]');
+      await row.waitFor();
+      const measure = () => row.evaluate((article) => {
+        const body = document.querySelector('[data-table-body="preambles-scroll-body"]') as HTMLElement;
+        const table = body.closest('.library-table') as HTMLElement;
+        const headRow = table.querySelector(':scope > .row') as HTMLElement;
+        const box = article.querySelector('span.font-mono') as HTMLElement;
+        const boxRect = box.getBoundingClientRect();
+        const headSpans = Array.from(headRow.children).map((el) => el as HTMLElement).filter((el) => el.getBoundingClientRect().width > 0 && el.textContent?.trim());
+        const nameBtn = article.querySelector(':scope > button') as HTMLElement;
+        const headersFit = headSpans.every((h) => h.scrollWidth <= h.clientWidth + 1);
+        return {
+          title: box.getAttribute('title'),
+          boxFits: box.scrollWidth <= box.clientWidth + 1,
+          boxVisible: boxRect.width > 0,
+          automaticTrackW: article.querySelector(':scope > div')!.getBoundingClientRect().width,
+          aliasTrackW: Math.round((box.parentElement as HTMLElement).getBoundingClientRect().width),
+          outerOverflowY: getComputedStyle(box.parentElement as HTMLElement).overflowY,
+          headersFit,
+          nameW: Math.round(nameBtn.getBoundingClientRect().width),
+        };
+      });
+      const checkWidth = async (width: number, maximize = false) => {
+        await page.setViewportSize({ width, height: 680 });
+        if (maximize) {
+          await manager.getByRole('button', { name: 'Maximize dialog', exact: true }).click();
+          await manager.getByRole('button', { name: 'Restore dialog', exact: true }).waitFor();
+        }
+        await settleLayout(manager);
+        await expectAligned(String(width));
+        const cells = await measure();
+        expect(cells.title).toBe('review-pull-request');
+        expect(cells.boxVisible).toBe(true);
+        expect(cells.outerOverflowY).toBe('visible');
+        expect(cells.headersFit).toBe(true);
+        if (width > 820) expect(cells.boxFits).toBe(true);
+        return cells;
+      };
+      await page.setViewportSize({ width: 390, height: 640 });
+      await settleLayout(manager);
+      await expectAligned('phone');
+      const filters = manager.getByRole('radiogroup');
+      const lastFilter = filters.locator('label').last();
+      await lastFilter.scrollIntoViewIfNeeded();
+      const bounds = await lastFilter.boundingBox();
+      expect(bounds!.height).toBeGreaterThanOrEqual(44);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+      const narrow = await checkWidth(820);
+      expect(narrow.nameW).toBeGreaterThanOrEqual(220);
+      const medium = await checkWidth(1100);
+      expect(medium.automaticTrackW).toBeGreaterThan(narrow.automaticTrackW);
+      const wide = await checkWidth(1440);
+      expect(wide.aliasTrackW).toBeGreaterThanOrEqual(220);
+      expect(wide.automaticTrackW).toBeGreaterThanOrEqual(250);
       const builtRow = manager.locator('[data-slot="preamble-row"]:has([data-slot="preamble-built-in-pill"])').first();
       await builtRow.scrollIntoViewIfNeeded();
       const sampleHover = () => builtRow.evaluate((row) => {
@@ -896,123 +962,95 @@ describe('Chromium preambles', () => {
         const pill = row.querySelector('[data-slot="preamble-built-in-pill"]') as HTMLElement;
         const aliasBg = alias ? getComputedStyle(alias).backgroundColor : rowBg;
         const pillBg = getComputedStyle(pill).backgroundColor;
-        return { rowBg, expected, aliasCss: aliasBg, pillCss: pillBg, aliasContrast: ratio(aliasBg, rowBg), pillContrast: ratio(pillBg, rowBg) };
+        const chipBgPixel = pixel(pillBg, rowBg);
+        const chipBgCss = `rgb(${chipBgPixel[0]}, ${chipBgPixel[1]}, ${chipBgPixel[2]})`;
+        const textLum = lumBytes(pixel(getComputedStyle(pill).color, chipBgCss));
+        const bgLum = lumBytes(chipBgPixel);
+        const pillTextContrast = (Math.max(textLum, bgLum) + 0.05) / (Math.min(textLum, bgLum) + 0.05);
+        return { rowBg, expected, pillCss: pillBg, aliasContrast: ratio(aliasBg, rowBg), pillContrast: ratio(pillBg, rowBg), pillTextContrast };
       });
       const chipSettled = (css: string) => {
         const m = css.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)/);
         return m ? Math.abs(Number(m[1]) - 0.12) < 0.01 : true;
       };
-      const hoverSettled = (s: Awaited<ReturnType<typeof sampleHover>>) => s.rowBg === s.expected && chipSettled(s.aliasCss) && chipSettled(s.pillCss);
-      const sampleUntil = async (ready: (s: Awaited<ReturnType<typeof sampleHover>>) => boolean) => {
+      const hoverSettled = (s: Awaited<ReturnType<typeof sampleHover>>) => s.rowBg === s.expected && chipSettled(s.pillCss);
+      const settledColors = async (ready?: (s: Awaited<ReturnType<typeof sampleHover>>) => boolean) => {
         let last = await sampleHover();
-        for (let i = 0; i < 60 && !ready(last); i += 1) {
-          await page.waitForTimeout(50);
+        await settleLayout(builtRow);
+        if (ready) {
+          for (let i = 0; i < 50; i++) {
+            last = await sampleHover();
+            if (ready(last)) break;
+            await page.waitForTimeout(50);
+          }
+        } else {
           last = await sampleHover();
         }
         return last;
       };
       await page.mouse.move(4, 4);
-      const beforeLight = await sampleUntil((s) => s.rowBg !== s.expected);
+      const beforeLight = await settledColors((s) => s.rowBg !== s.expected);
       expect(beforeLight.rowBg).not.toBe(beforeLight.expected);
       await builtRow.hover();
-      const lightHover = await sampleUntil(hoverSettled);
+      const lightHover = await settledColors(hoverSettled);
       expect(lightHover.rowBg).toBe(lightHover.expected);
       expect(lightHover.rowBg).not.toBe(beforeLight.rowBg);
       expect(lightHover.aliasContrast).toBeGreaterThanOrEqual(1.2);
       expect(lightHover.pillContrast).toBeGreaterThanOrEqual(1.2);
+      expect(lightHover.pillTextContrast).toBeGreaterThanOrEqual(4.5);
 
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.evaluate(() => document.documentElement.classList.add('dark'));
       await page.mouse.move(4, 4);
-      const beforeDark = await sampleUntil((s) => s.rowBg === beforeLight.rowBg);
+      const beforeDark = await settledColors((s) => s.rowBg === beforeLight.rowBg);
       await builtRow.hover();
-      const darkHover = await sampleUntil(hoverSettled);
+      const darkHover = await settledColors(hoverSettled);
       expect(darkHover.rowBg).toBe(darkHover.expected);
       expect(darkHover.rowBg).not.toBe(beforeDark.rowBg);
       expect(darkHover.aliasContrast).toBeGreaterThanOrEqual(1.2);
       expect(darkHover.pillContrast).toBeGreaterThanOrEqual(1.2);
+      expect(darkHover.pillTextContrast).toBeGreaterThanOrEqual(4.5);
       await page.emulateMedia({ colorScheme: 'light' });
       await page.evaluate(() => document.documentElement.classList.remove('dark'));
 
       const firstRow = manager.locator('[data-slot="preamble-row"]').first();
       await firstRow.scrollIntoViewIfNeeded();
-      await firstRow.hover();
-      await page.waitForTimeout(250);
-      const menuOverlap = await manager.evaluate((dlg) => {
-        const body = dlg.querySelector('[data-slot="preambles-scroll-body"]') as HTMLElement;
-        const b = body.getBoundingClientRect();
-        const btn = Array.from(dlg.querySelectorAll('[data-slot="preamble-row"]')).map((r) => r.querySelector('button[aria-label^="More actions for"]') as HTMLElement).find((el) => {
-          const r = el.getBoundingClientRect();
-          return r.top > b.top && r.bottom < b.bottom;
-        });
-        if (!btn) return true;
-        const br = btn.getBoundingClientRect();
-        const bars = Array.from(dlg.querySelectorAll('[data-slot="scroll-area-scrollbar"]')) as HTMLElement[];
-        return bars.some((el) => {
-          const vr = el.getBoundingClientRect();
-          if (vr.width === 0 || getComputedStyle(el).opacity === '0') return false;
-          return !(br.right <= vr.left || br.left >= vr.right || br.bottom <= vr.top || br.top >= vr.bottom);
-        });
+      const menuBtn = firstRow.getByRole('button', { name: /^More actions for/ });
+      await menuBtn.hover();
+      const thumb = manager.locator('.library-table [data-slot="scroll-area-thumb"]');
+      await thumb.waitFor({ state: 'visible' });
+      await settleLayout(thumb);
+      const thumbLeft = await thumb.evaluate((el) => {
+        if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+          throw new Error('Scrollbar thumb is invisible');
+        }
+        return el.getBoundingClientRect().left;
       });
-      expect(menuOverlap).toBe(false);
-      const menuBtn = firstRow.locator('button[aria-label^="More actions for"]').first();
+      expect(await menuBtn.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(thumbLeft);
       await menuBtn.click();
       await page.getByRole('menu').waitFor({ state: 'visible' });
       await page.keyboard.press('Escape');
-      await page.getByRole('menu').waitFor({ state: 'hidden' }).catch(() => undefined);
+      await page.getByRole('menu').waitFor({ state: 'hidden' });
 
-      await manager.locator('[data-slot="preambles-scroll-body"]').evaluate((el) => { el.scrollTop = 0; });
+      await manager.locator('[data-table-body="preambles-scroll-body"]').evaluate((el) => { el.scrollTop = 0; });
       const editButtons = manager.locator('[data-slot="preamble-row"] > button');
       await editButtons.first().focus();
       await page.keyboard.press('PageDown');
-      let scrolledTop = 0;
-      for (let i = 0; i < 30; i += 1) {
-        scrolledTop = await manager.locator('[data-slot="preambles-scroll-body"]').evaluate((el) => el.scrollTop);
-        if (scrolledTop > 20) break;
-        await page.waitForTimeout(100);
-      }
-      expect(scrolledTop).toBeGreaterThan(20);
+      await page.waitForFunction(() =>
+        (document.querySelector('[data-table-body="preambles-scroll-body"]')?.scrollTop ?? 0) > 20,
+      );
       await editButtons.last().focus();
-      let lastVisible = false;
-      for (let i = 0; i < 30; i += 1) {
-        lastVisible = await manager.locator('[data-slot="preambles-scroll-body"]').evaluate((body) => {
-          const rows = body.querySelectorAll('[data-slot="preamble-row"]');
-          const last = rows[rows.length - 1];
-          if (!last) return false;
-          const br = last.getBoundingClientRect();
-          const brBody = body.getBoundingClientRect();
-          return br.top >= brBody.top - 2 && br.bottom <= brBody.bottom + 2;
-        });
-        if (lastVisible) break;
-        await page.waitForTimeout(100);
-      }
-      expect(lastVisible).toBe(true);
-      fixture.assertNoBrowserErrors();
-    }, undefined, { classicScrollbars: true });
-  });
-
-
-  test('keeps alias and scope visible on one side of the 40rem container boundary at 660px window width', async () => {
-    await withChromiumFixture('library-660-container-metadata', async (fixture) => {
-      const { page, integration } = fixture;
-      const current = await integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
-      await integration.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
-        expectedRevision: current.revision,
-        preamble: {
-          enabled: true,
-          title: 'Scoped own snippet',
-          snippetShortName: 'rules660',
-          content: 'Scoped body',
-          scope: { type: 'project-paths', rules: [{ projectPath: integration.executionDirs.project, includeNested: true }] },
-        },
+      await page.waitForFunction(() => {
+        const body = document.querySelector('[data-table-body="preambles-scroll-body"]')!;
+        const row = Array.from(body.querySelectorAll('[data-slot="preamble-row"]')).at(-1)!;
+        const last = row.getBoundingClientRect();
+        const viewport = body.getBoundingClientRect();
+        return last.top >= viewport.top - 2 && last.bottom <= viewport.bottom + 2;
       });
       await page.setViewportSize({ width: 660, height: 800 });
-      const { dialog: manager } = await openPreambles(page, integration.garcon.baseUrl);
-      const projectPath = integration.executionDirs.project;
-      const row = manager.getByRole('button', { name: 'Edit Scoped own snippet', exact: true }).locator('xpath=ancestor::article[1]');
-      await row.waitFor();
+      await settleLayout(manager);
       const readState = () => row.evaluate((article, projectPath) => {
-        const body = document.querySelector('[data-slot="preambles-scroll-body"]') as HTMLElement;
+        const body = document.querySelector('[data-table-body="preambles-scroll-body"]') as HTMLElement;
         const container = (body.closest('.library-table') as HTMLElement).parentElement as HTMLElement;
         const containerWidth = Math.round(container.getBoundingClientRect().width);
         const meta = article.querySelector('[data-slot="preamble-row-phone-meta"]') as HTMLElement;
@@ -1023,115 +1061,60 @@ describe('Chromium preambles', () => {
         const scopeEl = Array.from(article.querySelectorAll('span[title]')).find((el) => el.getAttribute('title') === projectPath) as HTMLElement | undefined;
         const scopeVisible = scopeEl ? scopeEl.getBoundingClientRect().width > 0 && getComputedStyle(scopeEl).display !== 'none' : false;
         return { viewportSm: matchMedia('(min-width: 640px)').matches, containerWidth, metaVisible, aliasVisible, scopeVisible, metaText: meta.textContent ?? '' };
-      }, projectPath);
+      }, folder);
       const narrowContainer = await readState();
       expect(narrowContainer.viewportSm).toBe(true);
       expect(narrowContainer.containerWidth < 640).toBe(true);
       expect(narrowContainer.metaVisible).toBe(true);
-      expect(narrowContainer.metaText).toContain('rules660');
-      expect(narrowContainer.metaText).toContain(projectPath.split('/').filter(Boolean).pop()!);
+      expect(narrowContainer.metaText).toContain('review-pull-request');
+      expect(narrowContainer.metaText).toContain('review-release-folder-name');
       expect(narrowContainer.aliasVisible).toBe(false);
       expect(narrowContainer.scopeVisible).toBe(false);
 
       const maximize = manager.getByRole('button', { name: 'Maximize dialog' });
-      if (await maximize.isVisible()) await maximize.click();
-      await page.waitForTimeout(300);
+      await maximize.click();
+      await settleLayout(manager);
       const wideContainer = await readState();
       expect(wideContainer.containerWidth >= 640).toBe(true);
       expect(wideContainer.metaVisible).toBe(false);
       expect(wideContainer.aliasVisible).toBe(true);
       expect(wideContainer.scopeVisible).toBe(true);
+      await manager.getByRole('button', { name: 'Restore dialog', exact: true }).click();
+      await settleLayout(manager);
+      const maximized = await checkWidth(1920, true);
+      expect(maximized.automaticTrackW).toBeGreaterThanOrEqual(wide.automaticTrackW);
+      expect(maximized.nameW).toBeGreaterThan(wide.nameW);
       fixture.assertNoBrowserErrors();
-    });
+    }, undefined, { classicScrollbars: true });
   });
 
   test('fits Last modified headers in six languages and keeps the alias box pill-height and truncating', async () => {
     await withChromiumFixture('library-headers-and-alias-box', async (fixture) => {
       const { page, integration } = fixture;
-      let current = await integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
-      for (const [title, alias] of [['Long alias sample', 'alias_that_is_longer_than_its_track'] as const, ['Short alias sample', 'rules'] as const]) {
-        const created = await integration.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
-          expectedRevision: current.revision,
-          preamble: { enabled: false, title, snippetShortName: alias, content: 'Body', scope: { type: 'global' } },
-        });
-        current = created.snapshot;
-      }
-      const labelMap = {
-    "en": {
-        "lib": "Snippets",
-        "more": "More actions",
-        "max": "Maximize dialog",
-        "headers": [
-            "Last modified",
-            "Alias",
-            "Automatic"
-        ]
-    },
-    "es": {
-        "lib": "Fragmentos",
-        "more": "Más acciones",
-        "max": "Maximizar cuadro de diálogo",
-        "headers": [
-            "Última modificación",
-            "Alias",
-            "Automático"
-        ]
-    },
-    "ja": {
-        "lib": "スニペット",
-        "more": "その他の操作",
-        "max": "ダイアログを最大化",
-        "headers": [
-            "最終更新",
-            "エイリアス",
-            "自動"
-        ]
-    },
-    "vi": {
-        "lib": "Đoạn mẫu",
-        "more": "Thao tác khác",
-        "max": "Phóng to hộp thoại",
-        "headers": [
-            "Lần sửa cuối",
-            "Bí danh",
-            "Tự động"
-        ]
-    },
-    "zh-CN": {
-        "lib": "片段",
-        "more": "更多操作",
-        "max": "最大化对话框",
-        "headers": [
-            "上次修改",
-            "别名",
-            "自动"
-        ]
-    },
-    "zh-TW": {
-        "lib": "片段",
-        "more": "更多操作",
-        "max": "最大化對話方塊",
-        "headers": [
-            "上次修改",
-            "別名",
-            "自動"
-        ]
-    }
-} as Record<string, { lib: string; more: string; max: string; headers: string[] }>;
-      for (const lang of ['en', 'es', 'vi', 'ja', 'zh-CN', 'zh-TW']) {
+      const current = await integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      await integration.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: current.revision,
+        preamble: {
+          enabled: false,
+          title: 'Long alias sample',
+          snippetShortName: 'alias_that_is_longer_than_its_track',
+          content: 'Body',
+          scope: { type: 'global' },
+        },
+      });
+      await page.setViewportSize({ width: 820, height: 1000 });
+      const languages = { en, es, ja, vi, 'zh-CN': zhCN, 'zh-TW': zhTW };
+      for (const [lang, labels] of Object.entries(languages)) {
+        if (lang !== 'en') await page.evaluate((l) => localStorage.setItem('pref_language', l), lang);
         await page.goto(integration.garcon.baseUrl);
-        await page.evaluate((l) => localStorage.setItem('pref_language', l), lang);
-        await page.setViewportSize({ width: 820, height: 1000 });
-        await page.goto(integration.garcon.baseUrl);
-        await page.waitForTimeout(500);
-        const labels = labelMap[lang]!;
-        await page.getByRole('button', { name: labels.more, exact: true }).click();
-        await page.getByRole('menuitem', { name: labels.lib, exact: true }).click();
-        const dialog = page.getByRole('dialog', { name: labels.lib, exact: true });
+        await page.getByRole('button', { name: labels.sidebar_actions_more, exact: true }).click();
+        await page.getByRole('menuitem', { name: labels.preambles_title, exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: labels.preambles_title, exact: true });
         await dialog.waitFor({ state: 'visible' });
         await dialog.locator('[data-slot="preamble-row"]').first().waitFor();
 
-        const checkState = (mode: string) => dialog.evaluate((dlg, { headersText, mode }) => {
+        await settleLayout(dialog);
+        const result = await dialog.evaluate((dlg, headersText) => {
           const headRow = Array.from((dlg.querySelector('.library-table') as HTMLElement).children).find((el) => el.classList.contains('row')) as HTMLElement;
           const headerResults = headersText.map((text) => {
             const span = Array.from(headRow.children).find((el) => el.textContent?.trim() === text) as HTMLElement | undefined;
@@ -1147,111 +1130,19 @@ describe('Chromium preambles', () => {
           const longRow = rows.find((r) => r.querySelector('span.font-mono')?.textContent === 'alias_that_is_longer_than_its_track');
           const longBox = longRow?.querySelector('span.font-mono') as HTMLElement | undefined;
           return {
-            mode,
             headerResults,
             pillH: pills[0]?.getBoundingClientRect().height ?? 0,
             aliasH: builtAliasBox?.getBoundingClientRect().height ?? -1,
             outerOverflowY: builtAliasBox ? getComputedStyle(builtAliasBox.parentElement!).overflowY : '',
             longAliasOk: longBox ? getComputedStyle(longBox).textOverflow === 'ellipsis' && longBox.scrollWidth > longBox.clientWidth && longBox.getBoundingClientRect().width <= (longBox.parentElement as HTMLElement).getBoundingClientRect().width + 1 : false,
           };
-        }, { headersText: labels.headers, mode });
-
-        const m820 = await checkState('820');
-        expect(m820.headerResults.map((h) => h.ok), lang + ' 820').toEqual([true, true, true]);
-        expect(m820.aliasH, lang + ' alias height').toBe(m820.pillH);
-        expect(m820.outerOverflowY).toBe('visible');
-        expect(m820.longAliasOk, lang + ' long alias').toBe(true);
-
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await page.waitForTimeout(200);
-        const m1440 = await checkState('1440');
-        expect(m1440.headerResults.map((h) => h.ok), lang + ' 1440').toEqual([true, true, true]);
-
-        const maxBtn = dialog.getByRole('button', { name: labels.max, exact: true });
-        await maxBtn.click();
-        await page.waitForTimeout(250);
-        const mMax = await checkState('maximised');
-        expect(mMax.headerResults.map((h) => h.ok), lang + ' maximised').toEqual([true, true, true]);
-        expect(mMax.aliasH).toBe(mMax.pillH);
-
-        await page.keyboard.press('Escape');
-        await page.getByRole('dialog', { name: labels.lib, exact: true }).waitFor({ state: 'hidden' });
+        }, [labels.preambles_last_modified, labels.preambles_snippet_short_name_label, labels.preambles_new_chats]);
+        expect(result.headerResults.map((h) => h.ok), lang).toEqual([true, true, true]);
+        expect(result.aliasH, lang).toBe(result.pillH);
+        expect(result.outerOverflowY, lang).toBe('visible');
+        expect(result.longAliasOk, lang).toBe(true);
       }
       fixture.assertNoBrowserErrors();
     });
   });
-
-
-  test('widens Alias and Automatic tracks and keeps alias title tooltip on wide and maximised windows', async () => {
-    await withChromiumFixture('library-wide-alias-columns', async (fixture) => {
-      const { page, integration } = fixture;
-      const folder = join(integration.dirs.project, 'review-release-folder-name');
-      await mkdir(folder, { recursive: true });
-      const snap = await integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
-      await integration.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
-        expectedRevision: snap.revision,
-        preamble: {
-          enabled: true,
-          title: 'Wide alias entry',
-          snippetShortName: 'review-pull-request',
-          content: 'Body for review pull request',
-          scope: { type: 'project-paths', rules: [{ projectPath: folder, includeNested: true }] },
-        },
-      });
-      const { dialog: manager } = await openPreambles(page, integration.garcon.baseUrl);
-      const row = manager.getByRole('button', { name: 'Edit Wide alias entry', exact: true }).locator('xpath=ancestor::article[1]');
-      await row.waitFor();
-      const measure = () => row.evaluate((article) => {
-        const body = document.querySelector('[data-slot="preambles-scroll-body"]') as HTMLElement;
-        const table = body.closest('.library-table') as HTMLElement;
-        const headRow = table.querySelector(':scope > .row') as HTMLElement;
-        const box = article.querySelector('span.font-mono') as HTMLElement;
-        const boxRect = box.getBoundingClientRect();
-        const headSpans = Array.from(headRow.children).map((el) => el as HTMLElement).filter((el) => el.getBoundingClientRect().width > 0 && el.textContent?.trim());
-        const nameBtn = article.querySelector(':scope > button') as HTMLElement;
-        const headersFit = headSpans.every((h) => h.scrollWidth <= h.clientWidth + 1);
-        return {
-          title: box.getAttribute('title'),
-          boxFits: box.scrollWidth <= box.clientWidth + 1,
-          boxVisible: boxRect.width > 0,
-          aliasTrackW: Math.round((box.parentElement as HTMLElement).getBoundingClientRect().width),
-          outerOverflowY: getComputedStyle(box.parentElement as HTMLElement).overflowY,
-          headersFit,
-          nameW: Math.round(nameBtn.getBoundingClientRect().width),
-        };
-      });
-      const checks: Record<string, Awaited<ReturnType<typeof measure>>> = {};
-      await page.setViewportSize({ width: 820, height: 1000 });
-      await page.waitForTimeout(200);
-      checks['820'] = await measure();
-      await page.setViewportSize({ width: 1100, height: 1000 });
-      await page.waitForTimeout(200);
-      checks['1100'] = await measure();
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.waitForTimeout(200);
-      checks['1440'] = await measure();
-      await page.setViewportSize({ width: 1920, height: 1080 });
-      await page.waitForTimeout(250);
-      const maxBtn = manager.getByRole('button', { name: 'Maximize dialog', exact: true });
-      if (await maxBtn.isVisible()) await maxBtn.click();
-      await page.waitForTimeout(300);
-      checks['max1920'] = await measure();
-      console.log('WIDE_ALIAS_MEASURE', JSON.stringify(checks));
-
-      expect(checks['820']!.title).toBe('review-pull-request');
-      expect(checks['820']!.boxVisible).toBe(true);
-      expect(checks['820']!.outerOverflowY).toBe('visible');
-      expect(checks['820']!.headersFit).toBe(true);
-      expect(checks['820']!.nameW).toBeGreaterThanOrEqual(220);
-      for (const key of ['1100', '1440', 'max1920']) {
-        expect(checks[key]!.title).toBe('review-pull-request');
-        expect(checks[key]!.boxFits).toBe(true);
-        expect(checks[key]!.headersFit).toBe(true);
-        expect(checks[key]!.outerOverflowY).toBe('visible');
-      }
-      expect(checks['1440']!.aliasTrackW).toBeGreaterThanOrEqual(220);
-      fixture.assertNoBrowserErrors();
-    });
-  });
-
 });

@@ -74,7 +74,7 @@
 				? 'top-[var(--app-sheet-center-y,50%)] flex h-[var(--app-sheet-height,100dvh)] max-h-[var(--app-sheet-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0'
 				: 'top-[var(--app-viewport-center-y,50%)] grid max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(var(--app-width,100%)-2rem)] max-w-[calc(var(--app-width,100%)-2rem)] gap-4 rounded-(--dialog-radius) border p-6 overflow-x-hidden sm:max-w-lg max-sm:[--app-viewport-center-y:var(--app-sheet-center-y)] max-sm:[--app-height:var(--app-modal-height)]',
 			layout === 'phone-sheet' &&
-				'w-[var(--app-width,100%)] max-w-none max-sm:h-[var(--app-sheet-height,100dvh)] max-sm:max-h-[var(--app-sheet-height,100dvh)] max-sm:rounded-none',
+				'w-[var(--app-width,100%)] max-w-none max-sm:h-[var(--app-sheet-height,100dvh)] max-sm:max-h-[var(--app-sheet-height,100dvh)] max-sm:rounded-none max-sm:border-0',
 			className,
 		)}
 		{...restProps}

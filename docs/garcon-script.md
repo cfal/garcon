@@ -75,7 +75,7 @@ Each executor owns the Script rules for code that originates there. Set them
 from **Settings > Server > Executors**. Local starts with the Privileged preset
 and so does a new remote executor. For permission-aware
 examples, select `All calls` as described in the
-[script guide](garcon-script-preambles.md#choose-a-prompt-or-script-for-a-chat). Put the opening
+[script guide](garcon-script-preambles.md#choose-a-text-or-script-snippet-for-a-chat). Put the opening
 and closing tags on separate lines outside Markdown fences.
 Put the block at the end of the response, after the last tool call.
 A complete block runs with text before or after it. The chat shows the text in

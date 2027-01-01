@@ -114,11 +114,9 @@ impl Entry {
             .ok_or_else(|| TaskFailure::new("Expected an export message type"))?;
         let mut entry = Self::empty(ordinal, kind.to_owned());
         entry.preambles = preambles(kind, value.get("detail"));
-        entry.text = entry
-            .preambles
-            .as_ref()
-            .map(|preambles| text_safe(&preambles.titles()).into_owned())
-            .or_else(|| content_field(kind).and_then(|key| safe_string(value.get(key))));
+        if entry.preambles.is_none() {
+            entry.text = content_field(kind).and_then(|key| safe_string(value.get(key)));
+        }
         entry.literal = match kind {
             "user-message" => is_plain_text_input(value.get("metadata")),
             "command-output" => value.get("format").and_then(Value::as_str) == Some("plain"),

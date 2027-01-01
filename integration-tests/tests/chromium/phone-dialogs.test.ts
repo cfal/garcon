@@ -64,11 +64,12 @@ async function checkAndClose(dialog: Locator, closeName = 'Close') {
   await dialog.waitFor({ state: 'detached' });
 }
 
-for (const name of ['Scheduled prompts', 'Snippets', 'Workflows']) {
-  test(`standalone phone: ${name} stays below the status bar`, async () => {
-    await withChromiumFixture('phone-' + name.toLowerCase().replaceAll(/\W+/g, '-'), async (fixture) => {
-      await phoneWithStandaloneMediaRules(fixture);
-      const { page, integration } = fixture;
+test('standalone phone dialogs clear the status bar and keyboard', async () => {
+  await withChromiumFixture('phone-dialogs', async (fixture, markPhase) => {
+    await phoneWithStandaloneMediaRules(fixture);
+    const { page, integration } = fixture;
+    for (const name of ['Scheduled prompts', 'Snippets', 'Workflows']) {
+      markPhase(name);
       await page.goto(integration.garcon.baseUrl);
       await menu(page, name);
       const dialog = page.locator('[data-slot="dialog-content"]').last();
@@ -77,83 +78,68 @@ for (const name of ['Scheduled prompts', 'Snippets', 'Workflows']) {
         await dialog.locator('#scheduled-prompt-name').waitFor();
       }
       await checkAndClose(dialog);
-    });
+    }
+    for (const check of [shortViewport, commandPalette, savedSearches, settingsEditors, sidebarDisplay, modelSelector]) {
+      markPhase(check.name);
+      await page.goto(integration.garcon.baseUrl);
+      await check(page);
+    }
   });
+});
+
+async function shortViewport(page: Page) {
+  await menu(page, 'Snippets');
+  const dialog = page.getByRole('dialog', { name: 'Snippets', exact: true });
+  await waitForDialogAnimations(dialog);
+  const bounds = await dialog.evaluate((element) => {
+    document.documentElement.style.setProperty('--app-height', '800px');
+    const { top, bottom } = element.getBoundingClientRect();
+    return { top, bottom };
+  });
+  expect(bounds).toEqual({ top: topInset, bottom: 874 });
 }
 
-test('standalone phone: full-screen dialogs fill the shell when 100dvh is shorter', async () => {
-  await withChromiumFixture('phone-short-dvh', async (fixture) => {
-    await phoneWithStandaloneMediaRules(fixture);
-    const { page, integration } = fixture;
-    await page.goto(integration.garcon.baseUrl);
-    await menu(page, 'Snippets');
-    const dialog = page.getByRole('dialog', { name: 'Snippets', exact: true });
-    await waitForDialogAnimations(dialog);
-    const bounds = await dialog.evaluate((element) => {
-      document.documentElement.style.setProperty('--app-height', '800px');
-      const { top, bottom } = element.getBoundingClientRect();
-      return { top, bottom };
-    });
-    expect(bounds).toEqual({ top: topInset, bottom: 874 });
-  });
-});
+async function commandPalette(page: Page) {
+  await page.locator('[data-mobile-current-chat-menu]').waitFor();
+  await page.keyboard.press('Control+p');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox').waitFor();
+  await showKeyboard(page, 300);
+  await waitForDialogAnimations(palette);
+  const bounds = await palette.boundingBox();
+  expect(bounds!.y).toBeGreaterThanOrEqual(topInset);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(300);
+  const close = palette.getByRole('button', { name: 'Close command menu' });
+  await checkControl(close);
+  await close.click();
+  await palette.waitFor({ state: 'detached' });
+}
 
-test('standalone phone: command palette clears the status bar above a tall keyboard', async () => {
-  await withChromiumFixture('phone-command-palette', async (fixture) => {
-    await phoneWithStandaloneMediaRules(fixture);
-    const { page, integration } = fixture;
-    await page.goto(integration.garcon.baseUrl);
-    await page.locator('[data-mobile-current-chat-menu]').waitFor();
-    await page.keyboard.press('Control+p');
-    const palette = page.getByRole('dialog', { name: 'Command palette' });
-    await palette.getByRole('combobox').waitFor();
-    await showKeyboard(page, 300);
-    await waitForDialogAnimations(palette);
-    const bounds = await palette.boundingBox();
-    expect(bounds!.y).toBeGreaterThanOrEqual(topInset);
-    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(300);
-    const close = palette.getByRole('button', { name: 'Close command menu' });
-    await checkControl(close);
-    await close.click();
-    await palette.waitFor({ state: 'detached' });
-  });
-});
+async function savedSearches(page: Page) {
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Search chats...', exact: true }).click();
+  const search = page.locator('[data-search-dialog-content]');
+  await search.getByRole('textbox').fill('Release notes');
+  await search.getByRole('button', { name: 'Add saved search' }).click();
+  await checkAndClose(page.getByRole('dialog', { name: 'Add saved search' }));
+  await search.getByRole('button', { name: 'Manage searches' }).click();
+  const manager = page.getByRole('dialog', { name: 'Manage saved searches' });
+  const listMaxHeight = await manager.locator('.overflow-y-auto').evaluate((list) => getComputedStyle(list).maxHeight);
+  expect(listMaxHeight).toBe(`${(874 - topInset) / 2}px`);
+  await checkAndClose(manager);
+}
 
-test('standalone phone: saved search editor and manager', async () => {
-  await withChromiumFixture('phone-saved-searches', async (fixture) => {
-    await phoneWithStandaloneMediaRules(fixture);
-    const { page, integration } = fixture;
-    await page.goto(integration.garcon.baseUrl);
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByRole('button', { name: 'Search chats...', exact: true }).click();
-    const search = page.locator('[data-search-dialog-content]');
-    await search.getByRole('textbox').fill('Release notes');
-    await search.getByRole('button', { name: 'Add saved search' }).click();
-    await checkAndClose(page.getByRole('dialog', { name: 'Add saved search' }));
-    await search.getByRole('button', { name: 'Manage searches' }).click();
-    const manager = page.getByRole('dialog', { name: 'Manage saved searches' });
-    const listMaxHeight = await manager.locator('.overflow-y-auto').evaluate((list) => getComputedStyle(list).maxHeight);
-    expect(listMaxHeight).toBe(`${(874 - topInset) / 2}px`);
-    await checkAndClose(manager);
-  });
-});
-
-test('standalone phone: provider and generation editors', async () => {
-  await withChromiumFixture('phone-settings-editors', async (fixture) => {
-    await phoneWithStandaloneMediaRules(fixture);
-    const { page, integration } = fixture;
-    await page.goto(integration.garcon.baseUrl);
-    await menu(page, 'Settings');
-    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-    await settings.getByRole('tab', { name: 'Providers', exact: true }).click();
-    await settings.getByRole('button', { name: 'Add OpenAI-compatible provider' }).click();
-    await page.getByRole('menuitem', { name: /Add custom provider/ }).click();
-    await checkAndClose(page.getByRole('dialog').filter({ has: page.locator('#api-provider-label') }));
-    await settings.getByRole('tab', { name: 'Automation', exact: true }).click();
-    await settings.getByRole('button', { name: 'Edit generation prompt' }).first().click();
-    await checkAndClose(page.getByRole('dialog').filter({ has: page.locator('#generation-prompt-draft') }), 'Cancel');
-  });
-});
+async function settingsEditors(page: Page) {
+  await menu(page, 'Settings');
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await settings.getByRole('tab', { name: 'Providers', exact: true }).click();
+  await settings.getByRole('button', { name: 'Add OpenAI-compatible provider' }).click();
+  await page.getByRole('menuitem', { name: /Add custom provider/ }).click();
+  await checkAndClose(page.getByRole('dialog').filter({ has: page.locator('#api-provider-label') }));
+  await settings.getByRole('tab', { name: 'Automation', exact: true }).click();
+  await settings.getByRole('button', { name: 'Edit generation prompt' }).first().click();
+  await checkAndClose(page.getByRole('dialog').filter({ has: page.locator('#generation-prompt-draft') }), 'Cancel');
+}
 
 test('standalone phone: chat dialogs and expanded composer with keyboard', async () => {
   await withChromiumFixture('phone-chat-dialogs', async (fixture) => {
@@ -241,25 +227,20 @@ for (const context of ['new', 'existing']) {
   });
 }
 
-test('standalone phone with keyboard: compact model selector', async () => {
-  await withChromiumFixture('phone-model-selector', async (fixture) => {
-    await phoneWithStandaloneMediaRules(fixture);
-    const { page, integration } = fixture;
-    await page.goto(integration.garcon.baseUrl);
-    await page.getByRole('button', { name: 'New Chat', exact: true }).click();
-    await page.locator('[data-slot="model-selector-trigger"]:visible').first().click();
-    await showKeyboard(page);
-    const compact = page.locator('[data-slot="model-selector-compact"]');
-    const dialog = page.getByRole('dialog').filter({ has: compact });
-    await compact.waitFor();
-    await waitForDialogAnimations(dialog);
-    expect(await compact.locator('header').evaluate((element) => element.getBoundingClientRect().top))
-      .toBeGreaterThanOrEqual(topInset);
-    await checkControl(compact.locator('input'));
-    await compact.getByRole('button', { name: 'Cancel' }).click();
-    await compact.waitFor({ state: 'detached' });
-  });
-});
+async function modelSelector(page: Page) {
+  await page.getByRole('button', { name: 'New Chat', exact: true }).click();
+  await page.locator('[data-slot="model-selector-trigger"]:visible').first().click();
+  await showKeyboard(page);
+  const compact = page.locator('[data-slot="model-selector-compact"]');
+  const dialog = page.getByRole('dialog').filter({ has: compact });
+  await compact.waitFor();
+  await waitForDialogAnimations(dialog);
+  expect(await compact.locator('header').evaluate((element) => element.getBoundingClientRect().top))
+    .toBeGreaterThanOrEqual(topInset);
+  await checkControl(compact.locator('input'));
+  await compact.getByRole('button', { name: 'Cancel' }).click();
+  await compact.waitFor({ state: 'detached' });
+}
 
 test('standalone phone with keyboard: board columns', async () => {
   await withChromiumFixture('phone-board-columns', async (fixture) => {
@@ -280,15 +261,10 @@ test('standalone phone with keyboard: board columns', async () => {
   });
 });
 
-test('standalone phone: sidebar display settings with and without the keyboard', async () => {
-  await withChromiumFixture('phone-sidebar-display', async (fixture) => {
-    await phoneWithStandaloneMediaRules(fixture);
-    const { page, integration } = fixture;
-    await page.goto(integration.garcon.baseUrl);
-    await menu(page, 'Configure sidebar');
-    const dialog = page.getByRole('dialog', { name: 'Configure sidebar' });
-    await checkHeader(dialog);
-    await showKeyboard(page);
-    await checkAndClose(dialog);
-  });
-});
+async function sidebarDisplay(page: Page) {
+  await menu(page, 'Configure sidebar');
+  const dialog = page.getByRole('dialog', { name: 'Configure sidebar' });
+  await checkHeader(dialog);
+  await showKeyboard(page);
+  await checkAndClose(dialog);
+}

@@ -11,7 +11,7 @@ Type `/` in a conversation composer to see built-ins and discovered agent comman
 
 <h2 id="composer">Composer input</h2>
 
-Ordinary chat text becomes a prompt or joins the queue when the agent is busy. Attachments and file mentions add context. Snippets insert editable text.
+Ordinary chat text becomes a prompt or joins the queue when the agent is busy. Attachments and file mentions add context. Text snippets insert editable text; script snippets are attached.
 
 In a saved [Shell or Notes chat](/shell/#literal-input), the composer handles `/rename`, `/move`, `/tag`, `/in`, bare `/fork` and confirmed `/clear`. Leading whitespace bypasses these actions. Shell can still execute the input. **`/in` can schedule an unattended command.** Check [Scheduled prompts](/schedules/#delayed-shell-commands-and-notes) for pending work.
 
