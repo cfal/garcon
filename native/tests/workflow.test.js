@@ -313,17 +313,17 @@ function simulateComment(head, previous, repo = 'owner/project', login = 'author
 gh() {
   case "$2" in
     */runs/42/jobs*) echo '[
-      {"name":"Desktop (x86_64-unknown-linux-gnu)","conclusion":"failure","run_attempt":3},
-      {"name":"Android Kotlin app and safety regressions","conclusion":"failure","run_attempt":3},
-      {"name":"iOS unsigned simulator app","conclusion":"success","run_attempt":1}
+      {"name":"Desktop (x86_64-unknown-linux-gnu)","conclusion":"failure","run_attempt":2,"started_at":"2027-01-01T12:00:00Z","completed_at":"2027-01-01T12:10:00Z"},
+      {"name":"Android Kotlin app and safety regressions","conclusion":"failure","run_attempt":2,"started_at":"2027-01-01T12:00:00Z","completed_at":"2027-01-01T12:20:00Z"},
+      {"name":"iOS unsigned simulator app","conclusion":"success","run_attempt":2,"started_at":"2027-01-01T10:00:00Z","completed_at":"2027-01-01T10:30:00Z"}
     ]' ;;
     */runs/42/artifacts*) echo '[
-      {"name":"native-linux-abc-2.mp4","id":14,"expired":false},
-      {"name":"native-linux-abc-3.mp4","id":15,"expired":false},
-      {"name":"native-iphone-def-1.mp4","id":16,"expired":false},
-      {"name":"native-ipad-abc-1.mp4","id":17,"expired":true},
-      {"name":"native-android-abc-2.mp4","id":18,"expired":false},
-      {"name":"native-iphone-abc-1.mp4","id":19,"expired":false}
+      {"name":"native-linux-abc-1.mp4","id":14,"expired":false,"created_at":"2027-01-01T10:05:00Z"},
+      {"name":"native-linux-abc-2.mp4","id":15,"expired":false,"created_at":"2027-01-01T12:05:00Z"},
+      {"name":"native-android-abc-1.mp4","id":18,"expired":false,"created_at":"2027-01-01T10:10:00Z"},
+      {"name":"native-iphone-def-1.mp4","id":16,"expired":false,"created_at":"2027-01-01T10:20:00Z"},
+      {"name":"native-iphone-abc-1.mp4","id":19,"expired":false,"created_at":"2027-01-01T10:20:00Z"},
+      {"name":"native-ipad-abc-1.mp4","id":17,"expired":true,"created_at":"2027-01-01T10:25:00Z"}
     ]' ;;
     --paginate) echo "$PREVIOUS" ;;
     */pulls/*) echo "$CURRENT" ;;

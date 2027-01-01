@@ -38,17 +38,17 @@ jobs:
           jobs=$(gh api "$run/jobs?per_page=100" --jq '.jobs')
           artifacts=$(gh api "$run/artifacts?per_page=100" --paginate --jq '.artifacts' | jq -s 'add')
           row() {
-            local label=$1 job=$2 platform=$3 result attempt id clip
-            read -r result attempt <<<"$(jq -r --arg job "$job" '
-              map(select(.name == $job)) | max_by(.run_attempt) |
-              [(.conclusion // "unavailable"), (.run_attempt // 0)] | @tsv' <<<"$jobs")"
+            local label=$1 job=$2 platform=$3 entry result id clip
+            entry=$(jq --arg job "$job" 'map(select(.name == $job))[0] // {}' <<<"$jobs")
+            result=$(jq -r '.conclusion // "unavailable"' <<<"$entry")
             clip="No desktop recording"
             if [[ -n "$platform" ]]; then
+              id=$(jq -r --arg prefix "native-$platform-$HEAD_SHA-" --argjson job "$entry" '
+                map(select((.name | startswith($prefix)) and .expired == false and
+                  .created_at >= $job.started_at and .created_at <= $job.completed_at)) |
+                max_by(.created_at).id // empty' <<<"$artifacts")
               clip="No clip available"
-              if (( attempt > 0 )); then
-                id=$(jq -r --arg file "native-$platform-$HEAD_SHA-$attempt.mp4" 'map(select(.name == $file and .expired == false))[0].id // empty' <<<"$artifacts")
-                if [[ -n "$id" ]]; then clip="[Watch]($url/artifacts/$id)"; fi
-              fi
+              if [[ -n "$id" ]]; then clip="[Watch]($url/artifacts/$id)"; fi
             fi
             printf '| %s | %s | %s |\n' "$label" "$result" "$clip"
           }
