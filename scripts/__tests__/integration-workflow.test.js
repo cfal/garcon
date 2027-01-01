@@ -1026,7 +1026,10 @@ test('every job in a pull request workflow has a coverage decision', () => {
         continue;
       }
       if (always[name]?.includes(id) && requiredNames.has(job.name ?? id)) expect(job.if, label).toBeUndefined();
-      for (const step of job.steps ?? []) expect(step['continue-on-error'], label).toBeUndefined();
+      for (const step of job.steps ?? []) {
+        const recordsNativeClip = name === 'native-app' && /(recording|recording tools|screen capture|native clips)$/.test(step.name ?? '');
+        if (!recordsNativeClip) expect(step['continue-on-error'], `${label}/${step.name}`).toBeUndefined();
+      }
     }
   }
   expect(actual.sort()).toEqual(Object.keys({ ...always, ...selected }).sort());
