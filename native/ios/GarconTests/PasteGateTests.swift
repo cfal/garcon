@@ -137,12 +137,11 @@ final class PasteGateTests: XCTestCase {
         session.notePasteKey(.keyboardV, modifiers: [.control])
         XCTAssertTrue(session.pasteArmed)
         _ = try await session.webView.evaluateJavaScript("""
-        window.environmentEvents = 0
         document.querySelector('iframe').contentWindow.askPaste()
-        window.webkit.messageHandlers.garconKeyboard.postMessage('environment')
+        window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)
         true
         """)
-        try await awaitPageState(session, "String(window.environmentEvents)", is: "1")
+        try await eventually("Steering switched on from the page") { session.steerActive }
 
         XCTAssertTrue(probe.pasted.isEmpty)
         XCTAssertTrue(session.pasteArmed)

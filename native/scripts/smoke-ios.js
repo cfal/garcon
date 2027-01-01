@@ -40,9 +40,13 @@ async function exerciseLauncher(device, family) {
         <a href="https://docs.example.test/guide" target="_blank">External guide</a>
         <input type="file" aria-label="Select fixture file">
         <button hidden id="close">Close window</button>
-        <input id="paste-field" aria-label="Paste field" value="fixture clipboard text" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input id="paste-field" aria-label="Paste field" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="copy-fixture">Copy fixture text</button>
+        <button id="copy-status">Clipboard not copied</button>
         <button id="steer-on">Start steering</button>
+        <button id="steer-status">Steer off</button>
         <button id="paste-status">Paste idle</button>
+        <button id="check-status">Unchecked</button>
         <script type="module">
           const host = window.__GARCON_NATIVE__;
           if (host.version !== 1 || host.titlebar || !host.keyboard
@@ -61,37 +65,47 @@ async function exerciseLauncher(device, family) {
             }
             host.requestServerChooser();
           };
+          const show = (id, label) => { document.getElementById(id).textContent = label; };
+          const keyboard = window.webkit.messageHandlers.garconKeyboard;
+          const answered = (callback) => {
+            window.addEventListener('garcon-native-keyboard-env', callback, { once: true });
+            keyboard.postMessage('environment');
+          };
+          const copied = 'fixture clipboard text';
           const field = document.querySelector('#paste-field');
-          const status = document.querySelector('#paste-status');
-          const chord = (event, key) => event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-            && event.key.toLowerCase() === key;
           let pasted = 0;
+          const askPasteAgain = (next) => {
+            host.keyboard.paste();
+            answered(next);
+          };
+          document.querySelector('#copy-fixture').onclick = () => {
+            field.value = copied;
+            field.select();
+            show('copy-status', document.execCommand('copy') ? 'Clipboard copied' : 'Clipboard copy refused');
+            field.value = '';
+          };
           field.addEventListener('keydown', (event) => {
-            if (chord(event, 'c')) {
-              event.preventDefault();
-              field.value = 'fixture clipboard text';
-              field.select();
-              status.textContent = document.execCommand('copy') ? 'Copied' : 'Copy refused';
-              field.value = '';
-            } else if (chord(event, 'v')) {
-              event.preventDefault();
-              field.value = '';
-              host.keyboard.paste();
-            }
+            if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'v') return;
+            event.preventDefault();
+            show('paste-status', 'Paste requested');
+            host.keyboard.paste();
           });
           field.addEventListener('paste', () => {
             pasted += 1;
-            status.textContent = 'Pasted ' + pasted;
-            host.keyboard.paste();
-            setTimeout(() => host.keyboard.paste(), 1500);
+            show('paste-status', 'Pasted ' + pasted);
+            if (pasted !== 1) return;
+            askPasteAgain(() => setTimeout(() => askPasteAgain(() => show('check-status', 'Paste checked')), 300));
           });
-          document.querySelector('#steer-on').onclick = () => host.keyboard.setSteerShortcutActive(true);
+          document.querySelector('#steer-on').onclick = () => {
+            host.keyboard.setSteerShortcutActive(true);
+            answered(() => show('steer-status', 'Steer on'));
+          };
           let steered = 0;
           window.addEventListener('garcon-native-key', (event) => {
             if (event.detail?.action !== 'steer-or-submit') return;
             steered += 1;
-            status.textContent = 'Steered ' + steered;
-            host.keyboard.paste();
+            show('steer-status', 'Steered ' + steered);
+            askPasteAgain(() => show('check-status', 'Steer checked'));
           });
         </script>`, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' } });
     },

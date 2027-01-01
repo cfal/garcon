@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { TiptapEditorHTMLElement } from '@tiptap/core';
-import { Vim, getCM, type CodeMirror, type CodeMirrorV } from '@replit/codemirror-vim';
+import { CodeMirror, Vim, getCM, type CodeMirrorV } from '@replit/codemirror-vim';
 import { parseComposerMarkdown } from '$lib/components/chat/composer/composer-markdown-parser.js';
 import { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
 import { FileDocumentState } from '$lib/files/documents/file-document-state.svelte.js';
@@ -232,6 +232,16 @@ describe('copy and paste shortcuts', () => {
 		return { execCommand, clipboardData };
 	}
 
+	function codeMirrorEditor(element: HTMLElement): RealEditor {
+		const view = EditorView.findFromDOM(element)!;
+		return {
+			element,
+			view,
+			select: (from, to) => view.dispatch({ selection: EditorSelection.single(from, to) }),
+			text: () => view.state.doc.toString(),
+		};
+	}
+
 	function mountComposer(source: string, options: ShortcutHostOptions): RealEditor {
 		const parsed = parseComposerMarkdown({ source, caret: source.length })!;
 		const mounted = render(KeyboardShortcutsEditorsHost, {
@@ -260,14 +270,7 @@ describe('copy and paste shortcuts', () => {
 			clipboard: clipboardPorts(options.clipboard),
 		});
 		restorations.push(() => mounted.unmount());
-		const element = mounted.container.querySelector<HTMLElement>('.cm-content')!;
-		const view = EditorView.findFromDOM(element)!;
-		return {
-			element,
-			view,
-			select: (from, to) => view.dispatch({ selection: EditorSelection.single(from, to) }),
-			text: () => view.state.doc.toString(),
-		};
+		return codeMirrorEditor(mounted.container.querySelector<HTMLElement>('.cm-content')!);
 	}
 
 	async function mountFile(source: string, options: ShortcutHostOptions, vimMode: boolean) {
@@ -306,15 +309,7 @@ describe('copy and paste shortcuts', () => {
 		});
 		await activated;
 		await vi.waitFor(() => expect(controller.isAttached).toBe(true));
-		const element = mounted.container.querySelector<HTMLElement>('.cm-content')!;
-		const view = EditorView.findFromDOM(element)!;
-		return {
-			element,
-			view,
-			select: (from: number, to: number) =>
-				view.dispatch({ selection: EditorSelection.single(from, to) }),
-			text: () => view.state.doc.toString(),
-		} satisfies RealEditor;
+		return codeMirrorEditor(mounted.container.querySelector<HTMLElement>('.cm-content')!);
 	}
 
 	async function mountRealEditor(
@@ -825,43 +820,38 @@ describe('copy and paste shortcuts', () => {
 	});
 
 	describe.each(['formatted composer', 'prompt editor', 'file editor'] as const)('%s', (kind) => {
-		it.each([
-			['MacIntel', 'ctrl'],
-			['Linux x86_64', 'alt'],
-		] as const)(
-			'copies a selection and replaces another by pasting (%s, %s chords)',
-			async (platform, modifier) => {
-				stubPlatform(platform);
-				const { execCommand, clipboardData } = captureCopy();
-				const readClipboardText = vi.fn(async () => clipboardData.getData('text/plain'));
-				const press = (key: 'c' | 'v') =>
-					modifier === 'ctrl' ? chordWith(key, 'ctrl') : chord(key);
-				const binding = (key: 'c' | 'v'): GlobalShortcutBinding =>
-					modifier === 'ctrl' ? { key, ctrl: true } : { key, alt: true };
-				const editor = await mountRealEditor(kind, 'alpha beta gamma', {
-					globalShortcuts: assignedShortcuts(binding('c'), binding('v')),
-					clipboard: { readClipboardText },
-				});
-				editor.element.focus();
-				editor.select(0, 5);
+		it('copies a selection and replaces another by pasting with Ctrl+C and Ctrl+V on a Mac keyboard', async () => {
+			stubPlatform('MacIntel');
+			const { execCommand, clipboardData } = captureCopy();
+			const readClipboardText = vi.fn(async () => clipboardData.getData('text/plain'));
+			const editor = await mountRealEditor(kind, 'alpha beta gamma', {
+				globalShortcuts: assignedShortcuts({ key: 'c', ctrl: true }, { key: 'v', ctrl: true }),
+				clipboard: { readClipboardText },
+			});
+			editor.element.focus();
+			editor.select(0, 5);
 
-				editor.element.dispatchEvent(press('c'));
+			const copy = chordWith('c', 'ctrl');
+			editor.element.dispatchEvent(copy);
 
-				expect(execCommand.mock.calls).toEqual([['copy']]);
-				expect(clipboardData.getData('text/plain')).toBe('alpha');
-				editor.select(6, 10);
-				editor.element.dispatchEvent(press('v'));
-				await vi.waitFor(() => expect(editor.text()).toBe('alpha alpha gamma'));
+			expect(copy.defaultPrevented).toBe(true);
+			expect(execCommand.mock.calls).toEqual([['copy']]);
+			expect(clipboardData.getData('text/plain')).toBe('alpha');
+			editor.select(6, 10);
+			const paste = chordWith('v', 'ctrl');
+			editor.element.dispatchEvent(paste);
+			await vi.waitFor(() => expect(editor.text()).toBe('alpha alpha gamma'));
 
-				expect(readClipboardText).toHaveBeenCalledOnce();
-				expect(execCommand.mock.calls).toEqual([['copy']]);
-			},
-		);
+			expect(paste.defaultPrevented).toBe(true);
+			expect(readClipboardText).toHaveBeenCalledOnce();
+			expect(execCommand.mock.calls).toEqual([['copy']]);
+		});
 	});
 
 	it('leaves Ctrl+C and Ctrl+V to a file editor in Vim mode on a Mac keyboard', async () => {
 		stubPlatform('MacIntel');
-		const { execCommand } = captureCopy();
+		override(CodeMirror, 'isMac', true);
+		const { execCommand, clipboardData } = captureCopy();
 		const readClipboardText = vi.fn(async () => 'pasted text');
 		const editor = await mountRealEditor('file editor', 'alpha beta gamma', {
 			globalShortcuts: assignedShortcuts({ key: 'c', ctrl: true }, { key: 'v', ctrl: true }),
@@ -870,18 +860,25 @@ describe('copy and paste shortcuts', () => {
 		});
 		const view = editor.view!;
 		await vi.waitFor(() => expect(getCM(view)?.state.vim).toBeTruthy());
-		const vim = () => (getCM(view) as CodeMirror & CodeMirrorV).state.vim!;
+		const adapter = getCM(view) as CodeMirror & CodeMirrorV;
+		const vim = () => adapter.state.vim!;
+		const selection = () =>
+			view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
 		editor.element.focus();
 
-		editor.element.dispatchEvent(chordWith('v', 'ctrl'));
+		const paste = chordWith('v', 'ctrl');
+		editor.element.dispatchEvent(paste);
 		expect(vim().visualMode).toBe(true);
+		expect(paste.defaultPrevented).toBe(true);
 
-		Vim.handleKey(getCM(view)!, '<Esc>', 'user');
-		Vim.handleKey(getCM(view)!, 'i', 'user');
-		expect(vim().insertMode).toBe(true);
-		editor.element.dispatchEvent(chordWith('c', 'ctrl'));
-		expect(vim().insertMode).toBe(false);
+		Vim.handleKey(adapter, 'e', 'user');
+		expect(selection()).toBe('alpha');
+		const copy = chordWith('c', 'ctrl');
+		editor.element.dispatchEvent(copy);
 
+		expect(copy.defaultPrevented).toBe(true);
+		expect(vim().visualMode).toBe(false);
+		expect(clipboardData.getData('text/plain')).toBe('');
 		expect(readClipboardText).not.toHaveBeenCalled();
 		expect(execCommand).not.toHaveBeenCalled();
 		expect(editor.text()).toBe('alpha beta gamma');

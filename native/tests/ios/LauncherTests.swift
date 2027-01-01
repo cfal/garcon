@@ -169,17 +169,16 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func typeChord(_ key: String, until signal: () -> Bool) -> Bool {
-        for _ in 0..<3 {
-            app.typeKey(key, modifierFlags: .control)
-            if poll(5, until: signal) { return true }
-        }
-        return false
+    func pageLabels() -> [String] {
+        app.webViews.buttons.allElementsBoundByIndex.map(\.label)
     }
 
     @MainActor
-    func holds(_ duration: TimeInterval, while condition: () -> Bool) -> Bool {
-        !poll(duration, until: { !condition() })
+    func showsEventually(
+        _ label: String, problem: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        if poll(patience, until: { shows(label) }) { return }
+        XCTFail("\(problem); the page shows \(pageLabels())", file: file, line: line)
     }
 
     @MainActor
@@ -188,29 +187,25 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func stillPastedOnce(_ input: XCUIElement, _ text: String) -> Bool {
-        hasValue(input, text) && shows("Pasted 1")
-    }
-
-    @MainActor
     func checkHardwarePasteShortcut() {
         let copied = "fixture clipboard text"
-        let input = focus(field("Paste field"), "paste field")
-        let steered = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Steered ")).firstMatch
+        hittable(button("Copy fixture text"), "Copy fixture text").tap()
+        showsEventually("Clipboard copied", problem: "The page could not copy the fixture text")
 
-        XCTAssertTrue(typeChord("c", until: { shows("Copied") }), "Ctrl+C did not copy in the page")
-        XCTAssertTrue(hasValue(input, ""), "The copy left text in the field")
-        XCTAssertTrue(typeChord("v", until: { hasValue(input, copied) }),
-                      "Ctrl+V did not paste the copied text")
-        XCTAssertTrue(shows("Pasted 1"), "The page saw something other than one paste event")
-        XCTAssertTrue(holds(3, while: { stillPastedOnce(input, copied) }),
-                      "A second request without a new press pasted again")
+        let input = focus(field("Paste field"), "paste field")
+        app.typeKey("v", modifierFlags: .control)
+        showsEventually("Pasted 1", problem: "Ctrl+V did not paste the copied text")
+        XCTAssertTrue(poll(10, until: { hasValue(input, copied) }), "The pasted text is not in the field")
+        showsEventually("Paste checked", problem: "The app did not answer the page after the extra paste requests")
+        XCTAssertTrue(hasValue(input, copied) && shows("Pasted 1"),
+                      "A paste request without a new press pasted again")
 
         hittable(button("Start steering"), "Start steering").tap()
+        showsEventually("Steer on", problem: "The app did not switch steering on")
         _ = focus(field("Paste field"), "paste field")
-        XCTAssertTrue(typeChord("\n", until: { steered.exists }),
-                      "Ctrl+Enter did not reach the app as the steering chord")
-        XCTAssertTrue(holds(2, while: { stillPastedOnce(input, copied) }),
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .control)
+        showsEventually("Steer checked", problem: "Ctrl+Enter did not reach the app as the steering chord")
+        XCTAssertTrue(hasValue(input, copied) && shows("Pasted 1") && shows("Steered 1"),
                       "The steering press let a paste through")
     }
 }

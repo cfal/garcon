@@ -7,8 +7,9 @@ import {
   type TerminalStreamClientMessage,
   type TerminalStreamServerMessage,
 } from '../../../contract/terminal.js';
-import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { authenticateChromiumContext, withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
+import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
 type PageScope = typeof globalThis & {
   __garconClipboardEvents: { copy: number; paste: number };
@@ -33,6 +34,7 @@ async function assignShortcut(
   settings: Locator,
   command: string,
   chord: string,
+  keys: string[],
   start: RecorderStart,
 ): Promise<void> {
   const group = settings.getByRole('group', { name: command, exact: true });
@@ -42,18 +44,20 @@ async function assignShortcut(
     const other = settings.getByRole('combobox', { name: 'Send key (mobile layout)' });
     await other.focus();
     await expectFocused(other);
-    await change.dispatchEvent('click');
+    await change.tap();
   } else {
     await change.focus();
     await page.keyboard.press(start);
   }
   await expectFocused(change);
+  await browserExpect(change).toHaveText('Press shortcut');
   await page.keyboard.press(chord);
+  await browserExpect(change.locator('kbd')).toHaveText(keys);
   await browserExpect(group).toContainText('Custom');
 }
 
 test('Copy and Paste shortcuts copy from the chat and paste into the composer and terminal exactly once', async () => {
-  await withChromiumFixture('copy-paste-shortcuts', async ({ page, context, integration, assertNoBrowserErrors }) => {
+  await withChromiumFixture('copy-paste-shortcuts', async ({ page, context, browser, integration, watchBrowserErrors, assertNoBrowserErrors }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const sent: TerminalStreamClientMessage[] = [];
     const received: TerminalStreamServerMessage[] = [];
@@ -84,8 +88,8 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
       await browserExpect(settings.getByRole('group', { name: command, exact: true }))
         .toHaveText(new RegExp(`^\\s*${command}\\s*Unassigned\\s*Remove\\s*Reset\\s*$`));
     }
-    await assignShortcut(page, settings, 'Copy', 'Alt+C', 'Enter');
-    await assignShortcut(page, settings, 'Paste', 'Alt+V', 'Space');
+    await assignShortcut(page, settings, 'Copy', 'Alt+C', ['Alt', 'C'], 'Enter');
+    await assignShortcut(page, settings, 'Paste', 'Alt+V', ['Alt', 'V'], 'Space');
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
     await page.evaluate(() => {
       const scope = globalThis as PageScope;
@@ -125,7 +129,7 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
     expect(await clipboardEvents()).toEqual({ copy: 1, paste: 1 });
 
     const reopened = await openShortcutSettings(page);
-    await assignShortcut(page, reopened, 'Copy', 'Control+C', 'tap');
+    await assignShortcut(page, reopened, 'Copy', 'Control+C', ['Ctrl', 'C'], 'Enter');
     await reopened.getByRole('button', { name: 'Close', exact: true }).click();
     await page.evaluate(() => { (globalThis as PageScope).__garconSystemCopies = []; });
     expect(await selectMessage()).toBe(copied);
@@ -158,6 +162,21 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
     await browserExpect.poll(() => inputs().includes('x'), { timeout: 15_000 }).toBe(true);
     expect(inputs().slice(0, inputs().indexOf('x') + 1)).toEqual([bracketedPaste, 'x']);
     expect(await clipboardEvents()).toEqual({ copy: 2, paste: 2 });
+
+    const touch = await browser.newContext({
+      viewport: { width: 1366, height: 1024 }, hasTouch: true, serviceWorkers: 'block',
+    });
+    watchBrowserErrors(touch);
+    try {
+      await authenticateChromiumContext(touch, integration);
+      await touch.addInitScript(seedLocalSettings, { allowDirectChats: true });
+      const touchPage = await touch.newPage();
+      await touchPage.goto(integration.garcon.baseUrl);
+      await browserExpect(touchPage.getByRole('button', { name: 'New Chat', exact: true }).first()).toBeVisible();
+      await assignShortcut(touchPage, await openShortcutSettings(touchPage), 'Copy', 'Alt+C', ['Alt', 'C'], 'tap');
+    } finally {
+      await touch.close();
+    }
     assertNoBrowserErrors();
   }, undefined, { serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
 });
