@@ -1,9 +1,9 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { checkScreen, chooseSimulator, validateSimulatorMetadata } from '../scripts/ios-app.js';
-import { checkSeedScenes, checkUpgradedSceneBindings } from '../scripts/smoke-ios-upgrade.js';
+import { checkSeedScenes, checkUpgradedSceneBindings, startOldApp } from '../scripts/smoke-ios-upgrade.js';
 
 function withFakeTools(stubs, body, environment = {}) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'garcon-simulator-'));
@@ -414,4 +414,29 @@ test('simulator gate selects a supported iPhone type without using any existing 
   expect(() => chooseSimulator({ ...catalog, runtimes: [makeRuntime('17.3')] })).toThrow('No supported');
   expect(() => chooseSimulator({ ...catalog, devicetypes: [] })).toThrow('No compatible');
   expect(() => chooseSimulator(catalog, 'iPad')).toThrow('synthetic.iOS-17.10, 1 supported device types');
+});
+
+test.each([
+  ['starts over once after a stall before the first request', [false, true], false, ['attempt', 'reinstall', 'attempt'], null],
+  ['does not start over once the server was reached', [false, true], true, ['attempt'], 'attempt 1'],
+  ['reports the second failure', [false, false], false, ['attempt', 'reinstall', 'attempt'], 'attempt 2'],
+  ['runs a working app once', [true], false, ['attempt'], null],
+])('the old app %s', async (_name, outcomes, reached, expected, failure) => {
+  const steps = [];
+  const attempt = async () => {
+    steps.push('attempt');
+    const count = steps.filter(step => step === 'attempt').length;
+    if (!outcomes[count - 1]) throw new Error(`attempt ${count}`);
+  };
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const result = startOldApp(attempt, () => reached, async () => { steps.push('reinstall'); });
+    if (failure) await expect(result).rejects.toThrow(failure);
+    else await result;
+    expect(log.mock.calls.flat().filter(line => line.startsWith('::warning::')))
+      .toHaveLength(expected.includes('reinstall') ? 1 : 0);
+  } finally {
+    log.mockRestore();
+  }
+  expect(steps).toEqual(expected);
 });
