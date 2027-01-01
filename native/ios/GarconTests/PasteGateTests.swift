@@ -97,4 +97,44 @@ final class PasteGateTests: XCTestCase {
         session.requestPaste()
         XCTAssertTrue(probe.pasted.isEmpty)
     }
+
+    @MainActor
+    func testBridgePastePastesThePasteboardIntoTheFocusedField() async throws {
+        let server = try await loopbackServer()
+        let fixture = try SessionFixture(server)
+        addTeardownBlock { await MainActor.run { fixture.session.retire() } }
+        try await fixture.waitForDocument()
+        let session = fixture.session
+        let previous = UIPasteboard.general.string
+        UIPasteboard.general.string = "first line\nsecond line"
+        addTeardownBlock { await MainActor.run { UIPasteboard.general.string = previous } }
+
+        XCTAssertTrue(session.webView.becomeFirstResponder())
+        _ = try await session.webView.evaluateJavaScript("""
+        (() => {
+          const field = document.createElement('textarea');
+          field.id = 'paste-target';
+          window.pasteTexts = [];
+          field.addEventListener('paste', (event) => window.pasteTexts.push(event.clipboardData.getData('text/plain')));
+          document.body.append(field);
+          field.focus();
+          return true;
+        })()
+        """)
+        let focused = try await session.webView.evaluateJavaScript("document.activeElement.id")
+        XCTAssertEqual(focused as? String, "paste-target")
+
+        session.notePasteKey(.keyboardV, modifiers: [.alternate])
+        _ = try await session.webView.evaluateJavaScript("window.__GARCON_NATIVE__.keyboard.paste(); true")
+
+        let state = "JSON.stringify([window.pasteTexts.map(text => text.replace(/\\r\\n/g, '\\n')), document.getElementById('paste-target').value])"
+        let expected = "[[\"first line\\nsecond line\"],\"first line\\nsecond line\"]"
+        var observed = ""
+        for _ in 0..<200 {
+            observed = try await session.webView.evaluateJavaScript(state) as? String ?? ""
+            if observed == expected { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(observed, expected)
+    }
 }
