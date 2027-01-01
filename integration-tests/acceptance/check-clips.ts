@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { validateClip } from './clip.js';
+
+const root = join(import.meta.dir, '../artifacts');
+await mkdir(root, { recursive: true });
+const directory = await mkdtemp(join(root, 'clip-check-'));
+const browser = await chromium.launch();
+try {
+  const size = { width: 641, height: 361 };
+  const page = await browser.newPage({ viewport: size });
+  const path = join(directory, 'sample.webm');
+  const check = () => validateClip(browser, path, size, 2500);
+  await assert.rejects(check, /ENOENT/);
+  await Bun.write(path, '');
+  await assert.rejects(check, /incomplete/);
+  const record = async (duration: number) => {
+    await page.screencast.start({ path, size });
+    await Bun.sleep(duration);
+    await page.screencast.stop();
+  };
+  await record(2500);
+  await assert.rejects(check, /Blank recorded frame/);
+  await page.setContent('<h1>Release checklist</h1><p>Confirm the new settings.</p>');
+  await record(40);
+  await assert.rejects(validateClip(browser, path, size, 4000), /duration/);
+  await record(2500);
+  await check();
+  await assert.rejects(validateClip(browser, path, { ...size, width: 700 }, 2500), /dimensions/);
+  await assert.rejects(validateClip(browser, path, size, 9000), /duration/);
+  const complete = await readFile(path);
+  await Bun.write(path, complete.subarray(0, -1));
+  await assert.rejects(check, /incomplete/);
+  for (const start of [0.25, 0.5]) {
+    const damaged = Buffer.from(complete);
+    damaged.fill(0, Math.floor(start * complete.length), Math.floor((start + 0.5) * complete.length));
+    await Bun.write(path, damaged);
+    await assert.rejects(check);
+  }
+} finally {
+  await browser.close();
+  await rm(directory, { recursive: true, force: true });
+}

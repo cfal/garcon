@@ -1,0 +1,51 @@
+import { readFile } from 'node:fs/promises';
+import type { Browser } from 'playwright';
+import { withTimeout } from '../support/deferred.js';
+import type { AcceptanceViewport } from './catalog.js';
+import { checkWebmLength } from './webm.js';
+
+export function validateClip(browser: Browser, path: string, size: AcceptanceViewport, elapsedMs: number): Promise<void> {
+  return withTimeout(decodeClip(browser, path, size, elapsedMs), 15_000, () => 'Timed out validating recorded video');
+}
+
+async function decodeClip(browser: Browser, path: string, size: AcceptanceViewport, elapsedMs: number): Promise<void> {
+  const bytes = await readFile(path);
+  checkWebmLength(bytes);
+  const probe = await browser.newPage();
+  try {
+    await withTimeout(probe.evaluate(async ({ source, size, elapsedMs }) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.src = source;
+      await video.play();
+      video.pause();
+      const duration = video.duration;
+      if (!Number.isFinite(duration) || duration <= 0.08
+        || Math.abs(duration * 1000 - elapsedMs) > Math.max(1500, elapsedMs * 0.15)
+        || video.videoWidth !== 2 * Math.floor(size.width / 2)
+        || video.videoHeight !== 2 * Math.floor(size.height / 2)) {
+        throw new Error('Invalid video duration or dimensions');
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 90;
+      const context = canvas.getContext('2d', { willReadFrequently: true })!;
+      for (const fraction of [0.1, 0.3, 0.5, 0.7, 0.9, 1]) {
+        await new Promise<void>((resolve, reject) => {
+          video.onseeked = () => resolve();
+          video.onerror = () => reject(new Error('Recorded video decode error'));
+          video.currentTime = Math.min(duration * fraction, duration - 0.04);
+        });
+        if (video.error || video.readyState < video.HAVE_CURRENT_DATA) throw new Error('Recorded video decode error');
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const { data } = context.getImageData(2, 2, canvas.width - 4, canvas.height - 4);
+        if (!data.some((value, index) => Math.abs(value - data[index % 4]) > 8)) {
+          throw new Error('Blank recorded frame');
+        }
+      }
+    }, { source: 'data:video/webm;base64,' + bytes.toString('base64'), size, elapsedMs }),
+    10_000, () => 'Timed out decoding recorded video');
+  } finally {
+    await probe.close();
+  }
+}
