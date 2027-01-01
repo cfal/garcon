@@ -40,11 +40,15 @@ async function exerciseLauncher(device, family) {
         <a href="https://docs.example.test/guide" target="_blank">External guide</a>
         <input type="file" aria-label="Select fixture file">
         <button hidden id="close">Close window</button>
+        <input id="paste-field" aria-label="Paste field" value="fixture clipboard text" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="steer-on">Start steering</button>
+        <button id="paste-status">Paste idle</button>
         <script type="module">
           const host = window.__GARCON_NATIVE__;
           if (host.version !== 1 || host.titlebar || !host.keyboard
             || typeof host.closeWindow !== '${isIPad ? 'function' : 'undefined'}'
-            || typeof host.keyboard.setSteerShortcutActive !== 'function') throw Error('Invalid native bridge');
+            || typeof host.keyboard.setSteerShortcutActive !== 'function'
+            || typeof host.keyboard.paste !== 'function') throw Error('Invalid native bridge');
           if (window.__TAURI_INTERNALS__ !== undefined || window.ipc !== undefined) throw Error('Unexpected IPC');
           const button = document.querySelector('button');
           button.hidden = false;
@@ -57,6 +61,38 @@ async function exerciseLauncher(device, family) {
             }
             host.requestServerChooser();
           };
+          const field = document.querySelector('#paste-field');
+          const status = document.querySelector('#paste-status');
+          const chord = (event, key) => event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+            && event.key.toLowerCase() === key;
+          let pasted = 0;
+          field.addEventListener('keydown', (event) => {
+            if (chord(event, 'c')) {
+              event.preventDefault();
+              field.value = 'fixture clipboard text';
+              field.select();
+              status.textContent = document.execCommand('copy') ? 'Copied' : 'Copy refused';
+              field.value = '';
+            } else if (chord(event, 'v')) {
+              event.preventDefault();
+              field.value = '';
+              host.keyboard.paste();
+            }
+          });
+          field.addEventListener('paste', () => {
+            pasted += 1;
+            status.textContent = 'Pasted ' + pasted;
+            host.keyboard.paste();
+            setTimeout(() => host.keyboard.paste(), 1500);
+          });
+          document.querySelector('#steer-on').onclick = () => host.keyboard.setSteerShortcutActive(true);
+          let steered = 0;
+          window.addEventListener('garcon-native-key', (event) => {
+            if (event.detail?.action !== 'steer-or-submit') return;
+            steered += 1;
+            status.textContent = 'Steered ' + steered;
+            host.keyboard.paste();
+          });
         </script>`, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' } });
     },
   });

@@ -162,6 +162,57 @@ class LauncherTestCase: XCTestCase {
         focus(field("Name"), "Name field").typeText(name)
         hittable(button("Connect"), "Connect").tap()
     }
+
+    @MainActor
+    func shows(_ label: String) -> Bool {
+        button(label).firstMatch.exists
+    }
+
+    @MainActor
+    func typeChord(_ key: String, until signal: () -> Bool) -> Bool {
+        for _ in 0..<3 {
+            app.typeKey(key, modifierFlags: .control)
+            if poll(5, until: signal) { return true }
+        }
+        return false
+    }
+
+    @MainActor
+    func holds(_ duration: TimeInterval, while condition: () -> Bool) -> Bool {
+        !poll(duration, until: { !condition() })
+    }
+
+    @MainActor
+    func hasValue(_ input: XCUIElement, _ text: String) -> Bool {
+        (input.value as? String ?? "") == text
+    }
+
+    @MainActor
+    func stillPastedOnce(_ input: XCUIElement, _ text: String) -> Bool {
+        hasValue(input, text) && shows("Pasted 1")
+    }
+
+    @MainActor
+    func checkHardwarePasteShortcut() {
+        let copied = "fixture clipboard text"
+        let input = focus(field("Paste field"), "paste field")
+        let steered = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Steered ")).firstMatch
+
+        XCTAssertTrue(typeChord("c", until: { shows("Copied") }), "Ctrl+C did not copy in the page")
+        XCTAssertTrue(hasValue(input, ""), "The copy left text in the field")
+        XCTAssertTrue(typeChord("v", until: { hasValue(input, copied) }),
+                      "Ctrl+V did not paste the copied text")
+        XCTAssertTrue(shows("Pasted 1"), "The page saw something other than one paste event")
+        XCTAssertTrue(holds(3, while: { stillPastedOnce(input, copied) }),
+                      "A second request without a new press pasted again")
+
+        hittable(button("Start steering"), "Start steering").tap()
+        _ = focus(field("Paste field"), "paste field")
+        XCTAssertTrue(typeChord("\n", until: { steered.exists }),
+                      "Ctrl+Enter did not reach the app as the steering chord")
+        XCTAssertTrue(holds(2, while: { stillPastedOnce(input, copied) }),
+                      "The steering press let a paste through")
+    }
 }
 
 final class LauncherTests: LauncherTestCase {
@@ -294,6 +345,7 @@ final class LauncherTests: LauncherTestCase {
         startPage { hittable(row("Synthetic"), "Synthetic").tap() }
         XCTAssertTrue(loads(button("Restored fixture"), row: "Synthetic"))
         expectPage("Restored fixture")
+        checkHardwarePasteShortcut()
         app.terminate()
     }
 }
