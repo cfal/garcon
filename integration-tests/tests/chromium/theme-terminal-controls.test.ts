@@ -4,6 +4,7 @@ import { expect as browserExpect } from "playwright/test";
 import { THEME_PROFILES } from "../../../web/src/lib/theme/themes";
 import { withChromiumFixture } from "../../support/chromium-fixture.js";
 import { clickWorkspaceWindowAddAction } from "../../support/chromium-workspace.js";
+import { serveLocalTerminalFonts } from "../../support/local-terminal-fonts.js";
 
 async function inputRowGeometry(modifier: Locator) {
   return modifier.evaluate((button) => {
@@ -22,7 +23,8 @@ async function inputRowGeometry(modifier: Locator) {
 test("mobile terminal keys fit without shifting when modifiers activate or lock", async () => {
   await withChromiumFixture(
     "theme terminal controls",
-    async ({ page, integration, assertNoBrowserErrors }) => {
+    async ({ page, context, integration, assertNoBrowserErrors }) => {
+      await serveLocalTerminalFonts(context);
       await page.goto(integration.garcon.baseUrl);
       await clickWorkspaceWindowAddAction(page, "New Terminal");
       await browserExpect(page.locator(".xterm")).toBeVisible();

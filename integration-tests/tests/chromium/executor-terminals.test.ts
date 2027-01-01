@@ -6,6 +6,7 @@ import type { Page } from 'playwright';
 import { parseTerminalStreamClientMessage, parseTerminalStreamServerMessage, type TerminalCreateResponse, type TerminalListResponse, type TerminalStreamClientMessage, type TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
+import { serveLocalTerminalFonts } from '../../support/local-terminal-fonts.js';
 
 type TerminalReconnectScope = typeof globalThis & { __terminalSocket?: WebSocket };
 type TerminalDrainScope = TerminalReconnectScope & { __releaseTerminalTimers?: () => number };
@@ -20,7 +21,8 @@ function terminalFrames(page: Page): TerminalStreamServerMessage[] {
 }
 
 test('a terminal created during the initial tab claim attaches once the identity is ready', async () => {
-  await withChromiumFixture('terminal-initial-tab-claim', async ({ page, integration, assertNoBrowserErrors }) => {
+  await withChromiumFixture('terminal-initial-tab-claim', async ({ page, context, integration, assertNoBrowserErrors }) => {
+    await serveLocalTerminalFonts(context);
     await page.addInitScript(() => {
       const claim = Promise.withResolvers<void>();
       window.addEventListener('release-terminal-claim', () => claim.resolve(), { once: true });
@@ -53,7 +55,8 @@ test('a terminal created during the initial tab claim attaches once the identity
 }, 60_000);
 
 test('a restored page reclaims its terminal identity before reconnecting', async () => {
-  await withChromiumFixture('terminal-page-restore', async ({ page, integration }) => {
+  await withChromiumFixture('terminal-page-restore', async ({ page, context, integration }) => {
+    await serveLocalTerminalFonts(context);
     const frames = terminalFrames(page);
     const attached = () => frames.filter(message => message.type === 'terminal-attached').map(message => message.terminal.terminalId);
     await page.goto(integration.garcon.baseUrl);
@@ -88,7 +91,8 @@ test('a restored page reclaims its terminal identity before reconnecting', async
 }, 60_000);
 
 test('a duplicated tab cannot reclaim a terminal from a tab using storage coordination', async () => {
-  await withChromiumFixture('terminal-mixed-tab-ownership', async ({ page, integration, assertNoBrowserErrors }) => {
+  await withChromiumFixture('terminal-mixed-tab-ownership', async ({ page, context, integration, assertNoBrowserErrors }) => {
+    await serveLocalTerminalFonts(context);
     await page.addInitScript(() => {
       globalThis.BroadcastChannel = new Proxy(globalThis.BroadcastChannel, {
         construct(Target, args: ConstructorParameters<typeof BroadcastChannel>) {
@@ -122,7 +126,8 @@ test('a duplicated tab cannot reclaim a terminal from a tab using storage coordi
 }, 60_000);
 
 test('a saturated renderer drains and automatically replays real PTY output', async () => {
-  await withChromiumFixture('terminal-renderer-backpressure', async ({ page, integration, assertNoBrowserErrors }, markPhase) => {
+  await withChromiumFixture('terminal-renderer-backpressure', async ({ page, context, integration, assertNoBrowserErrors }, markPhase) => {
+    await serveLocalTerminalFonts(context);
     const finished = join(integration.dirs.project, 'burst-finished');
     const script = join(integration.dirs.project, 'burst.js');
     await writeFile(script, `
@@ -218,7 +223,8 @@ await Bun.write(${JSON.stringify(finished)}, 'finished');
 }, 120_000);
 
 test('Local terminals attach and retry reconnect while a remote inventory is pending', async () => {
-  await withChromiumFixture('terminal-independent-inventories', async ({ page, integration, browserErrors, assertNoBrowserErrors }, markPhase) => {
+  await withChromiumFixture('terminal-independent-inventories', async ({ page, context, integration, browserErrors, assertNoBrowserErrors }, markPhase) => {
+    await serveLocalTerminalFonts(context);
     const { client } = integration;
     await page.addInitScript(() => {
       globalThis.WebSocket = new Proxy(globalThis.WebSocket, {
@@ -291,7 +297,8 @@ test('Local terminals attach and retry reconnect while a remote inventory is pen
 }, 60_000);
 
 test('remote terminals keep their renderer and job through host reconnect and responsive moves', async () => {
-  await withChromiumFixture('executor-terminals', async ({ page, integration, browserErrors, assertNoBrowserErrors }, markPhase) => {
+  await withChromiumFixture('executor-terminals', async ({ page, context, integration, browserErrors, assertNoBrowserErrors }, markPhase) => {
+    await serveLocalTerminalFonts(context);
     const { client, directAgents, executionDirs } = integration;
     const chatId = integration.newChatId();
     const started = await client.startDirectChat({ chatId, projectPath: executionDirs.project, content: 'Synthetic terminal context', agent: directAgents.openAi });
@@ -396,7 +403,8 @@ test('remote terminals keep their renderer and job through host reconnect and re
 }, 120_000);
 
 test('browser paste sends one bracketed terminal input without navigator.clipboard', async () => {
-  await withChromiumFixture('terminal-browser-paste', async ({ page, integration, assertNoBrowserErrors }) => {
+  await withChromiumFixture('terminal-browser-paste', async ({ page, context, integration, assertNoBrowserErrors }) => {
+    await serveLocalTerminalFonts(context);
     await page.addInitScript(() => {
       Object.defineProperty(window.navigator, 'clipboard', { value: undefined, configurable: true });
     });
