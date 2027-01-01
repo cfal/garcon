@@ -34,10 +34,10 @@
 >
 	<Dialog.Content
 		transientKind="file-dialog"
-		layout={maximized ? 'sheet' : 'modal'}
+		layout={maximized ? 'sheet' : 'phone-sheet'}
 		class={maximized
 			? undefined
-			: 'flex flex-col gap-0 overflow-hidden p-0 max-sm:h-[var(--app-height,100dvh)] max-sm:max-h-[var(--app-height,100dvh)] max-sm:w-[var(--app-width,100%)] max-sm:max-w-full max-sm:rounded-none h-[calc(var(--app-height,100dvh)*0.86)] sm:w-[var(--app-width,100%)] sm:max-w-[min(calc(var(--app-width,100vw)*0.94),76rem)]'}
+			: 'flex flex-col gap-0 overflow-hidden p-0 sm:h-[calc(var(--app-height,100dvh)*0.86)] sm:max-w-[min(calc(var(--app-width,100vw)*0.94),76rem)]'}
 	>
 		<Dialog.Header
 			class="min-h-12 min-w-0 shrink-0 flex-row items-center gap-1 border-b py-1.5 ps-2 pe-12 sm:gap-3 sm:py-3 sm:ps-4 max-sm:[&_[data-workflow-name]]:flex-[1_1_7rem]"
