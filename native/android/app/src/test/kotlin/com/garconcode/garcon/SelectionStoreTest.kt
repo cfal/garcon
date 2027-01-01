@@ -62,7 +62,7 @@ class SelectionStoreTest {
         store.removeRecent(b.url.text)
         store.edit(a.url.text, b, "")
         assertFalse(store.saved.names.containsKey(b.url.text))
-        val mounts = (0 until SavedSelection.MAX_ORIGINS).associate { "https://$it.test/" to "/" }
+        val mounts = (0 until SavedSelection.MAX_ORIGINS).associate { "https://$it.test" to "/" }
         val full = SavedSelection(mounts = mounts, recents = listOf(a.url.text))
         assertThrows(IllegalArgumentException::class.java) {
             full.edit(a.url.text, Deployment.parse("https://new.test/"), null)

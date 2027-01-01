@@ -17,7 +17,7 @@ class ChooserTest {
         app.status("Use an HTTP or HTTPS server URL.")
         assertEquals("file:///blocked", app.fieldText("address"))
         app.setField("address", app.base)
-        assertTrue(app.exists("insecure"))
+        app.eventually("insecure visible") { app.exists("insecure") }
         assertTrue(app.enabled("connect"))
     }
 
@@ -66,8 +66,33 @@ class ChooserTest {
         assertEquals(1, app.server.requestCount)
     }
 
-    @Test fun typingClearsRetry() = changeFailedTarget(false)
+    @Test fun submittingNewServerClearsRetry() = changeFailedTarget(false)
     @Test fun selectingCurrentClearsRetry() = changeFailedTarget(true)
+
+    @Test fun addTypingKeepsFailedRow() {
+        app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
+        app.submit()
+        app.status("HTTP 502.")
+        app.clickTag("add_server")
+        app.setField("address", app.outside)
+        app.clickTag("dismiss")
+        app.eventually("failed row remains") { app.exists("retry") }
+        app.clickRow(app.base)
+        app.opened()
+    }
+
+    @Test fun nameValidationTargetsNameField() {
+        app.submit()
+        app.opened()
+        app.openChooser()
+        app.openRowMenu(app.base)
+        app.clickTag("edit")
+        app.setField("name", "x".repeat(121))
+        app.clickTag("connect")
+        app.status("Use a server name of at most 120 characters without control characters.")
+        assertTrue(app.enabled("address"))
+        assertEquals(121, app.fieldText("name").length)
+    }
 
     @Test fun longPressEditKeepsPositionAndDoesNotConnect() {
         app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
@@ -78,6 +103,7 @@ class ChooserTest {
         app.setField("name", "Edited")
         app.clickTag("connect")
         app.eventually("edit saved") { !app.exists("dialog") }
+        app.status("Edited")
         assertEquals(1, app.server.requestCount)
     }
 
@@ -89,12 +115,12 @@ class ChooserTest {
         app.opened()
         app.openChooser()
         app.openRowMenu(app.base)
-        assertTrue(app.exists("edit") && app.exists("remove"))
+        app.eventually("row menu") { app.exists("edit") && app.exists("remove") }
         app.clickTag("edit")
         app.setField("address", app.outside)
         app.clickTag("connect")
         app.status("This server is already saved.")
-        assertTrue(app.exists("dialog"))
+        app.eventually("dialog visible") { app.exists("dialog") }
         app.clickTag("dismiss")
     }
 
@@ -103,6 +129,7 @@ class ChooserTest {
         file.writeText("{")
         app.scenario.recreate()
         app.status("Saved server settings are invalid.")
+        assertFalse(app.enabled("address"))
         assertFalse(app.enabled("connect"))
         assertEquals("{", file.readText())
     }
@@ -128,7 +155,7 @@ class ChooserTest {
         app.setField("name", "Draft")
         app.clickTag("connect")
         app.status("This origin was used with another mount")
-        assertTrue(app.exists("dialog"))
+        app.eventually("dialog visible") { app.exists("dialog") }
         assertEquals(address, app.fieldText("address"))
         assertEquals("Draft", app.fieldText("name"))
     }
@@ -141,6 +168,25 @@ class ChooserTest {
         app.clickTag("remove")
         app.eventually("first launch") { app.exists("connect") && !app.exists("row:" + app.base) }
         assertTrue(app.enabled("connect"))
+    }
+
+    @Test fun firstLaunchRestoresStoredNameAfterRemoval() {
+        app.submit()
+        app.opened()
+        app.openChooser()
+        app.openRowMenu(app.base)
+        app.clickTag("edit")
+        app.setField("name", "Office")
+        app.clickTag("connect")
+        app.eventually("name saved") { !app.exists("dialog") }
+        app.openRowMenu(app.base)
+        app.clickTag("remove")
+        app.eventually("first launch") { app.exists("connect") && !app.exists("row:" + app.base) }
+        app.setField("address", app.base.replace("127.0.0.1", "LOCALHOST"))
+        app.clickTag("connect")
+        app.opened()
+        app.openChooser()
+        app.status("Office")
     }
 
     @Test fun failedSavedRowNeedsOnlyOneRemove() {
@@ -160,9 +206,9 @@ class ChooserTest {
         app.openChooser()
         app.clickTag("add_server")
         app.setField("address", " \u0085http://example.test/")
-        assertTrue(app.exists("insecure"))
+        app.eventually("insecure visible") { app.exists("insecure") }
         app.setField("address", "https://example.test/")
-        assertFalse(app.exists("insecure"))
+        app.eventually("no insecure warning") { !app.exists("insecure") }
         app.clickTag("dismiss")
     }
 
@@ -171,8 +217,9 @@ class ChooserTest {
             okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
         app.submit()
         app.takeRequest("/mount/")
-        assertTrue(app.enabled("back"))
+        app.eventually("back available") { app.enabled("back") }
         app.clickTag("back")
+        app.eventually("add server enabled") { app.enabled("add_server") }
         assertTrue(app.ui { live == null })
     }
 }

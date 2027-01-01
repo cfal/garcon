@@ -2,6 +2,8 @@ package com.garconcode.garcon
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import com.garconcode.garcon.policy.Deployment
+import com.garconcode.garcon.store.SelectionStore
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -68,12 +70,26 @@ class LifecycleAndBackTest {
         app.respond = { okhttp3.mockwebserver.MockResponse().setSocketPolicy(
             okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
         app.scenario.recreate()
+        app.takeRequest("/mount/")
         app.eventually("restored dialog disabled") { app.exists("dialog") && !app.enabled("connect") }
         assertFalse(app.enabled("connect"))
         assertEquals("Draft", app.fieldText("name"))
         app.clickTag("dismiss")
         app.clickTag("back")
         assertTrue(app.ui { live == null })
+    }
+
+    @Test fun failedRowIsRevealedAfterRecentsReorder() {
+        val store = SelectionStore(app.instrumentation.targetContext.dataDir)
+        repeat(12) { index ->
+            store.select(Deployment.parse("https://server-$index.example.com/"), "Server $index")
+        }
+        app.scenario.recreate()
+        app.openChooser()
+        app.respond = { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
+        app.submit(app.outside)
+        app.status("HTTP 502.")
+        assertTrue(app.exists("retry"))
     }
 
     @Test fun dialogSurvivesOrientationChanges() {

@@ -41,9 +41,9 @@ class PolicyVectorTest {
 
     private fun JSONArray.toListCompat(): List<Any?> = List(length()) { get(it) }
 
-    @Test fun sharedContract() = verify(vectors(), true)
+    @Test fun sharedContract() = verify(vectors())
 
-    private fun verify(root: JSONObject, report: Boolean = false) {
+    private fun verify(root: JSONObject) {
         assertEquals(1, root.get("schema"))
         assertEquals(sections.keys + setOf("schema", "limits"), root.keySetCompat())
         val limits = root.getJSONObject("limits")
@@ -79,7 +79,6 @@ class PolicyVectorTest {
                     } else runCase(section, row)
                 }.onFailure { failures.add("$section/$id: $it") }
             }
-            if (report) println("$section: $count")
             if (count == 0) failures.add("$section ran no cases")
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())

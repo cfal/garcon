@@ -252,7 +252,7 @@ class ConnectionStateTest {
         val live = connect()
         val save = submit(server)
         assertEquals(listOf(Effect.Retire(live)), state.rendererGone(live, resumed = false, granted = true))
-        assertNull(state.current)
+        assertNull(state.openDestination)
         assertNull(state.pendingDestination)
         assertTrue(state.saved(save, true).isEmpty())
         assertTrue(state.commit(save, page).isEmpty())
@@ -291,7 +291,7 @@ class ConnectionStateTest {
         if (edited) state.draftChanged()
         if (crash) {
             assertEquals(listOf(Effect.Retire(live)), state.rendererGone(live, resumed = false, granted = true))
-            assertNull(state.current)
+            assertNull(state.openDestination)
             assertFalse(state.canCancel)
             assertTrue(state.resume(granted = true).isEmpty())
             assertTrue(state.snapshot().chooserVisible)

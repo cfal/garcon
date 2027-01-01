@@ -5,12 +5,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
-import androidx.core.content.ContextCompat
 
 class StubPicker : Activity() {
     private var releaseReceiver: BroadcastReceiver? = null
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent.getBooleanExtra("hold", false)) {
@@ -20,8 +21,12 @@ class StubPicker : Activity() {
                     finish()
                 }
             }
-            ContextCompat.registerReceiver(this, receiver, IntentFilter("com.garconcode.garcon.test.RELEASE_PICKER"),
-                ContextCompat.RECEIVER_EXPORTED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, IntentFilter("com.garconcode.garcon.test.RELEASE_PICKER"),
+                    Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(receiver, IntentFilter("com.garconcode.garcon.test.RELEASE_PICKER"))
+            }
             releaseReceiver = receiver
             return
         }

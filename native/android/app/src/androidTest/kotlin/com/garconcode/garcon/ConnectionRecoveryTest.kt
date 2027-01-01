@@ -45,7 +45,7 @@ class ConnectionRecoveryTest {
         app.takeRequest("/mount/")
         assertFalse(app.enabled("add_server"))
         app.ui { onBackPressedDispatcher.onBackPressed() }
-        assertTrue(app.ui { live == null } && app.enabled("add_server"))
+        app.eventually("add server enabled") { app.ui { live == null } && app.enabled("add_server") }
     }
 
     @Test fun noResponseTimesOutAndOffersRetry() {

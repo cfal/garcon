@@ -7,6 +7,7 @@ import android.webkit.WebView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject
 import androidx.test.uiautomator.UiSelector
 import okhttp3.mockwebserver.*
 import org.junit.Assert.*
@@ -78,13 +79,25 @@ class GarconRule : ExternalResource() {
     }
 
     fun setField(tag: String, text: String) {
-        eventually("$tag editable") { node(tag).exists() && node(tag).isEnabled }
-        node(tag).setText(text)
+        val field = node(tag)
+        eventually("$tag editable") { field.exists() && field.isEnabled }
+        field.setText(text)
+        eventually("$tag text") { field.text == text }
+    }
+
+    private fun stableBounds(target: UiObject) {
+        eventually("stable bounds") {
+            val before = target.visibleBounds
+            SystemClock.sleep(100)
+            before == target.visibleBounds
+        }
     }
 
     fun clickTag(tag: String) {
-        eventually("$tag clickable") { node(tag).exists() && node(tag).isEnabled }
-        node(tag).click()
+        val target = node(tag)
+        eventually("$tag clickable") { target.exists() && target.isEnabled }
+        stableBounds(target)
+        target.click()
     }
 
     fun clickRow(url: String) = clickTag("row:$url")
@@ -98,10 +111,23 @@ class GarconRule : ExternalResource() {
     }
 
     fun submit(address: String = base, name: String = "") {
+        eventually("server form") { exists("address") || exists("add_server") }
         if (exists("add_server")) clickTag("add_server")
         setField("address", address)
         if (name.isNotEmpty() && exists("name")) setField("name", name)
+        val startedInDialog = exists("dialog")
         clickTag("connect")
+        try {
+            eventually("submission accepted") {
+                if (startedInDialog) !exists("dialog") || exists("form_error")
+                else !exists("connect") || exists("add_server") || exists("retry") || exists("form_error")
+            }
+        } catch (error: AssertionError) {
+            val addressText = runCatching { fieldText("address") }.getOrDefault("")
+            val nameText = runCatching { fieldText("name") }.getOrDefault("")
+            val formError = runCatching { node("form_error").text }.getOrDefault("")
+            throw AssertionError("Submit did not complete: address=$addressText, name=$nameText, dialog=${exists("dialog")}, error=$formError", error)
+        }
     }
 
     fun status(message: String) = eventually(message) {

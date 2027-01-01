@@ -41,17 +41,17 @@ class ChooserModel {
         private set
     var failure by mutableStateOf<String?>(null)
         private set
-    var canCancel by mutableStateOf(false)
+    var storageFailure by mutableStateOf<String?>(null)
         private set
-
     val busy get() = pending != null
     val canSubmit get() = saved != null && !busy
     val rows get(): List<ChooserRow> {
         val selection = saved ?: return emptyList()
         val addresses = selection.recents.toMutableSet()
-        for (destination in listOfNotNull(pending, failed)) addresses.add(destination.deployment.url.text)
+        val destinations = listOfNotNull(pending, failed)
+        for (destination in destinations) addresses.add(destination.deployment.url.text)
         return addresses.map { address ->
-            val destination = listOfNotNull(pending, failed).firstOrNull { it.deployment.url.text == address }
+            val destination = destinations.firstOrNull { it.deployment.url.text == address }
             val status = when {
                 pending?.deployment?.url?.text == address -> ChooserStatus.CONNECTING
                 failed?.deployment?.url?.text == address -> ChooserStatus.FAILED
@@ -69,12 +69,13 @@ class ChooserModel {
     private fun savedName(text: String) = runCatching { Deployment.parse(text).url.text }
         .getOrNull()?.let { saved?.names?.get(it) }
 
-    fun present(opened: Destination?, pending: Destination?, failed: Destination?, error: String?, canCancel: Boolean) {
+    fun present(opened: Destination?, pending: Destination?, failed: Destination?, error: String?,
+        storageFailure: String? = null) {
         openedUrl = opened?.deployment?.url?.text
         this.pending = pending
         this.failed = failed
         failure = error
-        this.canCancel = canCancel
+        this.storageFailure = storageFailure
     }
 
     fun openAdd() {

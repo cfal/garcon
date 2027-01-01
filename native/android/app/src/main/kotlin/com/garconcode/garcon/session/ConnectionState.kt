@@ -41,7 +41,6 @@ class ConnectionState(private val api: Int, private val clock: () -> Long) {
     private var deferredRecovery: Destination? = null
     private var lastCrash: Long? = null
     val canCancel get() = committed || pending != null || (live != null && failed != null)
-    val current get() = live
     val activeAttempt get() = pending?.id
     val openDestination get() = live?.takeIf { committed }
     val pendingDestination get() = pending?.destination

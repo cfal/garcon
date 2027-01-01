@@ -8,6 +8,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,20 +77,20 @@ internal fun ChooserScreen(model: ChooserModel, connect: (String, String?) -> Un
     ChooserTheme {
         val rows = model.rows
         val snackbar = remember { SnackbarHostState() }
-        LaunchedEffect(model.failure, model.failed) {
-            val message = model.failure
-            if (model.failed == null && message != null) snackbar.showSnackbar(message, duration = SnackbarDuration.Indefinite)
+        LaunchedEffect(model.failure, model.failed, model.storageFailure) {
+            val message = model.storageFailure ?: if (model.failed == null) model.failure else null
+            if (message != null) snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Indefinite)
             else snackbar.currentSnackbarData?.dismiss()
         }
         Scaffold(
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = { if (rows.isNotEmpty() || model.canCancel) ChooserTopBar(model.canCancel, cancel) },
+            topBar = { if (rows.isNotEmpty() || model.openedUrl != null || model.busy) ChooserTopBar(model.openedUrl != null || model.busy, cancel) },
             snackbarHost = { SnackbarHost(snackbar) },
             floatingActionButton = { if (rows.isNotEmpty()) AddServerButton(model) }
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-                if (model.saved != null || model.failure != null) {
+                if (model.saved != null || model.failure != null || model.storageFailure != null) {
                     if (rows.isEmpty()) FirstLaunch(model, connect)
                     else SavedServers(model, rows, connect, retry, cancel, remove)
                 }
@@ -118,11 +119,11 @@ private fun GarconLogo(height: Dp) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChooserTopBar(canCancel: Boolean, cancel: () -> Unit) {
+private fun ChooserTopBar(opened: Boolean, cancel: () -> Unit) {
     CenterAlignedTopAppBar(
         title = { GarconLogo(28.dp) },
         navigationIcon = {
-            if (canCancel) {
+            if (opened) {
                 IconButton(onClick = cancel, modifier = Modifier.testTag("back")) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
                 }
@@ -143,18 +144,20 @@ private fun FirstLaunch(model: ChooserModel, connect: (String, String?) -> Unit)
             modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (!model.canCancel) {
+            if (model.openedUrl == null && !model.busy) {
                 GarconLogo(48.dp)
                 Spacer(Modifier.height(24.dp))
             }
             Text("Connect to your Garcon server", style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(32.dp))
-            ServerFields(draft, !model.busy, model.canSubmit,
-                { model.first = model.first.copy(url = it, addressError = null) }, {}, { connect(draft.url, null) }, showName = false)
+            ServerFields(draft, model.saved != null && !model.busy, model.canSubmit,
+                { model.first = model.first.copy(url = it, addressError = null, error = null) }, null, { connect(model.first.url, null) })
             Spacer(Modifier.height(16.dp))
+            draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("form_error").semantics { liveRegion = LiveRegionMode.Polite }) }
             Button(
-                onClick = { connect(draft.url, null) }, enabled = model.canSubmit,
+                onClick = { connect(model.first.url, null) }, enabled = model.canSubmit,
                 modifier = Modifier.fillMaxWidth().height(56.dp).testTag("connect")
             ) { Text("Connect") }
         }
@@ -183,7 +186,13 @@ private fun AddServerButton(model: ChooserModel) {
 @Composable
 private fun SavedServers(model: ChooserModel, rows: List<ChooserRow>, connect: (String, String?) -> Unit,
     retry: () -> Unit, cancel: () -> Unit, remove: (String) -> Unit) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(rows) {
+        val active = rows.indexOfFirst { it.status != ChooserStatus.SAVED }
+        if (active >= 0) listState.animateScrollToItem(active)
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = 120.dp)
     ) {
@@ -243,8 +252,7 @@ private fun ServerRow(model: ChooserModel, row: ChooserRow, connect: (String, St
     retry: () -> Unit, cancel: () -> Unit, remove: (String) -> Unit) {
     var open by remember(row.url) { mutableStateOf(false) }
     val enabled = !model.busy
-    Box {
-        ListItem(
+    ListItem(
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("row:" + row.url)
                 .semantics { if (row.status == ChooserStatus.CONNECTING || row.status == ChooserStatus.FAILED) {
                     liveRegion = LiveRegionMode.Polite
@@ -256,7 +264,7 @@ private fun ServerRow(model: ChooserModel, row: ChooserRow, connect: (String, St
                         when {
                             row.status == ChooserStatus.FAILED -> retry()
                             row.status == ChooserStatus.OPEN -> cancel()
-                            else -> connect(row.url, if (row.saved) model.saved?.names?.get(row.url) else null)
+                            else -> connect(row.url, null)
                         }
                     },
                     onLongClick = { open = true }
@@ -308,16 +316,18 @@ private fun ServerRow(model: ChooserModel, row: ChooserRow, connect: (String, St
                     }
                 }
             }
-        )
-    }
+    )
 }
 
 @Composable
 private fun ServerDialog(model: ChooserModel, draft: ChooserDialog, connect: (String, String?) -> Unit,
     edit: (String, String, String?) -> Unit) {
     val submit = {
-        val original = draft.originalUrl
-        if (original == null) connect(draft.url, draft.name) else edit(original, draft.url, draft.name)
+        val current = model.dialog
+        if (current != null) {
+            val original = current.originalUrl
+            if (original == null) connect(current.url, current.name) else edit(original, current.url, current.name)
+        }
     }
     val submitEnabled = model.canSubmit && !draft.saving
     AlertDialog(
@@ -339,9 +349,10 @@ private fun ServerDialog(model: ChooserModel, draft: ChooserDialog, connect: (St
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                ServerFields(draft, !draft.saving, submitEnabled,
+                ServerFields(draft, model.saved != null && !draft.saving && !model.busy, submitEnabled,
                     { model.editDialogAddress(it) }, { model.editDialogName(it) }, submit)
-                draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("form_error").semantics { liveRegion = LiveRegionMode.Polite }) }
             }
         }
     )
@@ -349,7 +360,7 @@ private fun ServerDialog(model: ChooserModel, draft: ChooserDialog, connect: (St
 
 @Composable
 private fun ServerFields(draft: ChooserDialog, enabled: Boolean, submitEnabled: Boolean,
-    onAddress: (String) -> Unit, onName: (String) -> Unit, onSubmit: () -> Unit, showName: Boolean = true) {
+    onAddress: (String) -> Unit, onName: ((String) -> Unit)?, onSubmit: () -> Unit) {
     OutlinedTextField(
         value = draft.url, onValueChange = onAddress, enabled = enabled,
         label = { Text("Address") }, singleLine = true, isError = draft.addressError != null,
@@ -363,7 +374,7 @@ private fun ServerFields(draft: ChooserDialog, enabled: Boolean, submitEnabled: 
         modifier = Modifier.fillMaxWidth().testTag("address")
             .semantics { draft.addressError?.let { error(it) } }
     )
-    if (showName) {
+    if (onName != null) {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             value = draft.name, onValueChange = onName, enabled = enabled,

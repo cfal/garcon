@@ -1,6 +1,5 @@
 package com.garconcode.garcon.session
 
-import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.webkit.*
@@ -42,7 +41,7 @@ internal class BrowserSession(val host: MainActivity, val id: Long, val deployme
 
     fun load(effect: Effect.Load) {
         val target = effect.route.text
-        if (Uri.parse(target).toString() != target || !deployment.allows(effect.route)) {
+        if (!deployment.allows(effect.route)) {
             host.failed(this, effect.attempt, "Unable to load the server.")
             return
         }
