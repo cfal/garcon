@@ -1,5 +1,6 @@
 import { ConversationFeedMeasurement } from './conversation-feed-measurement.js';
 import { untrack } from 'svelte';
+import { isIosWebKit } from '$lib/layout/apple-touch-webkit.js';
 import { observeDisplayMetrics } from '$lib/theme/display-scale.js';
 import { observeTypographyChanges } from '$lib/theme/typography.js';
 import type { Attachment } from 'svelte/attachments';
@@ -109,6 +110,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	};
 	#configuredVisible: boolean;
 	#configuredPinned: boolean;
+	#documentHidden = false;
 	#appliedDataRevision: number;
 	#layoutMutationToken = 0;
 	#targetToken = 0;
@@ -133,9 +135,10 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	#measurement: ConversationFeedMeasurement;
 
 	constructor(private readonly options: ConversationFeedVirtualControllerOptions) {
+		this.#documentHidden = isIosWebKit() && document.visibilityState === 'hidden';
 		this.#configuredGeometry = untrack(() => options.geometry);
 		this.#configuredModel = untrack(() => options.model);
-		this.#configuredVisible = untrack(() => options.visible);
+		this.#configuredVisible = untrack(() => this.#surfaceVisible());
 		this.#configuredPinned = untrack(() => options.pinned);
 		this.#appliedDataRevision = untrack(() => options.projectedDataRevision);
 		const measurementAnchor = () => this.#measurementAnchor();
@@ -157,7 +160,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		this.#measurement = new ConversationFeedMeasurement(this.#virt, {
 			geometry: () => this.#configuredGeometry,
 			viewport: () => options.viewport,
-			visible: () => options.visible,
+			visible: () => this.#surfaceVisible(),
 			pinned: () => options.pinned,
 			isReady: () => this.isReady(),
 			layoutToken: () => this.#layoutMutationToken,
@@ -179,7 +182,20 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		if (!this.#configuredVisible) this.#virt.suspend();
 		$effect(() => this.#acknowledgeData(options.projectedDataRevision));
 		$effect(() => this.#publishPinned(options.pinned));
-		$effect(() => this.#publishVisibility(options.visible));
+		$effect(() => this.#publishVisibility(this.#surfaceVisible()));
+		$effect(() => {
+			if (!isIosWebKit()) return;
+			const handleVisibilityChange = () => {
+				const hidden = document.visibilityState === 'hidden';
+				if (hidden === this.#documentHidden) return;
+				this.#documentHidden = hidden;
+				if (!this.options.visible || this.#destroyed) return;
+				if (hidden) this.prepareForHide();
+				else void this.restoreHiddenReadingPosition();
+			};
+			document.addEventListener('visibilitychange', handleVisibilityChange);
+			return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+		});
 		$effect(() => {
 			let previous: { uiScale: number; densityScale: number } | undefined;
 			return observeDisplayMetrics(document, metrics => {
@@ -361,9 +377,9 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 			this.#remeasureOnShow = false;
 			this.#hiddenViewportWidth = null;
 			this.#pendingEndScroll = restoreEnd;
-			if (this.options.visible)
+			if (this.#surfaceVisible())
 				this.#resumeCurrentSurface(restoreEnd ? { kind: 'end' } : { kind: 'start' });
-		} else if (!this.options.visible && nextGeometry.measurementReset === 'all') {
+		} else if (!this.#surfaceVisible() && nextGeometry.measurementReset === 'all') {
 			this.#remeasureOnShow = true;
 		}
 		return true;
@@ -451,7 +467,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	}
 
 	isReady(): boolean {
-		return !this.#destroyed && this.options.visible && this.#virt.viewportPosition !== null;
+		return !this.#destroyed && this.#surfaceVisible() && this.#virt.viewportPosition !== null;
 	}
 
 	isAtEnd(threshold = CHAT_GEOMETRY_END_THRESHOLD_PX): boolean {
@@ -530,7 +546,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	}
 
 	async restoreHiddenReadingPosition(): Promise<HiddenReadingRestoreResult> {
-		if (!this.options.visible) return 'not-ready';
+		if (this.#destroyed || !this.#surfaceVisible()) return 'not-ready';
 		if (!this.#configuredVisible) this.#publishVisibility(true);
 		const result = this.#hiddenResumeResult;
 		this.#hiddenResumeResult = null;
@@ -581,7 +597,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		target: ConversationViewportTarget,
 		options: { align?: 'center' | 'start' | 'end'; viewportOffset?: number } = {},
 	): Promise<ConversationViewportTargetResult> {
-		if (this.#destroyed || !this.options.visible) return 'not-ready';
+		if (this.#destroyed || !this.#surfaceVisible()) return 'not-ready';
 		this.#endRestoreEpoch += 1;
 		this.#activeTargetScrolls += 1;
 		const token = ++this.#targetToken;
@@ -590,7 +606,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 				if (this.isReady()) break;
 				await nextConversationLayoutFrame();
 				if (token !== this.#targetToken) return 'cancelled';
-				if (this.#destroyed || !this.options.visible) return 'not-ready';
+				if (this.#destroyed || !this.#surfaceVisible()) return 'not-ready';
 			}
 			if (!this.isReady()) return 'not-ready';
 			this.cancelPendingLayoutMutation();
@@ -793,6 +809,10 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		const resolved = this.#resolveAnchor(anchor, this.#configuredModel);
 		if (!resolved) return false;
 		return this.#virt.scrollToAnchor(resolved.key, resolved.viewportOffset).kind === 'scheduled';
+	}
+
+	#surfaceVisible(): boolean {
+		return this.options.visible && !this.#documentHidden;
 	}
 
 	#publishPinned(pinned: boolean): void {
