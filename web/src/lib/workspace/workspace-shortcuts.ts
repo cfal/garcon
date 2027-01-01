@@ -96,12 +96,13 @@ export class WorkspaceShortcutDispatcher {
 	#lastWheelTarget?: WeakRef<Element>;
 	#lastWheelRegionRevision = -1;
 	#pendingPointerFocus: { region: HTMLElement } | null = null;
-	readonly clipboard: ClipboardShortcutHandler;
+	readonly #clipboard: ClipboardShortcutHandler;
 
 	constructor(private readonly deps: WorkspaceShortcutDeps) {
-		this.clipboard = new ClipboardShortcutHandler({
+		this.#clipboard = new ClipboardShortcutHandler({
 			...deps.clipboard,
 			matches: (id, event) => this.matchesGlobalShortcut(id, event),
+			surfaceIdentity: (target) => this.#surfaceIdentity(target),
 		});
 	}
 
@@ -201,7 +202,7 @@ export class WorkspaceShortcutDispatcher {
 			return;
 		}
 		if (event.key === 'Escape' && this.deps.transients.handleEscape(event)) return;
-		if (this.clipboard.handle(event, isLocallyOwned)) return;
+		if (this.#clipboard.handle(event, isLocallyOwned)) return;
 		const matches = (id: GlobalShortcutId) => this.matchesGlobalShortcut(id, event);
 		const explicitOwner = this.#ownerForTarget(event.target);
 		const modalOwnsTarget =
@@ -389,6 +390,14 @@ export class WorkspaceShortcutDispatcher {
 			if (target.closest('[data-workspace-chat-list]')) return { kind: 'chat-list' as const };
 		}
 		return null;
+	}
+
+	#surfaceIdentity(target: EventTarget | null): string | null {
+		const owner = this.#ownerForTarget(target);
+		const surfaceId =
+			owner?.kind === 'surface' || owner?.kind === 'window-chrome' ? owner.surfaceId : null;
+		const descriptor = surfaceId ? this.deps.workspace.layout.surface(surfaceId) : null;
+		return descriptor ? JSON.stringify(descriptor) : null;
 	}
 
 	#isLocallyOwned(event: KeyboardEvent): boolean {

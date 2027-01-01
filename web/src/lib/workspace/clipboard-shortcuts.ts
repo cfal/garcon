@@ -12,10 +12,13 @@ export interface ClipboardShortcutPorts {
 
 export interface ClipboardShortcutDeps extends ClipboardShortcutPorts {
 	matches(id: ClipboardShortcutId, event: KeyboardEvent): boolean;
+	surfaceIdentity(target: EventTarget | null): string | null;
 }
 
 const REMOTE_PAGE_INPUT_SELECTOR = '[data-browser-viewer-input]';
 const TERMINAL_HOST_SELECTOR = '[data-terminal-host]';
+const READ_ONLY_SELECTOR = '[aria-readonly="true"]';
+const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
 
 function isRemotePageInput(event: KeyboardEvent): boolean {
 	return (
@@ -23,96 +26,128 @@ function isRemotePageInput(event: KeyboardEvent): boolean {
 	);
 }
 
-function isSystemClipboardKey(event: KeyboardEvent, key: 'c' | 'v'): boolean {
+function isSystemClipboardKey(event: KeyboardEvent): boolean {
 	const primary = isMacKeyboard()
 		? event.metaKey && !event.ctrlKey
 		: event.ctrlKey && !event.metaKey;
-	return primary && !event.altKey && !event.shiftKey && event.key.toLowerCase() === key;
+	const key = event.key.toLowerCase();
+	return primary && !event.altKey && !event.shiftKey && (key === 'c' || key === 'v');
 }
 
-function focusedPasteTarget(): HTMLElement | null {
+function focusedElement(): HTMLElement | null {
 	const active = document.activeElement;
-	if (!(active instanceof HTMLElement) || !active.isConnected) return null;
-	if (active.isContentEditable) return active;
-	if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
-		return active.disabled || active.readOnly ? null : active;
-	}
-	return null;
+	return active instanceof HTMLElement && active.isConnected ? active : null;
+}
+
+function acceptsText(element: HTMLElement): boolean {
+	if (!element.isConnected || element.closest(READ_ONLY_SELECTOR)) return false;
+	if (element.isContentEditable) return true;
+	if (element instanceof HTMLTextAreaElement) return !element.disabled && !element.readOnly;
+	return (
+		element instanceof HTMLInputElement &&
+		TEXT_INPUT_TYPES.has(element.type) &&
+		!element.disabled &&
+		!element.readOnly
+	);
 }
 
 function hasSelection(): boolean {
 	const active = document.activeElement;
-	if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
-		return active.selectionStart !== active.selectionEnd;
+	if (
+		(active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) &&
+		active.selectionStart !== active.selectionEnd
+	) {
+		return true;
 	}
 	const selection = window.getSelection();
 	return selection !== null && !selection.isCollapsed;
 }
 
-function clipboardEvent(
-	type: 'copy' | 'paste',
-	text?: string,
-): {
-	event: ClipboardEvent;
-	clipboardData: DataTransfer;
-} {
-	const clipboardData = new DataTransfer();
-	if (text) clipboardData.setData('text/plain', text);
-	const event = new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true });
-	return { event, clipboardData };
+function clipboardEvent(type: 'copy' | 'paste', text?: string): ClipboardEvent {
+	const event = new ClipboardEvent(type, {
+		clipboardData: new DataTransfer(),
+		bubbles: true,
+		cancelable: true,
+	});
+	if (text) event.clipboardData?.setData('text/plain', text);
+	return event;
 }
 
 export class ClipboardShortcutHandler {
+	#handledPress: string | null = null;
+
 	constructor(private readonly deps: ClipboardShortcutDeps) {}
 
 	handle(event: KeyboardEvent, isKeyOwnedLocally: () => boolean): boolean {
+		const press = event.code || event.key;
+		if (event.repeat) {
+			if (press !== this.#handledPress) return false;
+			this.#consume(event);
+			return true;
+		}
+		this.#handledPress = null;
 		if (isRemotePageInput(event)) return false;
 		const isCopy = this.deps.matches('copy', event);
 		if (!isCopy && !this.deps.matches('paste', event)) return false;
-		if (isSystemClipboardKey(event, isCopy ? 'c' : 'v')) return false;
-		if (isKeyOwnedLocally()) return false;
-		const performed = event.repeat || (isCopy ? this.#copy() : this.#paste());
+		if (isSystemClipboardKey(event) || isKeyOwnedLocally()) return false;
+		const performed = isCopy ? this.#copy() : this.#paste();
 		if (!performed) return false;
-		event.preventDefault();
-		event.stopPropagation();
+		this.#handledPress = press;
+		this.#consume(event);
 		return true;
 	}
 
+	#consume(event: KeyboardEvent): void {
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
 	#copy(): boolean {
-		const target = document.activeElement;
-		if (target instanceof HTMLElement && target.closest(TERMINAL_HOST_SELECTOR)) {
-			return this.#copyTerminalSelection(target);
-		}
+		const target = focusedElement();
+		if (!target) return false;
+		if (target.closest(TERMINAL_HOST_SELECTOR)) return this.#copyTerminalSelection(target);
 		if (!hasSelection()) return false;
 		document.execCommand('copy');
 		return true;
 	}
 
 	#copyTerminalSelection(target: HTMLElement): boolean {
-		const { event, clipboardData } = clipboardEvent('copy');
+		const event = clipboardEvent('copy');
 		target.dispatchEvent(event);
-		const selection = clipboardData.getData('text/plain');
+		const selection = event.clipboardData?.getData('text/plain');
 		if (!selection) return false;
 		void copyToClipboard(selection);
 		return true;
 	}
 
 	#paste(): boolean {
-		const target = focusedPasteTarget();
-		if (!target) return false;
+		const target = focusedElement();
+		if (!target || !acceptsText(target)) return false;
 		if (!this.deps.requestNativePaste()) void this.#readAndPaste(target);
 		return true;
 	}
 
 	async #readAndPaste(target: HTMLElement): Promise<void> {
+		const surface = this.deps.surfaceIdentity(target);
+		const focus = new AbortController();
+		let lostFocus = false;
+		target.addEventListener('blur', () => (lostFocus = true), { signal: focus.signal });
 		try {
 			const text = await this.deps.readClipboardText();
-			if (!text || document.activeElement !== target) return;
-			if (target.dispatchEvent(clipboardEvent('paste', text).event)) {
-				document.execCommand('insertText', false, text);
+			if (
+				text &&
+				!lostFocus &&
+				this.deps.surfaceIdentity(target) === surface &&
+				acceptsText(target)
+			) {
+				if (target.dispatchEvent(clipboardEvent('paste', text))) {
+					document.execCommand('insertText', false, text);
+				}
 			}
 		} catch {
 			this.deps.onClipboardError(m.shell_errors_clipboard_failed());
+		} finally {
+			focus.abort();
 		}
 	}
 }

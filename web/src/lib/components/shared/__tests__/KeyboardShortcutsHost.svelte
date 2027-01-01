@@ -60,6 +60,7 @@
 		onLocalKeydown?: (event: KeyboardEvent) => void;
 		globalShortcuts?: GlobalShortcutOverrides;
 		clipboard?: ClipboardShortcutPorts;
+		chatId?: string;
 	}
 
 	let {
@@ -68,6 +69,7 @@
 		navigation,
 		onToggleCommandMenu,
 		focusOwner = 'chat-list',
+		chatId = 'chat-1',
 		transientKind = null,
 		transientSurface = false,
 		transientSurfaceId,
@@ -168,7 +170,7 @@
 						runtimeId: 'runtime-1',
 						tabId: 'one',
 					};
-				return { id: CANONICAL_CHAT_SURFACE_ID, type: 'chat', chatId: 'chat-1' };
+				return { id: CANONICAL_CHAT_SURFACE_ID, type: 'chat', chatId };
 			},
 		},
 	} satisfies WorkspaceShortcutDeps['workspace'];
