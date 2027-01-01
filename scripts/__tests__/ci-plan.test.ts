@@ -117,7 +117,7 @@ const cases: [string, ChangeClass, CheckId[]][] = [
   ['unexpected/file', 'unknown', all],
   ['native/scripts/distribution.js', 'distribution', ['web', 'linux_dist']],
   ['native/src/launcher.js', 'chromium-input', ['web', 'chromium']],
-  ['crates/garcon-runtime/tests/fixtures/fake-gh.js', 'gh-fixture', ['web', 'lightpanda', 'chromium', 'server_matrix', 'rust_tests', 'rust_lint', 'linux_dist', 'macos_smoke', 'windows_smoke']],
+  ['crates/garcon-runtime/tests/fixtures/fake-gh.js', 'gh-fixture', ['web', 'lightpanda', 'chromium', 'acceptance', 'server_matrix', 'rust_tests', 'rust_lint', 'linux_dist', 'macos_smoke', 'windows_smoke']],
   ['web/src/lib/workflows/simulation/workflow-presets.ts', 'server-input', [...web.slice(0, 5), 'server_matrix', 'search_scale']],
   ['native/tests/a.js', 'knip', ['web']],
 ];

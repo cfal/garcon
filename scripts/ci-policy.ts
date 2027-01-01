@@ -42,8 +42,8 @@ export const CLASSES = {
   'windows-suite': { checks: ['windows_smoke'], reason: 'Windows executor CLI tests' },
   'server-input': { checks: ['server_matrix'], reason: 'read by the server lanes' },
   'gh-fixture': {
-    checks: ['server_matrix', 'lightpanda', 'chromium', 'linux_dist'],
-    reason: 'fake gh CLI shared by server, browser and replay tests',
+    checks: ['server_matrix', 'lightpanda', 'chromium', 'acceptance', 'linux_dist'],
+    reason: 'fake gh CLI shared by server, browser, acceptance and replay tests',
   },
   'server-suite': {
     checks: ['server_matrix', 'rust_tests'],
