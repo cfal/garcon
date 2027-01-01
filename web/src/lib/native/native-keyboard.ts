@@ -77,14 +77,13 @@ function nativeHost(target?: Window): NativeHost | null {
 	return host?.version === 1 ? host : null;
 }
 
-function isAndroidNativeHost(host: NativeHost): boolean {
-	return !host.keyboard && !host.titlebar;
+function isAndroidNativeHost(host: NativeHost | null): boolean {
+	return host !== null && !host.keyboard && !host.titlebar;
 }
 
 export function canPasteByShortcut(target?: Window): boolean {
-	const host = nativeHost(target);
-	if (host?.keyboard && typeof host.keyboard.paste === 'function') return true;
-	if (host && isAndroidNativeHost(host)) return false;
+	if (typeof getNativeKeyboard(target)?.paste === 'function') return true;
+	if (isAndroidNativeHost(nativeHost(target))) return false;
 	return typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
 }
 

@@ -129,9 +129,8 @@ final class PasteGateTests: XCTestCase {
         addTeardownBlock { await MainActor.run { fixture.session.retire() } }
         try await fixture.waitForDocument()
         let session = fixture.session
-        let previous = UIPasteboard.general.string
+        addTeardownBlock { await MainActor.run { UIPasteboard.general.items = [] } }
         UIPasteboard.general.string = "first line\nsecond line"
-        addTeardownBlock { await MainActor.run { UIPasteboard.general.string = previous } }
 
         XCTAssertTrue(session.webView.becomeFirstResponder())
         _ = try await session.webView.evaluateJavaScript("""

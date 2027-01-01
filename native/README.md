@@ -567,12 +567,13 @@ preference enabled. Ordinary browsers neither receive nor emit these events.
 
 A page requests a paste with `keyboard.paste()`. It posts one message and the
 bridge never returns clipboard text: the app answers by calling `paste(nil)` on
-the web view, so the text arrives as an ordinary paste event, also over HTTP. The
-request is honored only for the live, interactive page, at most once per request,
-and only within one second after a hardware key press with Control, Command or
-Option, or a function key; a modifier key alone does not count. Without such a
-press the request is ignored, and the grant clears whenever page input resets,
-on navigation, on losing liveness, and on content-process termination. iPadOS
+the web view, so the text arrives as an ordinary paste event, also over HTTP. A
+hardware key press with Control, Command or Option, or a function key, arms one
+paste, but only while it reaches the live, interactive page and is not swallowed
+for steering; a modifier key alone does not count. The request is honored at
+most once per key press and only within one second of that press. The grant
+clears whenever page input resets, on navigation, on losing liveness, before
+the external link prompt is shown, and on content-process termination. iPadOS
 may still ask **Allow Paste** for text copied in another app; the host does not
 work around that prompt.
 
