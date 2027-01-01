@@ -79,10 +79,7 @@ class LauncherTestCase: XCTestCase {
         let failedRow = row(rowName).matching(NSPredicate(format: "label CONTAINS %@", "The server did not respond in time."))
         return poll(patience) {
             if pollMatch(expected, fallback: .singleMatch) != nil { return true }
-            if let failed = pollMatch(failedRow) {
-                print("Launcher retry after timeout: \(rowName)")
-                failed.tap()
-            }
+            pollMatch(failedRow)?.tap()
             return false
         }
     }

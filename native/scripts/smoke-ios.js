@@ -76,6 +76,7 @@ async function exerciseLauncher(device, family) {
       isIPad: String(isIPad),
       stalledURL: `http://127.0.0.1:${stalled.port}/`,
     });
+    assert.equal(visits, 4, 'Connecting, reloading, reopening and reconnecting must load the page exactly once each');
     assert.equal(gatewayRequests, 2, 'Each connection to the failing server must ask it exactly once');
   } finally {
     gateway.stop(true);

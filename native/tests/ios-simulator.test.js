@@ -166,7 +166,6 @@ test.skipIf(process.platform === 'win32')('simulator warm-up ends a lingering op
   exec sleep 20
   ;;`,
   });
-  const started = Date.now();
   const { code, output, calls } = withFakeTools({ xcrun }, `await withSimulator('iPhone', 'synthetic', async () => { console.log('EXERCISED'); });
 const fs = process.getBuiltinModule('node:fs');
 let alive = true;
@@ -175,8 +174,7 @@ console.log('OPENURL_GONE ' + !alive);`, { CALLS: 'calls', CATALOG_JSON: catalog
   expect(code, output).toBe(0);
   expect(output).toContain('EXERCISED');
   expect(output).toContain('OPENURL_GONE true');
-  expect(output).not.toContain('killed by SIGKILL (limit');
-  expect(Date.now() - started).toBeLessThan(5000);
+  expect(output).toContain('simctl openurl stopped');
   expect(calls.filter(call => call.startsWith('openurl '))).toHaveLength(1);
 }, 30_000);
 

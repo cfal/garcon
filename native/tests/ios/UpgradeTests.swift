@@ -56,10 +56,7 @@ final class UpgradeTests: LauncherTestCase {
         let timedOut = app.staticTexts["The server did not respond in time."]
         return poll(patience) {
             if pollMatch(expected, fallback: .singleMatch) != nil { return true }
-            if timedOut.exists, let retry = pollMatch(button("Retry")) {
-                print("Legacy retry after timeout")
-                retry.tap()
-            }
+            if timedOut.exists { pollMatch(button("Retry"))?.tap() }
             return false
         }
     }
