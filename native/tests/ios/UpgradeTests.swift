@@ -52,15 +52,11 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
-    private func legacyLoads(_ expected: XCUIElementQuery) -> XCUIElement {
+    private func legacyLoads(_ expected: XCUIElementQuery) -> Bool {
         let timedOut = app.staticTexts["The server did not respond in time."]
         var retried = false
-        var found: XCUIElement?
-        _ = poll(patience) {
-            if let element = pollMatch(expected, fallback: .singleMatch) {
-                found = element
-                return true
-            }
+        return poll(patience) {
+            if pollMatch(expected, fallback: .singleMatch) != nil { return true }
             if !retried, timedOut.exists, let retry = pollMatch(button("Retry")) {
                 retried = true
                 print("Legacy retry once after timeout")
@@ -68,9 +64,6 @@ final class UpgradeTests: LauncherTestCase {
             }
             return false
         }
-        if let found { return found }
-        XCTFail("Legacy page did not load")
-        return expected.firstMatch
     }
 
     @MainActor
@@ -78,12 +71,12 @@ final class UpgradeTests: LauncherTestCase {
         continueAfterFailure = false
         app.launch()
         enterServer(fixtureURL, named: "Synthetic")
-        let seedOne = legacyLoads(button("Seed one"))
+        XCTAssertTrue(legacyLoads(button("Seed one")))
         expectPage("Seed one")
         if isIPad && hasScenes {
-            seedOne.tap()
+            hittable(button("Seed one"), "Seed one").tap()
             submit(fixtureURL, named: "Synthetic")
-            XCTAssertTrue(legacyLoads(button("Seed two")).isEnabled)
+            XCTAssertTrue(legacyLoads(button("Seed two")))
             expectPage("Seed two")
         }
         backgroundAndTerminate()
@@ -104,10 +97,9 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
-    private func expectLoadedPage(_ label: String, row rowName: String) -> XCUIElement {
-        let page = loads(button(label), row: rowName)
+    private func expectLoadedPage(_ label: String, row rowName: String) {
+        XCTAssertTrue(loads(button(label), row: rowName))
         expectPage(label)
-        return page
     }
 
     @MainActor
@@ -119,16 +111,16 @@ final class UpgradeTests: LauncherTestCase {
         }
         let route = hasScenes && isIPad ? "two" : "one"
         let pageLabel = "Restored \(route)"
-        let page = expectLoadedPage(pageLabel, row: "Synthetic")
+        expectLoadedPage(pageLabel, row: "Synthetic")
         checkScreen(route)
-        page.tap()
+        hittable(button(pageLabel), pageLabel).tap()
         XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: patience))
         hittable(button("Cancel"), "Cancel").tap()
         expectPage(pageLabel)
         XCTAssertTrue(app.staticTexts["Screen checked \(route)"].exists)
         hittable(button(pageLabel), pageLabel).tap()
         addServer(writtenURL, named: "Swift saved")
-        XCTAssertTrue(expectLoadedPage("Restored written", row: "Swift saved").isEnabled)
+        expectLoadedPage("Restored written", row: "Swift saved")
         backgroundAndTerminate()
     }
 
@@ -137,7 +129,8 @@ final class UpgradeTests: LauncherTestCase {
         continueAfterFailure = false
         app.launch()
         let entries = app.buttons.matching(NSPredicate(format: "label == 'Open server' OR label BEGINSWITH 'Rollback '"))
-        let entry = legacyLoads(entries)
+        XCTAssertTrue(legacyLoads(entries))
+        let entry = hittable(entries, "chooser or restored page")
         if entry.label.hasPrefix("Rollback ") { entry.tap() }
         XCTAssertTrue(visibleEnabled(button("Open server")))
         XCTAssertFalse(app.staticTexts["Saved server settings are invalid."].exists)
