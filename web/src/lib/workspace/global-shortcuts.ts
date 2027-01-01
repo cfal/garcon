@@ -29,6 +29,8 @@ export const GLOBAL_SHORTCUT_IDS = [
 	'editor-delete-line',
 	'file-navigate-back',
 	'file-navigate-forward',
+	'copy',
+	'paste',
 ] as const;
 
 export type GlobalShortcutId = (typeof GLOBAL_SHORTCUT_IDS)[number];
@@ -49,7 +51,7 @@ export type GlobalShortcutOverrides = Partial<
 interface GlobalShortcutDefinition {
 	id: GlobalShortcutId;
 	context: 'workspace' | 'chat' | 'file';
-	defaultBinding: GlobalShortcutBinding;
+	defaultBinding: GlobalShortcutBinding | null;
 }
 
 const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = [
@@ -139,6 +141,8 @@ const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = [
 		context: 'file',
 		defaultBinding: { key: 'arrowright', alt: true },
 	},
+	{ id: 'copy', context: 'workspace', defaultBinding: null },
+	{ id: 'paste', context: 'workspace', defaultBinding: null },
 ];
 
 const definitionById = new Map(
@@ -275,6 +279,10 @@ export function getEffectiveGlobalShortcut(
 	return getDefaultGlobalShortcut(id);
 }
 
+export function isComposingShortcutKey(event: KeyboardEvent): boolean {
+	return event.isComposing || event.keyCode === 229 || event.key === 'Process';
+}
+
 export function globalShortcutBindingFromEvent(event: KeyboardEvent): GlobalShortcutBinding | null {
 	const key = normalizeEventKey(event);
 	if (!key || MODIFIER_KEYS.has(key)) return null;
@@ -398,8 +406,10 @@ export function resetGlobalShortcut(
 	id: GlobalShortcutId,
 ): AssignGlobalShortcutResult {
 	const defaultBinding = getDefaultGlobalShortcut(id);
-	if (!defaultBinding) return { overrides: { ...current }, unassignedIds: [] };
-	return assignGlobalShortcut(current, id, defaultBinding);
+	if (defaultBinding) return assignGlobalShortcut(current, id, defaultBinding);
+	const overrides = { ...current };
+	delete overrides[id];
+	return { overrides, unassignedIds: [] };
 }
 
 export function formatGlobalShortcut(binding: GlobalShortcutBinding, isMac = false): string[] {

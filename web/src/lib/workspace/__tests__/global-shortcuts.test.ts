@@ -20,17 +20,56 @@ describe('global shortcuts', () => {
 			for (const [index, first] of GLOBAL_SHORTCUT_IDS.entries()) {
 				for (const second of GLOBAL_SHORTCUT_IDS.slice(index + 1)) {
 					if (!globalShortcutContextsOverlap(first, second)) continue;
+					const firstDefault = getDefaultGlobalShortcut(first, isMac);
+					const secondDefault = getDefaultGlobalShortcut(second, isMac);
+					if (!firstDefault || !secondDefault) continue;
 					expect(
-						globalShortcutBindingsConflict(
-							getDefaultGlobalShortcut(first, isMac)!,
-							getDefaultGlobalShortcut(second, isMac)!,
-						),
+						globalShortcutBindingsConflict(firstDefault, secondDefault),
 						`${first} / ${second}`,
 					).toBe(false);
 				}
 			}
 		},
 	);
+
+	it.each(['copy', 'paste'] as const)('keeps %s unassigned until it is customized', (id) => {
+		expect(GLOBAL_SHORTCUT_IDS).toContain(id);
+		expect(globalShortcutContextsOverlap(id, 'file-save')).toBe(true);
+		expect(globalShortcutContextsOverlap('navigate-chat-above', id)).toBe(true);
+		expect(getDefaultGlobalShortcut(id, true)).toBeNull();
+		expect(getEffectiveGlobalShortcut(id, {})).toBeNull();
+		expect(getEffectiveGlobalShortcut(id, { [id]: { key: 'c', alt: true } })).toEqual({
+			key: 'c',
+			alt: true,
+		});
+	});
+
+	it('removes the override when resetting a shortcut without a default', () => {
+		const assigned = assignGlobalShortcut({}, 'copy', { key: 'c', alt: true });
+
+		expect(assigned.overrides).toEqual({ copy: { key: 'c', alt: true } });
+		expect(resetGlobalShortcut(assigned.overrides, 'copy')).toEqual({
+			overrides: {},
+			unassignedIds: [],
+		});
+		expect(resetGlobalShortcut({ copy: null }, 'copy').overrides).toEqual({});
+	});
+
+	it('resolves conflicts with shortcuts that have no default', () => {
+		const copy = assignGlobalShortcut({}, 'copy', { key: 'n', ctrl: true });
+		expect(copy.unassignedIds).toEqual(['new-chat']);
+		expect(copy.overrides['new-chat']).toBeNull();
+
+		const paste = assignGlobalShortcut(copy.overrides, 'paste', { key: 'n', ctrl: true });
+		expect(paste.unassignedIds).toEqual(['copy']);
+		expect(paste.overrides.copy).toBeNull();
+		expect(paste.overrides.paste).toEqual({ key: 'n', ctrl: true });
+		expect(sanitizeGlobalShortcutOverrides(paste.overrides)).toEqual(paste.overrides);
+
+		const restored = resetGlobalShortcut(paste.overrides, 'new-chat');
+		expect(restored.unassignedIds).toEqual(['paste']);
+		expect(restored.overrides).toEqual({ copy: null, paste: null });
+	});
 
 	it.each(['file-save', 'open-sidebar-search'] as const)(
 		'resets %s without disabling another context',
