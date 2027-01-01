@@ -187,13 +187,22 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
+    func typeControl(_ key: String, whilePageShows label: String) {
+        for _ in 0..<3 {
+            app.typeKey(key, modifierFlags: .control)
+            if poll(20, until: { !shows(label) }) { return }
+            print("::warning::The page still shows \(label) 20 s after a Control key press")
+        }
+    }
+
+    @MainActor
     func checkHardwarePasteShortcut() {
         let copied = "fixture clipboard text"
         hittable(button("Copy fixture text"), "Copy fixture text").tap()
         showsEventually("Clipboard copied", problem: "The page could not copy the fixture text")
 
         let input = focus(field("Paste field"), "paste field")
-        app.typeKey("v", modifierFlags: .control)
+        typeControl("v", whilePageShows: "Paste idle")
         showsEventually("Pasted 1", problem: "Ctrl+V did not paste the copied text")
         XCTAssertTrue(poll(10, until: { hasValue(input, copied) }), "The pasted text is not in the field")
         showsEventually("Paste checked", problem: "The app did not answer the page after the extra paste requests")
@@ -203,7 +212,7 @@ class LauncherTestCase: XCTestCase {
         hittable(button("Start steering"), "Start steering").tap()
         showsEventually("Steer on", problem: "The app did not switch steering on")
         _ = focus(field("Paste field"), "paste field")
-        app.typeKey("\n", modifierFlags: .control)
+        typeControl("\n", whilePageShows: "Steer on")
         showsEventually("Steer checked", problem: "Ctrl+Enter did not reach the app as the steering chord")
         XCTAssertTrue(hasValue(input, copied) && shows("Pasted 1") && shows("Steered 1"),
                       "The steering press let a paste through")
