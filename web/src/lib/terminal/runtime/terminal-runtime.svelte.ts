@@ -14,6 +14,7 @@ import {
 } from '$lib/terminal/runtime/terminal-font.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { FontPreference } from '$lib/theme/fonts.js';
+import { isMacKeyboard } from '$lib/workspace/global-shortcuts.js';
 
 let stylesheetPromise: Promise<void> | null = null;
 const MAX_QUEUED_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -273,7 +274,7 @@ export class TerminalRuntime {
 				this.clipboardMessage = m.shell_errors_clipboard_empty();
 				return false;
 			}
-			this.#options.onInput(text);
+			this.#pasteText(text);
 			this.clipboardMessage = '';
 			return true;
 		} catch {
@@ -296,7 +297,24 @@ export class TerminalRuntime {
 		this.#host = null;
 	}
 
+	#pasteText(text: string): void {
+		this.#pasting = true;
+		try {
+			this.terminal.paste(text);
+		} finally {
+			this.#pasting = false;
+		}
+	}
+
 	#handleKey(event: KeyboardEvent): boolean {
+		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
+			if (event.type !== 'keydown') return false;
+			if (event.metaKey || !isMacKeyboard()) return false;
+			event.preventDefault();
+			event.stopPropagation();
+			void this.pasteFromClipboard();
+			return false;
+		}
 		if (this.inputControls.hasActiveModifiers || event.type !== 'keydown') return true;
 		if (
 			(event.ctrlKey || event.metaKey) &&
@@ -308,12 +326,6 @@ export class TerminalRuntime {
 			void copyToClipboard(this.terminal.getSelection());
 			return false;
 		}
-		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
-			event.preventDefault();
-			event.stopPropagation();
-			void this.pasteFromClipboard();
-			return false;
-		}
 		return true;
 	}
 
@@ -322,16 +334,10 @@ export class TerminalRuntime {
 		const element = this.terminal.element;
 		const onPaste = (event: ClipboardEvent) => {
 			event.preventDefault();
-			if (!this.inputControls.hasActiveModifiers) return;
 			event.stopImmediatePropagation();
 			const text = event.clipboardData?.getData('text/plain');
 			if (!text) return;
-			this.#pasting = true;
-			try {
-				this.terminal.paste(text);
-			} finally {
-				this.#pasting = false;
-			}
+			this.#pasteText(text);
 		};
 		const syncFocus = () => {
 			this.isFocused = document.activeElement === textarea;

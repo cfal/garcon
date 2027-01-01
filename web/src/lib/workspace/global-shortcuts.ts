@@ -203,7 +203,7 @@ function normalizeEventKey(event: KeyboardEvent): string {
 	return normalizeKey(event.key);
 }
 
-function isMacKeyboard(): boolean {
+export function isMacKeyboard(): boolean {
 	return typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
