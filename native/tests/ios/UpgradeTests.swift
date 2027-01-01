@@ -3,11 +3,6 @@ import XCTest
 
 final class UpgradeTests: LauncherTestCase {
     @MainActor
-    private func staticText(_ label: String) -> XCUIElementQuery {
-        app.staticTexts.matching(NSPredicate(format: "label == %@", label))
-    }
-
-    @MainActor
     private func submit(_ url: String, named name: String) {
         XCTAssertEqual(hittable(field("Server URL"), "URL field").value as? String, url)
         XCTAssertEqual(hittable(field("Name (optional)"), "Name field").value as? String, name)
@@ -20,7 +15,7 @@ final class UpgradeTests: LauncherTestCase {
         var attempt = 0
         let entered = poll(patience) {
             if attempt > 0 {
-                hittable(staticText("Garcon"), "Garcon").tap()
+                hittable(text("Garcon"), "Garcon").tap()
                 _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
                 if (pollMatch(query, fallback: .singleMatch)?.value as? String) == url { return true }
                 hittable(button("Add Server"), "Add Server").tap()
@@ -39,7 +34,7 @@ final class UpgradeTests: LauncherTestCase {
     private func enterServer(_ url: String, named name: String) {
         enterLegacyURL(url)
         focus(field("Name (optional)"), "Name field").typeText(name)
-        hittable(staticText("Garcon"), "Garcon").tap()
+        hittable(text("Garcon"), "Garcon").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: patience))
         submit(url, named: name)
     }
@@ -79,9 +74,7 @@ final class UpgradeTests: LauncherTestCase {
 
     @MainActor
     private func expectRestoredPage(_ label: String) {
-        let timedOut = app.staticTexts["The server did not respond in time."]
-        _ = poll(patience, interval: 0.5) { timedOut.exists || pollMatch(button(label)) != nil }
-        if timedOut.exists { savedServer() }
+        XCTAssertTrue(loads(button(label)))
         expectPage(label)
     }
 

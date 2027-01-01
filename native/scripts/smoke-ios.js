@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { bundleId, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
@@ -75,6 +76,7 @@ async function exerciseLauncher(device, family) {
       isIPad: String(isIPad),
       stalledURL: `http://127.0.0.1:${stalled.port}/`,
     });
+    assert.equal(gatewayRequests, 2, 'Each connection to the failing server must ask it exactly once');
   } finally {
     gateway.stop(true);
     stalled.stop(true);
