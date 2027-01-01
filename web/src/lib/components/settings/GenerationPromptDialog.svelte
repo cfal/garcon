@@ -91,7 +91,7 @@
 
 <Dialog.Root open requestClose={handleCloseRequest}>
 	<Dialog.Content
-		class="flex h-[calc(var(--app-height,100dvh)-1rem)] max-h-[calc(var(--app-height,100dvh)-1rem)] w-[calc(var(--app-width,100%)-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),48rem)] sm:max-w-4xl"
+		class="max-sm:top-[var(--app-sheet-center-y,50%)] max-sm:max-h-[calc(var(--app-sheet-height,100dvh)-1rem)] flex h-[calc(var(--app-height,100dvh)-1rem)] max-h-[calc(var(--app-height,100dvh)-1rem)] w-[calc(var(--app-width,100%)-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),48rem)] sm:max-w-4xl"
 		showCloseButton={false}
 		onOpenAutoFocus={(event) => {
 			event.preventDefault();
