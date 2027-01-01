@@ -39,6 +39,27 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile --filter '!garcon-native'
+      - run: bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integration-web
+          path: |
+            garcon-web.tar
+            web/build/.garcon-build-input-hash
+            web/.svelte-kit/output/client/.vite/manifest.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   server-integration-lane:
     name: Server protocol integration / ${{ matrix.execution_backend }} / ${{ matrix.suite.name }}
     needs: build-rust
@@ -503,7 +524,7 @@ jobs:
 
   lightpanda-e2e:
     name: Lightpanda E2E
-    needs: build-rust
+    needs: [build-rust, build-web]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -539,20 +560,14 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
-
       - name: Install integration-test dependencies
         working-directory: integration-tests
         run: bun install --frozen-lockfile
 
-      - name: Compile Paraglide messages
-        working-directory: web
-        run: bun run i18n:compile
-
-      - name: Build SPA
-        run: bun run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-web
+      - run: tar -xf garcon-web.tar -C web/build
 
       - name: Cache Lightpanda
         uses: actions/cache@v4
@@ -635,7 +650,7 @@ jobs:
 
   chromium-e2e-shard:
     name: Chromium E2E / ${{ matrix.shard }} of 3
-    needs: build-rust
+    needs: [build-rust, build-web]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -662,8 +677,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --filter '!garcon-native'
 
       - name: Install integration-test dependencies
         working-directory: integration-tests
@@ -673,8 +687,10 @@ jobs:
         working-directory: web
         run: bun run i18n:compile
 
-      - name: Build SPA
-        run: bun run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-web
+      - run: tar -xf garcon-web.tar -C web/build
 
       - name: Identify browser cache OS
         id: browser-cache-os
@@ -728,7 +744,7 @@ jobs:
 
   webkit-e2e:
     name: WebKit E2E
-    needs: build-rust
+    needs: [build-rust, build-web]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -750,8 +766,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --filter '!garcon-native'
 
       - name: Install integration-test dependencies
         working-directory: integration-tests
@@ -761,8 +776,10 @@ jobs:
         working-directory: web
         run: bun run i18n:compile
 
-      - name: Build SPA
-        run: bun run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-web
+      - run: tar -xf garcon-web.tar -C web/build
 
       - name: Identify browser cache OS
         id: browser-cache-os

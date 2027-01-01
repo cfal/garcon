@@ -67,6 +67,42 @@ test('protocol integration typechecks on exactly one required matrix leg after b
   expect(JSON.stringify(protocol)).not.toContain('traces coverage');
 });
 
+const browserJobs = ['lightpanda-e2e', 'chromium-e2e-shard', 'webkit-e2e'];
+
+test('browser jobs restore one production archive and its hidden freshness marker', () => {
+  const producer = workflow.jobs['build-web'];
+  expect(producer.needs).toBeUndefined();
+  const builds = Object.values(workflow.jobs).flatMap(job => job.steps).filter(step => step.run === 'bun run build');
+  expect(builds).toHaveLength(1);
+  expect(producer.steps).toContain(builds[0]);
+  const upload = producer.steps.at(-1);
+  expect(upload.uses).toBe('actions/upload-artifact@v4');
+  expect(upload.with['include-hidden-files']).toBe(true);
+  expect(upload.with['if-no-files-found']).toBe('error');
+  const paths = upload.with.path.trim().split('\n');
+  expect(paths).toContain('garcon-web.tar');
+  expect(paths).toContain('web/build/.garcon-build-input-hash');
+  const sources = new Bun.Glob('**/*.{js,ts}');
+  const outputs = new Set();
+  for (const directory of ['support', 'tests/chromium', 'tests/e2e', 'tests/webkit']) {
+    const cwd = join(root, 'integration-tests', directory);
+    for (const file of sources.scanSync({ cwd, absolute: true })) {
+      const source = readFileSync(file, 'utf8');
+      for (const [path] of source.matchAll(/web\/\.svelte-kit\/[^'"`\s]+/g)) outputs.add(path);
+    }
+  }
+  expect(outputs.size).toBeGreaterThan(0);
+  for (const path of outputs) expect(paths).toContain(path);
+  for (const id of browserJobs) {
+    const { steps } = workflow.jobs[id];
+    const download = steps.findIndex(step => step.uses === 'actions/download-artifact@v4' && step.with.name === upload.with.name);
+    expect(download).toBeGreaterThan(steps.findIndex(step => step.uses === 'actions/checkout@v4'));
+    expect(steps[download + 1].run).toBe('tar -xf garcon-web.tar -C web/build');
+    expect(steps.findIndex(step => step.run?.startsWith('bun run test:integration:'))).toBeGreaterThan(download + 1);
+    expect(steps.some(step => step.run === 'bun run i18n:compile')).toBe(id !== 'lightpanda-e2e');
+  }
+});
+
 test('server-backed PR jobs share a Rust build and verify launch receipts after their tests', () => {
   expect(workflow.env).toMatchObject({ GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust' });
   const build = workflow.jobs['build-rust'];
@@ -95,7 +131,7 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
     ['transcript-search-scale-gate', 'Run transcript search scale gate'],
   ]) {
     const job = workflow.jobs[name];
-    expect(job.needs, name).toBe('build-rust');
+    expect(job.needs, name).toEqual(browserJobs.includes(name) ? ['build-rust', 'build-web'] : 'build-rust');
     const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4');
     const stage = job.steps.find(step => step.name === 'Stage Rust test binaries');
     const run = job.steps.find(step => step.name === testStep);
