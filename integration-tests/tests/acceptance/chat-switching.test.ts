@@ -1,5 +1,6 @@
 import { ChatMessagesMessage, parseServerWsMessage } from '../../../contract/ws-events.js';
 import { expect } from 'playwright/test';
+import { showRecordingActions } from '../../support/chromium-fixture.js';
 import { journey } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 
@@ -75,6 +76,9 @@ journey('chat-switching', async (fixture, show) => {
       await select(b.chatId);
       await select(a.chatId);
       await check(a.chatId, flowers);
+      await showRecordingActions(fixture);
+      await select(b.chatId);
+      await check(b.chatId, kitchen);
     });
   } finally {
     held.releaseEcho();

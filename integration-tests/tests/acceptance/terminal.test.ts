@@ -11,15 +11,17 @@ journey('terminal', async (fixture, show) => {
   await show(async () => {
     await clickWorkspaceWindowAddAction(page, 'New Terminal');
     const input = page.locator('.xterm-helper-textarea').describe('Terminal');
+    const screen = page.locator('.xterm-screen');
+    await expect(screen).toContainText('demo>');
     await input.focus();
     await input.pressSequentially("printf 'Release %s\\n' ready", { delay: 40 });
     await input.press('Enter');
-    const screen = page.locator('.xterm-screen');
     await expect(screen).toContainText('Release ready');
     await reviewPause(1800);
     await page.waitForFunction(() => localStorage.getItem('workspace_layout_v2')?.includes('"terminalId"'));
     await page.reload();
     await page.getByRole('tab', { name: /Local 1/ }).first().describe('Reopen terminal').click();
     await expect(screen).toContainText('Release ready');
+    await expect(screen).toContainText('demo>');
   });
-});
+}, run => run({ serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh', PS1: 'demo> ', ENV: '' } }));

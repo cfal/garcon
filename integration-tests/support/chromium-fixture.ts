@@ -292,6 +292,18 @@ async function finishRecording(fixture: ChromiumFixture): Promise<void> {
   await finish?.();
 }
 
+export async function showRecordingActions(fixture: ChromiumFixture): Promise<void> {
+  if (!recordings.has(fixture)) return;
+  await fixture.page.screencast.showActions({
+    cursor: 'pointer',
+    duration: 950,
+    style: {
+      highlight: 'outline: 2px solid #147d75',
+      title: 'font-size: 18px; max-width: 90vw; white-space: normal; overflow-wrap: anywhere',
+    },
+  });
+}
+
 export async function recordChromiumActions(
   fixture: ChromiumFixture,
   recording: { path: string; title: string; expectation: string; validated: () => void },
@@ -323,14 +335,7 @@ export async function recordChromiumActions(
   });
   await start;
   if (finished.has(fixture)) return;
-  await cast.showActions({
-    cursor: 'pointer',
-    duration: 950,
-    style: {
-      highlight: 'outline: 2px solid #147d75',
-      title: 'font-size: 18px; max-width: 90vw; white-space: normal; overflow-wrap: anywhere',
-    },
-  });
+  await showRecordingActions(fixture);
   await cast.showChapter(recording.title, { description: recording.expectation, duration: 3500 });
   await run();
   await Bun.sleep(3000);

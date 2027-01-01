@@ -23,7 +23,7 @@ journey('prompts-scripts', async (fixture, show) => {
     await page.getByRole('button', { name: 'Save', exact: true }).describe('Save').click();
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to prompts and scripts' }).describe('Library').click();
-    await dialog.press('Escape');
+    await dialog.describe('Prompts and scripts').press('Escape');
     const composer = page.getByPlaceholder('Reply...', { exact: true }).describe('Reply');
     await composer.fill('/s summary');
     await composer.press('Enter');
