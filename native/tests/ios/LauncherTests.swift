@@ -75,12 +75,25 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func loads(_ expected: XCUIElementQuery) -> Bool {
-        let timedOut = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "The server did not respond in time."))
-        return poll(patience) {
-            pollMatch(timedOut)?.tap()
-            return pollMatch(expected, fallback: .singleMatch) != nil
+    func loads(_ expected: XCUIElementQuery, row rowName: String) -> XCUIElement {
+        let failedRow = row(rowName).matching(NSPredicate(format: "label CONTAINS %@", "The server did not respond in time."))
+        var retried = false
+        var found: XCUIElement?
+        _ = poll(patience) {
+            if let element = pollMatch(expected, fallback: .singleMatch) {
+                found = element
+                return true
+            }
+            if !retried, let failed = pollMatch(failedRow, fallback: .singleMatch) {
+                retried = true
+                print("Launcher retry once after timeout: \(rowName)")
+                failed.tap()
+            }
+            return false
         }
+        if let found { return found }
+        XCTFail("Page did not load: \(rowName)")
+        return expected.firstMatch
     }
 
     @MainActor
@@ -204,15 +217,12 @@ final class LauncherTests: LauncherTestCase {
         enterInitialURL(fixtureURL)
         XCTAssertTrue(connect.isEnabled)
         hittable(button("Connect"), "Connect").tap()
-        XCTAssertTrue(loads(button("Reload fixture")))
-        hittable(button("Reload fixture"), "Reload fixture").tap()
-        XCTAssertTrue(loads(button("Return from reload")))
-        XCTAssertTrue(visibleEnabled(button("Return from reload")))
+        loads(button("Reload fixture"), row: "127.0.0.1").tap()
+        XCTAssertTrue(loads(button("Return from reload"), row: "127.0.0.1").isEnabled)
         app.terminate()
         app.launch()
         let guide = app.links.matching(NSPredicate(format: "label == %@", "External guide"))
-        XCTAssertTrue(loads(guide))
-        hittable(guide, "External guide").tap()
+        loads(guide, row: "127.0.0.1").tap()
         let prompt = app.alerts["Open external link?"]
         XCTAssertTrue(prompt.waitForExistence(timeout: patience))
         prompt.buttons["Cancel"].tap()
@@ -236,10 +246,10 @@ final class LauncherTests: LauncherTestCase {
         XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: patience))
         XCTAssertTrue(visibleEnabled(button("Add Server")))
         addServer(failureURL, named: "Failure")
-        XCTAssertTrue(loads(text("The server returned HTTP 502.")))
+        XCTAssertEqual(loads(text("The server returned HTTP 502."), row: "Failure").label, "The server returned HTTP 502.")
         let failure = hittable(row("Failure"), "Failure")
         failure.tap()
-        XCTAssertTrue(loads(text("The server returned HTTP 503.")))
+        XCTAssertEqual(loads(text("The server returned HTTP 503."), row: "Failure").label, "The server returned HTTP 503.")
         addServer(stalledURL, named: "Stalled")
         expectTimeout()
         let stalled = hittable(row("Stalled"), "Stalled")
@@ -268,7 +278,7 @@ final class LauncherTests: LauncherTestCase {
         XCTAssertTrue(visibleEnabled(button("Add Server")))
         rotate(to: .portrait, settling: "Add Server")
         hittable(row("Synthetic"), "Synthetic").tap()
-        XCTAssertTrue(loads(button("Restored fixture")))
+        XCTAssertTrue(loads(button("Restored fixture"), row: "Synthetic").isEnabled)
         expectPage("Restored fixture")
         app.terminate()
     }
