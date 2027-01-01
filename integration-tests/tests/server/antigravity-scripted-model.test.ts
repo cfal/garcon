@@ -170,6 +170,8 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       if (!antigravity) throw new Error('Antigravity was not listed in the catalog.');
       expect(antigravity.defaultModel).toBe('default');
       expect(antigravity.models[0]).toMatchObject({ value: 'default', label: 'Default' });
+      expect(antigravity.models.filter(({ value }) => value.startsWith('gemini-4-neon')))
+        .toMatchObject([{ value: 'gemini-4-neon', label: 'Gemini 4 Neon' }]);
       expect(antigravity.models.filter(({ value }) => value === geminiProFamily || value.startsWith(`${geminiProFamily}-`)))
         .toMatchObject([{ value: geminiProFamily, label: 'Gemini 3.1 Pro' }]);
       expect(antigravity.authLoginSupported).toBe(true);
@@ -744,10 +746,12 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
 
   test('resumes the native session after a server restart', async () => {
     const testEnvironment = requireEnvironment();
+    const savedModel = 'gemini-3.1-pro-low';
     const firstPrompt = marker('RESTART_FIRST_PROMPT');
+    const thought = marker('RESTART_THOUGHT');
     const firstReply = marker('RESTART_FIRST_REPLY');
     const secondReply = marker('RESTART_SECOND_REPLY');
-    testEnvironment.model.scriptTurn([geminiText(firstReply)]);
+    testEnvironment.model.scriptTurn([geminiThought(thought), geminiText(firstReply)]);
     testEnvironment.model.scriptTurn((request) => {
       expect(request.userTexts.some((text) => text.includes(firstPrompt))).toBe(true);
       return [geminiText(secondReply)];
@@ -757,7 +761,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       const chatId = fixture.newChatId();
       const firstCursor = fixture.client.markEvents();
       const first = await fixture.client.startChat(scriptedAntigravityStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: firstPrompt,
+        chatId, projectPath: fixture.executionDirs.project, command: firstPrompt, model: savedModel,
       }));
       await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: firstReply, afterIndex: firstCursor });
       const sessionId = await antigravityAgentSessionId(fixture, chatId);
@@ -770,9 +774,18 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       await fixture.restartGarcon();
 
       const secondCursor = fixture.client.markEvents();
-      const second = await fixture.client.runChat(scriptedAntigravityRunRequest({ chatId, command: 'after restart' }));
+      const second = await fixture.client.runChat({
+        ...scriptedAntigravityRunRequest({ chatId, command: 'after restart', model: savedModel }),
+        thinkingMode: 'xhigh',
+      });
       await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: secondReply, afterIndex: secondCursor });
       expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
+      const requests = testEnvironment.model.requests();
+      expect(requests).toMatchObject([proModelRequest(1024), proModelRequest(-1)]);
+      expect(requests[1]!.body.contents).toContainEqual(expect.objectContaining({
+        role: 'model',
+        parts: expect.arrayContaining([expect.objectContaining({ thought: true, text: thought })]),
+      }));
       expect(assistantContents((await fixture.client.getMessages(chatId)).messages)).toEqual([firstReply, secondReply]);
       testEnvironment.model.assertSettled();
     }, { ...withScriptedAntigravity(), executorReadiness: 'primary-and-bulk' });
