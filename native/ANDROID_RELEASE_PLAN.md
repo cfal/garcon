@@ -9,7 +9,7 @@ Version name follows the root package. Assign an increasing version code between
 
 Run the Android build commands in [README](README.md#android). CI runs JVM
 tests, release lint, unsigned APK and AAB verification, API 35 instrumentation
-and an R8 smoke test with the CI debug key and a local fixture. The fixture asks
+and an R8 smoke test with a throwaway key and a local fixture. The fixture asks
 for the chooser from an opened page and checks that its saved server is current.
 Test reports and the debug preview are CI artifacts only. The smoke test
 uninstalls the app.
