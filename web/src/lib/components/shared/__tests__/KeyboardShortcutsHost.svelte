@@ -13,6 +13,8 @@
 		type TransientLayerKind,
 	} from '$lib/workspace/transient-layers.svelte';
 	import type { GlobalShortcutOverrides } from '$lib/workspace/global-shortcuts.js';
+	import type { ClipboardShortcutPorts } from '$lib/workspace/clipboard-shortcuts.js';
+	import { inertClipboardShortcutPorts } from '../../../../test/clipboard-shortcuts';
 	import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 	import type { FocusOwner } from '$lib/workspace/surface-types.js';
 	import { workflowRunSurface } from '$lib/workspace/surface-types.js';
@@ -57,6 +59,7 @@
 		localShortcutOwner?: (event: KeyboardEvent) => boolean;
 		onLocalKeydown?: (event: KeyboardEvent) => void;
 		globalShortcuts?: GlobalShortcutOverrides;
+		clipboard?: ClipboardShortcutPorts;
 	}
 
 	let {
@@ -84,6 +87,7 @@
 		localShortcutOwner,
 		onLocalKeydown = () => undefined,
 		globalShortcuts = {},
+		clipboard = inertClipboardShortcutPorts,
 	}: KeyboardShortcutsHostProps = $props();
 	const runSurface = workflowRunSurface('run-1');
 	let transientElement = $state<HTMLElement | null>(null);
@@ -209,6 +213,9 @@
 				return globalShortcuts;
 			},
 		} satisfies Pick<LocalSettingsStore, 'globalShortcuts'>,
+		get clipboard() {
+			return clipboard;
+		},
 	});
 	const localShortcutBoundary: Attachment<HTMLElement> = (element) =>
 		localShortcutOwner
@@ -229,6 +236,7 @@
 		<button type="button" aria-label="Local shortcut target" onkeydown={onLocalKeydown}
 			>Local</button
 		>
+		<input aria-label="Local shortcut input" onkeydown={onLocalKeydown} />
 	</div>
 {/if}
 
@@ -266,14 +274,14 @@
 {/if}
 
 {#if focusOwner === 'terminal'}
-	<div data-workspace-surface-id="terminal:one">
+	<div data-workspace-surface-id="terminal:one" data-terminal-host>
 		<input aria-label="Terminal input" />
 	</div>
 {/if}
 
 {#if focusOwner === 'browser'}
 	<div data-workspace-surface-id="browser:one">
-		<textarea aria-label="Browser page input"></textarea>
+		<textarea aria-label="Browser page input" data-browser-viewer-input></textarea>
 	</div>
 {/if}
 

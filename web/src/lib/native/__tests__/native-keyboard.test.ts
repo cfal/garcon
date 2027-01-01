@@ -8,8 +8,11 @@ import {
 	nativeSteerOrSubmitAllowed,
 	setNativeSteerShortcutActive,
 	subscribeNativeKeyboard,
+	requestNativePaste,
+	canPasteByShortcut,
 	type NativeSteerAdmission,
 } from '../native-keyboard';
+import type { NativeHost } from '../server-chooser';
 
 const ready: NativeSteerAdmission = {
 	presented: true,
@@ -83,6 +86,61 @@ describe('native keyboard steering admission', () => {
 });
 
 describe('native keyboard capability', () => {
+	const originalClipboard = Object.getOwnPropertyDescriptor(window.navigator, 'clipboard');
+
+	function stubClipboard(readText?: () => Promise<string>): void {
+		Object.defineProperty(window.navigator, 'clipboard', {
+			value: readText ? { readText } : undefined,
+			configurable: true,
+		});
+	}
+
+	function installHost(host: Partial<NativeHost>): void {
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, ...host };
+	}
+
+	afterEach(() => {
+		if (originalClipboard) Object.defineProperty(window.navigator, 'clipboard', originalClipboard);
+		else Reflect.deleteProperty(window.navigator, 'clipboard');
+	});
+
+	it('requests a native paste only from a host that provides it', () => {
+		const paste = vi.fn();
+		const keyboard = { setSteerShortcutActive: vi.fn() };
+		installHost({ keyboard });
+		expect(requestNativePaste()).toBe(false);
+		installHost({ keyboard: { ...keyboard, paste } });
+		expect(requestNativePaste(window)).toBe(true);
+		expect(paste).toHaveBeenCalledOnce();
+		expect(requestNativePaste({} as Window)).toBe(false);
+	});
+
+	it('pastes by shortcut through the clipboard API in an ordinary browser', () => {
+		stubClipboard();
+		expect(canPasteByShortcut()).toBe(false);
+		stubClipboard(async () => 'text');
+		expect(canPasteByShortcut()).toBe(true);
+	});
+
+	it('pastes by shortcut in the iPad app without the clipboard API', () => {
+		stubClipboard();
+		const keyboard = { setSteerShortcutActive: vi.fn() };
+		installHost({ keyboard });
+		expect(canPasteByShortcut()).toBe(false);
+		installHost({ keyboard: { ...keyboard, paste: vi.fn() } });
+		expect(canPasteByShortcut()).toBe(true);
+		stubClipboard(async () => 'text');
+		expect(canPasteByShortcut()).toBe(true);
+	});
+
+	it('does not paste by shortcut in the Android app', () => {
+		stubClipboard(async () => 'text');
+		installHost({ appearance: {} });
+		expect(canPasteByShortcut()).toBe(false);
+		installHost({ titlebar: { requestHidden: vi.fn(), subscribe: vi.fn() } });
+		expect(canPasteByShortcut()).toBe(true);
+	});
+
 	it('ignores synthetic native-key events in ordinary browsers', () => {
 		const steer = vi.fn();
 		subscribeNativeKeyboard(window, steer);
