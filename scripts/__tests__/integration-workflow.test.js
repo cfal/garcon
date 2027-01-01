@@ -70,7 +70,7 @@ test('server tests typecheck integration tests once independently of the Rust ma
     run: 'bun run typecheck',
   }]);
   expect(job.steps[typecheck]).toBe(typechecks[0]);
-  expect(protocol.needs).toBe('build-rust');
+  expect(protocol.needs).toEqual(['plan', 'build-rust']);
   expect(protocol.env.GARCON_TEST_EXECUTION_BACKEND).toBe('${{ matrix.execution_backend }}');
   expect(JSON.stringify(protocol)).not.toContain('GARCON_TEST_TRACE_DIR');
   expect(JSON.stringify(protocol)).not.toContain('traces coverage');
@@ -80,7 +80,7 @@ const browserJobs = ['lightpanda-e2e', 'chromium-e2e-shard', 'webkit-e2e'];
 
 test('browser jobs restore one production archive and its hidden freshness marker', () => {
   const producer = workflow.jobs['build-web'];
-  expect(producer.needs).toBeUndefined();
+  expect(producer.needs).toBe('plan');
   const builds = Object.values(workflow.jobs).flatMap(job => job.steps).filter(step => step.run === 'bun run build');
   expect(builds).toHaveLength(1);
   expect(producer.steps).toContain(builds[0]);
@@ -116,7 +116,7 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
   expect(workflow.env).toMatchObject({ GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust' });
   const build = workflow.jobs['build-rust'];
   expect(build['runs-on']).toBe('ubuntu-latest');
-  expect(build.if).toBeUndefined();
+  expect(build.needs).toBe('plan');
   expect(build.steps).toEqual(expect.arrayContaining([
     expect.objectContaining({ uses: 'Swatinem/rust-cache@v2' }),
     expect.objectContaining({ run: 'cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli' }),
@@ -127,8 +127,7 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
     'target/release/garcon-controller', 'target/release/garcon-executor',
     'target/release/garcon-cli', 'target/release/examples/ipc-restart-probe',
   ]);
-  expect(workflow.jobs['lightpanda-e2e']).toMatchObject({ name: 'Lightpanda E2E', if: '${{ !cancelled() }}' });
-  expect(workflow.jobs['transcript-search-scale-gate'].if).toBe('${{ !cancelled() }}');
+  expect(workflow.jobs['lightpanda-e2e']).toMatchObject({ name: 'Lightpanda E2E' });
   for (const [name, testStep, guard] of [
     ['server-integration-lane', 'Run server integration tests'],
     ['claude-live', 'Run live Claude conformance tests', 'claude-config'],
@@ -140,7 +139,7 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
     ['transcript-search-scale-gate', 'Run transcript search scale gate'],
   ]) {
     const job = workflow.jobs[name];
-    expect(job.needs, name).toEqual(browserJobs.includes(name) ? ['build-rust', 'build-web'] : 'build-rust');
+    expect(job.needs, name).toEqual(browserJobs.includes(name) ? ['plan', 'build-rust', 'build-web'] : ['plan', 'build-rust']);
     const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4');
     const stage = job.steps.find(step => step.name === 'Stage Rust test binaries');
     const run = job.steps.find(step => step.name === testStep);
@@ -279,19 +278,17 @@ test.each([
   ['chromium-e2e', 'Chromium E2E', 'chromium-e2e-shard', 'SHARDS_RESULT'],
 ])('%s stops on workflow cancellation and rejects every non-success matrix result', (id, name, needs, variable) => {
   const matrix = workflow.jobs[needs];
-  expect(matrix.if).toBeUndefined();
   expect(matrix.steps[0].uses).toBe('actions/checkout@v4');
   const gate = workflow.jobs[id];
   expect(gate.name).toBe(name);
-  expect(gate.needs).toBe(needs);
-  expect(gate.if).toBe('${{ !cancelled() }}');
+  expect(gate.needs).toEqual(['plan', needs]);
   expect(gate['continue-on-error']).toBeUndefined();
   const step = gate.steps[0];
   expect(step.env[variable]).toBe('${{ needs.' + needs + '.result }}');
   expect(step['continue-on-error']).toBeUndefined();
   for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
     const result = Bun.spawnSync(['bash', '-e', '-c', step.run], {
-      env: { ...process.env, [variable]: outcome },
+      env: { ...process.env, PLAN_RESULT: 'success', [variable]: outcome },
       stdout: 'pipe', stderr: 'pipe',
     });
     expect(result.exitCode, outcome).toBe(outcome === 'success' ? 0 : 1);
@@ -552,7 +549,6 @@ test('WebKit smoke runs independently with bounded setup, tests and diagnostics'
   expect(webkit.name).toBe('WebKit E2E');
   expect(webkit['runs-on']).toBe('ubuntu-latest');
   expect(webkit['continue-on-error']).toBeUndefined();
-  expect(webkit.if).toBe('${{ !cancelled() }}');
   const install = webkit.steps.find(step => step.name === 'Install WebKit');
   expect(install.run).toBe('bash scripts/install-playwright-browser.sh webkit');
   expect(install['working-directory']).toBeUndefined();
@@ -774,18 +770,17 @@ test('the binary cache covers Rust sources and their compile-time includes', () 
 test.each(['lightpanda-e2e', 'webkit-e2e', 'transcript-search-scale-gate'])(
   '%s rejects every unsuccessful prerequisite before checkout', id => {
     const job = workflow.jobs[id];
-    expect(job.if).toBe('${{ !cancelled() }}');
     expect(job['continue-on-error']).toBeUndefined();
     const first = job.steps[0];
     expect(first.if).toBeUndefined();
     expect(first['continue-on-error']).toBeUndefined();
-    const builds = { BUILD_RESULT: '${{ needs.build-rust.result }}' };
+    const builds = { PLAN_RESULT: '${{ needs.plan.result }}', BUILD_RESULT: '${{ needs.build-rust.result }}' };
     if (browserJobs.includes(id)) builds.WEB_RESULT = '${{ needs.build-web.result }}';
     expect(first.env).toEqual(builds);
     for (const variable of Object.keys(builds)) {
       for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
         const result = Bun.spawnSync(['bash', '-e', '-c', first.run], {
-          env: { ...process.env, BUILD_RESULT: 'success', WEB_RESULT: 'success', [variable]: outcome },
+          env: { ...process.env, PLAN_RESULT: 'success', BUILD_RESULT: 'success', WEB_RESULT: 'success', [variable]: outcome },
         });
         expect(result.exitCode, variable + ': ' + outcome).toBe(outcome === 'success' ? 0 : 1);
       }
@@ -817,4 +812,112 @@ test('the composite action exposes every planner output and only adds coverage f
     env: { CI_PLAN_FULL: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}" },
     run: 'bun scripts/ci-plan.ts --github',
   });
+});
+
+const plannedJobs = {
+  'integration-tests': {
+    'build-rust': 'integration',
+    'build-web': 'lightpanda chromium webkit acceptance',
+    'server-integration-lane': 'server_matrix',
+    'server-integration': 'server_matrix',
+    'claude-live': 'live_providers',
+    'codex-live': 'live_providers',
+    'opencode-live': 'live_providers',
+    'lightpanda-e2e': 'lightpanda',
+    'transcript-search-scale-gate': 'search_scale',
+    'chromium-e2e-shard': 'chromium',
+    'chromium-e2e': 'chromium',
+    'webkit-e2e': 'webkit',
+  },
+  'rust-parity': { 'rust-parity': 'rust_tests', 'release-checks': 'rust_tests' },
+  'rust-macos': { 'macos-smoke': 'macos_smoke' },
+  'rust-windows': { 'windows-smoke': 'windows_smoke' },
+};
+
+const required = new Set([
+  'server-integration', 'lightpanda-e2e', 'transcript-search-scale-gate', 'chromium-e2e', 'webkit-e2e',
+  'rust-parity', 'release-checks', 'macos-smoke',
+]);
+
+const readWorkflow = name => Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows', name + '.yml'), 'utf8'));
+
+function expectPlanner(job) {
+  const [checkout, action] = job.steps;
+  expect(checkout.uses).toStartWith('actions/checkout@');
+  expect(checkout.with).toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
+  expect(checkout.if).toBeUndefined();
+  expect(action).toEqual({ uses: './.github/actions/ci-plan', id: 'plan' });
+  expect(job.if).toBeUndefined();
+  expect(job.needs).toBeUndefined();
+  expect(job['runs-on']).toBe('ubuntu-latest');
+  expect(job['continue-on-error']).toBeUndefined();
+}
+
+test.each(Object.entries(plannedJobs))('%s forwards every selection and fails required checks on a broken plan', (file, jobs) => {
+  const { on, jobs: actual } = readWorkflow(file);
+  expect(on.pull_request).toEqual(null);
+  expectPlanner(actual.plan);
+  const keys = new Set(Object.values(jobs).flatMap(value => value.split(' ')));
+  if (file === 'integration-tests') keys.add('scenarios');
+  expect(Object.keys(actual.plan.outputs).sort()).toEqual([...keys].sort());
+  for (const key of keys) {
+    expect(planAction.outputs[key]).toBeDefined();
+    expect(actual.plan.outputs[key]).toBe('${{ steps.plan.outputs.' + key + ' }}');
+  }
+  for (const [id, selection] of Object.entries(jobs)) {
+    const job = actual[id];
+    expect([job.needs].flat()).toContain('plan');
+    const condition = selection.split(' ').map(key => "needs.plan.outputs." + key + " != 'false'").join(' || ');
+    if (!required.has(id)) {
+      const dispatch = id === 'windows-smoke'
+        ? "(github.event_name != 'workflow_dispatch' || inputs.smoke == 'windows-smoke') && " : '';
+      expect(job.if).toBe('${{ ' + dispatch + condition + ' }}');
+      continue;
+    }
+    expect(job.if).toBe("${{ !cancelled() && (needs.plan.result != 'success' || " + condition + ") }}");
+    expect(job['continue-on-error']).toBeUndefined();
+    const [first] = job.steps;
+    expect(first.if).toBeUndefined();
+    expect(first['continue-on-error']).toBeUndefined();
+    expect(first.env.PLAN_RESULT).toBe('${{ needs.plan.result }}');
+    for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
+      const env = Object.fromEntries(Object.keys(first.env).map(key => [key, 'success']));
+      env.PLAN_RESULT = result;
+      expect(Bun.spawnSync(['bash', '-ec', first.run], { env }).exitCode, id).toBe(result === 'success' ? 0 : 1);
+    }
+  }
+});
+
+test.each([['web-tests', 'web'], ['rust-lint', 'rust_lint']])('%s plans before all conditional steps', (file, key) => {
+  const { on, jobs } = readWorkflow(file);
+  expect(on.pull_request).toEqual(null);
+  expectPlanner(jobs[file]);
+  expect(CHECK_IDS).toContain(key);
+  const work = jobs[file].steps.slice(2);
+  expect(work.length).toBeGreaterThan(0);
+  for (const step of work) expect(step.if).toBe("steps.plan.outputs." + key + " != 'false'");
+});
+
+test.each([
+  ['success', 'true', false, true],
+  ['success', 'false', false, false],
+  ['success', '', false, true],
+  ['failure', 'false', false, true],
+  ['cancelled', 'false', false, true],
+  ['success', 'true', true, false],
+])('required checks with plan %s, selection %s and cancellation %s', (plan, selected, cancelled, run) => {
+  for (const [name, jobs] of Object.entries(plannedJobs)) {
+    const actual = readWorkflow(name).jobs;
+    for (const [id, key] of Object.entries(jobs)) {
+      if (!required.has(id)) continue;
+      const condition = actual[id].if.slice(3, -2)
+        .replace('!cancelled()', '"$CANCELLED" != true')
+        .replace('needs.plan.result', '"$PLAN"')
+        .replace('needs.plan.outputs.' + key, '"$SELECTED"');
+      const result = Bun.spawnSync(['bash', '-c', '[[ ' + condition + ' ]]'], {
+        env: { PLAN: plan, SELECTED: selected, CANCELLED: String(cancelled) },
+      });
+      expect(result.exitCode, id).toBe(run ? 0 : 1);
+    }
+  }
 });

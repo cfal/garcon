@@ -16,7 +16,23 @@ env:
   PROPTEST_RNG_SEED: "20261210"
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      macos_smoke: ${{ steps.plan.outputs.macos_smoke }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/ci-plan
+        id: plan
+
   macos-smoke:
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.macos_smoke != 'false') }}
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -26,6 +42,11 @@ jobs:
         shell: bash
 
     steps:
+      - name: Require a successful plan
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+        run: test "$PLAN_RESULT" = success
+
       - name: Record runner and start time
         run: |
           date +%s > "$RUNNER_TEMP/macos-smoke-start"

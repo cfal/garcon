@@ -19,7 +19,31 @@ env:
   GARCON_TEST_WORKER: rust
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      integration: ${{ steps.plan.outputs.integration }}
+      lightpanda: ${{ steps.plan.outputs.lightpanda }}
+      chromium: ${{ steps.plan.outputs.chromium }}
+      webkit: ${{ steps.plan.outputs.webkit }}
+      acceptance: ${{ steps.plan.outputs.acceptance }}
+      server_matrix: ${{ steps.plan.outputs.server_matrix }}
+      search_scale: ${{ steps.plan.outputs.search_scale }}
+      live_providers: ${{ steps.plan.outputs.live_providers }}
+      scenarios: ${{ steps.plan.outputs.scenarios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/ci-plan
+        id: plan
+
   build-rust:
+    needs: plan
+    if: ${{ needs.plan.outputs.integration != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -64,6 +88,8 @@ jobs:
           retention-days: 1
 
   build-web:
+    needs: plan
+    if: ${{ needs.plan.outputs.lightpanda != 'false' || needs.plan.outputs.chromium != 'false' || needs.plan.outputs.webkit != 'false' || needs.plan.outputs.acceptance != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -85,8 +111,9 @@ jobs:
           retention-days: 1
 
   server-integration-lane:
+    needs: [plan, build-rust]
+    if: ${{ needs.plan.outputs.server_matrix != 'false' }}
     name: Server protocol integration / ${{ matrix.execution_backend }} / ${{ matrix.suite.name }}
-    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -204,25 +231,28 @@ jobs:
           retention-days: 7
 
   server-integration:
+    needs: [plan, server-integration-lane]
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.server_matrix != 'false') }}
     name: Server protocol integration
-    needs: server-integration-lane
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
     steps:
       - name: Verify server protocol integration lanes
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           LANES_RESULT: ${{ needs.server-integration-lane.result }}
         run: |
+          test "$PLAN_RESULT" = success
           if [ "$LANES_RESULT" != "success" ]; then
             echo "::error::Server protocol integration lanes finished with result: $LANES_RESULT"
             exit 1
           fi
 
   claude-live:
+    needs: [plan, build-rust]
+    if: ${{ needs.plan.outputs.live_providers != 'false' }}
     name: Live Claude conformance
-    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -330,8 +360,9 @@ jobs:
           retention-days: 7
 
   codex-live:
+    needs: [plan, build-rust]
+    if: ${{ needs.plan.outputs.live_providers != 'false' }}
     name: Live Codex conformance
-    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -439,8 +470,9 @@ jobs:
           retention-days: 7
 
   opencode-live:
+    needs: [plan, build-rust]
+    if: ${{ needs.plan.outputs.live_providers != 'false' }}
     name: Live OpenCode conformance
-    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -538,9 +570,9 @@ jobs:
           retention-days: 7
 
   lightpanda-e2e:
+    needs: [plan, build-rust, build-web]
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.lightpanda != 'false') }}
     name: Lightpanda E2E
-    needs: [build-rust, build-web]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -555,9 +587,10 @@ jobs:
     steps:
       - name: Require successful Rust and web builds
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           BUILD_RESULT: ${{ needs.build-rust.result }}
           WEB_RESULT: ${{ needs.build-web.result }}
-        run: test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
+        run: test "$PLAN_RESULT" = success && test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
 
       - name: Check out repository
         uses: actions/checkout@v4
@@ -631,15 +664,16 @@ jobs:
           retention-days: 7
 
   transcript-search-scale-gate:
-    needs: build-rust
-    if: ${{ !cancelled() }}
+    needs: [plan, build-rust]
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.search_scale != 'false') }}
     runs-on: ubuntu-latest
 
     steps:
       - name: Require successful Rust build
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           BUILD_RESULT: ${{ needs.build-rust.result }}
-        run: test "$BUILD_RESULT" = success
+        run: test "$PLAN_RESULT" = success && test "$BUILD_RESULT" = success
       - uses: actions/checkout@v4
       - name: Download Rust test binaries
         uses: actions/download-artifact@v4
@@ -665,8 +699,9 @@ jobs:
         run: bash scripts/verify-native-test-launches.sh
 
   chromium-e2e-shard:
+    needs: [plan, build-rust, build-web]
+    if: ${{ needs.plan.outputs.chromium != 'false' }}
     name: Chromium E2E / ${{ matrix.shard }} of 3
-    needs: [build-rust, build-web]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -742,34 +777,37 @@ jobs:
           retention-days: 7
 
   chromium-e2e:
+    needs: [plan, chromium-e2e-shard]
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.chromium != 'false') }}
     name: Chromium E2E
-    needs: chromium-e2e-shard
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
     steps:
       - name: Verify Chromium shards
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           SHARDS_RESULT: ${{ needs.chromium-e2e-shard.result }}
         run: |
+          test "$PLAN_RESULT" = success
           if [ "$SHARDS_RESULT" != "success" ]; then
             echo "::error::Chromium shards finished with result: $SHARDS_RESULT"
             exit 1
           fi
 
   webkit-e2e:
+    needs: [plan, build-rust, build-web]
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.webkit != 'false') }}
     name: WebKit E2E
-    needs: [build-rust, build-web]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Require successful Rust and web builds
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           BUILD_RESULT: ${{ needs.build-rust.result }}
           WEB_RESULT: ${{ needs.build-web.result }}
-        run: test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
+        run: test "$PLAN_RESULT" = success && test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
 
       - name: Check out repository
         uses: actions/checkout@v4

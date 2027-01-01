@@ -454,8 +454,8 @@ echo "test result: ok. $passed passed; 0 failed;"
     expect(job.if).toBeUndefined();
     expect(job.permissions).toBeUndefined();
     expect(job['continue-on-error']).toBeUndefined();
-    for (const step of job.steps) {
-      expect(step.if).toBeUndefined();
+    for (const [index, step] of job.steps.entries()) {
+      expect(step.if).toBe(index < 2 ? undefined : "steps.plan.outputs.rust_lint != 'false'");
       expect(step.permissions).toBeUndefined();
       expect(step['continue-on-error']).toBeUndefined();
     }

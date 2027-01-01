@@ -11,12 +11,12 @@ const stepNamed = name => job.steps.find(step => step.name === name);
 test('macOS smoke runs on hosted arm64 for pull requests and main without write access or secrets', () => {
   expect(workflow.on).toEqual({ push: { branches: ['main'] }, pull_request: null });
   expect(workflow.permissions).toEqual({ contents: 'read' });
-  expect(Object.keys(workflow.jobs)).toEqual(['macos-smoke']);
+  expect(Object.keys(workflow.jobs)).toEqual(['plan', 'macos-smoke']);
   expect(job['runs-on']).toBe('macos-15');
   expect(job.strategy).toBeUndefined();
   expect(job.permissions).toBeUndefined();
-  expect(job.needs).toBeUndefined();
-  expect(job.if).toBeUndefined();
+  expect(job.needs).toBe('plan');
+  expect(job.if).toBe("${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.macos_smoke != 'false') }}");
   expect(job['continue-on-error']).toBeUndefined();
   expect(source).not.toMatch(/\bsecrets\s*(?:\.|\[)/i);
   expect(source).not.toMatch(/\bgithub\s*(?:\.\s*token\b|\[\s*['"]token['"]\s*\])/i);
