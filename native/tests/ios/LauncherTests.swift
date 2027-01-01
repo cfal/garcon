@@ -75,6 +75,29 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
+    private func pageRequests(above count: Int) -> Int? {
+        var requests: Int?
+        _ = poll(patience) {
+            guard let url = URL(string: requestsURL), let text = try? String(contentsOf: url, encoding: .utf8),
+                  let current = Int(text), current > count else { return false }
+            requests = current
+            return true
+        }
+        return requests
+    }
+
+    @MainActor
+    func startPage(_ start: () -> Void) {
+        let before = pageRequests(above: -1)
+        XCTAssertNotNil(before, "The test server does not answer")
+        start()
+        let started = Date()
+        let requested = pageRequests(above: before ?? 0) != nil
+        let seconds = Int(Date().timeIntervalSince(started))
+        print(requested ? "Page requested after \(seconds) s" : "::warning::No page request within \(seconds) s")
+    }
+
+    @MainActor
     func loads(_ expected: XCUIElementQuery, row rowName: String) -> Bool {
         let failedRow = row(rowName).matching(NSPredicate(format: "label CONTAINS %@", "The server did not respond in time."))
         return poll(patience) {
@@ -204,13 +227,13 @@ final class LauncherTests: LauncherTestCase {
         XCTAssertTrue(app.staticTexts["Enter a complete HTTP or HTTPS server URL."].waitForExistence(timeout: patience))
         enterInitialURL(fixtureURL)
         XCTAssertTrue(connect.isEnabled)
-        hittable(button("Connect"), "Connect").tap()
+        startPage { hittable(button("Connect"), "Connect").tap() }
         XCTAssertTrue(loads(button("Reload fixture"), row: "127.0.0.1"))
         hittable(button("Reload fixture"), "Reload fixture").tap()
         XCTAssertTrue(loads(button("Return from reload"), row: "127.0.0.1"))
         XCTAssertTrue(visibleEnabled(button("Return from reload")))
         app.terminate()
-        app.launch()
+        startPage { app.launch() }
         let guide = app.links.matching(NSPredicate(format: "label == %@", "External guide"))
         XCTAssertTrue(loads(guide, row: "127.0.0.1"))
         hittable(guide, "External guide").tap()
@@ -268,7 +291,7 @@ final class LauncherTests: LauncherTestCase {
         rotate(to: .landscapeLeft, settling: "Add Server")
         XCTAssertTrue(visibleEnabled(button("Add Server")))
         rotate(to: .portrait, settling: "Add Server")
-        hittable(row("Synthetic"), "Synthetic").tap()
+        startPage { hittable(row("Synthetic"), "Synthetic").tap() }
         XCTAssertTrue(loads(button("Restored fixture"), row: "Synthetic"))
         expectPage("Restored fixture")
         app.terminate()

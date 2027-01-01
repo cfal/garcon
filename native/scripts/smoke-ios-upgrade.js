@@ -30,6 +30,7 @@ export async function startOldApp(attempt, reachedServer, reinstall) {
 async function exercise(directory, family, hasScenes, label, device, project) {
   let phase = 'Seed';
   let visits = 0;
+  let pageRequests = 0;
   let screenshots = 0;
   const restored = [];
   let written = 0;
@@ -38,6 +39,9 @@ async function exercise(directory, family, hasScenes, label, device, project) {
     idleTimeout: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
+      if (path === '/requests') {
+        return new Response(String(pageRequests), { headers: { 'Cache-Control': 'no-store' } });
+      }
       if (path === '/mount/screen') {
         const route = new URL(request.url).searchParams.get('route');
         const expected = routeColors[route];
@@ -61,6 +65,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       if (phase === 'Seed') headers.set('Set-Cookie', 'upgrade=preserved; Path=/mount/; Max-Age=86400; HttpOnly');
       else if (!request.headers.get('cookie')?.includes('upgrade=preserved')) return new Response('Lost cookie', { status: 403 });
       if (phase === 'Restored') restored.push(route);
+      pageRequests++;
       return new Response(`<meta name="viewport" content="width=device-width"><body style="background:rgb(${routeColors[route].join(',')})">
         <script>
           if ('${phase}' === 'Seed') localStorage.setItem('upgrade', 'preserved');
@@ -87,6 +92,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       fetch(request) {
         if (new URL(request.url).pathname !== '/written/') return new Response(null, { status: 404 });
         if (phase === 'Restored') written++;
+        pageRequests++;
         return new Response(`<meta name="viewport" content="width=device-width">
           <button onclick="window.__GARCON_NATIVE__.requestServerChooser()">${phase} written</button>`, {
           headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
@@ -104,6 +110,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       const install = () => simctl('install', device, app);
       const test = () => runUITest(project, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'), {
         fixtureURL: `http://127.0.0.1:${server.port}/mount/`,
+        requestsURL: `http://127.0.0.1:${server.port}/requests`,
         writtenURL: `http://127.0.0.1:${writtenServer.port}/written/`,
         isIPad: String(family === 'iPad'),
         hasScenes: String(hasScenes),

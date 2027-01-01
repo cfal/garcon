@@ -72,13 +72,57 @@ test('async adb leaves the Bun fixture responsive until the process exits', asyn
   }
 });
 
-test('async adb rejects a failed process', async () => {
-  const child = {
-    stdout: new ReadableStream({ start(controller) { controller.close(); } }),
-    stderr: new ReadableStream({ start(controller) { controller.close(); } }),
-    exited: Promise.resolve(1),
-  };
-  await expect(adb(['logcat', '-d'], () => child)).rejects.toThrow('Failed running adb');
+const fakeAdbChild = (exitCode, stdout = '', stderr = '') => ({
+  stdout: new ReadableStream({ start(controller) { if (stdout) controller.enqueue(stdout); controller.close(); } }),
+  stderr: new ReadableStream({ start(controller) { if (stderr) controller.enqueue(stderr); controller.close(); } }),
+  exited: Promise.resolve(exitCode),
+});
+
+test('async adb does not repeat a failed input command and names it without the typed address', async () => {
+  let calls = 0;
+  let message = '';
+  try {
+    await adb(['shell', 'input', 'text', 'http://10.0.2.2:32123/mount/'], () => {
+      calls++;
+      return fakeAdbChild(13, '', 'device offline\n');
+    });
+  } catch (error) {
+    message = error.message;
+  }
+  expect(message).toContain('Failed running adb');
+  expect(message).toContain('shell input');
+  expect(message).toContain('13');
+  expect(message).toContain('device offline');
+  expect(message).not.toContain('10.0.2.2');
+  expect(calls).toBe(1);
+});
+
+test('async adb logcat read succeeds on the second read and keeps what the first one showed', async () => {
+  let calls = 0;
+  const output = await adb(['logcat', '-d'], () => {
+    calls++;
+    return calls === 1 ? fakeAdbChild(1, 'FATAL EXCEPTION: main\n', 'transient error') : fakeAdbChild(0, 'log line');
+  });
+  expect(calls).toBe(2);
+  expect(output.toString()).toBe('FATAL EXCEPTION: main\nlog line');
+  expect(() => checkSmokeLog(output.toString())).toThrow('FATAL EXCEPTION');
+});
+
+test('async adb logcat read fails after the third read with the last error', async () => {
+  let calls = 0;
+  let message = '';
+  try {
+    await adb(['logcat', '-d'], () => {
+      calls++;
+      return fakeAdbChild(4, '', 'logcat unavailable');
+    });
+  } catch (error) {
+    message = error.message;
+  }
+  expect(calls).toBe(3);
+  expect(message).toContain('logcat -d');
+  expect(message).toContain('4');
+  expect(message).toContain('logcat unavailable');
 });
 
 test('R8 log gate rejects crashes and linkage failures', () => {

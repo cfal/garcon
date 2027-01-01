@@ -1,6 +1,7 @@
 import Foundation
 
 let fixtureURL = environmentValue("fixtureURL")
+let requestsURL = environmentValue("requestsURL")
 let writtenURL = environmentValue("writtenURL")
 let failureURL = environmentValue("failureURL")
 let hasScenes = environmentValue("hasScenes") == "true"

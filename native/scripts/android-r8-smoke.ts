@@ -5,14 +5,28 @@ import { AndroidReleaseError, artifact, buildTool, run, scratch } from './verify
 const app = 'com.garconcode.garcon';
 
 export async function adb(args: string[], spawn: typeof Bun.spawn = Bun.spawn) {
-  try {
-    const child = spawn(['adb', ...args], { stdout: 'pipe', stderr: 'pipe' });
-    const [output, exitCode] = await Promise.all([
-      new Response(child.stdout).text(), child.exited, new Response(child.stderr).text(),
-    ]);
-    if (exitCode === 0) return Buffer.from(output);
-  } catch {}
-  throw new AndroidReleaseError('Failed running adb');
+  const command = args.slice(0, 2).join(' ');
+  const attempts = args[0] === 'logcat' && args[1] === '-d' ? 3 : 1;
+  let detail = '';
+  let read = '';
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const child = spawn(['adb', ...args], { stdout: 'pipe', stderr: 'pipe' });
+      const [output, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      read += output;
+      if (exitCode === 0) return Buffer.from(read);
+      const text = stderr.trim();
+      detail = `exit code ${exitCode}${text ? ': ' + text : ''}`;
+    } catch (error) {
+      detail = error instanceof Error ? error.message : String(error);
+    }
+    if (attempt < attempts) await Bun.sleep(250);
+  }
+  throw new AndroidReleaseError(`Failed running adb ${command} (${detail})`);
 }
 
 export function checkSmokeLog(log: string) {
