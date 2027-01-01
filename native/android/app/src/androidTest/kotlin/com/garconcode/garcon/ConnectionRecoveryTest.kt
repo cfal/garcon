@@ -7,6 +7,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.net.ServerSocket
+import java.util.concurrent.TimeUnit
 
 class ConnectionRecoveryTest {
     @get:Rule val app = GarconRule()
@@ -95,10 +96,17 @@ class ConnectionRecoveryTest {
     @Test fun inMountNavigationCannotRevealGatewayBody() =
         lost("location.href='other'", true, "/mount/other")
 
-    @Test fun bootstrapReplaceStateCommitsCurrentRoute() {
-        app.respond = { app.html("<script>history.replaceState({},'', 'room')</script>") }
+    @Test fun bootstrapReplaceStateRestoresItsRouteOnRecreation() {
+        app.respond = { request ->
+            if (request.path == "/mount/") app.html("<script>history.replaceState({},'', 'room')</script>")
+            else app.html("ready")
+        }
         app.connect()
+        app.takeRequest("/mount/")
         app.awaitJs("location.pathname==='/mount/room'")
+        app.scenario.recreate()
+        assertEquals("/mount/room", app.server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        app.opened()
     }
 
     @Test fun cancelledFailedSwitchPreservesOldDocument() {
