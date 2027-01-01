@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import type { Page } from 'playwright';
-import { parseTerminalStreamServerMessage, type TerminalCreateResponse, type TerminalListResponse, type TerminalStreamServerMessage } from '../../../contract/terminal.js';
+import { parseTerminalStreamClientMessage, parseTerminalStreamServerMessage, type TerminalCreateResponse, type TerminalListResponse, type TerminalStreamClientMessage, type TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 
@@ -394,3 +394,47 @@ test('remote terminals keep their renderer and job through host reconnect and re
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'remote-controller-dials', projectRoots: 'separate', serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
 }, 120_000);
+
+test('browser paste sends one bracketed terminal input without navigator.clipboard', async () => {
+  await withChromiumFixture('terminal-browser-paste', async ({ page, integration, assertNoBrowserErrors }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window.navigator, 'clipboard', { value: undefined, configurable: true });
+    });
+    const frames = terminalFrames(page);
+    const sent: TerminalStreamClientMessage[] = [];
+    page.on('websocket', socket => socket.on('framesent', frame => {
+      const message = parseTerminalStreamClientMessage(JSON.parse(String(frame.payload)));
+      if (message) sent.push(message);
+    }));
+    await page.goto(integration.garcon.baseUrl);
+    await clickWorkspaceWindowAddAction(page, 'New Terminal');
+    await browserExpect(page.locator('.xterm')).toBeVisible();
+    await browserExpect.poll(() => frames.some(message => message.type === 'terminal-attached')).toBe(true);
+    const input = page.locator('.xterm-helper-textarea');
+    await input.focus();
+    await page.keyboard.type("printf '\\033[?2004h'; printf 'paste-%s\\n' ready");
+    await page.keyboard.press('Enter');
+    await browserExpect(page.locator('.xterm')).toContainText('paste-ready', { timeout: 15_000 });
+    await page.evaluate(() => {
+      const source = document.createElement('textarea');
+      source.id = 'synthetic-paste-source';
+      source.value = 'line one\nline two';
+      document.body.append(source);
+    });
+    const source = page.locator('#synthetic-paste-source');
+    await source.selectText();
+    await page.keyboard.press('ControlOrMeta+C');
+    await source.evaluate(element => element.remove());
+    sent.length = 0;
+    await input.focus();
+    await page.keyboard.press('ControlOrMeta+V');
+    await page.keyboard.type('x');
+    const inputs = () => sent.filter(message => message.type === 'terminal-input');
+    await browserExpect.poll(() => inputs().some(message => message.data === 'x'), { timeout: 15_000 }).toBe(true);
+    const markerIndex = inputs().findIndex(message => message.data === 'x');
+    expect(inputs().slice(0, markerIndex).map(message => message.data)).toEqual([
+      '\x1b[200~line one\rline two\x1b[201~',
+    ]);
+    assertNoBrowserErrors();
+  }, undefined, { serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
+}, 60_000);

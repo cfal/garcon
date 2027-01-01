@@ -11,6 +11,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import { terminalContextName } from '$lib/terminal/sessions/terminal-display-name.js';
+	import { canPasteTerminalSession } from '$lib/terminal/sessions/terminal-registry-types.js';
 	import { getLocalSettings, getTerminalRegistry, getWorkspaceCoordinator } from '$lib/context';
 	import { terminalSurfaceId, type WorkspaceWindowId } from '$lib/workspace/surface-types';
 	import { collectWindowNodes } from '$lib/workspace/window-tree.js';
@@ -117,7 +118,7 @@
 			label: m.terminal_paste(),
 			icon: Clipboard,
 			onclick: () => void runtime?.pasteFromClipboard(),
-			disabled: !runtime,
+			disabled: !runtime || !canPasteTerminalSession(session),
 			priority: 4,
 		});
 		return actions;

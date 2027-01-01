@@ -16,6 +16,7 @@
 		getWorkspaceCoordinator,
 	} from '$lib/context';
 	import { TYPOGRAPHY_SIZE_OPTIONS, parseFontSizePreference } from '$lib/theme/typography.js';
+	import { canPasteTerminalSession } from '$lib/terminal/sessions/terminal-registry-types.js';
 	import { terminalSurfaceId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -45,7 +46,7 @@
 	}
 
 	async function paste(): Promise<void> {
-		if (!session) return;
+		if (!canPasteTerminalSession(session)) return;
 		try {
 			const terminalRuntime = await terminals.ensureRuntime(terminalId);
 			if (!(await terminalRuntime.pasteFromClipboard())) {
@@ -76,7 +77,7 @@
 	<Pencil />
 	{m.terminal_rename()}
 </menu.Item>
-<menu.Item disabled={!session} onSelect={() => void paste()}>
+<menu.Item disabled={!canPasteTerminalSession(session)} onSelect={() => void paste()}>
 	<Clipboard />
 	{m.terminal_paste()}
 </menu.Item>

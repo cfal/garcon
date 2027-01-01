@@ -111,6 +111,22 @@ describe('TerminalWindowMenuItems', () => {
 		expect(fakes.pasteFromClipboard).toHaveBeenCalledOnce();
 	});
 
+	it.each([
+		['connecting', true],
+		['attached', false],
+	] as const)('sets paste availability while %s', async (attachmentState, disabled) => {
+		fakes.sessions = { 'terminal-1': terminalSession(attachmentState) };
+		render(TerminalWindowMenuItemsTestHost, { terminalId: 'terminal-1' });
+		await openMenu();
+
+		const paste = screen.getByRole('menuitem', { name: m.terminal_paste() });
+		expect(paste.getAttribute('aria-disabled')).toBe(disabled ? 'true' : 'false');
+		if (disabled) {
+			await fireEvent.click(paste);
+			expect(fakes.ensureRuntime).not.toHaveBeenCalled();
+		}
+	});
+
 	it('reattaches a detached terminal', async () => {
 		fakes.sessions = { 'terminal-1': terminalSession('detached') };
 		render(TerminalWindowMenuItemsTestHost, { terminalId: 'terminal-1' });
