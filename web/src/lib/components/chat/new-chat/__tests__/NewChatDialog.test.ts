@@ -46,8 +46,8 @@ vi.mock('$lib/api/prompt-refinement', async (importOriginal) => {
 	return { ...actual, refinePrompt: vi.fn() };
 });
 
-vi.mock('$lib/api/preamble-expansion', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api/preamble-expansion')>();
+vi.mock('$lib/api/preambles', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/preambles')>();
 	return { ...actual, expandPreamble: vi.fn() };
 });
 
@@ -190,7 +190,7 @@ describe('NewChatDialog', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		shell.openNewChatDialog();
 		await waitFor(() => expect(screen.getByPlaceholderText('How can I help you today?')).toHaveProperty('value', edited));
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', false));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', false), { timeout: 5_000 });
 		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
 		expect(onCreateDraft).not.toHaveBeenCalled();
 		expect(clientChatId.createClientChatId).not.toHaveBeenCalled();

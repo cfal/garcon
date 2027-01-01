@@ -37,7 +37,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state';
 import { MarkdownManager } from '@tiptap/markdown';
 import { composerMarkdownEditorExtensions } from '../composer-markdown-extensions.js';
 import { configureComposerMarkdown } from '../composer-markdown.js';
-import * as snippetsApi from '$lib/api/preamble-expansion';
+import * as snippetsApi from '$lib/api/preambles';
 import * as commandsApi from '$lib/api/commands.js';
 import * as filesApi from '$lib/api/files.js';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
@@ -101,7 +101,7 @@ vi.mock('../composer-markdown-worker.js', () => ({
 		serializeComposerMarkdownPaste(request),
 	),
 }));
-vi.mock('$lib/api/preamble-expansion', async (importOriginal) => {
+vi.mock('$lib/api/preambles', async (importOriginal) => {
 	const actual = await importOriginal<typeof snippetsApi>();
 	return { ...actual, expandPreamble: vi.fn() };
 });

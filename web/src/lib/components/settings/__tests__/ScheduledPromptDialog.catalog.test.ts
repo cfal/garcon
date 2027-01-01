@@ -2,7 +2,7 @@ import { tick } from 'svelte';
 import { getThemeProfile } from '$lib/theme/themes.js';
 import { EditorView } from '@codemirror/view';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import {
 	createExecutorStartupFixture,
 	executorStartupSnapshot,
@@ -24,11 +24,14 @@ import {
 	type ScheduledPromptsStoreDeps,
 } from '$lib/scheduling/scheduled-prompts-store.svelte';
 
-import { expandPreamble } from '$lib/api/preamble-expansion';
+import { expandPreamble } from '$lib/api/preambles';
 import type { Preamble } from '$shared/preambles';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
 
-vi.mock('$lib/api/preamble-expansion', () => ({ expandPreamble: vi.fn() }));
+vi.mock('$lib/api/preambles', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/preambles')>();
+	return { ...actual, expandPreamble: vi.fn() };
+});
 
 const commandPrompt: Preamble = {
 	id: '00000000-0000-4000-8000-0000000000c9',
@@ -61,6 +64,10 @@ vi.mock('$lib/context', async (original) => ({
 	getThemeRuntime: () => ({ profile: getThemeProfile('phosphor-light') }),
 	getPreambles: () => preambles,
 }));
+
+beforeAll(async () => {
+	await import('$lib/workflows/source/workflow-editor-runtime.js');
+});
 
 afterEach(() => {
 	cleanup();

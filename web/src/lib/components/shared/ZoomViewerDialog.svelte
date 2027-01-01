@@ -38,7 +38,7 @@
 
 <Dialog.Root open={props.open} onOpenChange={viewer.handleOpenChange}>
 	<Dialog.Content
-		class="max-sm:top-[var(--app-sheet-center-y,50%)] max-sm:max-h-[calc(var(--app-sheet-height,100dvh)-2rem)] flex h-[calc(var(--app-height,100dvh)-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
+		class="flex h-[calc(var(--app-height,100dvh)-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
 		showCloseButton={false}
 		onkeydown={failed ? undefined : viewer.handleKeydown}
 	>

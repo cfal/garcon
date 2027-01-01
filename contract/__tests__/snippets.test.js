@@ -1,40 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { SNIPPET_EXPANDED_MAX_LENGTH, snippetTemplateUsesChatId, snippetTemplateUsesProjectPath } from '../snippets.js';
+import { SNIPPET_EXPANDED_MAX_LENGTH } from '../snippets.js';
 import {
   ScheduledSnippetBoundaryError,
-  SnippetExpansionError,
   expandScheduledSnippetTemplate,
   expandSnippetTemplate,
 } from '../snippet-template.js';
-import { TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
-
-describe('snippetTemplateUsesProjectPath', () => {
-  it('detects an unescaped project path token', () => {
-    expect(snippetTemplateUsesProjectPath('Review in {{project_path}}')).toBe(true);
-    expect(snippetTemplateUsesProjectPath('{{project_path}}')).toBe(true);
-  });
-
-  it('ignores templates without the token', () => {
-    expect(snippetTemplateUsesProjectPath('Review {{arguments}}')).toBe(false);
-    expect(snippetTemplateUsesProjectPath('No tokens here')).toBe(false);
-    expect(snippetTemplateUsesProjectPath('')).toBe(false);
-  });
-
-  it('ignores escaped tokens', () => {
-    expect(snippetTemplateUsesProjectPath('Keep \\{{project_path}} literal')).toBe(false);
-    expect(
-      snippetTemplateUsesProjectPath('\\{{project_path}} and {{project_path}}'),
-    ).toBe(true);
-  });
-});
-
-describe('snippetTemplateUsesChatId', () => {
-  it('detects only unescaped chat ID tokens', () => {
-    expect(snippetTemplateUsesChatId('Send from {{chat_id}}')).toBe(true);
-    expect(snippetTemplateUsesChatId('Keep \\{{chat_id}} literal')).toBe(false);
-    expect(snippetTemplateUsesChatId('Review {{arguments}}')).toBe(false);
-  });
-});
+import { TEMPLATE_VALIDATION_VALUES, TemplateExpansionTooLongError } from '../template-tokens.js';
 
 describe('shared snippet templates', () => {
   it('expands immediate and scheduled templates', () => {
@@ -61,7 +32,7 @@ describe('shared snippet templates', () => {
         projectPath: '/repo',
         context: TEMPLATE_VALIDATION_VALUES,
       }),
-    ).toThrow(SnippetExpansionError);
+    ).toThrow(TemplateExpansionTooLongError);
 
     expect(() =>
       expandScheduledSnippetTemplate('{{arguments}}{{chat_id}}', {

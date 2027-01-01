@@ -376,118 +376,12 @@
       "noise": []
     },
     {
-      "name": "preamble-with-snippet-name",
-      "expected": {
-        "body": {
-          "kind": "text-digest",
-          "length": 128475,
-          "sha256": "9b4291c38c35055ed4cfe278b937041f59594e4725fef9a27af3b9938a6e055f"
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles"
-        },
-        "status": 201
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-source",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "contextExecutorId": "local",
-            "contextProjectPath": "{{projectDir}}",
-            "expandedText": "Guide for 1000000000000001",
-            "sourceId": "{{uuid1}}",
-            "sourceUpdatedAt": "{{timestamp}}",
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-registered-chat",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "contextExecutorId": "local",
-            "contextProjectPath": "/srv/seeded-project",
-            "expandedText": "Guide for 1000000000000001",
-            "sourceId": "{{uuid1}}",
-            "sourceUpdatedAt": "{{timestamp}}",
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-blank-project-chat",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "contextExecutorId": "local",
-            "contextProjectPath": "   ",
-            "expandedText": "Guide for 1000000000000002",
-            "sourceId": "{{uuid1}}",
-            "sourceUpdatedAt": "{{timestamp}}",
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
       "name": "delete-imported",
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 128205,
-          "sha256": "824e40c4773f178278d5cecd3a52d408bf4ac66f64c1e7134f4a17bc34cd051b"
+          "length": 127959,
+          "sha256": "775abe78b72338bfddf445bcb41f6fd2d607a3a6e1a965c6f973b172977e474c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -518,7 +412,6 @@
           "workspace/preambles/{{expand-chat-runtime-tokens.body.sourceId}}": "0700",
           "workspace/preambles/{{expand-chat-with-escaped-project-path-token.body.sourceId}}": "0700",
           "workspace/preambles/{{expand-chat-without-project-path-token.body.sourceId}}": "0700",
-          "workspace/preambles/{{expand-preamble-source.body.sourceId}}": "0700",
           "workspace/preambles/{{uuid10}}": "0700",
           "workspace/preambles/{{uuid11}}": "0700",
           "workspace/preambles/{{uuid12}}": "0700",
@@ -1259,31 +1152,13 @@
                   },
                   "title": "All calls",
                   "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{expand-preamble-source.body.sourceId}}",
-                  "kind": "text",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "00f53a1daa36820868ade01a1e9055fa0beee8f53bf88c279548634fd267bfaa",
-                  "snippetShortName": "guide",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Guide",
-                  "updatedAt": "{{timestamp}}"
                 }
               ],
               "retiredPreambleIds": [
                 "77777777-7777-4777-8777-777777777777",
                 "22222222-2222-4222-8222-222222222222"
               ],
-              "revision": 15,
+              "revision": 14,
               "version": 5
             }
           },
@@ -1336,11 +1211,6 @@
             "kind": "text",
             "mode": "0600",
             "value": "Static text"
-          },
-          "workspace/preambles/{{expand-preamble-source.body.sourceId}}/content.txt": {
-            "kind": "text",
-            "mode": "0600",
-            "value": "Guide for {{chat_id}}"
           },
           "workspace/preambles/{{uuid10}}/content.txt": {
             "kind": "text",
@@ -1977,8 +1847,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 128177,
-          "sha256": "97d790d3ac493c0146067669c4e53d444f9046147a972f20a75d9d53cd70175c"
+          "length": 127931,
+          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2079,7 +1949,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "129681",
+          "content-length": "129387",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2116,8 +1986,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 128177,
-          "sha256": "97d790d3ac493c0146067669c4e53d444f9046147a972f20a75d9d53cd70175c"
+          "length": 127931,
+          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2178,8 +2048,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 128177,
-          "sha256": "97d790d3ac493c0146067669c4e53d444f9046147a972f20a75d9d53cd70175c"
+          "length": 127931,
+          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3574,428 +3444,6 @@
       "noise": []
     },
     {
-      "name": "preamble-with-snippet-name~unauthenticated",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "none",
-          "method": "POST",
-          "path": "/api/v1/preambles"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "preamble-with-snippet-name~forged-token",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "forged",
-          "method": "POST",
-          "path": "/api/v1/preambles"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "preamble-with-snippet-name~malformed-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Malformed JSON",
-            "errorCode": "VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "preamble-with-snippet-name~non-ascii-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid request body: unknown field, expected one of `expectedRevision`, `preamble`",
-            "errorCode": "PREAMBLE_VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-source~unauthenticated",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "none",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-source~forged-token",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "forged",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-source~malformed-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Malformed JSON",
-            "errorCode": "VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-source~non-ascii-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid prompt expansion request",
-            "errorCode": "PREAMBLE_VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-registered-chat~unauthenticated",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "none",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-registered-chat~forged-token",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "forged",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-registered-chat~malformed-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Malformed JSON",
-            "errorCode": "VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-registered-chat~non-ascii-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid prompt expansion request",
-            "errorCode": "PREAMBLE_VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-blank-project-chat~unauthenticated",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "none",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-blank-project-chat~forged-token",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "forged",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 401
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-blank-project-chat~malformed-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Malformed JSON",
-            "errorCode": "VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
-      "name": "expand-preamble-from-blank-project-chat~non-ascii-json",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid prompt expansion request",
-            "errorCode": "PREAMBLE_VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/preambles/expand"
-        },
-        "status": 400
-      },
-      "noise": []
-    },
-    {
       "name": "delete-imported~unauthenticated",
       "expected": {
         "body": {
@@ -4158,7 +3606,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "129681",
+          "content-length": "129387",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -4195,8 +3643,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 128177,
-          "sha256": "97d790d3ac493c0146067669c4e53d444f9046147a972f20a75d9d53cd70175c"
+          "length": 127931,
+          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -4257,8 +3705,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 128177,
-          "sha256": "97d790d3ac493c0146067669c4e53d444f9046147a972f20a75d9d53cd70175c"
+          "length": 127931,
+          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -4395,7 +3843,6 @@
           "workspace/preambles/{{expand-chat-runtime-tokens.body.sourceId}}": "0700",
           "workspace/preambles/{{expand-chat-with-escaped-project-path-token.body.sourceId}}": "0700",
           "workspace/preambles/{{expand-chat-without-project-path-token.body.sourceId}}": "0700",
-          "workspace/preambles/{{expand-preamble-source.body.sourceId}}": "0700",
           "workspace/preambles/{{uuid10}}": "0700",
           "workspace/preambles/{{uuid11}}": "0700",
           "workspace/preambles/{{uuid12}}": "0700",
@@ -5136,31 +4583,13 @@
                   },
                   "title": "All calls",
                   "updatedAt": "{{timestamp}}"
-                },
-                {
-                  "agentIds": [],
-                  "createdAt": "{{timestamp}}",
-                  "enabled": false,
-                  "id": "{{expand-preamble-source.body.sourceId}}",
-                  "kind": "text",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "00f53a1daa36820868ade01a1e9055fa0beee8f53bf88c279548634fd267bfaa",
-                  "snippetShortName": "guide",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Guide",
-                  "updatedAt": "{{timestamp}}"
                 }
               ],
               "retiredPreambleIds": [
                 "77777777-7777-4777-8777-777777777777",
                 "22222222-2222-4222-8222-222222222222"
               ],
-              "revision": 15,
+              "revision": 14,
               "version": 5
             }
           },
@@ -5213,11 +4642,6 @@
             "kind": "text",
             "mode": "0600",
             "value": "Static text"
-          },
-          "workspace/preambles/{{expand-preamble-source.body.sourceId}}/content.txt": {
-            "kind": "text",
-            "mode": "0600",
-            "value": "Guide for {{chat_id}}"
           },
           "workspace/preambles/{{uuid10}}/content.txt": {
             "kind": "text",

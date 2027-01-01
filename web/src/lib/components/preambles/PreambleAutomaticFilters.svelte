@@ -182,7 +182,7 @@
 				onclick={() => form.addTag()}
 				disabled={!form.tagInput.trim()}
 			>
-				{m.preambles_tag_filter_add()}
+				{m.prompts_add_button()}
 			</Button>
 		</div>
 		<p

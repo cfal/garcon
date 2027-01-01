@@ -6,19 +6,16 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
 	import { Button } from '$lib/components/ui/button';
-	import { getPreambles } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import { type PreambleSelectionProjection } from '$shared/preambles';
 	import PreambleKindIcon from './PreambleKindIcon.svelte';
-	import { preambleScriptKind } from './preamble-kind.js';
 
 	interface Props {
 		preview: PreambleSelectionProjection | null;
 		loading: boolean;
 		configurable: boolean;
 		retryable: boolean;
-		readyLabel?: string;
-		emptyLabel?: string;
+		labelled?: boolean;
 		onEdit: () => void;
 		onClear?: () => void;
 		onRetry: () => void;
@@ -29,14 +26,12 @@
 		loading,
 		configurable,
 		retryable,
-		readyLabel,
-		emptyLabel,
+		labelled = true,
 		onEdit,
 		onClear,
 		onRetry,
 	}: Props = $props();
 
-	const catalog = getPreambles();
 	const selectedCount = $derived(preview?.eligiblePreambles.length ?? 0);
 	const visiblePreambles = $derived(preview?.eligiblePreambles.slice(0, 3) ?? []);
 	const narrowOverflowCount = $derived(Math.max(0, selectedCount - 1));
@@ -60,7 +55,7 @@
 				aria-hidden="true"
 			/>
 			<span class="min-w-0 truncate text-xs text-muted-foreground" role="status">
-				{m.preamble_selection_fetching()}
+				{m.preamble_selection_loading()}
 			</span>
 		{:else if preview === null}
 			<TriangleAlert
@@ -80,17 +75,17 @@
 				data-slot="new-chat-preambles-ready-icon"
 				aria-hidden="true"
 			/>
-			{#if readyLabel !== ''}
+			{#if labelled}
 				<span
 					class="hidden shrink-0 text-xs text-muted-foreground sm:inline"
 					data-slot="new-chat-preambles-label"
 				>
-					{readyLabel ?? m.preambles_title()}
+					{m.preambles_title()}
 				</span>
 			{/if}
 			{#if selectedCount === 0}
 				<span class="min-w-0 truncate text-xs text-muted-foreground">
-					{emptyLabel ?? m.preamble_selection_none_will_apply()}
+					{m.preamble_selection_none_applicable()}
 				</span>
 			{:else}
 				<span class="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
@@ -104,10 +99,7 @@
 								data-slot="new-chat-preamble-pill"
 								title={preamble.title}
 							>
-								<PreambleKindIcon
-									id={preamble.id}
-									script={preambleScriptKind(catalog.preambles, preamble.id) ?? undefined}
-								/>
+								<PreambleKindIcon id={preamble.id} />
 								<span class="min-w-0 truncate">{preamble.title}</span>
 							</span>
 							{#snippet failed()}

@@ -66,21 +66,23 @@ describe('prompt and script palette items', () => {
 		});
 		expect(bareNamed.detail).toBe('Script: garcon-amp');
 
-		const namedPrompt = paletteItemForPreamble(
-			prompt({ snippetShortName: 'review', defaultArguments: 'staged' }),
-		);
+		const namedPrompt = paletteItemForPreamble(prompt({ snippetShortName: 'review' }));
 		expect(namedPrompt.shortName).toBe('review');
 		expect(namedPrompt.body).toBe('First line of review\n\nSecond line');
 		expect(namedPrompt.detail).toBe('Review a change · First line of review');
-		expect(namedPrompt.defaultArguments).toBe('staged');
 
 		const namelessPrompt = paletteItemForPreamble(prompt());
 		expect(namelessPrompt.shortName).toBe('Review a change');
 		expect(namelessPrompt.detail).toBe('First line of review');
 	});
 
-	it('offers prompts without an alias and filters scripts for prompt-only windows', () => {
-		const items = catalogPaletteItems([base, prompt()], { onlyPrompts: false });
+	it('omits unreadable entries, offers unnamed prompts and filters scripts for prompt-only windows', () => {
+		const items = catalogPaletteItems([
+			base,
+			prompt(),
+			prompt({ id: '00000000-0000-4000-8000-000000000011', content: '' }),
+			{ ...base, id: '00000000-0000-4000-8000-000000000012', script: '' },
+		]);
 		expect(items.map((item) => item.source).sort()).toEqual(['prompt', 'script']);
 
 		const onlyPrompts = catalogPaletteItems([base, prompt()], { onlyPrompts: true });
@@ -163,7 +165,16 @@ describe('prompt and script palette items', () => {
 		expect(defaultOrder.map((item) => item.id)).toEqual([own.id, builtIn.id]);
 	});
 
-	it('searches rule paths as well as title and alias', () => {
+	it('orders unnamed prompts before scripts with the same title', () => {
+		const items = catalogPaletteItems([base, prompt({ title: base.title })]);
+		expect(items.map((item) => item.source)).toEqual(['prompt', 'script']);
+	});
+
+	it('searches rule paths, script descriptions, titles and aliases', () => {
+		const scripts = catalogPaletteItems([{ ...base, snippetShortName: 'amp' }]);
+		for (const query of ['AMP', 'garcon-amp', 'Oracle, Finder']) {
+			expect(searchPaletteItems(scripts, query)).toEqual(scripts);
+		}
 		const scopedPrompt = prompt({
 			id: '00000000-0000-4000-8000-000000000020',
 			title: 'Folder helper',

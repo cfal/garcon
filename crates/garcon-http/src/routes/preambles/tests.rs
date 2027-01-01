@@ -129,15 +129,14 @@ async fn request(
     path: &str,
     payload: Value,
 ) -> (StatusCode, Value) {
-    let routes = if path == EXPAND {
-        let routes = create_preamble_expansion_routes(service, |_| None);
-        assert!(routes[path][&method].shared_handler().is_some());
-        routes
-    } else if path == PREVIEW || method == Method::GET {
+    let routes = if path == PREVIEW || method == Method::GET {
         create_preamble_routes(&service.store)
     } else {
-        create_preamble_mutation_routes(service)
+        create_preamble_mutation_routes(service, |_| None)
     };
+    if path == EXPAND {
+        assert!(routes[path][&method].shared_handler().is_some());
+    }
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
     let request = Request::builder()
         .method(&method)
@@ -443,6 +442,8 @@ async fn read_only_preamble_catalog_reports_the_failed_flush_before_a_stale_revi
         let reopened = service(root.path(),invalidations).await;
         let (_, snapshot) = request(&reopened,Method::GET,PATH,Value::Null).await;
         assert!(snapshot["readOnlyReason"].as_str().unwrap().contains("flush"));
+        let (_, queried) = request(&reopened,Method::GET,"/api/v1/preambles?unknown=1",Value::Null).await;
+        assert_eq!(queried, snapshot);
         for (method,path,payload) in [
             (Method::DELETE,PATH,json!({"expectedRevision":0,"id":ID})),
             (Method::POST,"/api/v1/preambles/restore",json!({"expectedRevision":0,"ids":[ID]})),
@@ -581,7 +582,7 @@ async fn forwarded_cli_expands_cwd_on_its_own_executor() {
             "preamble":{"title":"Path","enabled":false,"scope":{"type":"global"},"content":"{{project_path}}"}
         })).await;
         assert!(status.is_success(), "{result}");
-        let routes = create_preamble_expansion_routes(&service, |_| Some(("/chat".into(), OptionalNullable::NULL)));
+        let routes = create_preamble_mutation_routes(&service, |_| Some(("/chat".into(), OptionalNullable::NULL)));
         let expand = async |context: Value| {
             let call = crate::route_request::ForwardedCall {
                 path: EXPAND.into(),

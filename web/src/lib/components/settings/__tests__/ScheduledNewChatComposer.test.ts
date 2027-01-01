@@ -245,11 +245,7 @@ describe('ScheduledNewChatComposer', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Change prompts and scripts' }));
 		expect(screen.getByRole('dialog', { name: 'Prompts & scripts in this chat' })).toBeTruthy();
-		expect(
-			screen.getByText(
-				'Choose prompts and scripts for chats created by this task. Defaults are evaluated at each run.',
-			),
-		).toBeTruthy();
+		expect(screen.getByText('For every new chat of this schedule.')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Manage preambles' })).toBeNull();
 		appShell.openPreamblesOverScheduledPrompts();
 

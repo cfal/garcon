@@ -7,30 +7,20 @@
 
 	interface Props {
 		selection: NewChatPreambleSelectionState;
-		pickerDescription?: string;
-		summaryReadyLabel?: string;
-		summaryEmptyLabel?: string;
+		scheduled?: boolean;
 		onClear?: () => void;
-		selectionKind?: 'new-chat' | 'scheduled';
 		pickerOpen?: boolean;
 		onPickerSettled?: (applied: boolean) => void;
 	}
 
 	let {
 		selection,
-		pickerDescription,
-		summaryReadyLabel,
-		summaryEmptyLabel,
+		scheduled = false,
 		onClear,
-		selectionKind,
 		pickerOpen = $bindable(false),
 		onPickerSettled,
 	}: Props = $props();
 	const preamblesCatalog = getPreambles();
-	let settled = false;
-	$effect(() => {
-		if (pickerOpen) settled = false;
-	});
 	let observedSelection: NewChatPreambleSelectionState | null = null;
 	let observedPreambleCatalogRevision: number | null = null;
 	let refreshedPreambleCatalogRevision: number | null = null;
@@ -84,8 +74,7 @@
 		loading={selection.summaryLoading}
 		configurable={selection.configurable}
 		retryable={selection.canLoadAutomaticPreview}
-		readyLabel={summaryReadyLabel}
-		emptyLabel={summaryEmptyLabel}
+		labelled={!scheduled}
 		onEdit={() => {
 			pickerOpen = true;
 		}}
@@ -96,26 +85,16 @@
 	<NewChatPreamblePicker
 		open={pickerOpen}
 		choice={selection.choice}
-		defaultsIds={(selection.preview?.eligiblePreambles ?? []).map((entry) => entry.id)}
 		previewLoading={selection.previewLoading}
 		canLoadAutomaticPreview={selection.canLoadAutomaticPreview}
 		projection={selection.preview}
-		description={pickerDescription}
-		selectionKind={selectionKind ?? (summaryReadyLabel === '' ? 'scheduled' : 'new-chat')}
-		onClose={() => {
+		{scheduled}
+		onClose={(applied) => {
 			pickerOpen = false;
-			if (!settled) onPickerSettled?.(false);
+			onPickerSettled?.(applied);
 		}}
-		onApplyExplicit={(ids) => {
-			settled = true;
-			selection.setExplicit(ids);
-			onPickerSettled?.(true);
-		}}
-		onApplyDefaults={() => {
-			settled = true;
-			selection.resetToDefaults();
-			onPickerSettled?.(true);
-		}}
+		onApplyExplicit={(ids) => selection.setExplicit(ids)}
+		onApplyDefaults={() => selection.resetToDefaults()}
 		onLoadAutomaticPreview={() => selection.loadAutomaticPreview()}
 		onRefreshPreview={() => selection.refreshPreview()}
 	/>

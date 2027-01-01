@@ -52,6 +52,7 @@ test('fullscreen shortcut matches the window button and can be rebound, disabled
       await composer.fill('Retained fullscreen draft');
       const files = page.locator('[data-workspace-window-id="window-files"]');
       const chatButton = page.locator('[data-workspace-window-fullscreen="window-main"]');
+      await page.waitForFunction(() => localStorage.getItem('workspace_layout_v2') !== null);
       const before = await page.evaluate(() => localStorage.getItem('workspace_layout_v2'));
 
       await composer.press('Control+Shift+F');

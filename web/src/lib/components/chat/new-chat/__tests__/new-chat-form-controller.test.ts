@@ -344,7 +344,7 @@ describe('NewChatFormController', () => {
 		const scriptId = '00000000-0000-4000-8000-0000000000b1';
 		controller.form.projectPath = '/workspace/project';
 		controller.form.validationStatus = 'valid';
-		controller.composer.draftScripts = [{ id: scriptId, name: 'release-notes' }];
+		controller.form.scripts = [{ id: scriptId, name: 'release-notes' }];
 		await tick();
 		expect(controller.composer.attachedScripts).toHaveLength(1);
 
@@ -352,8 +352,8 @@ describe('NewChatFormController', () => {
 		controller.form.projectPath = '/worker/project';
 		await tick();
 		expect(controller.composer.attachedScripts).toEqual([]);
-		expect(controller.composer.mergeDraftScriptIds([])).toEqual([]);
-		expect(controller.composer.draftScripts).toHaveLength(1);
+		expect(controller.composer.preambleIdsWithScripts).toEqual([]);
+		expect(controller.form.scripts).toHaveLength(1);
 
 		controller.form.executorId = 'local';
 		controller.form.projectPath = '/workspace/project';
@@ -372,7 +372,7 @@ describe('NewChatFormController', () => {
 		controller.form.projectPath = '/workspace/project';
 		controller.form.validationStatus = 'valid';
 		controller.form.firstMessage = '/s review login';
-		controller.composer.draftScripts = [
+		controller.form.scripts = [
 			{ id: '00000000-0000-4000-8000-0000000000b1', name: 'release-notes' },
 		];
 		controller.form.preambles.choice = { mode: 'defaults' };
@@ -425,24 +425,25 @@ describe('NewChatFormController', () => {
 			catalog, [localExecutor, remoteExecutor], undefined, undefined, onStartChat,
 		);
 		const scriptId = '00000000-0000-4000-8000-0000000000b1';
+		const extraId = '00000000-0000-4000-8000-0000000000b2';
 		controller.form.projectPath = '/workspace/project';
 		controller.form.validationStatus = 'valid';
 		controller.form.firstMessage = 'Ship it';
-		controller.composer.draftScripts = [{ id: scriptId, name: 'release-notes' }];
+		controller.form.scripts = [{ id: extraId, name: 'Review' }, { id: scriptId, name: 'release-notes' }];
 		controller.form.preambles.choice = { mode: 'defaults' };
 		controller.form.preambles.preview = null;
 		controller.form.preambles.previewLoading = true;
 		await waitFor(() => expect(controller.form.canSubmit).toBe(true));
 		await tick();
 
-		expect(controller.composer.attachedScripts).toHaveLength(1);
+		expect(controller.composer.attachedScripts).toHaveLength(2);
 		expect(controller.scriptPreviewPendingStart).toBe(true);
 		controller.submit();
 		controller.submit();
 		expect(onStartChat).not.toHaveBeenCalled();
 
 		controller.form.preambles.preview = {
-			catalogRevision: 1, eligiblePreambles: [], unavailable: [],
+			catalogRevision: 1, eligiblePreambles: [{ id: scriptId, title: 'Release' }], unavailable: [],
 		};
 		controller.form.preambles.previewLoading = false;
 		await tick();
@@ -452,7 +453,8 @@ describe('NewChatFormController', () => {
 		controller.submit();
 		expect(onStartChat).toHaveBeenCalledTimes(1);
 		const config = onStartChat.mock.calls[0][0] as { orderedPreambleIds?: string[] };
-		expect(config.orderedPreambleIds).toContain(scriptId);
+		expect(config.orderedPreambleIds).toEqual([scriptId, extraId]);
+		expect(controller.form.scripts).toEqual([]);
 	});
 
 	it('keeps Start usable after a failed automatic preview and loads it again on submit', async () => {
@@ -466,7 +468,7 @@ describe('NewChatFormController', () => {
 		controller.form.projectPath = '/workspace/project';
 		controller.form.validationStatus = 'valid';
 		controller.form.firstMessage = 'Ship it';
-		controller.composer.draftScripts = [
+		controller.form.scripts = [
 			{ id: '00000000-0000-4000-8000-0000000000b1', name: 'release-notes' },
 		];
 		controller.form.preambles.choice = { mode: 'defaults' };
@@ -482,5 +484,4 @@ describe('NewChatFormController', () => {
 		expect(reload).toHaveBeenCalledTimes(1);
 		expect(onStartChat).not.toHaveBeenCalled();
 	});
-
 });

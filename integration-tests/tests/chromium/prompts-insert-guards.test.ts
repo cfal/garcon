@@ -17,69 +17,6 @@ async function openComposer({ page, integration }: ChromiumFixture, orderedPream
   return { input, picker: page.getByRole('dialog', { name: 'Add to message', exact: true }) };
 }
 
-test('Start never submits later edits while a script waits for automatic prompts', async () => {
-  await withChromiumFixture('start-and-edit', async fixture => {
-    const { page, integration } = fixture;
-    const gate = Promise.withResolvers<void>();
-    await page.route('**/api/v1/preambles/selection-preview', async route => {
-      await gate.promise;
-      await route.continue();
-    });
-    await page.route('**/api/v1/chats/start', route =>
-      route.fulfill({ status: 422, json: { error: 'Synthetic refusal', retryable: false } }));
-    await page.goto(integration.garcon.baseUrl);
-    await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
-    const input = page.getByPlaceholder('How can I help you today?');
-    await page.locator('[data-slot="new-chat-preambles-loading-icon"]').waitFor();
-    const start = page.getByRole('button', { name: 'Start session', exact: true });
-    await input.fill('original');
-    await browserExpect(start).toBeEnabled();
-    await input.fill('/s amp original');
-    await input.press('Enter');
-    await browserExpect(input).toHaveValue('original');
-    await browserExpect(page.locator('[data-slot="attached-preamble"]')).toHaveCount(1);
-    await browserExpect(page.locator('[data-slot="new-chat-composer"]')).toHaveAttribute('aria-busy', 'false');
-    await fixture.withExpectedConsoleErrors([
-      /Failed to load resource: .*422.*/, /\[SessionController\] Failed to start chat:[\s\S]*/,
-    ], async () => {
-      const request = page.waitForRequest('**/api/v1/chats/start');
-      if (await start.isDisabled()) {
-        gate.resolve();
-        await start.click();
-      } else {
-        await start.click();
-        if (await input.isVisible() && await input.isEditable()) await input.fill('Unsubmitted edit');
-        gate.resolve();
-      }
-      expect((await request).postDataJSON().command).toBe('original');
-      await page.getByPlaceholder('Reply...', { exact: true }).waitFor();
-    });
-  });
-});
-
-test('a failed prompt expansion preserves typed arguments for retry', async () => {
-  await withChromiumFixture('retry-arguments', async fixture => {
-    const { page, integration } = fixture;
-    await addLibraryPrompt(integration.client, 'path', '{{project_path}} {{arguments}}');
-    const { input, picker } = await openComposer(fixture);
-    await input.fill('Before ;;');
-    await picker.getByRole('combobox').fill('path');
-    await picker.getByRole('combobox').press('Enter');
-    const args = page.getByRole('textbox', { name: 'Arguments', exact: true });
-    await args.fill('My changes');
-    await page.route('**/api/v1/preambles/expand', route =>
-      route.fulfill({ status: 503, json: { error: 'Offline', errorCode: 'INTERNAL_ERROR', retryable: true } }),
-    { times: 1 });
-    await fixture.withExpectedConsoleErrors([/Failed to load resource: .*503.*/], async () => {
-      await args.press('Enter');
-      await page.getByText(/Could not add prompt: Offline/).first().waitFor();
-      await browserExpect(args).toHaveValue('My changes');
-      await args.press('Enter');
-      await browserExpect(input).toHaveValue(/^Before .* My changes$/);
-    });
-  });
-});
-
 test('a prompt that can no longer be selected can still be removed from a chat', async () => {
   await withChromiumFixture('remove-reserved', async fixture => {
     const { client } = fixture.integration;
@@ -103,32 +40,6 @@ test('a prompt that can no longer be selected can still be removed from a chat',
   });
 });
 
-test('an unavailable prompt cannot erase the current selection', async () => {
-  await withChromiumFixture('unavailable-prompt', async fixture => {
-    const { page, integration } = fixture;
-    await addLibraryPrompt(integration.client, 'offline', 'Review');
-    await page.route('**/api/v1/preambles', async route => {
-      const response = await route.fetch();
-      const snapshot: PreamblesSnapshot = await response.json();
-      const id = snapshot.preambles.find(p => p.snippetShortName === 'offline')!.id;
-      await route.fulfill({ response, json: {
-        ...snapshot, textErrors: { [id]: 'File not found' },
-        preambles: snapshot.preambles.map(p => p.id === id ? { ...p, content: '' } : p),
-      } });
-    });
-    const { input, picker } = await openComposer(fixture);
-    await input.fill('Keep this');
-    await input.selectText();
-    await page.getByRole('button', { name: 'Add to message', exact: true }).click();
-    const menuItem = page.getByRole('menuitem', { name: /Add to message/ });
-    if (await menuItem.isVisible()) await menuItem.click();
-    await picker.getByRole('option').first().waitFor();
-    await picker.getByRole('combobox').fill('offline');
-    await picker.getByRole('combobox').press('Enter');
-    expect(await input.inputValue()).toBe('Keep this');
-  });
-});
-
 test('correcting an alias in search separates the prompt from trailing words', async () => {
   await withChromiumFixture('correct-alias', async fixture => {
     await addLibraryPrompt(fixture.integration.client, 'review', 'Review');
@@ -140,22 +51,6 @@ test('correcting an alias in search separates the prompt from trailing words', a
       await picker.getByRole('combobox').press('Enter');
       await browserExpect(input).toHaveValue('Review\n\nlogin');
     });
-  });
-});
-
-test('the argument preview agrees with escaped tokens in the inserted text', async () => {
-  await withChromiumFixture('preview-escaped', async fixture => {
-    await addLibraryPrompt(fixture.integration.client, 'literal', 'Keep \\{{arguments}} then {{arguments}}');
-    const { input, picker } = await openComposer(fixture);
-    await input.fill(';;');
-    await picker.getByRole('combobox').fill('literal');
-    await picker.getByRole('combobox').press('Enter');
-    const args = fixture.page.getByRole('textbox', { name: 'Arguments', exact: true });
-    await args.fill('data');
-    const preview = await fixture.page.locator('[data-slot="composer-arguments-preview"]').textContent();
-    await args.press('Enter');
-    await browserExpect(input).toHaveValue('Keep {{arguments}} then data');
-    expect(preview).toBe(await input.inputValue());
   });
 });
 

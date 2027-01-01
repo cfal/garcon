@@ -1163,7 +1163,7 @@ describe('WorkspaceRoot', () => {
 
 		await fireEvent.contextMenu(screen.getByRole('tab', { name: 'Chat B' }));
 		await fireEvent.click(
-			await screen.findByRole('menuitem', { name: m.sidebar_chats_configure_preambles() }),
+			await screen.findByRole('menuitem', { name: m.preamble_selection_dialog_title() }),
 		);
 
 		expect(chatActions.configurePreambles).toHaveBeenCalledWith(

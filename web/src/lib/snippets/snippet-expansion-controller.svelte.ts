@@ -1,4 +1,4 @@
-import { expandPreamble } from '$lib/api/preamble-expansion.js';
+import { expandPreamble } from '$lib/api/preambles.js';
 import { ApiError } from '$lib/api/client.js';
 import type { ExpandPreambleRequest, ExpandPreambleResponse } from '$shared/preambles';
 

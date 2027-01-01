@@ -32,9 +32,6 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [
 	builtin('s', m.prompts_slash_s_description),
 ];
 
-const SNIPPET_SLASH_COMMAND_NAMES = ['s'] as const;
-const SNIPPET_SLASH_COMMAND_NAME_SET: ReadonlySet<string> = new Set(SNIPPET_SLASH_COMMAND_NAMES);
-
 export const LITERAL_APP_COMMAND_NAMES: readonly string[] = [
 	'clear', 'fork', 'in', 'rename', 'move', 'tag',
 ];
@@ -233,7 +230,7 @@ export type SnippetCommandParseResult =
 export function parseSnippetCommand(input: string): SnippetCommandParseResult {
 	const command = /^\/(\S+)(?=\s|$)/.exec(input);
 	if (!command) return { kind: 'not-command' };
-	if (!SNIPPET_SLASH_COMMAND_NAME_SET.has(command[1].toLowerCase())) return { kind: 'not-command' };
+	if (command[1].toLowerCase() !== 's') return { kind: 'not-command' };
 	const afterCommand = input.slice(command[0].length);
 	const nameSeparator = /^\s+/.exec(afterCommand);
 	if (!nameSeparator) return { kind: 'invalid' };

@@ -1,15 +1,3 @@
-import { isScriptPreamble } from '$lib/preambles/preamble-filter.js';
-import { preambleCatalogId, type Preamble } from '$shared/preambles';
-
-export function preambleScriptKind(
-	preambles: readonly Preamble[],
-	selectionId: string,
-): boolean | null {
-	const baseId = preambleCatalogId(selectionId);
-	const found = preambles.find((preamble) => preamble.id === baseId);
-	return found ? isScriptPreamble(found) : null;
-}
-
 export function downloadPreamble(title: string, content: string, isScript: boolean): void {
 	const link = document.createElement('a');
 	link.href = URL.createObjectURL(

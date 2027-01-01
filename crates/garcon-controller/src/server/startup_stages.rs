@@ -82,13 +82,13 @@ pub(super) async fn open_stores<'r>(
 pub(super) struct CatalogSlots<'r> {
     pub canvases: &'r mut Option<Rc<CanvasStore>>,
     pub browser_policy: &'r mut Option<Rc<BrowserPolicyStore>>,
-    pub catalogs: &'r mut Option<CatalogConfiguration>,
+    pub catalogs: &'r mut Option<Rc<PreambleStore>>,
 }
 
 pub(super) struct OpenedCatalogs<'r> {
     pub canvases: &'r Rc<CanvasStore>,
     pub browser_policy: &'r Rc<BrowserPolicyStore>,
-    pub catalogs: &'r CatalogConfiguration,
+    pub preambles: &'r Rc<PreambleStore>,
 }
 
 pub(super) async fn open_catalogs<'r>(
@@ -105,11 +105,11 @@ pub(super) async fn open_catalogs<'r>(
         .insert(CanvasStore::new(workspace, startup.clock.clone()));
     let catalogs = slots
         .catalogs
-        .insert(CatalogConfiguration::open(workspace, startup.clock.as_ref()).await?);
+        .insert(initialize_preamble_store(workspace, startup.clock.as_ref()).await?);
     Ok(OpenedCatalogs {
         canvases,
         browser_policy,
-        catalogs,
+        preambles: catalogs,
     })
 }
 
@@ -191,7 +191,7 @@ pub(super) async fn start_chats<'r>(
             instance_id: instance_id.to_owned(),
             local: input.local,
             config: input.stores.executors.clone(),
-            preambles: input.catalogs.catalogs.preambles.clone(),
+            preambles: input.catalogs.preambles.clone(),
             max_sessions: config.max_sessions,
             providers: input.stores.providers,
             logger: logger.clone(),
@@ -338,7 +338,7 @@ pub(super) fn compose_features<'r>(
                 directory: chats.agent_directory().clone(),
                 endpoints: chats.model_endpoints().clone(),
                 inspect_project: chats.executors().clone(),
-                preambles: catalogs.catalogs.preambles.clone(),
+                preambles: catalogs.preambles.clone(),
                 commands: scheduled_commands.clone(),
                 chat_ids: chat_ids.clone(),
                 retain_executor_references: chats.retain_executor_references().clone(),
@@ -452,7 +452,8 @@ pub(super) fn build_routes(
     let folders = create_folder_routes(&settings, clock.clone());
     let saved_searches = create_saved_search_routes(&settings, clock.clone());
     let session_names = create_session_name_routes(&settings, chats.registry());
-    let catalog_routes = catalogs.catalogs.routes(chats, clock.clone())?;
+    let catalog_routes =
+        catalog_configuration::catalog_routes(catalogs.preambles, chats, clock.clone())?;
     let provider_utilities = provider_utility_routes::create_provider_utility_routes(
         chats,
         providers.access(),

@@ -46,7 +46,7 @@ export class PreamblesStore {
 		return this.snapshot?.scriptErrors;
 	}
 
-	get preambles() {
+	readonly preambles = $derived.by(() => {
 		const { preambles = [], textErrors, scriptErrors } = this.snapshot ?? {};
 		if (!textErrors && !scriptErrors) return preambles;
 		return preambles.map((entry) => {
@@ -57,7 +57,7 @@ export class PreamblesStore {
 				...(entry.script === undefined ? {} : { script: '' }),
 			};
 		});
-	}
+	});
 
 	get hasLoaded(): boolean {
 		return this.snapshot !== null;
@@ -154,13 +154,11 @@ export class PreamblesStore {
 	}
 
 	async restore(ids: readonly string[], expectedRevision: number): Promise<PreamblesSnapshot> {
-		if (!this.#confirmed) await this.ensureLoaded();
 		const restore = this.deps.restore ?? restorePreambles;
 		return this.#change(() => restore({ expectedRevision, ids }));
 	}
 
 	async remove(id: string, expectedRevision: number): Promise<PreamblesSnapshot> {
-		if (!this.#confirmed) await this.ensureLoaded();
 		const remove = this.deps.remove ?? removePreamble;
 		return this.#change(() => remove({ expectedRevision, id }));
 	}

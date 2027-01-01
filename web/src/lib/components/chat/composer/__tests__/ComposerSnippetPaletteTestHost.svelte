@@ -22,7 +22,6 @@
 		initialQuery?: string;
 		words?: string;
 		contextHint?: string | null;
-		insertionResult?: SnippetInsertionResult;
 		onInsertOverride?: (item: PaletteItem, args: string) => Promise<SnippetInsertionResult>;
 		mobile?: boolean;
 		keyboardHeight?: number;
@@ -43,7 +42,6 @@
 		initialQuery = '',
 		words,
 		contextHint = null,
-		insertionResult = 'inserted',
 		onInsertOverride,
 		mobile = false,
 		keyboardHeight = 0,
@@ -144,14 +142,16 @@
 			if (onInsertOverride) return onInsertOverride(item, argumentsText);
 			selectedId = item.id;
 			selectedArguments = argumentsText;
-			return insertionResult;
+			return 'inserted';
 		}}
 		onCancelled={() => {
 			cancelCount += 1;
 		}}
 		onReturnFocus={() => composerInput?.focus({ preventScroll: true })}
-		onOpenLibrary={() => (libraryCount += 1)}
-		onEditItem={(item) => (editId = item.id)}
+		onOpenLibrary={(id) => {
+			if (id) editId = id;
+			else libraryCount += 1;
+		}}
 	/>
 </div>
 

@@ -2,9 +2,9 @@
 
 Build: `native`
 
-Passed: 13157/13157 cases
-Mismatching: 0/13157 cases
-Disk snapshots matched: 132/132 scenarios
+Passed: 12997/12997 cases
+Mismatching: 0/12997 cases
+Disk snapshots matched: 131/131 scenarios
 
 ## Scenarios
 
@@ -120,10 +120,9 @@ Disk snapshots matched: 132/132 scenarios
 | shell-reload-frozen-prefix | 16/16 | 0 |
 | shell-run-surrogate-retries | 17/17 | 0 |
 | shell-scheduled-surrogates | 4/4 | 0 |
-| snippets-count-limit | 25/25 | 0 |
-| snippets-seeded | 115/115 | 0 |
-| snippets-size-limits | 31/31 | 0 |
-| snippets | 460/460 | 0 |
+| snippets-seeded | 95/95 | 0 |
+| snippets-size-limits | 11/11 | 0 |
+| snippets | 365/365 | 0 |
 | static-assets-base-path | 78/78 | 0 |
 | static-assets-duplicate-encoding | 3/3 | 0 |
 | static-assets | 368/368 | 0 |
