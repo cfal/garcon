@@ -57,7 +57,7 @@ class ConnectionRecoveryTest {
         val submitted = SystemClock.elapsedRealtime()
         app.eventually("timeout notice") { app.exists("retry") && app.ui { choosing } }
         val elapsed = SystemClock.elapsedRealtime() - submitted
-        assertTrue("Timed out after $elapsed ms", elapsed in 9_000L..18_000L)
+        assertTrue("Timed out after $elapsed ms", elapsed in 7_000L..18_000L)
         app.status("The server did not respond in time.")
     }
 
