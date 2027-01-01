@@ -136,6 +136,68 @@ test('selection follows catalog order and merges repeated paths', () => {
   ]);
 });
 
+test('tracked product areas have explicit owners or shared foundation coverage', () => {
+  const files = trackedFiles().filter(file => /^(web\/(src|static)|crates)\//.test(file));
+  const product = files.filter(path => !coverage.nonProductPaths.some(pattern => new Bun.Glob(pattern).match(path)));
+  expect(product.length).toBeGreaterThan(3000);
+  const patterns = [...coverage.foundationPaths, ...scenarios.flatMap(scenario => scenario.paths)]
+    .map(pattern => new Bun.Glob(pattern));
+  expect(product.filter(path => !patterns.some(pattern => pattern.match(path)))).toEqual([]);
+  for (const path of ['web/src/routes/future/page.ts', 'web/src/lib/future/page.ts', 'web/static/future/logo.svg',
+    'crates/garcon-http/src/routes/future.rs', 'crates/garcon-stores/src/future/store.rs']) {
+    expect(selectScenarios([path]).gaps, path).toHaveLength(1);
+  }
+});
+
+test('every catalog entry has a test and every test has a catalog entry', () => {
+  const tests = [...new Bun.Glob('integration-tests/tests/acceptance/*.test.ts').scanSync({ cwd: root })];
+  expect(tests.sort()).toEqual(scenarios.map(({ id }) => `integration-tests/tests/acceptance/${id}.test.ts`).sort());
+});
+
+test('shared UI changes stay representative and domain owners precede fallback clips', () => {
+  for (const path of ['web/src/lib/components/shared/Button.svelte', 'web/src/lib/components/ui/dialog/Dialog.svelte']) {
+    expect(selectedIds([path])).toEqual(REPRESENTATIVE);
+  }
+  for (const [file, id] of [
+    ['crates/garcon-agent-claude/src/runtime.rs', 'provider-claude'],
+    ['crates/garcon-runtime/src/git/status.rs', 'git-changes'],
+    ['crates/garcon-http/src/routes/files/tree.rs', 'files-edit'],
+    ['crates/garcon-stores/src/tickets/store.rs', 'tickets'],
+    ['crates/garcon-http/src/routes/terminals.rs', 'terminal'],
+    ['crates/garcon-execution/src/scheduled_prompts/scheduler.rs', 'schedules'],
+    ['crates/garcon-search/src/worker.rs', 'search'],
+    ['crates/garcon-link/src/rpc_protocol.rs', 'remote-executor'],
+    ['web/src/lib/components/sidebar/search/SidebarSearchPanel.svelte', 'search'],
+    ['contract/share-types.ts', 'public-share'],
+  ]) expect(selectedIds(['web/src/app.css', file])[0], file).toBe(id);
+});
+
+test('representative changes select evidence for the visible outcome', () => {
+  const cases: [number, string[], string[]][] = [
+    [1887, ['crates/garcon-http/src/server_event_wiring/task_queue.rs', 'crates/garcon-controller/src/chat_surface.rs'],
+      ['chat-send', 'chat-switching']],
+    [1893, ['crates/garcon-chats/src/shares/redaction.rs', 'crates/garcon-stores/src/shares/snapshot.rs'], ['public-share']],
+    [1956, ['crates/garcon-stores/src/preambles/garcon-workflow.py'], ['prompts-scripts']],
+    [1961, ['crates/garcon-runtime/src/git/status.rs', 'web/src/lib/git/commit/commit-controller.svelte.ts'], ['git-changes']],
+    [1967, ['crates/garcon-http/src/routes/files.rs', 'web/src/lib/files/documents/file-document-state.svelte.ts'], ['files-edit']],
+    [1971, ['crates/garcon-chats/src/script_invocations.rs', 'web/src/lib/components/preambles/PreambleRow.svelte'],
+      ['chat-send', 'prompts-scripts']],
+    [1970, ['web/src/lib/components/layout/AppShell.svelte', 'web/src/lib/components/sidebar/SidebarChatList.svelte'],
+      ['mobile-sidebar']],
+  ];
+  for (const [pr, files, expected] of cases) {
+    const ids = selectedIds(files);
+    expect(ids.length).toBeLessThanOrEqual(6);
+    for (const id of expected) expect(ids, String(pr)).toContain(id);
+  }
+});
+
+test('representative journeys flag missing specific evidence', () => {
+  expect(selectScenarios(['crates/garcon-chats/src/script_invocations.rs']).gaps.join()).toContain('timeout');
+  expect(selectScenarios(['crates/garcon-agent-cursor/src/lib.rs']).gaps.join()).toContain('cursor');
+  expect(selectScenarios(['crates/garcon-agent-claude/src/lib.rs']).gaps).toEqual([]);
+});
+
 test('each scripted provider identifies a missing binary before setup', async () => {
   const empty = resolve(root, 'absent-integration-install');
   for (const scenario of scenarios) {
