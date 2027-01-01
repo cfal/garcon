@@ -1,0 +1,373 @@
+import { expect, test } from 'bun:test';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, posix } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { buildPlan, classifyPath, githubOutput, type CiPlan } from '../ci-plan.ts';
+import { CHECK_IDS, CLASSES, type ChangeClass, type CheckId } from '../ci-policy.ts';
+import { rustPathSites } from '../repository-layout-checks.ts';
+
+const root = join(import.meta.dir, '../..');
+const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 16 << 20 })
+  .split('\0').filter(Boolean);
+
+function plan(...paths: string[]) {
+  return buildPlan(paths.map(path => ({ path, classes: classifyPath(path) })), { base: 'base', head: 'head' });
+}
+
+function selected(result: CiPlan) {
+  return CHECK_IDS.filter(id => result.checks[id].run);
+}
+
+test('every tracked path has a policy', () => {
+  expect(tracked.filter(path => classifyPath(path).includes('unknown'))).toEqual([]);
+});
+
+function includedFiles(source: string) {
+  return Array.from(source.matchAll(/include_(?:str|bytes)!\s*[({\[]\s*(?:r#*)?"([^"]+)"/g), match => match[1]);
+}
+
+test('Rust input scanning includes raw strings and alternate delimiters', () => {
+  expect(includedFiles('include_str!{r#"../a"#} include_str![r"b"]')).toEqual(['../a', 'b']);
+});
+
+test('external Rust inputs and recorded case source names select Rust tests', () => {
+  const inputs = new Set<string>();
+  const files = new Set(tracked);
+  for (const file of tracked) {
+    if (!file.startsWith('crates/') || !file.endsWith('.rs')) continue;
+    const source = readFileSync(join(root, file), 'utf8');
+    for (const input of includedFiles(source)) {
+      const path = posix.join(posix.dirname(file), input);
+      if (files.has(path)) inputs.add(path);
+    }
+    for (const site of rustPathSites(file, source, file.split('/').slice(0, 2).join('/'))) {
+      if (files.has(site.path)) inputs.add(site.path);
+    }
+    for (const [, path] of source.matchAll(/"([^"\n]+\/[^"\n]+)"/g)) {
+      if (files.has(path)) inputs.add(path);
+    }
+  }
+  for (const path of ['docs/garcon_script.pyi', 'THIRD_PARTY_NOTICES.txt', 'native/src-tauri/Cargo.toml',
+    'contract/base-path.ts', 'integration-tests/tests/server/shell-agent.test.ts']) {
+    expect(inputs.has(path)).toBe(true);
+  }
+  expect([...inputs].filter(path => !path.startsWith('crates/') && !plan(path).checks.rust_tests.run)).toEqual([]);
+});
+
+test('platform workflows select their server suites', () => {
+  for (const [workflow, check] of [['rust-dist', 'linux_dist'], ['rust-windows', 'windows_smoke'], ['rust-parity', 'rust_tests']] as const) {
+    const yaml = readFileSync(join(root, '.github/workflows', `${workflow}.yml`), 'utf8');
+    const paths = yaml.match(/tests\/server\/[\w-]+\.test\.ts/g) ?? [];
+    expect(paths.length).toBeGreaterThan(0);
+    for (const path of paths) expect(plan(`integration-tests/${path}`).checks[check].run).toBe(true);
+  }
+});
+
+const all = [...CHECK_IDS];
+const rust = all.filter(id => id !== 'darwin_dist');
+const web: CheckId[] = ['web', 'lightpanda', 'chromium', 'webkit', 'acceptance', 'search_scale'];
+const cases: [string, ChangeClass, CheckId[]][] = [
+  ['LICENSE', 'packaging', all],
+  ['native/package.json', 'packaging', all],
+  ['crates/a/Cargo.toml', 'packaging', all],
+  ['crates/garcon-cli/tests/support/mod.rs', 'rust', rust],
+  ['crates/garcon-cli/tests/oracles/ipc-client.ts', 'distribution', ['web', 'rust_tests', 'rust_lint', 'linux_dist', 'macos_smoke', 'windows_smoke']],
+  ['crates/garcon-http/tests/cases/json-boundary/cases.jsonl', 'server-input', ['server_matrix', 'rust_tests', 'rust_lint', 'macos_smoke', 'windows_smoke']],
+  ['web/src/test/app/paths.ts', 'web', web],
+  ['integration-tests/tests/server/workspace-writes-shutdown.test.ts', 'windows-suite', ['web', 'server_matrix', 'rust_tests', 'windows_smoke']],
+  ['docs/notes.md', 'prose', []],
+  ['docs/website/src/page.ts', 'site', []],
+  ['native/icons/logo.png', 'native', []],
+  ['integration-tests/tests/bombadil/test.ts', 'bombadil', ['web']],
+  ['scripts/__tests__/unit.test.js', 'script-tests', ['web']],
+  ['web/src/share.svelte', 'web', web],
+  ['web/src/test/helper.ts', 'web-tests', ['web']],
+  ['web/src/lib/__tests__/helper.ts', 'web-tests', ['web']],
+  ['web/src/a.test.ts', 'web-tests', ['web']],
+  ['knip.ts', 'web-tooling', ['web']],
+  ['integration-tests/tests/e2e/a.test.ts', 'lightpanda-tests', ['web', 'lightpanda']],
+  ['integration-tests/tests/chromium/a.test.ts', 'chromium-tests', ['web', 'chromium']],
+  ['integration-tests/tests/webkit/a.test.ts', 'webkit-tests', ['web', 'webkit']],
+  ['integration-tests/acceptance/catalog.ts', 'acceptance-harness', ['web', 'acceptance']],
+  ['integration-tests/tests/search-gate/a.ts', 'search-suite', ['web', 'search_scale']],
+  ['integration-tests/tests/live/a.ts', 'live-suite', ['web', 'live_providers']],
+  ['integration-tests/tests/windows/a.ts', 'windows-suite', ['web', 'windows_smoke']],
+  ['integration-tests/tests/server/a.ts', 'server-suite', ['web', 'server_matrix', 'rust_tests']],
+  ['integration-tests/tests/server/executor-cli-ipc-restart.test.ts', 'server-suite', ['web', 'server_matrix', 'rust_tests', 'linux_dist', 'windows_smoke']],
+  ['integration-tests/support/shared.ts', 'integration-harness', rust.filter(id => id !== 'rust_lint')],
+  ['docs/garcon_workflow.pyi', 'rust-input', ['rust_tests']],
+  ['crates/a/tests/check.rs', 'rust-tests', ['web', 'rust_tests', 'rust_lint', 'macos_smoke', 'windows_smoke']],
+  ['crates/garcon-agent-pi/src/lib.rs', 'rust', rust],
+  ['crates/garcon-http/src/routes/new.rs', 'rust', rust],
+  ['crates/a/src/macos.rs', 'macos', all],
+  ['crates/a/src/macos/service.rs', 'macos', all],
+  ['docs/garcon_script.pyi', 'rust', rust],
+  ['THIRD_PARTY_NOTICES.txt', 'rust', rust],
+  ['web/src/lib/theme/__tests__/editor-font-fixture.ts', 'chromium-input', ['web', 'chromium']],
+  ['integration-tests/tests/acceptance/a.test.ts', 'acceptance-harness', ['web', 'acceptance']],
+  ['integration-tests/support/bombadil-fixture.ts', 'bombadil', ['web']],
+  ['contract/chat.ts', 'contract', rust],
+  ['crates/a/build.rs', 'packaging', all],
+  ['scripts/build-darwin.sh', 'packaging', all],
+  ['scripts/ci-policy.ts', 'ci', all],
+  ['scripts/new.ts', 'script', all],
+  ['unexpected/file', 'unknown', all],
+  ['native/scripts/distribution.js', 'distribution', ['web', 'linux_dist']],
+  ['native/src/launcher.js', 'chromium-input', ['web', 'chromium']],
+  ['crates/garcon-runtime/tests/fixtures/fake-gh.js', 'gh-fixture', ['web', 'lightpanda', 'chromium', 'server_matrix', 'rust_tests', 'rust_lint', 'linux_dist', 'macos_smoke', 'windows_smoke']],
+  ['web/src/lib/workflows/simulation/workflow-presets.ts', 'server-input', [...web.slice(0, 5), 'server_matrix', 'search_scale']],
+  ['native/tests/a.js', 'knip', ['web']],
+];
+
+for (const [path, name, checks] of cases) {
+  test(`${path} selects ${name} checks`, () => {
+    expect(classifyPath(path)).toContain(name);
+    expect(selected(plan(path))).toEqual(checks);
+  });
+}
+
+test('mixed changes union requirements and CI changes force full scope', () => {
+  expect(new Set<string>(cases.map(([, name]) => name))).toEqual(new Set(Object.keys(CLASSES)));
+  expect(selected(plan('docs/a.md', 'web/src/x.ts', 'docs/garcon_workflow.pyi'))).toEqual([...web, 'rust_tests']);
+  for (const path of ['scripts/ci-plan.ts', 'scripts/ci-policy.ts', '.github/actions/a/action.yml']) {
+    expect(plan(path).scope).toBe('full');
+  }
+  expect(githubOutput(plan('integration-tests/tests/search-gate/a.ts'))).toContain('integration=true\n');
+  expect(githubOutput(plan('docs/a.md'))).toContain('integration=false\nscenarios=\n');
+});
+
+function repository(run: (cwd: string) => void) {
+  const cwd = mkdtempSync(join(tmpdir(), 'ci-plan-'));
+  try {
+    git(cwd, 'init', '-q', '-b', 'main');
+    git(cwd, 'config', 'user.name', 'Fixture');
+    git(cwd, 'config', 'user.email', 'fixture@example.invalid');
+    write(cwd, 'web/old.ts');
+    write(cwd, 'docs/a.md');
+    write(cwd, 'crates/a/src/shared.rs', '#[cfg(target_os = "macos")]');
+    git(cwd, 'add', '.');
+    git(cwd, 'commit', '-qm', 'base');
+    git(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    run(cwd);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+}
+
+function write(cwd: string, path: string, content = 'fixture') {
+  mkdirSync(dirname(join(cwd, path)), { recursive: true });
+  writeFileSync(join(cwd, path), content);
+}
+
+function cli(cwd: string, args: string[], env: Record<string, string> = {}) {
+  return spawnSync(process.execPath, [join(root, 'scripts/ci-plan.ts'), ...args], {
+    cwd, encoding: 'utf8', env: {
+      ...process.env, CI_PLAN_FULL: 'false', GITHUB_SHA: '', GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_OUTPUT: join(cwd, 'output'), GITHUB_STEP_SUMMARY: join(cwd, 'summary'), ...env,
+    },
+  });
+}
+
+function json(cwd: string, ...args: string[]): CiPlan {
+  const result = cli(cwd, ['--json', ...args]);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  return JSON.parse(result.stdout);
+}
+
+test('local changes include staged, unstaged and untracked files and exclude ignored paths', () => repository(cwd => {
+  write(cwd, 'docs/a.md', 'staged');
+  git(cwd, 'add', 'docs');
+  write(cwd, 'docs/a.md');
+  write(cwd, 'web/old.ts', 'unstaged');
+  write(cwd, 'crates/a/src/new.rs', '#[cfg(target_vendor = "apple")]');
+  write(cwd, '.git/info/exclude', 'ignored\n');
+  write(cwd, 'ignored');
+  const result = json(cwd);
+  expect(result.files.map(file => file.path)).toEqual(['crates/a/src/new.rs', 'docs/a.md', 'web/old.ts']);
+  expect(result.files[0].classes).toContain('macos');
+  expect(json(cwd, '--full').scope).toBe('full');
+}));
+
+test('working tree sees removed platform markers and rejects incomplete ranges', () => repository(cwd => {
+  write(cwd, 'crates/a/src/shared.rs');
+  expect(json(cwd).files[0].classes).toContain('macos');
+  expect(cli(cwd, ['--base', 'HEAD']).status).not.toBe(0);
+  expect(cli(cwd, ['--head', 'HEAD']).status).not.toBe(0);
+}));
+
+test('range includes both sides of a rename and deleted macOS code', () => repository(cwd => {
+  git(cwd, 'mv', 'web/old.ts', 'docs/new.md');
+  git(cwd, 'rm', '-q', 'crates/a/src/shared.rs');
+  git(cwd, 'commit', '-qm', 'change');
+  const result = json(cwd, '--base', 'HEAD^', '--head', 'HEAD');
+  expect(result.files.map(file => file.path)).toEqual(['crates/a/src/shared.rs', 'docs/new.md', 'web/old.ts']);
+  expect(result.files[0].classes).toContain('macos');
+  expect(selected(result)).toEqual(all);
+}));
+
+test('GitHub plans only the merge delta, including large diffs and new platform code', () => repository(cwd => {
+  git(cwd, 'switch', '-qc', 'topic');
+  for (let i = 0; i < 350; i++) write(cwd, `docs/${i}.md`);
+  write(cwd, 'web/new.ts');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'topic');
+  git(cwd, 'switch', '-q', 'main');
+  write(cwd, 'Cargo.toml');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'upstream');
+  git(cwd, 'merge', '-q', '--no-ff', 'topic', '-m', 'merge');
+  const sha = git(cwd, 'rev-parse', 'HEAD');
+  for (const depth of ['1', '2']) {
+    const clone = join(cwd, depth);
+    git(cwd, 'clone', '-q', '--depth', depth, pathToFileURL(cwd).href, clone);
+    write(clone, 'output', '');
+    const GITHUB_SHA = depth === '1' ? sha : git(cwd, 'rev-parse', 'HEAD^1');
+    expect(cli(clone, ['--github'], { GITHUB_SHA }).status).not.toBe(0);
+    expect(readFileSync(join(clone, 'output'), 'utf8')).toBe('');
+    if (depth === '1') continue;
+    expect(cli(clone, ['--github'], { GITHUB_SHA: sha }).status).toBe(0);
+    expect(readFileSync(join(clone, 'output'), 'utf8')).toBe(githubOutput(plan('web/new.ts')));
+    expect(readFileSync(join(clone, 'summary'), 'utf8')).toContain('Changed paths: 351');
+  }
+  write(cwd, 'crates/a/src/new.rs', '#[cfg(target_os="macos")]');
+  git(cwd, 'add', 'crates');
+  git(cwd, 'commit', '-qm', 'platform');
+  expect(json(cwd, '--base', 'HEAD^', '--head', 'HEAD').files[0].classes).toContain('macos');
+}));
+
+test('GitHub rejects an ordinary PR head even when its SHA matches', () => repository(cwd => {
+  git(cwd, 'commit', '--allow-empty', '-qm', 'ordinary');
+  write(cwd, 'output', '');
+  write(cwd, 'summary', '');
+  for (const CI_PLAN_FULL of ['false', 'true']) {
+    const result = cli(cwd, ['--github'], { GITHUB_SHA: git(cwd, 'rev-parse', 'HEAD'), CI_PLAN_FULL });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('HEAD^2');
+  }
+  expect(readFileSync(join(cwd, 'output'), 'utf8')).toBe('');
+  expect(readFileSync(join(cwd, 'summary'), 'utf8')).toBe('');
+}));
+
+test('missing history and wrong SHA publish nothing, non-PR and override select everything', () => repository(cwd => {
+  write(cwd, 'output', '');
+  expect(cli(cwd, ['--github']).status).not.toBe(0);
+  expect(cli(cwd, ['--github'], { GITHUB_SHA: 'wrong' }).status).not.toBe(0);
+  expect(readFileSync(join(cwd, 'output'), 'utf8')).toBe('');
+  expect(cli(cwd, ['--github'], { GITHUB_EVENT_NAME: 'push' }).status).toBe(0);
+  git(cwd, 'switch', '-qc', 'topic');
+  git(cwd, 'commit', '--allow-empty', '-qm', 'empty');
+  git(cwd, 'switch', '-q', 'main');
+  git(cwd, 'merge', '-q', '--no-ff', 'topic', '-m', 'merge');
+  expect(cli(cwd, ['--github'], { CI_PLAN_FULL: 'true' }).status).toBe(0);
+  expect(readFileSync(join(cwd, 'output'), 'utf8')).toBe(githubOutput(plan('package.json')).repeat(2));
+}));
+
+test('local changes start at the common ancestor of diverging branches', () => repository(cwd => {
+  const base = git(cwd, 'rev-parse', 'HEAD');
+  git(cwd, 'switch', '-qc', 'upstream');
+  write(cwd, 'Cargo.toml');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'upstream');
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(cwd, 'switch', '-q', 'main');
+  write(cwd, 'docs/a.md', 'local');
+  git(cwd, 'commit', '-qam', 'local');
+  const result = json(cwd);
+  expect(result.base).toBe(base);
+  expect(result.files.map(file => file.path)).toEqual(['docs/a.md']);
+}));
+
+test('color settings cannot hide platform markers in later grep batches', () => repository(cwd => {
+  git(cwd, 'config', 'color.ui', 'always');
+  for (let i = 0; i < 130; i++) write(cwd, `crates/a/src/a${i}.rs`);
+  write(cwd, 'crates/a/src/z.rs', '#[cfg(target_os="macos")]');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'batch');
+  expect(json(cwd).files.at(-1)).toEqual({ path: 'crates/a/src/z.rs', classes: expect.arrayContaining(['macos']) });
+}));
+
+test('grep errors fail the plan', () => repository(cwd => {
+  write(cwd, 'crates/a/src/shared.rs');
+  const result = cli(cwd, ['--json'], {
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'grep.threads', GIT_CONFIG_VALUE_0: 'invalid',
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain('git grep failed');
+}));
+
+test.skipIf(process.platform === 'win32')('invalid UTF-8 paths fail the plan', () => repository(cwd => {
+  execFileSync('sh', ['-c', String.raw`touch "crates/a/src/$(printf '\377').rs"`], { cwd });
+  const result = cli(cwd, ['--json']);
+  expect(result.status).not.toBe(0);
+  expect(result.stdout).toBe('');
+}));
+
+test('ignored submodule bumps still select checks', () => repository(cwd => {
+  write(cwd, '.gitmodules', '[submodule "vendor"]\npath = vendor\nurl = ./vendor\nignore = all\n');
+  git(cwd, 'add', '.gitmodules');
+  for (const message of ['add', 'bump']) {
+    git(cwd, 'update-index', '--add', '--cacheinfo', '160000', git(cwd, 'rev-parse', 'HEAD'), 'vendor');
+    git(cwd, 'commit', '-qm', message);
+  }
+  expect(json(cwd, '--base', 'HEAD^', '--head', 'HEAD').files.map(file => file.path)).toEqual(['vendor']);
+}));
+
+test('tracked dependencies of lane entry points select the consuming lane', () => {
+  const files = new Set(tracked);
+  const suites = (...names: string[]) => tracked.filter(path =>
+    path.endsWith('.test.ts') && names.some(name => path.startsWith(`integration-tests/tests/${name}/`)));
+  function workflow(name: string, jobs?: RegExp) {
+    const source = readFileSync(join(root, '.github/workflows', name + '.yml'), 'utf8')
+      .split(/(?=^  [\w-]+:$)/m).filter(section => !jobs || jobs.test(section)).join('\n');
+    return (source.match(/(?:scripts|crates|parity|integration-tests|tests)\/[\w./-]+\.(?:ts|js|sh)\b/g) ?? [])
+      .map(path => path.replace(/^tests\//, 'integration-tests/tests/')).filter(path => files.has(path));
+  }
+  const entries: Record<CheckId, string[]> = {
+    web: [...workflow('web-tests'), ...tracked.filter(path => path.startsWith('web/') && path.endsWith('.test.ts'))],
+    lightpanda: [...suites('e2e'), ...workflow('integration-tests', /^  lightpanda-/)],
+    chromium: [...suites('chromium'), ...workflow('integration-tests', /^  chromium-/), 'scripts/run-test-files.js'],
+    webkit: [...suites('webkit'), ...workflow('integration-tests', /^  webkit-/), 'scripts/run-test-files.js'],
+    acceptance: [...suites('acceptance'), ...workflow('integration-tests', /^  acceptance/)],
+    server_matrix: [...suites('server', 'sacs'), ...workflow('integration-tests', /^  server-/), 'integration-tests/run-server-tests.ts'],
+    search_scale: [...suites('search-gate'), ...workflow('integration-tests', /^  transcript-search-/)],
+    live_providers: [...suites('live'), ...workflow('integration-tests', /^  [\w-]+-live:/)],
+    rust_tests: workflow('rust-parity'), rust_lint: workflow('rust-lint'),
+    linux_dist: [...workflow('rust-dist'), ...workflow('build-exe', /^  build-exe:/)],
+    darwin_dist: workflow('build-exe', /^  darwin:/),
+    macos_smoke: workflow('rust-macos'), windows_smoke: [...workflow('rust-windows'), ...suites('windows')],
+  };
+  const exceptions = new Map([
+    ['web: README.md', 'sample filename in web tests'],
+    ['server_matrix: CLAUDE.md', 'workspace fixture in server tests'],
+    ['darwin_dist: THIRD_PARTY_NOTICES.txt', 'the packaged worker probe uses runCargo, not bundle notices'],
+    ['darwin_dist: contract/json.ts', 'the probe imports repoRoot without building the web cache'],
+    ['darwin_dist: contract/runtime-shell.ts', 'the probe imports repoRoot without building the web cache'],
+  ]);
+  const missing: string[] = [];
+  for (const check of CHECK_IDS) {
+    const reached = new Set(entries[check]);
+    for (const file of reached) {
+      if (exceptions.has(`${check}: ${file}`)) continue;
+      if (!plan(file).checks[check].run) missing.push(`${check}: ${file}`);
+      if (!/\.(?:[jt]s|svelte|sh)$/.test(file)) continue;
+      const source = readFileSync(join(root, file), 'utf8');
+      for (const [, ref] of source.matchAll(/['"`]([\w$./-]+)['"`]/g)) {
+        if (!ref.includes('/') && !files.has(ref)) continue;
+        const path = ref.startsWith('.') ? posix.join(posix.dirname(file), ref)
+          : ref.replace(/^\$lib\//, 'web/src/lib/').replace(/^\$app\//, 'web/src/test/app/')
+            .replace(/^\$shared\//, 'contract/').replace(/^\/?src\//, 'web/src/');
+        for (const candidate of [path, path.replace(/\.js$/, '.ts'), path + '.ts', path + '/index.ts']) {
+          if (files.has(candidate)) reached.add(candidate);
+        }
+      }
+    }
+  }
+  expect(missing).toEqual([]);
+});

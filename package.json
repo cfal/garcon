@@ -26,6 +26,7 @@
     "url": "https://github.com/cfal/garcon/issues"
   },
   "scripts": {
+    "ci:plan": "bun scripts/ci-plan.ts",
     "setup": "bun scripts/setup.js",
     "setup:integration": "bun install --cwd integration-tests --frozen-lockfile",
     "setup:tunnel": "bun scripts/setup-tunnel.js",
