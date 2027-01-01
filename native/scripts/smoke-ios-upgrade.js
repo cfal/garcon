@@ -20,9 +20,11 @@ async function exercise(directory, family, hasScenes, label, device, project) {
   let phase = 'Seed';
   let visits = 0;
   let screenshots = 0;
-  const restored = new Set();
+  const restored = [];
+  let written = 0;
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
+    idleTimeout: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === '/mount/screen') {
@@ -43,7 +45,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       const headers = new Headers({ 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
       if (phase === 'Seed') headers.set('Set-Cookie', 'upgrade=preserved; Path=/mount/; Max-Age=86400; HttpOnly');
       else if (!request.headers.get('cookie')?.includes('upgrade=preserved')) return new Response('Lost cookie', { status: 403 });
-      if (phase === 'Restored') restored.add(route);
+      if (phase === 'Restored') restored.push(route);
       return new Response(`<meta name="viewport" content="width=device-width"><body style="background:rgb(${routeColors[route].join(',')})">
         <script>
           if ('${phase}' === 'Seed') localStorage.setItem('upgrade', 'preserved');
@@ -69,6 +71,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       hostname: '127.0.0.1', port: 0,
       fetch(request) {
         if (new URL(request.url).pathname !== '/written/') return new Response(null, { status: 404 });
+        if (phase === 'Restored') written++;
         return new Response(`<meta name="viewport" content="width=device-width">
           <button onclick="window.__GARCON_NATIVE__.requestServerChooser()">${phase} written</button>`, {
           headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
@@ -95,8 +98,12 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
       }
       if (step === 'Upgraded') {
-        if (hasScenes && family === 'iPad') assert.ok(restored.has('two'));
-        else assert.deepEqual([...restored], ['one']);
+        assert.equal(written, 1, 'The added page must load exactly once');
+        if (hasScenes && family === 'iPad') {
+          assert.equal(restored.filter(route => route === 'two').length, 1, 'The restored page must load exactly once');
+        } else {
+          assert.deepEqual(restored, ['one'], 'The restored page must load exactly once');
+        }
       }
     }
   } finally {
@@ -138,7 +145,6 @@ if (import.meta.main) {
   await mkdir(artifacts, { recursive: true });
   const scratch = await mkdtemp('/var/tmp/garcon-upgrade-');
   try {
-    const catalog = JSON.parse(await simctl('list', '--json'));
     const project = resolve(scratch, 'launcher');
     await cp(resolve(root, 'tests/ios'), project, { recursive: true });
     await run(project, 'xcodegen', 'generate');
@@ -146,7 +152,7 @@ if (import.meta.main) {
       await run(scratch, 'ditto', '-x', '-k', zip, name);
       for (const family of ['iPhone', 'iPad']) {
         const label = `upgrade-${family}-${name}`;
-        await withSimulator(catalog, family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device, project));
+        await withSimulator(family, label, device => exercise(resolve(scratch, name), family, name === 'scenes', label, device, project));
       }
     }
   } finally {

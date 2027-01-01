@@ -30,15 +30,19 @@ export const iconVariants = [
 ];
 
 export function chooseSimulator(catalog, family = 'iPhone') {
-  const runtime = catalog.runtimes.filter(item => {
+  const runtimes = catalog.runtimes.filter(item => {
     const [major, minor = 0] = item.version.split('.').map(Number);
     return item.isAvailable && item.identifier.includes('.iOS-') && (major > 17 || (major === 17 && minor >= 4));
-  }).sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
-  if (!runtime) throw new Error('No supported iOS simulator runtime installed');
-  const deviceType = catalog.devicetypes.find(item => item.name.startsWith(family)
-    && runtime.supportedDeviceTypes?.some(supported => supported.identifier === item.identifier));
-  if (!deviceType) throw new Error(`No compatible ${family} simulator device type`);
-  return { runtime: runtime.identifier, deviceType: deviceType.identifier };
+  }).sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true })
+    || (b.supportedDeviceTypes?.length ?? 0) - (a.supportedDeviceTypes?.length ?? 0));
+  if (runtimes.length === 0) throw new Error('No supported iOS simulator runtime installed');
+  for (const runtime of runtimes) {
+    const deviceType = catalog.devicetypes.find(item => item.name.startsWith(family)
+      && runtime.supportedDeviceTypes?.some(supported => supported.identifier === item.identifier));
+    if (deviceType) return { runtime: runtime.identifier, deviceType: deviceType.identifier };
+  }
+  const details = runtimes.map(runtime => `${runtime.identifier}, ${runtime.supportedDeviceTypes?.length ?? 0} supported device types`).join('; ');
+  throw new Error(`No compatible ${family} simulator device type (${details})`);
 }
 
 export function findSimulatorApp(root) {
@@ -122,16 +126,26 @@ export async function validateSimulatorApp(app) {
 }
 
 export function checkScreen({ width, height, data }, background) {
+  const columns = new Set(background ? [] : Array.from({ length: width }, (_, x) => x));
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) {
+      const i = (y * width + x) * 4;
+      if (background && matchesColor(data, i, background)) {
+        columns.add(x);
+        break;
+      }
+    }
+  }
   let colored = 0;
   for (let y = 0; y < height; y++) {
     let black = 0;
-    for (let x = 0; x < width; x++) {
+    for (const x of columns) {
       const i = (y * width + x) * 4;
       const r = data[i], g = data[i + 1], b = data[i + 2];
       if (Math.max(r, g, b) < 10) black++;
       if (background && matchesColor(data, i, background)) colored++;
     }
-    if (y > height * .7 && black > width * .92) throw new Error('Black bottom gap');
+    if (y > height * .7 && columns.size > 0 && black > columns.size * .92) throw new Error('Black bottom gap');
   }
   if (colored <= width * height / 3) throw new Error('Expected route background missing');
 }

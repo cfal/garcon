@@ -104,6 +104,9 @@ export function deviceArchive() {
 export function deviceApp(directory: string) {
   const app = sole(directory, '.app');
   if (app !== resolve(directory, 'Garcon.app')) throw new VerificationError('Unexpected app');
+  if (!lstatSync(resolve(app, 'bridge.js'), { throwIfNoEntry: false })?.isFile()) {
+    throw new VerificationError('Missing native bridge');
+  }
   const executable = resolve(app, 'Garcon');
   const info = plist(resolve(app, 'Info.plist'));
   if (!/\/GameController\.framework\/GameController(?:\s|$)/.test(run('otool', '-L', executable))) {

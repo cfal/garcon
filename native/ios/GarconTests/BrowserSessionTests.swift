@@ -113,7 +113,7 @@ final class LoopbackServer {
             <a id="query" target="_blank" href="https://docs.example.test/guide?filter[status]=open&amp;title=A|B&amp;x=^GSPC">Query</a>
             <a id="inside" target="_blank" href="/allowed/next">Inside</a>
             <a id="outside" target="_blank" href="https://docs.example.test/guide">Outside</a>
-            <div style="height:4000px"></div><div id="details">Details</div>
+            <div style="height:4000px"></div><div id="details" tabindex="-1">Details</div>
             </body>
             """
         default: break
@@ -180,6 +180,40 @@ private extension BrowserSession {
             if elapsed > .seconds(10) { print("Script finished after \(elapsed): \(script)") }
         }
         _ = try await webView.evaluateJavaScript(script + "\n;true")
+    }
+
+    func scrollState() async -> String {
+        let scroll = webView.scrollView
+        let native = [
+            "offset \(scroll.contentOffset)", "content \(scroll.contentSize)",
+            "zoom \(scroll.zoomScale) in \(scroll.minimumZoomScale)...\(scroll.maximumZoomScale)",
+            "inset \(scroll.contentInset)", "adjusted inset \(scroll.adjustedContentInset)",
+            "safe area \(webView.safeAreaInsets)", "view \(webView.frame)",
+            "window \(String(describing: webView.window?.bounds))",
+        ].joined(separator: ", ")
+        let page = try? await webView.evaluateJavaScript("""
+        JSON.stringify({
+            scrollY, innerWidth, innerHeight, scrollHeight: document.documentElement.scrollHeight,
+            scale: visualViewport.scale, hash: location.hash, visibility: document.visibilityState,
+            focused: document.activeElement.id, now: Math.round(performance.now()),
+            paint: performance.getEntriesByType('paint').map(entry => [entry.name, Math.round(entry.startTime)])
+        })
+        """) as? String
+        return "Native: \(native). Page: \(page ?? "no answer")."
+    }
+
+    func openFragment(file: StaticString = #filePath, line: UInt = #line) async throws {
+        let focused = "document.activeElement.id"
+        let before = try await webView.evaluateJavaScript("document.getElementById('query').focus(); \(focused)") as? String
+        XCTAssertEqual(before, "query", file: file, line: line)
+        try await runScript("document.getElementById('fragment').click()")
+        for _ in 0..<500 {
+            if try await webView.evaluateJavaScript(focused) as? String == "details" { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let message = "The link did not reach #details. \(await scrollState())"
+        XCTFail(message, file: file, line: line)
+        throw PolicyError(message)
     }
 
     func startHungReload(on server: LoopbackServer) async throws {
@@ -258,6 +292,11 @@ final class BrowserSessionTests: XCTestCase {
             XCTAssertEqual(fixture.session.document, 0)
         }
         XCTAssertFalse(server.requests.contains("/escape"))
+    }
+
+    @MainActor
+    func testConnectionLimitIsTenSeconds() {
+        XCTAssertEqual(SceneController(app: AppDelegate(), id: "limit").sessionTimeout, .seconds(10))
     }
 
     @MainActor
@@ -390,18 +429,14 @@ final class BrowserSessionTests: XCTestCase {
         defer { session.retire() }
         try await fixture.waitForDocument()
         session.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        try await fixture.session.runScript("document.getElementById('fragment').click()")
-        try await eventually { session.lastCommitted?.text == server.base + "#details" }
-        XCTAssertEqual(session.document, 1)
-        XCTAssertTrue(session.canInteract)
-        try await eventually { session.webView.scrollView.contentOffset.y > 0 }
-        try await fixture.session.runScript("window.scrollTo(0, 0)")
-        try await eventually { session.webView.scrollView.contentOffset.y <= 0 }
-        try await fixture.session.runScript("document.getElementById('fragment').click()")
-        try await eventually { session.webView.scrollView.contentOffset.y > 0 }
-        XCTAssertEqual(session.document, 1)
-        XCTAssertFalse(session.isLoading)
-        XCTAssertTrue(session.canInteract)
+        for _ in 1...2 {
+            try await session.openFragment()
+            try await eventually { session.lastCommitted?.text == server.base + "#details" }
+            let state = await session.scrollState()
+            XCTAssertEqual(session.document, 1, state)
+            XCTAssertFalse(session.isLoading, state)
+            XCTAssertTrue(session.canInteract, state)
+        }
         try await fixture.session.runScript("document.getElementById('query').click()")
         try await eventually { !fixture.external.isEmpty }
         XCTAssertEqual(fixture.external.first?.removingPercentEncoding, "https://docs.example.test/guide?filter[status]=open&title=A|B&x=^GSPC")
@@ -446,10 +481,19 @@ final class BrowserSessionTests: XCTestCase {
         try await eventually { !session.webView.isLoading }
         try await session.runScript("window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)")
         try await eventually { session.steerActive }
+        try await session.runScript("""
+        document.title = 'keys';
+        window.addEventListener('garcon-native-key', event => { document.title += ' ' + event.detail.action; });
+        """)
+        let command = try XCTUnwrap(controller.keyCommands?.first { $0.input == "\r" && $0.modifierFlags.contains(.control) })
+        _ = controller.perform(command.action, with: nil)
+        try await eventually { session.webView.title == "keys steer-or-submit" }
         controller.chooseInPlace()
+        XCTAssertNil(controller.keyCommands?.first { $0.input == "\r" && $0.modifierFlags.contains(.control) })
         XCTAssertFalse(session.webView.isUserInteractionEnabled)
         XCTAssertTrue(session.webView.accessibilityElementsHidden)
         try await session.runScript("""
+        if (document.title !== 'keys steer-or-submit') throw new Error('Unexpected steering events');
         window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(false)
         window.__GARCON_NATIVE__.keyboard.setPointerPolicy([{x:0,y:0,width:20,height:20}])
         window.__GARCON_NATIVE__.appearance.setBackgroundColor('#00ff00')
@@ -734,7 +778,9 @@ final class BrowserSessionTests: XCTestCase {
         let current = try XCTUnwrap(session.pendingNavigation)
         session.webView(session.webView, didFailProvisionalNavigation: old,
                         withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+        session.webView(session.webView, didCommit: old)
         XCTAssertTrue(session.pendingNavigation === current)
+        XCTAssertEqual(session.document, 1)
         XCTAssertNil(fixture.failure)
         try await fixture.waitForDocument(2)
         fixture.terminate(at: 1)

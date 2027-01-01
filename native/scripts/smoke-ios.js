@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { bundleId, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
@@ -8,12 +9,11 @@ const app = findSimulatorApp(root);
 
 await validateSimulatorApp(app);
 await mkdir(artifacts, { recursive: true });
-const catalog = JSON.parse(await simctl('list', '--json'));
 const cwd = await mkdtemp(resolve(artifacts, 'launcher-'));
 try {
   await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
   await run(cwd, 'xcodegen', 'generate');
-  await withSimulators(catalog, async (device, family) => {
+  await withSimulators(async (device, family) => {
     await runSwiftTests(device, family);
     await simctl('uninstall', device, bundleId);
     await simctl('install', device, app);
@@ -76,6 +76,7 @@ async function exerciseLauncher(device, family) {
       isIPad: String(isIPad),
       stalledURL: `http://127.0.0.1:${stalled.port}/`,
     });
+    assert.equal(gatewayRequests, 2, 'Each connection to the failing server must ask it exactly once');
   } finally {
     gateway.stop(true);
     stalled.stop(true);

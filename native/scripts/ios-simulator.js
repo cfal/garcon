@@ -9,6 +9,10 @@ export const artifacts = resolve(process.env.GARCON_IOS_ARTIFACTS ?? resolve(imp
 const simctlTimeout = 15 * 60_000;
 const cleanupTimeout = 60_000;
 
+function remaining(deadline) {
+  return Math.max(1, deadline - Date.now());
+}
+
 export async function simctl(...args) {
   return simctlWithTimeout(simctlTimeout, ...args);
 }
@@ -42,10 +46,26 @@ async function warmUpWebKit(device) {
       return new Response('<script>fetch("/loaded")</script>', { headers: { 'Content-Type': 'text/html' } });
     },
   });
+  const deadline = started + 480_000;
   try {
-    await simctl('openurl', device, `http://127.0.0.1:${server.port}/`);
-    for (let second = 0; second < 480 && !loaded; second++) await Bun.sleep(1000);
-    assert.ok(loaded, 'Simulator WebKit did not load a page');
+    let openError;
+    const open = async () => {
+      try {
+        await simctlWithTimeout(Math.min(180_000, remaining(deadline)), 'openurl', device, `http://127.0.0.1:${server.port}/`);
+        openError = undefined;
+      } catch (error) {
+        openError = error;
+      }
+    };
+    let nextOpen = started;
+    while (!loaded && Date.now() < deadline) {
+      if (Date.now() >= nextOpen) {
+        await open();
+        nextOpen = Date.now() + 60_000;
+      }
+      if (!loaded) await Bun.sleep(1000);
+    }
+    assert.ok(loaded, `Simulator WebKit did not load a page${openError ? `: ${openError.message}` : ''}`);
   } finally {
     await simctlWithTimeout(cleanupTimeout, 'terminate', device, 'com.apple.mobilesafari').catch(() => {});
     console.log(`WebKit warm-up took ${Date.now() - started}ms`);
@@ -53,21 +73,39 @@ async function warmUpWebKit(device) {
   }
 }
 
-export async function withSimulator(catalog, family, label, exercise) {
+async function retire(device) {
+  await simctlWithTimeout(cleanupTimeout, 'shutdown', device).catch(() => {});
+  await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
+}
+
+export async function withSimulator(family, label, exercise) {
   await mkdir(artifacts, { recursive: true });
+  const catalog = JSON.parse(await simctl('list', '--json'));
   const { runtime, deviceType } = chooseSimulator(catalog, family);
-  const device = await simctl('create', label, deviceType, runtime);
+  let device = await simctl('create', label, deviceType, runtime);
   try {
-    await simctl('boot', device);
+    try {
+      await simctl('boot', device);
+    } catch (firstError) {
+      await retire(device);
+      device = null;
+      try {
+        device = await simctl('create', label, deviceType, runtime);
+        await simctl('boot', device);
+      } catch (secondError) {
+        throw new Error(`${firstError.message}; ${secondError.message}`);
+      }
+    }
     await simctl('bootstatus', device, '-b');
     await warmUpWebKit(device);
     await exercise(device);
   } catch (error) {
-    await simctlWithTimeout(cleanupTimeout, 'io', device, 'screenshot', resolve(artifacts, `${label}-failure.png`)).catch(() => {});
+    if (device) {
+      await simctlWithTimeout(cleanupTimeout, 'io', device, 'screenshot', resolve(artifacts, `${label}-failure.png`)).catch(() => {});
+    }
     throw error;
   } finally {
-    await simctlWithTimeout(cleanupTimeout, 'shutdown', device).catch(() => {});
-    await simctlWithTimeout(cleanupTimeout, 'delete', device).catch(() => {});
+    if (device) await retire(device);
   }
 }
 
@@ -81,11 +119,11 @@ export async function runSwiftTests(device, family) {
   requirePassedTests(result, `GarconTests ${family}`);
 }
 
-export async function withSimulators(catalog, exercise) {
+export async function withSimulators(exercise) {
   const failures = [];
   for (const family of ['iPhone', 'iPad']) {
     try {
-      await withSimulator(catalog, family, `ios-${family}`, device => exercise(device, family));
+      await withSimulator(family, `ios-${family}`, device => exercise(device, family));
     } catch (error) {
       failures.push(error);
       console.error(`${family}: ${error}`);
@@ -116,6 +154,5 @@ export async function runUITest(cwd, device, test, result, environment = {}) {
 }
 
 if (import.meta.main) {
-  const catalog = JSON.parse(await simctl('list', '--json'));
-  await withSimulators(catalog, runSwiftTests);
+  await withSimulators(runSwiftTests);
 }
