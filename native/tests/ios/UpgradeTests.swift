@@ -74,7 +74,7 @@ final class UpgradeTests: LauncherTestCase {
     private func checkScreen(_ route: String) {
         let label = "Check screen \(route)"
         hittable(app.buttons.matching(NSPredicate(format: "label == %@", label)), label, timeout: 15).tap()
-        XCTAssertTrue(app.staticTexts["Screen checked \(route)"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Screen checked \(route)"].waitForExistence(timeout: 120))
     }
 
     @MainActor

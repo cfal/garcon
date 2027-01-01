@@ -23,6 +23,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
   const restored = new Set();
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
+    idleTimeout: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === '/mount/screen') {
