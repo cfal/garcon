@@ -73,7 +73,7 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
-    private func expectRestoredPage(_ label: String) {
+    private func expectLoadedPage(_ label: String) {
         XCTAssertTrue(loads(button(label)))
         expectPage(label)
     }
@@ -87,7 +87,7 @@ final class UpgradeTests: LauncherTestCase {
         }
         let route = hasScenes && isIPad ? "two" : "one"
         let pageLabel = "Restored \(route)"
-        expectRestoredPage(pageLabel)
+        expectLoadedPage(pageLabel)
         checkScreen(route)
         hittable(button(pageLabel), pageLabel).tap()
         XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: patience))
@@ -96,7 +96,7 @@ final class UpgradeTests: LauncherTestCase {
         XCTAssertTrue(app.staticTexts["Screen checked \(route)"].exists)
         hittable(button(pageLabel), pageLabel).tap()
         addServer(writtenURL, named: "Swift saved")
-        expectPage("Restored written")
+        expectLoadedPage("Restored written")
         backgroundAndTerminate()
     }
 

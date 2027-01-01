@@ -21,6 +21,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
   let visits = 0;
   let screenshots = 0;
   const restored = [];
+  let written = 0;
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     idleTimeout: 0,
@@ -70,6 +71,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       hostname: '127.0.0.1', port: 0,
       fetch(request) {
         if (new URL(request.url).pathname !== '/written/') return new Response(null, { status: 404 });
+        if (phase === 'Restored') written++;
         return new Response(`<meta name="viewport" content="width=device-width">
           <button onclick="window.__GARCON_NATIVE__.requestServerChooser()">${phase} written</button>`, {
           headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
@@ -96,6 +98,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
       }
       if (step === 'Upgraded') {
+        assert.equal(written, 1, 'The added page must load exactly once');
         if (hasScenes && family === 'iPad') {
           assert.equal(restored.filter(route => route === 'two').length, 1, 'The restored page must load exactly once');
         } else {
