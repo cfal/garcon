@@ -16,6 +16,17 @@ async function readSceneRecords(device) {
   return JSON.parse(await readFile(file, 'utf8')).scenes ?? [];
 }
 
+export async function startOldApp(attempt, reachedServer, reinstall) {
+  try {
+    await attempt();
+  } catch (error) {
+    if (reachedServer()) throw error;
+    console.log(`::warning::The old app never reached the server, starting over once: ${error.message}`);
+    await reinstall();
+    await attempt();
+  }
+}
+
 async function exercise(directory, family, hasScenes, label, device, project) {
   let phase = 'Seed';
   let visits = 0;
@@ -90,13 +101,22 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       phase = step === 'Upgraded' ? 'Restored' : step;
       const identifier = execFileSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', resolve(app, 'Info.plist')], { encoding: 'utf8' }).trim();
       assert.equal(identifier, bundleId, app);
-      await simctl('install', device, app);
-      await runUITest(project, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'), {
+      const install = () => simctl('install', device, app);
+      const test = () => runUITest(project, device, 'UpgradeTests/test' + step, resolve(artifacts, label + '-' + step + '.xcresult'), {
         fixtureURL: `http://127.0.0.1:${server.port}/mount/`,
         writtenURL: `http://127.0.0.1:${writtenServer.port}/written/`,
         isIPad: String(family === 'iPad'),
         hasScenes: String(hasScenes),
       });
+      await install();
+      if (step === 'Seed') {
+        await startOldApp(test, () => visits > 0, async () => {
+          await simctl('uninstall', device, bundleId);
+          await install();
+        });
+      } else {
+        await test();
+      }
       if (hasScenes && family === 'iPad') {
         if (step === 'Seed') seedPair = checkSeedScenes(await readSceneRecords(device), oneUrl, twoUrl);
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
