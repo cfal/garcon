@@ -392,9 +392,9 @@ export const scenarios: readonly AcceptanceScenario[] = [
     ],
   },
   {
-    id: 'prompts-scripts',
-    title: 'Use a library prompt',
-    expectation: 'Start a chat with the default workflow guide and send a reusable prompt.',
+    id: 'snippets',
+    title: 'Use text and script snippets',
+    expectation: 'Enable the workflow script for new chats, then expand and send a text snippet by alias.',
     viewport: DESKTOP,
     gaps: [
       {
