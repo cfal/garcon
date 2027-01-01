@@ -103,7 +103,7 @@ class DenialTest {
         app.awaitJs("Array.isArray(window.denied) && window.denied.length === 3")
         val outcome = app.evaluate("window.denied.join(',')")
         assertTrue(outcome, app.evaluate("window.denied.every((result) => result !== 'granted')") == "true")
-        assertEquals(app.evaluate("window.denied[1]"), "\"NotAllowedError\"")
-        assertEquals(app.evaluate("window.denied[2]"), "\"code:1\"")
+        assertEquals("\"NotAllowedError\"", app.evaluate("window.denied[1]"))
+        assertEquals("\"code:1\"", app.evaluate("window.denied[2]"))
     }
 }

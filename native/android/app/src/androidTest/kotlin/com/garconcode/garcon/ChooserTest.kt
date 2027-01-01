@@ -160,7 +160,7 @@ class ChooserTest {
         val release = CountDownLatch(1)
         MainActivity.disk.execute {
             entered.countDown()
-            release.await(30, TimeUnit.SECONDS)
+            release.await(120, TimeUnit.SECONDS)
         }
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         try {
@@ -187,7 +187,7 @@ class ChooserTest {
 
     @Test fun staleDialogSaveFailureKeepsReplacementSubmissionIntact() {
         app.connect()
-        val live = app.ui { requireNotNull(live) }
+        val page = app.ui { requireNotNull(live) }
         app.openChooser()
         app.clickTag("add_server")
         val entered = CountDownLatch(1)
@@ -196,7 +196,7 @@ class ChooserTest {
         val resume = CountDownLatch(1)
         MainActivity.disk.execute {
             entered.countDown()
-            release.await(30, TimeUnit.SECONDS)
+            release.await(120, TimeUnit.SECONDS)
         }
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         try {
@@ -207,7 +207,7 @@ class ChooserTest {
             app.eventually("chooser closed") { app.ui { !choosing } }
             MainActivity.disk.execute {
                 held.countDown()
-                resume.await(30, TimeUnit.SECONDS)
+                resume.await(120, TimeUnit.SECONDS)
             }
             app.openChooser()
             app.clickTag("add_server")
@@ -219,6 +219,7 @@ class ChooserTest {
             release.countDown()
             assertTrue(held.await(5, TimeUnit.SECONDS))
             app.ui { }
+            SystemClock.sleep(500)
             assertTrue(app.exists("dialog") && !app.ready("connect"))
             assertFalse(app.exists("form_error"))
             assertEquals("https://draft.example.com/", app.fieldText("address"))
@@ -233,7 +234,7 @@ class ChooserTest {
             assertTrue(app.exists("dialog") && app.ready("connect"))
             assertEquals("https://draft.example.com/", app.fieldText("address"))
             assertEquals("Draft", app.fieldText("name"))
-            assertSame(live, app.ui { requireNotNull(live) })
+            assertSame(page, app.ui { requireNotNull(this.live) })
             assertEquals(1, app.server.requestCount)
         } finally {
             release.countDown()

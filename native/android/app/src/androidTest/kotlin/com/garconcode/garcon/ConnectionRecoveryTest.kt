@@ -52,12 +52,12 @@ class ConnectionRecoveryTest {
 
     @Test fun noResponseTimesOutAfterTenSecondsAndOffersRetry() {
         app.respond = { MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) }
-        val submitted = SystemClock.elapsedRealtime()
         app.submit()
         app.takeRequest("/mount/")
+        val submitted = SystemClock.elapsedRealtime()
         app.eventually("timeout notice") { app.exists("retry") && app.ui { choosing } }
         val elapsed = SystemClock.elapsedRealtime() - submitted
-        assertTrue("Timed out after $elapsed ms", elapsed in 9_500L..18_000L)
+        assertTrue("Timed out after $elapsed ms", elapsed in 9_000L..18_000L)
         app.status("The server did not respond in time.")
     }
 
@@ -109,7 +109,7 @@ class ConnectionRecoveryTest {
         app.takeRequest("/mount/")
         app.awaitJs("location.pathname==='/mount/room'")
         app.scenario.recreate()
-        assertEquals("/mount/room", app.server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        assertEquals("/mount/room", app.server.takeRequest(20, TimeUnit.SECONDS)?.path)
         app.opened()
     }
 

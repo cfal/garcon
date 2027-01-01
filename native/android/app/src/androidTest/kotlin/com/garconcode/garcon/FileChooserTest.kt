@@ -38,7 +38,7 @@ class FileChooserTest {
                     if (missing) "missing.Picker" else StubPicker::class.java.name)
                 intent.putExtra("cancel", cancel)
                 intent.putExtra("hold", hold)
-                val items = outcome ?: if (multiple) files.toList() else listOf(files[choice])
+                val items = outcome ?: if (multiple) files.take(2) else listOf(files[choice])
                 val clip = ClipData.newRawUri("one", items.first())
                 items.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
                 intent.clipData = clip
@@ -55,7 +55,7 @@ class FileChooserTest {
         val monitor = Monitor(files)
         app.instrumentation.addMonitor(monitor)
         try {
-            for (index in 1..2) {
+            for (index in 1..3) {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, "garcon-picker-$index.txt")
                     put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
@@ -123,6 +123,7 @@ class FileChooserTest {
 
     private fun startHeldPicker(monitor: Monitor) {
         monitor.hold = true
+        monitor.choice = 2
         app.tapPage()
         awaitHeldPicker(monitor)
     }
@@ -138,10 +139,12 @@ class FileChooserTest {
         monitor.choice = 0
         app.tapPage()
         uploaded(1)
+        assertEquals(3, monitor.opened)
     }
 
-    private fun fileChooserParams(accept: Array<String> = emptyArray<String>()) = object : FileChooserParams() {
-        override fun getMode() = MODE_OPEN
+    private fun fileChooserParams(accept: Array<String> = emptyArray<String>(),
+        mode: Int = FileChooserParams.MODE_OPEN) = object : FileChooserParams() {
+        override fun getMode() = mode
         override fun getAcceptTypes() = accept
         override fun isCaptureEnabled() = false
         override fun getTitle(): CharSequence? = null
@@ -199,16 +202,19 @@ class FileChooserTest {
     @Test fun malformedPickerResultsAnswerNullOnceAndKeepTheNextPick() = picker { monitor ->
         val answers = CopyOnWriteArrayList<Array<Uri>?>()
         val outside = Uri.parse("https://example.test/garcon-picker.txt")
-        val malformed = listOf(listOf(outside), listOf(monitor.files.first(), outside), monitor.files.toList())
-        val filtered = fileChooserParams(arrayOf(".pdf", "image/*"))
-        malformed.forEachIndexed { index, uris ->
+        val malformed = listOf(listOf(outside) to FileChooserParams.MODE_OPEN,
+            listOf(monitor.files.first(), outside) to FileChooserParams.MODE_OPEN_MULTIPLE,
+            monitor.files.take(2) to FileChooserParams.MODE_OPEN)
+        malformed.forEachIndexed { index, (uris, mode) ->
             monitor.outcome = uris
-            directPick(answers, filtered)
+            directPick(answers, fileChooserParams(arrayOf(".pdf", "image/*"), mode))
             app.eventually("null answer $index") { answers.size == index + 1 }
             assertNull(answers.last())
         }
-        val filteredLaunch = Launched(Intent.ACTION_GET_CONTENT, true, "*/*", listOf("application/pdf", "image/*"), false)
-        assertEquals(List(3) { filteredLaunch }, monitor.launched.toList())
+        val filtered = listOf("application/pdf", "image/*")
+        assertEquals(listOf(false, true, false).map { multiple ->
+            Launched(Intent.ACTION_GET_CONTENT, true, "*/*", filtered, multiple)
+        }, monitor.launched.toList())
         monitor.outcome = null
         directPick(answers, fileChooserParams(arrayOf("text/plain")))
         app.eventually("next pick") { answers.size == malformed.size + 1 }
