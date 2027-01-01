@@ -562,10 +562,11 @@ jobs:
       LIGHTPANDA_DISABLE_CORE_DUMP: "1"
 
     steps:
-      - name: Require successful Rust build
+      - name: Require successful Rust and web builds
         env:
           BUILD_RESULT: ${{ needs.build-rust.result }}
-        run: test "$BUILD_RESULT" = success
+          WEB_RESULT: ${{ needs.build-web.result }}
+        run: test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
 
       - name: Check out repository
         uses: actions/checkout@v4
@@ -769,9 +770,16 @@ jobs:
   webkit-e2e:
     name: WebKit E2E
     needs: [build-rust, build-web]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Require successful Rust and web builds
+        env:
+          BUILD_RESULT: ${{ needs.build-rust.result }}
+          WEB_RESULT: ${{ needs.build-web.result }}
+        run: test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@v4
 

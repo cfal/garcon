@@ -269,6 +269,9 @@ test.each([
   ['server-integration', 'Server protocol integration', 'server-integration-lane', 'LANES_RESULT'],
   ['chromium-e2e', 'Chromium E2E', 'chromium-e2e-shard', 'SHARDS_RESULT'],
 ])('%s stops on workflow cancellation and rejects every non-success matrix result', (id, name, needs, variable) => {
+  const matrix = workflow.jobs[needs];
+  expect(matrix.if).toBeUndefined();
+  expect(matrix.steps[0].uses).toBe('actions/checkout@v4');
   const gate = workflow.jobs[id];
   expect(gate.name).toBe(name);
   expect(gate.needs).toBe(needs);
@@ -540,7 +543,7 @@ test('WebKit smoke runs independently with bounded setup, tests and diagnostics'
   expect(webkit.name).toBe('WebKit E2E');
   expect(webkit['runs-on']).toBe('ubuntu-latest');
   expect(webkit['continue-on-error']).toBeUndefined();
-  expect(webkit.if).toBeUndefined();
+  expect(webkit.if).toBe('${{ !cancelled() }}');
   const install = webkit.steps.find(step => step.name === 'Install WebKit');
   expect(install.run).toBe('bash scripts/install-playwright-browser.sh webkit');
   expect(install['working-directory']).toBeUndefined();
@@ -758,3 +761,25 @@ test('the binary cache covers Rust sources and their compile-time includes', () 
   }
   expect(external.has('THIRD_PARTY_NOTICES.txt')).toBe(true);
 });
+
+test.each(['lightpanda-e2e', 'webkit-e2e', 'transcript-search-scale-gate'])(
+  '%s rejects every unsuccessful prerequisite before checkout', id => {
+    const job = workflow.jobs[id];
+    expect(job.if).toBe('${{ !cancelled() }}');
+    expect(job['continue-on-error']).toBeUndefined();
+    const first = job.steps[0];
+    expect(first.if).toBeUndefined();
+    expect(first['continue-on-error']).toBeUndefined();
+    const builds = { BUILD_RESULT: '${{ needs.build-rust.result }}' };
+    if (browserJobs.includes(id)) builds.WEB_RESULT = '${{ needs.build-web.result }}';
+    expect(first.env).toEqual(builds);
+    for (const variable of Object.keys(builds)) {
+      for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
+        const result = Bun.spawnSync(['bash', '-e', '-c', first.run], {
+          env: { ...process.env, BUILD_RESULT: 'success', WEB_RESULT: 'success', [variable]: outcome },
+        });
+        expect(result.exitCode, variable + ': ' + outcome).toBe(outcome === 'success' ? 0 : 1);
+      }
+    }
+  },
+);
