@@ -203,15 +203,37 @@ private extension BrowserSession {
     }
 
     func openFragment(file: StaticString = #filePath, line: UInt = #line) async throws {
-        let focused = "document.activeElement.id"
-        let before = try await webView.evaluateJavaScript("document.getElementById('query').focus(); \(focused)") as? String
-        XCTAssertEqual(before, "query", file: file, line: line)
+        webView.scrollView.setContentOffset(CGPoint(x: 0, y: -webView.scrollView.adjustedContentInset.top), animated: false)
+        let above = try await webView.evaluateJavaScript("""
+        (() => {
+            window.scrollTo(0, 0);
+            document.getElementById('query').focus();
+            const rect = document.getElementById('details').getBoundingClientRect();
+            const viewport = window.visualViewport;
+            return document.activeElement.id === 'query'
+                && rect.top >= viewport.offsetTop + viewport.height;
+        })()
+        """) as? Bool
+        guard above == true else {
+            let message = "#details was not below the visible area before click. \(await scrollState())"
+            XCTFail(message, file: file, line: line)
+            throw PolicyError(message)
+        }
         try await runScript("document.getElementById('fragment').click()")
+        let visible = """
+        (() => {
+            const rect = document.getElementById('details').getBoundingClientRect();
+            const viewport = window.visualViewport;
+            return document.activeElement.id === 'details'
+                && rect.bottom > viewport.offsetTop && rect.top < viewport.offsetTop + viewport.height
+                && rect.right > viewport.offsetLeft && rect.left < viewport.offsetLeft + viewport.width;
+        })()
+        """
         for _ in 0..<500 {
-            if try await webView.evaluateJavaScript(focused) as? String == "details" { return }
+            if try await webView.evaluateJavaScript(visible) as? Bool == true { return }
             try await Task.sleep(for: .milliseconds(50))
         }
-        let message = "The link did not reach #details. \(await scrollState())"
+        let message = "The link did not focus and reveal #details. \(await scrollState())"
         XCTFail(message, file: file, line: line)
         throw PolicyError(message)
     }
