@@ -308,6 +308,10 @@ describe('Docker contract', () => {
     const verify = workflow.jobs.verify_pr;
     expect(verify['timeout-minutes']).toBe(60);
     expect(verify.if).toBe("github.event_name == 'pull_request'");
+    expect(verify.concurrency).toEqual({
+      group: 'docker-verify-${{ github.event.pull_request.number }}',
+      'cancel-in-progress': true,
+    });
     expect(verify.permissions).toEqual({ contents: 'read' });
     const build = verify.steps.find(step => step.name === 'Build candidate image');
     expect(build.with.load).toBe(true);

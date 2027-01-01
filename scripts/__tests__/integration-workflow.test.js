@@ -790,3 +790,11 @@ test.each(['lightpanda-e2e', 'webkit-e2e', 'transcript-search-scale-gate'])(
     }
   },
 );
+
+test.each(['code-health', 'docs'])('%s cancels only superseded runs of the same PR', name => {
+  const file = resolve(root, `.github/workflows/${name}.yml`);
+  expect(Bun.YAML.parse(readFileSync(file, 'utf8')).concurrency).toEqual({
+    group: "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+    'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+  });
+});
