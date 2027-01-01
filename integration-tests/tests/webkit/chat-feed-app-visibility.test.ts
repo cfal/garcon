@@ -14,11 +14,8 @@ declare global {
     feed: {
       controller: ConversationFeedVirtualController;
       viewport: HTMLDivElement;
-      root: HTMLDivElement;
-      setPinned(value: boolean): void;
       update(): Promise<void>;
       append(more: number[]): Promise<void>;
-      total(): number;
     };
   }
 }
@@ -116,8 +113,11 @@ async function runAppSwitch(page: Page, height: number, away: number, update: bo
     for (let hop = 0; hop < 200; hop += 1) await Promise.resolve();
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    const firstFrame = { pageHole: holes(view.scrollTop), userHole: holes(native) };
     await wait(500);
     return {
+      firstFrame,
       drift: Math.round(native - view.scrollTop),
       distanceFromEnd: view.scrollHeight - view.clientHeight - view.scrollTop,
       pageHole: holes(view.scrollTop),
@@ -130,7 +130,9 @@ async function runAppSwitch(page: Page, height: number, away: number, update: bo
 test('WebKit restores a pinned feed after the app-switch height excursion', async () => {
   await withFeedPage(async page => {
     const result = await runAppSwitch(page, 800, 1142, false);
-    expect(result).toMatchObject({ drift: 0, pageHole: 0, userHole: 0, focusPreserved: true });
+    expect(result).toMatchObject({
+      firstFrame: { pageHole: 0, userHole: 0 }, drift: 0, pageHole: 0, userHole: 0, focusPreserved: true,
+    });
     expect(result.distanceFromEnd).toBeLessThanOrEqual(1);
 
     const distanceFromEnd = await page.evaluate(async () => {
@@ -151,7 +153,9 @@ test('WebKit restores a pinned feed after the app-switch height excursion', asyn
 test('WebKit refreshes a height-neutral update made at the shorter hidden height', async () => {
   await withFeedPage(async page => {
     const result = await runAppSwitch(page, 1150, 808, true);
-    expect(result).toMatchObject({ drift: 0, pageHole: 0, userHole: 0, focusPreserved: true });
+    expect(result).toMatchObject({
+      firstFrame: { pageHole: 0, userHole: 0 }, drift: 0, pageHole: 0, userHole: 0, focusPreserved: true,
+    });
     expect(result.distanceFromEnd).toBeLessThanOrEqual(1);
   });
 }, 60_000);

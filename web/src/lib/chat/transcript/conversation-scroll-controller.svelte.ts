@@ -355,6 +355,7 @@ export class ConversationScrollController {
 		if (!node || !this.#isViewportVisible || node.clientHeight <= 0) return;
 		this.#nativeScrollSettlement.noteScroll();
 		const viewport = this.deps.getViewport();
+		if (viewport && !viewport.isReady()) return;
 		const position = viewport?.viewportPosition() ?? null;
 		if (viewport?.ownsScrollPosition()) {
 			const ownedDirection = inferConversationScrollDirection(

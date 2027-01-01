@@ -34,7 +34,7 @@
         transcriptStartIndex: 0, transcriptEndIndex: items.length,
       },
       geometry: {
-        surfaceIdentity: 'surface', geometryRevision: revision, keys, estimates: keys.map(() => 96),
+        surfaceIdentity: 'surface', geometryRevision: revision, keys, estimates: sizes,
         measurementReset: 'none', mutationKinds: new Set(), endBehavior: 'restore-if-pinned',
       },
       projectedDataRevision: revision,
@@ -69,12 +69,11 @@
     });
     observer.observe(viewportElement!);
     onReady({
-      controller, viewport: viewportElement, root: virtualRoot,
-      setPinned(value: boolean) { pinned = value; },
+      controller, viewport: viewportElement,
       async update() { revision += 1; await tick(); },
       async append(more: number[]) { sizes = [...sizes, ...more]; revision += 1; await tick(); },
-      total: () => sizes.length,
     });
+    return () => observer.disconnect();
   });
   onDestroy(() => { controller.destroy(); retention.clear(); });
 </script>

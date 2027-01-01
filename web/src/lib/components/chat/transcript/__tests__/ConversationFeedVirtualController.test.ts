@@ -946,11 +946,10 @@ describe('ConversationFeedVirtualController', () => {
 		await exposure.replaceSurface();
 		expect(exposure.controller.isReady()).toBe(false);
 		publishDocumentVisibility('visible');
-		await exposure.replaceSurface();
 		await settleController();
 
 		expect(exposure.controller.isReady()).toBe(true);
-		expect(exposure.controller.snapshot.positions.itemAt(0)?.key).toContain('surface-1');
+		expect(exposure.controller.snapshot.positions.itemAt(0)?.key).toContain('surface-2');
 	});
 
 	it('keeps overlapping app and panel hides suspended until both become visible', async () => {
@@ -1014,6 +1013,36 @@ describe('ConversationFeedVirtualController', () => {
 		expect(measured).toHaveLength(mountedBeforeHide);
 		expect(measured.length).toBeLessThan(100);
 		expect(exposure.controller.snapshot.positions.itemAt(1_999)?.size).toBe(80);
+	});
+
+	it.each(['requested while the app is hidden', 'in flight when the app hides'])('completes a target scroll %s', async timing => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const { exposure } = await renderController({ initialPinned: false });
+		const { node } = observeReadingTarget(exposure, 3);
+		const requestedHidden = timing.startsWith('requested');
+
+		if (requestedHidden) publishDocumentVisibility('hidden');
+		const seek = exposure.controller.scrollToTarget({ kind: 'row', id: 'row-3' }, { viewportOffset: 6.5 });
+		if (!requestedHidden) publishDocumentVisibility('hidden');
+		publishDocumentVisibility('visible');
+
+		expect(await seek).toBe('completed');
+		expect(node.getBoundingClientRect().top).toBe(6.5);
+	});
+
+	it('starts suspended when created while the app is hidden', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		publishDocumentVisibility('hidden');
+		const { exposure } = await renderController();
+		expect(exposure.controller.isReady()).toBe(false);
+
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(exposure.controller.isReady()).toBe(true);
+		expect(exposure.controller.isAtEnd()).toBe(true);
 	});
 
 	it('does not suspend for document visibility outside iOS WebKit', async () => {

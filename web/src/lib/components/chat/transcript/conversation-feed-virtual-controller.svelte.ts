@@ -1,5 +1,6 @@
 import { ConversationFeedMeasurement } from './conversation-feed-measurement.js';
-import { untrack } from 'svelte';
+import { flushSync, untrack } from 'svelte';
+import { on } from 'svelte/events';
 import { isIosWebKit } from '$lib/layout/apple-touch-webkit.js';
 import { observeDisplayMetrics } from '$lib/theme/display-scale.js';
 import { observeTypographyChanges } from '$lib/theme/typography.js';
@@ -110,7 +111,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	};
 	#configuredVisible: boolean;
 	#configuredPinned: boolean;
-	#documentHidden = false;
+	#documentHidden = $state(false);
 	#appliedDataRevision: number;
 	#layoutMutationToken = 0;
 	#targetToken = 0;
@@ -185,16 +186,10 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		$effect(() => this.#publishVisibility(this.#surfaceVisible()));
 		$effect(() => {
 			if (!isIosWebKit()) return;
-			const handleVisibilityChange = () => {
-				const hidden = document.visibilityState === 'hidden';
-				if (hidden === this.#documentHidden) return;
-				this.#documentHidden = hidden;
-				if (!this.options.visible || this.#destroyed) return;
-				if (hidden) this.prepareForHide();
-				else void this.restoreHiddenReadingPosition();
-			};
-			document.addEventListener('visibilitychange', handleVisibilityChange);
-			return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+			return on(document, 'visibilitychange', () => {
+				const suspend = document.visibilityState === 'hidden' && this.#activeTargetScrolls === 0;
+				flushSync(() => { this.#documentHidden = suspend; });
+			});
 		});
 		$effect(() => {
 			let previous: { uiScale: number; densityScale: number } | undefined;
@@ -597,7 +592,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		target: ConversationViewportTarget,
 		options: { align?: 'center' | 'start' | 'end'; viewportOffset?: number } = {},
 	): Promise<ConversationViewportTargetResult> {
-		if (this.#destroyed || !this.#surfaceVisible()) return 'not-ready';
+		if (this.#destroyed || !this.options.visible) return 'not-ready';
 		this.#endRestoreEpoch += 1;
 		this.#activeTargetScrolls += 1;
 		const token = ++this.#targetToken;
@@ -606,7 +601,7 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 				if (this.isReady()) break;
 				await nextConversationLayoutFrame();
 				if (token !== this.#targetToken) return 'cancelled';
-				if (this.#destroyed || !this.#surfaceVisible()) return 'not-ready';
+				if (this.#destroyed || !this.options.visible) return 'not-ready';
 			}
 			if (!this.isReady()) return 'not-ready';
 			this.cancelPendingLayoutMutation();

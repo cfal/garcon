@@ -4,7 +4,7 @@ import Host from './Host.svelte';
 
 const shell = document.createElement('div');
 document.body.style.margin = '0';
-shell.style.height = `${Number(new URLSearchParams(location.search).get('height') ?? 800)}px`;
+shell.style.height = '800px';
 document.body.append(shell);
 const heights = Array.from({ length: 90 }, (_, index) => {
   const noise = (index * 7919) % 97 / 97;
