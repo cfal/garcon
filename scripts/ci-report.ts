@@ -20,6 +20,7 @@ interface TimingTriple { totalMs: number; waitMs: number; runMs: number }
 export interface SampleStats { n: number; medianMs: number | null; p90Ms: number | null }
 
 const FAILURE_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
+const ACCEPTED_CONCLUSIONS = new Set(['success', 'skipped', 'neutral']);
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const defined = <T>(values: readonly (T | null | undefined)[]): T[] => values.filter((v): v is T => v != null);
 const roundMinutes = (ms: number): number => Math.round((ms / 60_000) * 100) / 100;
@@ -84,7 +85,11 @@ function normalizeJobs(run: RawRun, rawJobs: readonly RawJob[]): Job[] {
       created: timeMs(raw.created_at), started: timeMs(raw.started_at), end: timeMs(raw.completed_at),
       assigned: (typeof raw.runner_id === 'number' && raw.runner_id > 0) || name.length > 0 || (Array.isArray(raw.steps) && raw.steps.length > 0),
     };
-  });
+  }).filter(job => !isCarriedOver(job));
+}
+
+function isCarriedOver(job: Job): boolean {
+  return job.attempt > 1 && job.created !== null && job.end !== null && job.end < job.created;
 }
 
 function chainTiming(jobs: readonly Job[], last: Job, triggerMs: number, endMs: number, now: number): TimingTriple {
@@ -111,12 +116,12 @@ function chainTiming(jobs: readonly Job[], last: Job, triggerMs: number, endMs: 
 
 function viewSummary(jobs: readonly Job[], requiredNames: readonly string[], triggerMs: number | null, now: number) {
   const required = defined(requiredNames.map(context =>
-    jobs.filter(j => j.name === context && j.conclusion !== 'skipped')
+    jobs.filter(j => j.name === context)
       .sort((a, b) => (b.attempt - a.attempt) || ((b.created ?? 0) - (a.created ?? 0)) || (b.id - a.id))[0]));
   const allPresent = required.length === requiredNames.length && requiredNames.length > 0;
-  const succeeded = allPresent && required.every(j => j.conclusion === 'success');
+  const succeeded = allPresent && required.every(j => j.conclusion !== null && ACCEPTED_CONCLUSIONS.has(j.conclusion));
   const completed = allPresent && required.every(j => j.status === 'completed' && j.end !== null);
-  const lastRequired = [...required].sort((a, b) => ((b.end ?? 0) - (a.end ?? 0)) || (b.id - a.id))[0];
+  const lastRequired = required.filter(j => j.conclusion !== 'skipped').sort((a, b) => ((b.end ?? 0) - (a.end ?? 0)) || (b.id - a.id))[0];
   const timing = (ok: boolean): TimingTriple | null =>
     ok && lastRequired?.end != null && triggerMs !== null ? chainTiming(jobs, lastRequired, triggerMs, lastRequired.end, now) : null;
   const lastJob = jobs.filter(j => j.status === 'completed' && j.conclusion !== 'skipped' && j.end !== null)

@@ -5,6 +5,7 @@ Run these commands from the repository root after installing dependencies with `
 - `bun run ci:plan` explains the selected checks, omissions, scenarios and reproduction commands. Use `--json` for machine-readable output.
 - `bun run ci:fast` checks the touched areas and stops at the first failure. It limits direct web linting to 100 files, Rust checks to two changed crates and focused tests to six files. It prints omissions. Workspace manifests can require a wider check.
 - `bun run ci:affected` runs the server checks, review gates and selected local commands. Browser checks share one production build. The command lists macOS, Windows and live-provider work left to CI. Linux distribution and lint checks need the corresponding toolchains.
+- `bun run ci:report` shows where the last 50 pull request revisions spent their time: waiting for runners, running, retries and the checks that finished last.
 
 By default the comparison starts at the merge base with `origin/main` and includes staged, unstaged and non-ignored untracked files. Pass `--base A --head B` to select paths from the merge base of A and B through B. Tests run on the current checkout. Review gates inspect commits. Use `--full` with `ci:plan` or `ci:affected` to select everything.
 

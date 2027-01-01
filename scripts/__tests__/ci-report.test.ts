@@ -141,11 +141,32 @@ test('retries are attributed to their attempt and successful first attempts stay
   expect(report.runnerMinutes).toMatchObject({ firstAttemptTotal: 0.83, allAttemptsTotal: 1.67, retryTotal: 0.83 });
 });
 
-test('skipped required checks do not satisfy success and median/p90 report sample sizes', () => {
-  const jobs = [job(1, 'req-a', 0, 20, { id: 1 }), job(1, 'req-b', null, 5, { id: 2, assigned: false, status: 'completed', conclusion: 'skipped' })];
-  const report = build([run(1, 1, 'sha-skip')], { 1: jobs });
-  expect(report.revisions[0]!.allAttempts.succeeded).toBe(false);
-  expect(report.timing.allAttemptsSuccess.total).toEqual({ n: 0, medianMs: null, p90Ms: null });
+test('a required check skipped by the plan satisfies the ruleset without setting the finish time', () => {
+  const skipped = job(1, 'req-b', null, 90, { id: 2, assigned: false, status: 'completed', conclusion: 'skipped' });
+  const report = build([run(1, 1, 'sha-skip')], { 1: [job(1, 'req-a', 0, 20, { id: 1 }), skipped] });
+  expect(report.revisions[0]!.allAttempts).toMatchObject({ succeeded: true, lastRequiredJob: { job: 'req-a' } });
+  expect(report.timing.successfulFirstAttempts.total).toEqual({ n: 1, medianMs: 20_000, p90Ms: 20_000 });
+  expect(build([run(1, 1, 'sha-missing')], { 1: [job(1, 'req-a', 0, 20)] }).revisions[0]!.allAttempts.succeeded).toBe(false);
+  expect(build([run(1, 1, 'sha-all-skipped')], { 1: [skipped, { ...skipped, id: 3, name: 'req-a' }] }).timing.allAttemptsSuccess.total.n).toBe(0);
+});
+
+test('jobs that a partial rerun lists again count once', () => {
+  const r = run(8, 31, 'sha-partial', 0, { run_attempt: 2 });
+  const first = [
+    job(8, 'req-a', 0, 60, { id: 81, createdSec: 0 }),
+    job(8, 'req-b', 0, 30, { id: 82, conclusion: 'failure', createdSec: 0 }),
+  ];
+  const listedAgain = { ...first[0]!, id: 83, run_attempt: 2, created_at: at(200) };
+  const report = build([r], { 8: [...first, listedAgain, job(8, 'req-b', 210, 240, { id: 84, attempt: 2, createdSec: 200 })] });
+  expect(report.revisions[0]!.allAttempts.succeeded).toBe(true);
+  expect(report.retries.byAttempt).toEqual([
+    { attempt: 1, jobAttempts: 2, runnerMinutes: 1.5 },
+    { attempt: 2, jobAttempts: 1, runnerMinutes: 0.5 },
+  ]);
+  expect(report.runnerMinutes.byJob.find(j => j.job === 'req-a')).toMatchObject({ firstAttemptMinutes: 1, allAttemptsMinutes: 1 });
+});
+
+test('median and p90 report sample sizes', () => {
   expect(summarizeSamples([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])).toEqual({ n: 10, medianMs: 5, p90Ms: 9 });
   expect(summarizeSamples([])).toEqual({ n: 0, medianMs: null, p90Ms: null });
   expect(summarizeSamples([5, null, NaN])).toEqual({ n: 1, medianMs: 5, p90Ms: 5 });
