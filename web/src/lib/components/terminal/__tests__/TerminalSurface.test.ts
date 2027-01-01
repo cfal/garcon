@@ -69,6 +69,20 @@ describe('TerminalSurface', () => {
 		expect(picker.hasAttribute('title')).toBe(false);
 	});
 
+	it('disables paste until the terminal session is attached', async () => {
+		const view = render(TerminalSurfaceTestHost, {
+			host: 'mobile',
+			attachmentState: 'connecting',
+		});
+		await screen.findByRole('button', { name: 'Ctrl' });
+		const paste = () =>
+			screen.getByRole('button', { name: 'Paste into terminal' }) as HTMLButtonElement;
+
+		expect(paste().disabled).toBe(true);
+		await view.rerender({ host: 'mobile', attachmentState: 'attached' });
+		expect(paste().disabled).toBe(false);
+	});
+
 	it('shows input helpers on a coarse-pointer desktop', async () => {
 		const originalMatchMedia = window.matchMedia;
 		Object.defineProperty(window, 'matchMedia', {

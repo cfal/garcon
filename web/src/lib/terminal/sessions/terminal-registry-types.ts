@@ -52,6 +52,12 @@ export interface TerminalClientSession {
 	replayTruncatedAt: number | null;
 }
 
+export function canPasteTerminalSession(
+	session: Pick<TerminalClientSession, 'attachmentState'> | null | undefined,
+): boolean {
+	return session?.attachmentState === 'attached';
+}
+
 export interface TerminalExecutorInventory {
 	status: 'loading' | 'ready' | 'failed';
 	runtimeId?: string;

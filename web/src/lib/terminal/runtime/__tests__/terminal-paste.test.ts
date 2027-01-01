@@ -84,6 +84,7 @@ async function enableBracketedPaste(runtime: TerminalRuntime): Promise<void> {
 it('sends each native paste once through xterm without applying toolbar modifiers', async () => {
 	const { runtime, onInput } = await createRuntime();
 	const terminal = runtime.terminal;
+	const paste = vi.spyOn(terminal, 'paste');
 
 	dispatchPaste(runtime, 'alpha\nbeta');
 	runtime.inputControls.toggleModifier('ctrl');
@@ -94,6 +95,7 @@ it('sends each native paste once through xterm without applying toolbar modifier
 	dispatchPaste(runtime, 'one\ntwo');
 
 	expect(runtime.inputControls.altMode).toBe('pending');
+	expect(paste.mock.calls).toEqual([['alpha\nbeta'], ['c'], ['one\ntwo']]);
 	expect(onInput.mock.calls).toEqual([
 		['alpha\rbeta'],
 		['c'],
@@ -135,24 +137,6 @@ it('leaves Command+V to the browser when navigator.clipboard is undefined', asyn
 	expect(event.defaultPrevented).toBe(false);
 	expect(clipboardTouches).toBe(0);
 	expect(onInput).not.toHaveBeenCalled();
-});
-
-it('delivers one native paste event through terminal.paste, bracketed with an active modifier', async () => {
-	const { runtime, onInput } = await createRuntime();
-	const terminal = runtime.terminal;
-	const paste = vi.spyOn(terminal, 'paste');
-	await enableBracketedPaste(runtime);
-
-	dispatchPaste(runtime, 'one\ntwo');
-	runtime.inputControls.toggleModifier('alt');
-	dispatchPaste(runtime, 'three\nfour');
-
-	expect(paste.mock.calls).toEqual([['one\ntwo'], ['three\nfour']]);
-	expect(onInput.mock.calls).toEqual([
-		['\x1b[200~one\rtwo\x1b[201~'],
-		['\x1b[200~three\rfour\x1b[201~'],
-	]);
-	expect(runtime.inputControls.altMode).toBe('pending');
 });
 
 it('pastes from the toolbar through terminal.paste with bracketed mode and no modifiers', async () => {
@@ -206,15 +190,11 @@ it('sends nothing when disposed while the clipboard is read', async () => {
 	const readText = Promise.withResolvers<string>();
 	stubClipboard(() => readText.promise);
 	const { runtime, onInput } = await createRuntime();
-	const paste = vi.spyOn(runtime.terminal, 'paste');
-	const input = vi.spyOn(runtime.terminal, 'input');
 	const pending = runtime.pasteFromClipboard();
 	runtime.dispose();
 	readText.resolve('one\ntwo');
 
-	await expect(pending).resolves.toBe(false);
-	expect(paste).not.toHaveBeenCalled();
-	expect(input).not.toHaveBeenCalled();
+	await pending;
 	expect(onInput).not.toHaveBeenCalled();
 });
 

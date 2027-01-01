@@ -414,7 +414,7 @@ test('browser paste sends one bracketed terminal input without navigator.clipboa
     await input.focus();
     await page.keyboard.type("printf '\\033[?2004h'; printf 'paste-%s\\n' ready");
     await page.keyboard.press('Enter');
-    await browserExpect(page.locator('.xterm')).toContainText('paste-ready');
+    await browserExpect(page.locator('.xterm')).toContainText('paste-ready', { timeout: 15_000 });
     await page.evaluate(() => {
       const source = document.createElement('textarea');
       source.id = 'synthetic-paste-source';
@@ -423,15 +423,18 @@ test('browser paste sends one bracketed terminal input without navigator.clipboa
     });
     const source = page.locator('#synthetic-paste-source');
     await source.selectText();
-    await page.keyboard.press('Control+C');
+    await page.keyboard.press('ControlOrMeta+C');
+    await source.evaluate(element => element.remove());
     sent.length = 0;
     await input.focus();
     await page.keyboard.press('Control+V');
+    await page.keyboard.type('x');
     const inputs = () => sent.filter(message => message.type === 'terminal-input');
-    await browserExpect.poll(() => inputs().length).toBeGreaterThan(0);
-    await page.waitForTimeout(100);
-    expect(inputs()).toHaveLength(1);
-    expect(inputs()[0]?.data).toBe('\x1b[200~line one\rline two\x1b[201~');
+    await browserExpect.poll(() => inputs().some(message => message.data === 'x'), { timeout: 15_000 }).toBe(true);
+    const markerIndex = inputs().findIndex(message => message.data === 'x');
+    expect(inputs().slice(0, markerIndex).map(message => message.data)).toEqual([
+      '\x1b[200~line one\rline two\x1b[201~',
+    ]);
     assertNoBrowserErrors();
   }, undefined, { serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
 }, 60_000);

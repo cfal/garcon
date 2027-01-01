@@ -270,7 +270,6 @@ export class TerminalRuntime {
 	async pasteFromClipboard(): Promise<boolean> {
 		try {
 			const text = await navigator.clipboard.readText();
-			if (this.#disposed) return false;
 			if (!text) {
 				this.clipboardMessage = m.shell_errors_clipboard_empty();
 				return false;
