@@ -22,10 +22,12 @@
 		viewport(): HTMLDivElement | null;
 		initialEndRestoredCount(): number;
 		appendItem(): Promise<void>;
+		updateItems(): Promise<void>;
 		prependItems(): Promise<void>;
 		prependDuring(activity: 'dragging' | 'coasting'): Promise<void>;
 		replaceSurface(): Promise<void>;
 		setPinned(value: boolean): Promise<void>;
+		setViewportHeight(value: number): void;
 		resetMeasurements(): Promise<void>;
 		hide(): Promise<void>;
 		showAtLayout(viewportWidth: number, itemSize: number): Promise<void>;
@@ -39,6 +41,7 @@
 		groupFocusMode?: boolean;
 		groupTailCount?: number;
 		initialPinned?: boolean;
+		initialItemCount?: number;
 	}
 
 	let {
@@ -47,8 +50,9 @@
 		groupFocusMode = false,
 		groupTailCount = 0,
 		initialPinned = true,
+		initialItemCount = 12,
 	}: Props = $props();
-	let itemCount = $state(12);
+	let itemCount = $state(untrack(() => initialItemCount));
 	let firstItemNumber = $state(0);
 	let historyEarlierMutation = $state(false);
 	let contentRevision = $state(0);
@@ -60,6 +64,7 @@
 	let renderedItemSize = $state(40);
 	let visible = $state(true);
 	let viewportWidth = $state(400);
+	let viewportHeight = $state(200);
 	let groupMembers = $state.raw(['b', 'c']);
 	let viewportElement: HTMLDivElement | null = $state(null);
 	let virtualRoot: HTMLDivElement | null = $state(null);
@@ -227,11 +232,11 @@
 
 	const installViewportGeometry: Attachment<HTMLElement> = (element) => {
 		Object.defineProperties(element, {
-			clientHeight: { configurable: true, value: 200 },
+			clientHeight: { configurable: true, get: () => viewportHeight },
 			clientWidth: { configurable: true, get: () => viewportWidth },
 			scrollHeight: { configurable: true, get: () => controller.snapshot.sizerSize },
 		});
-		element.getBoundingClientRect = () => new DOMRect(0, 0, viewportWidth, 200);
+		element.getBoundingClientRect = () => new DOMRect(0, 0, viewportWidth, viewportHeight);
 	};
 	const installSizerGeometry: Attachment<HTMLElement> = (element) => {
 		element.getBoundingClientRect = () =>
@@ -253,10 +258,12 @@
 			viewport: () => viewportElement,
 			initialEndRestoredCount: () => initialEndRestoredCount,
 			appendItem,
+			updateItems,
 			prependItems,
 			prependDuring,
 			replaceSurface,
 			setPinned,
+			setViewportHeight,
 			resetMeasurements,
 			hide,
 			showAtLayout,
@@ -273,6 +280,14 @@
 	async function appendItem(): Promise<void> {
 		historyEarlierMutation = false;
 		itemCount += 1;
+		measurementReset = 'none';
+		geometryRevision += 1;
+		contentRevision += 1;
+		await tick();
+	}
+
+	async function updateItems(): Promise<void> {
+		historyEarlierMutation = false;
 		measurementReset = 'none';
 		geometryRevision += 1;
 		contentRevision += 1;
@@ -305,6 +320,10 @@
 	async function setPinned(value: boolean): Promise<void> {
 		pinned = value;
 		await tick();
+	}
+
+	function setViewportHeight(value: number): void {
+		viewportHeight = value;
 	}
 
 	async function resetMeasurements(): Promise<void> {

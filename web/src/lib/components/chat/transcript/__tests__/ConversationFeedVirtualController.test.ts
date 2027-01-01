@@ -5,6 +5,7 @@ import {
 	ResizeObserverHarness,
 } from '$lib/components/shared/__tests__/resize-observer-harness';
 import { VirtualListGeometry } from '$lib/virt/virtual-list-geometry.js';
+import { VirtualListDomDriver } from '$lib/virt/virtual-list-dom-driver.js';
 import type {
 	VirtualListSnapshot,
 	VirtualTransactionRecord,
@@ -26,10 +27,12 @@ interface ControllerExposure {
 	viewport(): HTMLDivElement | null;
 	initialEndRestoredCount(): number;
 	appendItem(): Promise<void>;
+	updateItems(): Promise<void>;
 	prependItems(): Promise<void>;
 	prependDuring(activity: 'dragging' | 'coasting'): Promise<void>;
 	replaceSurface(): Promise<void>;
 	setPinned(value: boolean): Promise<void>;
+	setViewportHeight(value: number): void;
 	resetMeasurements(): Promise<void>;
 	hide(): Promise<void>;
 	showAtLayout(viewportWidth: number, itemSize: number): Promise<void>;
@@ -47,11 +50,17 @@ async function settleController(): Promise<void> {
 	await Promise.resolve();
 }
 
+function publishDocumentVisibility(value: DocumentVisibilityState): void {
+	Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+	document.dispatchEvent(new Event('visibilitychange'));
+}
+
 async function renderController(options?: {
 	invalidInitialGeometry?: boolean;
 	groupFocusMode?: boolean;
 	groupTailCount?: number;
 	initialPinned?: boolean;
+	initialItemCount?: number;
 }): Promise<{
 	exposure: ControllerExposure;
 	unmount(): void;
@@ -266,6 +275,7 @@ describe('ConversationFeed virtual policy', () => {
 
 describe('ConversationFeedVirtualController', () => {
 	let restoreResizeObserver: () => void;
+	const documentVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
 
 	beforeEach(() => {
 		restoreResizeObserver = installResizeObserverHarness();
@@ -274,6 +284,11 @@ describe('ConversationFeedVirtualController', () => {
 	afterEach(() => {
 		cleanup();
 		restoreResizeObserver();
+		if (documentVisibilityDescriptor) {
+			Object.defineProperty(document, 'visibilityState', documentVisibilityDescriptor);
+		} else {
+			Reflect.deleteProperty(document, 'visibilityState');
+		}
 	});
 
 	it.each([390, 1280])('keeps the first member visible when a clipped summary dissolves at %i px', async width => {
@@ -874,6 +889,173 @@ describe('ConversationFeedVirtualController', () => {
 		await settleController();
 		expect(wake).toHaveBeenCalledOnce();
 		cleanupWake();
+	});
+
+	it('refreshes a height-neutral update made at a transient app-hidden height', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const { exposure } = await renderController();
+		ResizeObserverHarness.emit(exposure.viewport()!, 400, 200);
+		await settleController();
+		exposure.controller.scrollToEnd();
+		await settleController();
+		expect(exposure.controller.snapshot.visibleRange).toEqual({ startIndex: 7, endIndex: 11 });
+
+		publishDocumentVisibility('hidden');
+		exposure.setViewportHeight(80);
+		await exposure.updateItems();
+		exposure.setViewportHeight(200);
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(exposure.controller.snapshot.visibleRange).toEqual({ startIndex: 7, endIndex: 11 });
+		expect(exposure.controller.isAtEnd()).toBe(true);
+	});
+
+	it('restores a detached reader after app-switch layout clamps the page offset', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const { exposure } = await renderController({ initialPinned: false });
+		exposure.controller.scrollToStart();
+		await settleController();
+		exposure.controller.scrollBy(240);
+		await settleController();
+		const viewport = exposure.viewport()!;
+		const anchor = exposure.controller.snapshot.positions.itemAt(6)!;
+		const viewportOffset = anchor.start - viewport.scrollTop;
+
+		publishDocumentVisibility('hidden');
+		exposure.setViewportHeight(400);
+		viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+		expect(viewport.scrollTop).toBe(80);
+		exposure.setViewportHeight(200);
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		const restored = exposure.controller.snapshot.positions.itemAt(6)!;
+		expect(viewport.scrollTop).toBe(240);
+		expect(Math.abs(restored.start - viewport.scrollTop - viewportOffset)).toBeLessThanOrEqual(0.5);
+	});
+
+	it('keeps an app-hidden feed suspended when its chat surface changes', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const { exposure } = await renderController();
+
+		publishDocumentVisibility('hidden');
+		await exposure.replaceSurface();
+		expect(exposure.controller.isReady()).toBe(false);
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(exposure.controller.isReady()).toBe(true);
+		expect(exposure.controller.snapshot.positions.itemAt(0)?.key).toContain('surface-2');
+	});
+
+	it('keeps overlapping app and panel hides suspended until both become visible', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const { exposure } = await renderController();
+		await exposure.hide();
+
+		publishDocumentVisibility('hidden');
+		await exposure.showAtLayout(400, 40);
+		expect(exposure.controller.isReady()).toBe(false);
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(exposure.controller.isReady()).toBe(true);
+	});
+
+	it('keeps cached row heights and skips measurement when hidden width returns unchanged', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		using measureAll = vi.spyOn(VirtualListDomDriver.prototype, 'measureAll');
+		const { exposure } = await renderController({ initialItemCount: 2_000 });
+		ResizeObserverHarness.emit(exposure.viewport()!, 400, 200);
+		await settleController();
+		exposure.controller.scrollToEnd();
+		await settleController();
+		const lastIndex = exposure.controller.snapshot.positions.count - 1;
+		expect(exposure.controller.snapshot.positions.itemAt(lastIndex)?.size).toBe(40);
+		measureAll.mockClear();
+
+		publishDocumentVisibility('hidden');
+		await exposure.showAtLayout(240, 80);
+		await exposure.showAtLayout(400, 40);
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(exposure.controller.snapshot.positions.itemAt(lastIndex)?.size).toBe(40);
+		expect(measureAll).not.toHaveBeenCalled();
+		expect(exposure.controller.renderedIndexes(exposure.controller.snapshot).length).toBeLessThan(100);
+	});
+
+	it('remeasures only mounted rows when hidden width changes', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		using measureAll = vi.spyOn(VirtualListDomDriver.prototype, 'measureAll');
+		const { exposure } = await renderController({ initialItemCount: 2_000 });
+		ResizeObserverHarness.emit(exposure.viewport()!, 400, 200);
+		await settleController();
+		exposure.controller.scrollToEnd();
+		await settleController();
+		measureAll.mockClear();
+		const mountedBeforeHide = document.querySelectorAll('[data-chat-virtual-item]').length;
+
+		publishDocumentVisibility('hidden');
+		await exposure.showAtLayout(240, 80);
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(measureAll).toHaveBeenCalledOnce();
+		const measured = measureAll.mock.results[0]?.value as readonly unknown[];
+		expect(measured).toHaveLength(mountedBeforeHide);
+		expect(measured.length).toBeLessThan(100);
+		expect(exposure.controller.snapshot.positions.itemAt(1_999)?.size).toBe(80);
+	});
+
+	it.each(['requested while the app is hidden', 'in flight when the app hides'])('completes a target scroll %s', async timing => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const { exposure } = await renderController({ initialPinned: false });
+		const { node } = observeReadingTarget(exposure, 3);
+		const requestedHidden = timing.startsWith('requested');
+
+		if (requestedHidden) publishDocumentVisibility('hidden');
+		const seek = exposure.controller.scrollToTarget({ kind: 'row', id: 'row-3' }, { viewportOffset: 6.5 });
+		if (!requestedHidden) publishDocumentVisibility('hidden');
+		publishDocumentVisibility('visible');
+
+		expect(await seek).toBe('completed');
+		expect(node.getBoundingClientRect().top).toBe(6.5);
+	});
+
+	it('starts suspended when created while the app is hidden', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		publishDocumentVisibility('hidden');
+		const { exposure } = await renderController();
+		expect(exposure.controller.isReady()).toBe(false);
+
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(exposure.controller.isReady()).toBe(true);
+		expect(exposure.controller.isAtEnd()).toBe(true);
+	});
+
+	it('does not suspend for document visibility outside iOS WebKit', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(false);
+		const { exposure } = await renderController();
+
+		publishDocumentVisibility('hidden');
+		expect(exposure.controller.isReady()).toBe(true);
+		await exposure.replaceSurface();
+		expect(exposure.controller.isReady()).toBe(true);
+		publishDocumentVisibility('visible');
+		expect(exposure.controller.isReady()).toBe(true);
 	});
 
 	it.each([true, false])('wakes measurement once when a hidden surface becomes ready (pinned %s)', async initialPinned => {

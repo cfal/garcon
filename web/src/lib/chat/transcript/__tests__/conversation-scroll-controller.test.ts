@@ -972,6 +972,17 @@ describe('ConversationScrollController', () => {
 		expect(viewport.scrollToEnd).not.toHaveBeenCalled();
 	});
 
+	it('keeps the chat pinned when a scroll event arrives while the feed is suspended', () => {
+		const viewport = fakeViewport({ isReady: vi.fn(() => false) });
+		const { controller, state } = controllerFixture({ viewport });
+
+		controller.noteUserScrollIntent('later');
+		controller.handleScroll();
+
+		expect(state.isUserScrolledUp).toBe(false);
+		expect(controller.isPinnedToBottom).toBe(true);
+	});
+
 	it('keeps older windows detached even at their physical end', () => {
 		const viewport = fakeViewport({ isAtEnd: vi.fn(() => true) });
 		const { controller, state } = controllerFixture({
