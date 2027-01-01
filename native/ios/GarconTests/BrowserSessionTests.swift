@@ -295,6 +295,11 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testConnectionLimitIsTenSeconds() {
+        XCTAssertEqual(SceneController(app: AppDelegate(), id: "limit").sessionTimeout, .seconds(10))
+    }
+
+    @MainActor
     func testTimeoutAndRefusal() async throws {
         let server = try await startServer()
         let stalled = try SessionFixture(server, path: "hung", timeout: .seconds(8))

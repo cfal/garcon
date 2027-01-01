@@ -6,7 +6,7 @@ final class SceneController: UIViewController {
     let id: String
     let chooser = ChooserState()
     private let app: AppDelegate
-    private let sessionTimeout: Duration
+    let sessionTimeout: Duration
     private lazy var chooserController = UIHostingController(rootView: ChooserView(state: chooser))
     private let cover = UIView()
     private var candidate: BrowserSession?
