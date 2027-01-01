@@ -12,7 +12,7 @@ export async function clickInlineComposerButton(page: PuppeteerPage, selector: s
 }
 
 export async function openComposerSnippets(page: Page, composer: Locator) {
-  const shortcut = composer.getByRole('button', { name: 'Add to message', exact: true });
+  const shortcut = composer.locator('button[data-composer-control="snippet"]');
   if (await shortcut.isVisible()) {
     await shortcut.click();
     return;

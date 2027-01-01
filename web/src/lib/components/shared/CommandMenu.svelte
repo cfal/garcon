@@ -167,7 +167,7 @@
 {#if isOpen}
 	<Dialog.Root open={true} requestClose={close}>
 		<Dialog.Content
-			class="top-[calc(var(--app-viewport-offset-top,0px)+var(--app-height,100dvh)*0.2)] flex max-h-[calc(var(--app-height,100dvh)*0.75)] translate-y-0 flex-col gap-0 overflow-hidden rounded-md bg-popover p-0 shadow-2xl"
+			class="top-[calc(var(--app-viewport-offset-top,0px)+var(--app-height,100dvh)*0.2)] max-sm:top-[calc(var(--app-viewport-offset-top,0px)+var(--app-top-inset,0px)+var(--app-height,100dvh)*0.2)] flex max-h-[calc(var(--app-height,100dvh)*0.75)] translate-y-0 flex-col gap-0 overflow-hidden rounded-md bg-popover p-0 shadow-2xl"
 			showCloseButton={false}
 			aria-label={m.command_command_palette()}
 			tabindex={-1}

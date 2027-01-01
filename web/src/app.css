@@ -264,6 +264,7 @@
 	--app-viewport-inset-right: 0px;
 	--app-viewport-center-y: 50dvh;
 	--app-viewport-center-x: 50%;
+	--app-modal-height: calc(var(--app-height) - var(--app-top-inset));
 	--app-sheet-height: calc(var(--app-shell-height, 100dvh) - var(--app-top-inset, 0px));
 	--app-sheet-center-y: calc(var(--app-viewport-center-y, 50dvh) + var(--app-top-inset, 0px) / 2);
 	--app-shell-transform: none;
