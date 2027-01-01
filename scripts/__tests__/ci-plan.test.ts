@@ -196,6 +196,25 @@ test('local changes include staged, unstaged and untracked files and exclude ign
   expect(json(cwd, '--full').scope).toBe('full');
 }));
 
+test('an unstaged reversal to the merge base keeps the committed change', () => repository(cwd => {
+  write(cwd, 'web/old.ts', 'committed');
+  git(cwd, 'commit', '-qam', 'edit');
+  write(cwd, 'web/old.ts');
+  expect(json(cwd).files.map(file => file.path)).toEqual(['web/old.ts']);
+}));
+
+test('a staged reversal preserves a platform marker found only in HEAD', () => repository(cwd => {
+  const path = 'crates/a/src/new.rs';
+  write(cwd, path, '#[cfg(target_os="macos")]');
+  git(cwd, 'add', path);
+  git(cwd, 'commit', '-qm', 'platform');
+  write(cwd, path);
+  git(cwd, 'add', path);
+  const result = json(cwd);
+  expect(result.files[0].classes).toContain('macos');
+  expect(result.checks.darwin_dist.run).toBe(true);
+}));
+
 test('working tree sees removed platform markers and rejects incomplete ranges', () => repository(cwd => {
   write(cwd, 'crates/a/src/shared.rs');
   expect(json(cwd).files[0].classes).toContain('macos');

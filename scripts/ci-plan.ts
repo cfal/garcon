@@ -137,10 +137,11 @@ function commit(root: string, ref: string): string {
 
 function changedPaths(root: string, base: string, head?: string): string[] {
   const diff = ['diff', '--name-only', '--no-renames', '--no-color', '--ignore-submodules=none', '-z'];
-  const tracked = git(root, [...diff, base, ...(head ? [head] : []), '--']);
+  const committed = git(root, [...diff, base, head ?? 'HEAD', '--']);
+  const unstaged = head ? '' : git(root, [...diff, '--']);
   const staged = head ? '' : git(root, [...diff, '--cached', '--']);
   const untracked = head ? '' : git(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-  return [...new Set((tracked + staged + untracked).split('\0').filter(Boolean))].sort();
+  return [...new Set((committed + staged + unstaged + untracked).split('\0').filter(Boolean))].sort();
 }
 
 function markerPaths(root: string, scope: readonly string[], paths: readonly string[]): string[] {
@@ -158,7 +159,7 @@ function plannedFiles(root: string, base: string, head?: string): PlannedFile[] 
   const paths = changedPaths(root, base, head);
   const candidates = paths.filter(path => glob(MACOS_CONTENT.glob).match(path));
   const macos = new Set<string>();
-  const scopes = head ? [[base], [head]] : [[base], ['--untracked'], ['--cached']];
+  const scopes = head ? [[base], [head]] : [[base], ['HEAD'], ['--untracked'], ['--cached']];
   for (let index = 0; index < candidates.length; index += 128) {
     for (const scope of scopes) {
       for (const path of markerPaths(root, scope, candidates.slice(index, index + 128))) macos.add(path);
