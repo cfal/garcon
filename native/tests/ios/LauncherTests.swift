@@ -74,6 +74,7 @@ class LauncherTestCase: XCTestCase {
         poll(timeout) { pollMatch(query) != nil }
     }
 
+    @MainActor
     private func pageRequests() async -> Int {
         guard let url = URL(string: requestsURL) else { return 0 }
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
