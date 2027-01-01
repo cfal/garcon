@@ -19,7 +19,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    CatalogConfiguration, ProviderConfiguration, SHUTDOWN_TIMEOUT, executor_routes,
+    PreambleStore, ProviderConfiguration, SHUTDOWN_TIMEOUT, executor_routes,
     local_executor::{LocalExecutorNotReaped, LocalExecutorSupervisor},
 };
 use crate::{
@@ -50,7 +50,7 @@ pub(super) struct ControllerResources {
     pub auth_routes: Option<Rc<AuthRoutes>>,
     pub providers: Option<ProviderConfiguration>,
     pub executors: Option<Rc<ExecutorConfigStore>>,
-    pub catalogs: Option<CatalogConfiguration>,
+    pub catalogs: Option<Rc<PreambleStore>>,
     pub canvases: Option<Rc<CanvasStore>>,
     pub browser_policy: Option<Rc<BrowserPolicyStore>>,
     pub chats: Option<StartedChatSurface>,
@@ -483,7 +483,7 @@ impl ControllerResources {
         }
         if let Some(catalogs) = self.catalogs.take() {
             sequence
-                .drain_writes("catalog drain", catalogs.drain(), catalogs.persistence())
+                .drain_writes("catalog drain", catalogs.drain(), [catalogs.persistence()])
                 .await;
             sequence.closed("catalogs");
         }

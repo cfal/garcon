@@ -1,7 +1,10 @@
-import { apiDelete, apiGet, apiPost, apiPut } from './client.js';
+import { apiDelete, apiGet, apiPost, apiPut, type ApiFetchOptions } from './client.js';
 import {
+	normalizeExpandPreambleResponse,
 	normalizePreamblesMutationResponse,
 	normalizeScriptPreamblePreview,
+	type ExpandPreambleRequest,
+	type ExpandPreambleResponse,
 	type ScriptPreamblePreview,
 	normalizePreamblesSnapshot,
 	type CreatePreambleRequest,
@@ -67,4 +70,15 @@ export async function previewScriptPreamble(
 	const preview = normalizeScriptPreamblePreview(response);
 	if (!preview) throw new Error('Invalid script preamble preview');
 	return preview;
+}
+
+export async function expandPreamble(
+	request: ExpandPreambleRequest,
+	options?: ApiFetchOptions,
+): Promise<ExpandPreambleResponse> {
+	const response = normalizeExpandPreambleResponse(
+		await apiPost<unknown>('/api/v1/preambles/expand', request, options),
+	);
+	if (!response) throw new Error('Invalid preamble expansion response');
+	return response;
 }

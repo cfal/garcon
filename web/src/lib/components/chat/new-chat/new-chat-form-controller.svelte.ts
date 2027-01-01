@@ -186,7 +186,7 @@ export class NewChatFormController {
 			composer.attachedScripts.length > 0 &&
 			form.preambles.choice.mode === 'defaults' &&
 			!form.preambles.preview &&
-			(form.preambles.previewLoading || form.preambles.summaryLoading)
+			form.preambles.summaryLoading
 		);
 	}
 
@@ -203,39 +203,28 @@ export class NewChatFormController {
 			void composer.expandCommand(command);
 			return;
 		}
-		const start = (config: NewChatConfig): void => {
-			const chatId = this.#promptDraft.ensureProspectiveChatId();
-			if (this.#options.sessions.byId[chatId]) {
-				form.error = m.chat_new_chat_errors_chat_id_in_use();
+		const config = form.buildConfig();
+		if (!config) return;
+		if (composer.attachedScripts.length) {
+			if (form.preambles.choice.mode === 'defaults' && !form.preambles.preview) {
+				void form.preambles.refreshPreview();
 				return;
 			}
-			if (this.#startInProgress) return;
-			this.#startInProgress = true;
-			queueMicrotask(() => {
-				this.#startInProgress = false;
-			});
-			this.#options.onStartChat(config, chatId);
-			composer.clearDraftScripts();
-			this.#promptDraft.discardSubmitted();
-		};
-		const baseConfig = form.buildConfig();
-		if (!baseConfig) return;
-		const scripts = composer.attachedScripts;
-		if (scripts.length && form.preambles.choice.mode === 'defaults' && !form.preambles.preview) {
-			void form.preambles.refreshPreview();
+			config.orderedPreambleIds = composer.preambleIdsWithScripts;
+		}
+		const chatId = this.#promptDraft.ensureProspectiveChatId();
+		if (this.#options.sessions.byId[chatId]) {
+			form.error = m.chat_new_chat_errors_chat_id_in_use();
 			return;
 		}
-		const config = scripts.length
-			? {
-					...baseConfig,
-					orderedPreambleIds: composer.mergeDraftScriptIds(
-						baseConfig.orderedPreambleIds ??
-							form.preambles.preview?.eligiblePreambles.map((entry) => entry.id) ??
-							[],
-					),
-				}
-			: baseConfig;
-		start(config);
+		if (this.#startInProgress) return;
+		this.#startInProgress = true;
+		queueMicrotask(() => {
+			this.#startInProgress = false;
+		});
+		this.#options.onStartChat(config, chatId);
+		form.scripts = [];
+		this.#promptDraft.discardSubmitted();
 	}
 
 	pressPromptKey(event: KeyboardEvent): void {

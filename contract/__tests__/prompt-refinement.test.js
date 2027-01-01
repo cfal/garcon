@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { PROMPT_REFINEMENT_DRAFT_MAX_LENGTH, normalizeRefinePromptRequest, normalizeRefinePromptResponse } from '../prompt-refinement.js';
-import { SNIPPET_TEMPLATE_MAX_LENGTH } from '../snippets.js';
+import { PREAMBLE_CONTENT_MAX_LENGTH } from '../preambles.js';
 import { TICKET_LIMITS } from '../tickets.js';
 
 const PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH = 64_000;
@@ -33,11 +33,11 @@ describe('prompt refinement contracts', () => {
       target: 'prompt',
     })).toBeNull();
     expect(normalizeRefinePromptRequest({
-      draft: 'x'.repeat(SNIPPET_TEMPLATE_MAX_LENGTH),
+      draft: 'x'.repeat(PREAMBLE_CONTENT_MAX_LENGTH),
       target: 'snippet-template',
     })).not.toBeNull();
     expect(normalizeRefinePromptRequest({
-      draft: 'x'.repeat(SNIPPET_TEMPLATE_MAX_LENGTH + 1),
+      draft: 'x'.repeat(PREAMBLE_CONTENT_MAX_LENGTH + 1),
       target: 'snippet-template',
     })).toBeNull();
   });
@@ -57,11 +57,11 @@ describe('prompt refinement contracts', () => {
     }, 'prompt')).toBeNull();
     expect(normalizeRefinePromptResponse({
       success: true,
-      refinedPrompt: 'x'.repeat(SNIPPET_TEMPLATE_MAX_LENGTH),
+      refinedPrompt: 'x'.repeat(PREAMBLE_CONTENT_MAX_LENGTH),
     }, 'snippet-template')).not.toBeNull();
     expect(normalizeRefinePromptResponse({
       success: true,
-      refinedPrompt: 'x'.repeat(SNIPPET_TEMPLATE_MAX_LENGTH + 1),
+      refinedPrompt: 'x'.repeat(PREAMBLE_CONTENT_MAX_LENGTH + 1),
     }, 'snippet-template')).toBeNull();
   });
 

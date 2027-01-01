@@ -213,12 +213,7 @@
 					? m.scheduled_prompts_preamble_defaults_hint()
 					: m.scheduled_prompts_preamble_explicit_hint()}
 			>
-				<NewChatPreambleControls
-					selection={startup.preambles}
-					pickerDescription={m.scheduled_prompts_preamble_selection_description()}
-					summaryReadyLabel=""
-					summaryEmptyLabel={m.scheduled_prompts_preamble_none_current()}
-				/>
+				<NewChatPreambleControls selection={startup.preambles} scheduled />
 			</div>
 		</div>
 	{/if}

@@ -10,10 +10,27 @@ use garcon_js::ManualClock;
 use tokio::task::LocalSet;
 
 use super::*;
-use crate::preambles::matching::applicable_preambles;
+use crate::preambles::matching::{NewChatPreambleContext, preamble_matches_new_chat_defaults};
+
+fn applicable_preambles<'a>(entries: &'a [Preamble], path: &str) -> Vec<&'a Preamble> {
+    let context = NewChatPreambleContext {
+        executor_id: None,
+        canonical_project_path: path,
+        agent_id: "agent",
+        tags: &[],
+    };
+    entries
+        .iter()
+        .filter(|entry| preamble_matches_new_chat_defaults(entry, &context))
+        .collect()
+}
 
 fn id(index: u64) -> String {
     format!("00000000-0000-4000-8000-{index:012}")
+}
+
+fn uuid(index: u64) -> PreambleUuid {
+    serde_json::from_value(json!(id(index))).unwrap()
 }
 
 fn global(title: &str, content: &str) -> Value {
@@ -28,8 +45,7 @@ async fn preamble_update_validates_the_clock_before_revision_and_name() {
             let original = global("Original", "Original body");
             let mut other = global("Other", "Other body");
             other["snippetShortName"] = json!("taken");
-            let first = f.service.create(0, &original).await.unwrap();
-            let id = json!(first.preambles[0].id);
+            f.service.create(0, &original).await.unwrap();
             let before = f.service.create(1, &other).await.unwrap();
             let mut conflict = original;
             conflict["snippetShortName"] = json!("taken");
@@ -38,7 +54,7 @@ async fn preamble_update_validates_the_clock_before_revision_and_name() {
             for revision in [before.revision - 1, before.revision] {
                 let error: Box<dyn std::error::Error> = f
                     .service
-                    .update(revision, &id, &conflict)
+                    .update(revision, uuid(1), &conflict)
                     .await
                     .unwrap_err()
                     .into();
@@ -49,7 +65,11 @@ async fn preamble_update_validates_the_clock_before_revision_and_name() {
                 (before.revision - 1, PreambleErrorCode::REVISION_CONFLICT),
                 (before.revision, PreambleErrorCode::SNIPPET_NAME_CONFLICT),
             ] {
-                Fixture::error(f.service.update(revision, &id, &conflict).await, code, 409);
+                Fixture::error(
+                    f.service.update(revision, uuid(1), &conflict).await,
+                    code,
+                    409,
+                );
             }
             assert_eq!(f.service.store.snapshot(), before);
             assert!(f.events.borrow().is_empty());
@@ -222,7 +242,7 @@ fn counts_inherited_scope_budgets_under_portable_root_s() {
                 &scoped("Synthetic", &"x".repeat(32_000), json!([rule(path, true)])),
             )
         });
-        assert!(preamble_scope_matches(&catalog[0], &child, None));
+        assert!(project_matches(&catalog[0], &child, None));
         assert!(matches!(
             composition_violation(&catalog).unwrap(),
             Some(Violation::CombinedLimit { project_path: Some(path), .. }) if path == child
@@ -235,27 +255,11 @@ fn matches_exact_and_nested_paths_without_confusing_sibling_prefixes() {
     let root = "/workspace/project";
     let exact = entry(1, &scoped("Exact", "x", json!([rule(root, false)])));
     let nested = entry(2, &scoped("Nested", "x", json!([rule(root, true)])));
-    assert!(preamble_scope_matches(&exact, root, None));
-    assert!(!preamble_scope_matches(
-        &exact,
-        "/workspace/project/nested",
-        None
-    ));
-    assert!(preamble_scope_matches(
-        &nested,
-        "/workspace/project/nested",
-        None
-    ));
-    assert!(!preamble_scope_matches(
-        &nested,
-        "/workspace/project-other",
-        None
-    ));
-    assert!(preamble_scope_matches(
-        &nested,
-        "/workspace/project/..cache",
-        None
-    ));
+    assert!(project_matches(&exact, root, None));
+    assert!(!project_matches(&exact, "/workspace/project/nested", None));
+    assert!(project_matches(&nested, "/workspace/project/nested", None));
+    assert!(!project_matches(&nested, "/workspace/project-other", None));
+    assert!(project_matches(&nested, "/workspace/project/..cache", None));
 }
 
 #[tokio::test]
@@ -276,7 +280,7 @@ async fn keeps_unchanged_executor_rules_editable_while_their_paths_are_unavailab
                 ]),
             );
             changed["enabled"] = json!(false);
-            let updated = f.service.update(1, &json!(id(1)), &changed).await.unwrap();
+            let updated = f.service.update(1, uuid(1), &changed).await.unwrap();
             assert!(!updated.preambles[0].definition.enabled);
             assert_eq!(
                 updated.preambles[0].definition.content,
@@ -284,7 +288,7 @@ async fn keeps_unchanged_executor_rules_editable_while_their_paths_are_unavailab
             );
             assert_eq!(probe.calls.borrow().len(), 2);
             Fixture::error(
-                f.service.update(1, &json!(id(1)), &input).await,
+                f.service.update(1, uuid(1), &input).await,
                 PreambleErrorCode::REVISION_CONFLICT,
                 409,
             );
@@ -314,7 +318,7 @@ async fn still_validates_changed_scope_rules_j() {
                 changed["scope"]["rules"][0][key] = value;
                 assert_eq!(
                     f.service
-                        .update(1, &json!(id(1)), &changed)
+                        .update(1, uuid(1), &changed)
                         .await
                         .unwrap_err()
                         .to_string(),
@@ -370,9 +374,9 @@ async fn canonicalizes_every_path_rule_and_resolves_each_matching_preamble_once_
             let snapshot = f.service.store.snapshot();
             for path in ["/canonical/project/child", "/canonical/nested"] {
                 assert_eq!(
-                    applicable_preambles(&snapshot.preambles, path, None)
+                    applicable_preambles(&snapshot.preambles, path)
                         .into_iter()
-                        .map(|p| p.definition.title)
+                        .map(|p| p.definition.title.as_str())
                         .collect::<Vec<_>>(),
                     ["Global first", "Project", "Global last"],
                 );
@@ -507,11 +511,11 @@ async fn excludes_disabled_preambles_from_matching_and_the_combined_budget() {
                 .await
                 .unwrap();
             let snapshot = f.service.store.snapshot();
-            let matched = applicable_preambles(&snapshot.preambles, "/workspace", None);
+            let matched = applicable_preambles(&snapshot.preambles, "/workspace");
             assert_eq!(matched.len(), 1);
             assert_eq!(matched[0].definition.title, "Second");
             Fixture::error(
-                f.service.update(2, &json!(id(1)), &first).await,
+                f.service.update(2, uuid(1), &first).await,
                 PreambleErrorCode::COMBINED_LIMIT_EXCEEDED,
                 422,
             );
@@ -616,7 +620,7 @@ async fn reports_revision_conflicts_before_state_dependent_create_and_update_val
                 409,
             );
             Fixture::error(
-                f.service.update(1, &json!(id(2)), &second).await,
+                f.service.update(1, uuid(2), &second).await,
                 PreambleErrorCode::REVISION_CONFLICT,
                 409,
             );
@@ -635,14 +639,11 @@ async fn accepts_future_revision_create_and_update_after_serialized_removals_mak
         let mut disabled = third.clone();
         disabled["enabled"] = json!(false);
         f.service.create(0, &first).await.unwrap();
-        let first_id = json!(id(1));
-        let (remove, create) = tokio::join!(biased; f.service.remove(1, &first_id), f.service.create(2, &second));
+        let (remove, create) = tokio::join!(biased; f.service.remove(1, uuid(1)), f.service.create(2, &second));
         assert_eq!(remove.unwrap().revision, 2);
         assert_eq!(create.unwrap().revision, 3);
         f.service.create(3, &disabled).await.unwrap();
-        let second_id = json!(id(2));
-        let third_id = json!(id(3));
-        let (remove, update) = tokio::join!(biased; f.service.remove(4, &second_id), f.service.update(5, &third_id, &third));
+        let (remove, update) = tokio::join!(biased; f.service.remove(4, uuid(2)), f.service.update(5, uuid(3), &third));
         assert_eq!(remove.unwrap().revision, 5);
         let snapshot = update.unwrap();
         assert_eq!(snapshot.revision, 6);
@@ -660,7 +661,7 @@ async fn emits_invalidation_only_after_a_successful_persisted_mutation() {
             let f = Fixture::unique_ids().await;
             f.service.create(0, &global("First", "body")).await.unwrap();
             Fixture::error(
-                f.service.remove(0, &json!(id(1))).await,
+                f.service.remove(0, uuid(1)).await,
                 PreambleErrorCode::REVISION_CONFLICT,
                 409,
             );
@@ -668,7 +669,7 @@ async fn emits_invalidation_only_after_a_successful_persisted_mutation() {
             f.writer.refuse.set(true);
             let error = f
                 .service
-                .update(1, &json!(id(1)), &global("Refused", "body"))
+                .update(1, uuid(1), &global("Refused", "body"))
                 .await
                 .unwrap_err();
             assert_eq!(error.to_string(), "Synthetic pre-rename refusal");
@@ -676,10 +677,10 @@ async fn emits_invalidation_only_after_a_successful_persisted_mutation() {
             assert_eq!(f.events.borrow().as_slice(), [(Created, 1)]);
             f.writer.refuse.set(false);
             f.service
-                .update(1, &json!(id(1)), &global("Updated", "body"))
+                .update(1, uuid(1), &global("Updated", "body"))
                 .await
                 .unwrap();
-            f.service.remove(2, &json!(id(1))).await.unwrap();
+            f.service.remove(2, uuid(1)).await.unwrap();
             assert_eq!(
                 f.events.borrow().as_slice(),
                 [(Created, 1), (Updated, 2), (Removed, 3)]
@@ -699,7 +700,7 @@ async fn rejects_malformed_reorder_ids_before_validating_their_composition() {
                 .unwrap();
             f.service.create(1, &global("Small", "body")).await.unwrap();
             Fixture::error(
-                f.service.reorder(2, &json!([id(1), id(1)])).await,
+                f.service.reorder(2, vec![uuid(1), uuid(1)]).await,
                 PreambleErrorCode::VALIDATION_FAILED,
                 400,
             );
@@ -718,9 +719,9 @@ async fn reports_a_revision_conflict_before_comparing_a_stale_reorder_with_the_c
                 .create(1, &global("Second", "body"))
                 .await
                 .unwrap();
-            f.service.remove(2, &json!(id(2))).await.unwrap();
+            f.service.remove(2, uuid(2)).await.unwrap();
             Fixture::error(
-                f.service.reorder(2, &json!([id(2), id(1)])).await,
+                f.service.reorder(2, vec![uuid(2), uuid(1)]).await,
                 PreambleErrorCode::REVISION_CONFLICT,
                 409,
             );

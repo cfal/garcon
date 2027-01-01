@@ -3,14 +3,18 @@
 	import Code from '@lucide/svelte/icons/code';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import { getPreambles, hasPreambles } from '$lib/context';
+	import { isScriptPreamble } from '$lib/preambles/preamble-filter.js';
 	import { cn } from '$lib/utils/cn';
-	import { preambleScriptKind } from './preamble-kind.js';
+	import { preambleCatalogId } from '$shared/preambles';
 
 	let { id, script, class: className }: { id: string; script?: boolean; class?: string } = $props();
 	const catalog = hasPreambles() ? getPreambles() : null;
-	const kind = $derived(
-		script ?? (catalog?.snapshot ? preambleScriptKind(catalog.snapshot.preambles, id) : null),
-	);
+	const kind = $derived.by(() => {
+		if (script !== undefined) return script;
+		const baseId = preambleCatalogId(id);
+		const found = catalog?.snapshot?.preambles.find((preamble) => preamble.id === baseId);
+		return found ? isScriptPreamble(found) : null;
+	});
 	const Icon = $derived(kind ? Code : FileText);
 
 	onMount(() => {

@@ -11,6 +11,40 @@ pub(super) async fn seed(root: &Path, entries: Vec<Value>) {
 }
 
 #[tokio::test]
+async fn broken_snippets_block_first_save_until_the_version_one_library_is_repaired() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        let snippets = path.join("snippets.json");
+        fs::write(&snippets, "{").await.unwrap();
+        let frozen = PreambleStore::open(path).await.unwrap();
+        let error = frozen
+            .create(preamble(LOCAL), frozen.revision(), no_references())
+            .await
+            .unwrap_err();
+        assert_eq!(code(error), PreambleErrorCode::CATALOG_SAVE_UNKNOWN);
+        assert!(!fs::try_exists(path.join("preambles.json")).await.unwrap());
+        assert_eq!(fs::read_to_string(&snippets).await.unwrap(), "{");
+
+        let mut row = snippet(REMOTE, "review");
+        row.as_object_mut().unwrap().remove("defaultArguments");
+        let repaired = json!({"version":1,"revision":1,"snippets":[row]});
+        fs::write(&snippets, repaired.to_string()).await.unwrap();
+        let store = PreambleStore::open(path).await.unwrap();
+        assert_eq!(store.resolve_reference("review").as_deref(), Some(REMOTE));
+        store
+            .create(preamble(LOCAL), store.revision(), no_references())
+            .await
+            .unwrap();
+        assert_eq!(
+            PreambleStore::open(path).await.unwrap().snapshot(),
+            store.snapshot()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn imports_once_and_keeps_taken_names_as_titles() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
@@ -103,7 +137,13 @@ async fn cleanup_must_succeed_before_conversion_and_never_runs_again() {
     let frozen = PreambleStore::open(path).await.unwrap();
     assert!(frozen.entry(LOCAL).unwrap().definition.unavailable());
     assert!(!frozen.entry(REMOTE).unwrap().definition.unavailable());
-    assert!(frozen.read_only_reason().unwrap().contains("chats.json"));
+    assert!(
+        frozen
+            .snapshot()
+            .read_only_reason
+            .unwrap()
+            .contains("chats.json")
+    );
     assert_eq!(fs::read(path.join("preambles.json")).await.unwrap(), raw);
     let selected = json!({"sessions":{"a":{"projectPath":"/work","preambleSelection":{"orderedPreambleIds":[LOCAL]}}}});
     fs::write(&chats, serde_json::to_vec(&selected).unwrap())
@@ -114,7 +154,13 @@ async fn cleanup_must_succeed_before_conversion_and_never_runs_again() {
         .send(Err(std::io::Error::other("Cannot replace chats.json")))
         .unwrap();
     let blocked = PreambleStore::open(path).await.unwrap();
-    assert!(blocked.read_only_reason().unwrap().contains("chats.json"));
+    assert!(
+        blocked
+            .snapshot()
+            .read_only_reason
+            .unwrap()
+            .contains("chats.json")
+    );
     let saved = ChatPreambleSelection {
         revision: 1,
         ordered_preamble_ids: vec![script.id],
@@ -144,7 +190,7 @@ async fn cleanup_must_succeed_before_conversion_and_never_runs_again() {
             .await
             .unwrap();
         let store = PreambleStore::open(path).await.unwrap();
-        assert!(store.read_only_reason().is_none());
+        assert!(store.snapshot().read_only_reason.is_none());
         let data: Value = json::from_slice(&fs::read(&chats).await.unwrap()).unwrap();
         assert_eq!(
             data["sessions"]["a"]["preambleSelection"]["orderedPreambleIds"],
@@ -167,7 +213,7 @@ async fn failed_import_keeps_the_old_catalog_and_body_until_retry() {
         fs::write(&path, &raw).await.unwrap();
         seed(root.0.path(), vec![snippet(REMOTE, "review")]).await;
         let frozen = root.open_with_fault(false).await;
-        assert!(frozen.read_only_reason().is_some());
+        assert!(frozen.snapshot().read_only_reason.is_some());
         assert_eq!(
             frozen.entry(LOCAL).unwrap().definition.content,
             r"\{{arguments}}"
@@ -196,11 +242,18 @@ async fn import_never_publishes_a_partial_library() {
     let rows: Vec<_> = (0..199).map(manual_preamble).collect();
     let raw = serde_json::to_vec(&json!({"version":1,"revision":1,"preambles":rows})).unwrap();
     fs::write(path.join("preambles.json"), &raw).await.unwrap();
-    for second in [snippet(REMOTE, "second"), json!({})] {
-        seed(path, vec![snippet(LOCAL, "first"), second]).await;
-        let frozen = PreambleStore::open(path).await.unwrap();
-        assert!(frozen.read_only_reason().unwrap().contains("snippets.json"));
-        assert_eq!(frozen.snapshot().preambles, rows);
+    for (entries, reason) in [
+        (
+            vec![snippet(LOCAL, "first"), snippet(REMOTE, "second")],
+            "up to 200",
+        ),
+        (vec![json!({})], "Missing snippet name"),
+    ] {
+        seed(path, entries).await;
+        let frozen = PreambleStore::open(path).await.unwrap().snapshot();
+        assert!(frozen.read_only_reason.as_ref().unwrap().contains(reason));
+        assert_eq!(frozen.preambles, rows);
+        assert_eq!(PreambleStore::open(path).await.unwrap().snapshot(), frozen);
         assert_eq!(fs::read(path.join("preambles.json")).await.unwrap(), raw);
     }
 }
@@ -244,7 +297,13 @@ async fn conversion_waits_for_unreadable_text_and_keeps_the_original_list() {
         fs::write(&path, &raw).await.unwrap();
         fs::write(root.file("content.txt"), [0xff]).await.unwrap();
         let frozen = root.open().await;
-        assert!(frozen.read_only_reason().unwrap().contains("UTF-8"));
+        assert!(
+            frozen
+                .snapshot()
+                .read_only_reason
+                .unwrap()
+                .contains("UTF-8")
+        );
         assert_eq!(fs::read(&path).await.unwrap(), raw);
         fs::write(root.file("content.txt"), "{{project_path}}")
             .await
@@ -274,7 +333,7 @@ async fn dangling_catalog_links_never_count_as_empty() {
             .await
             .unwrap();
         let store = PreambleStore::open(root.path()).await.unwrap();
-        assert!(store.read_only_reason().unwrap().contains(name));
+        assert!(store.snapshot().read_only_reason.unwrap().contains(name));
         assert!(fs::read_link(root.path().join(name)).await.is_ok());
     }
 }
@@ -317,7 +376,8 @@ async fn oversized_snippets_leave_the_library_read_only() {
     let store = PreambleStore::open(root.path()).await.unwrap();
     assert!(
         store
-            .read_only_reason()
+            .snapshot()
+            .read_only_reason
             .unwrap()
             .contains("maximum file size")
     );
@@ -327,10 +387,10 @@ async fn oversized_snippets_leave_the_library_read_only() {
 async fn the_hundred_and_first_automatic_entry_is_refused() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let rows: Vec<_> = (0..100)
+        let rows: Vec<_> = (0..199)
             .map(|index| {
                 let mut entry = manual_preamble(index);
-                entry.definition.enabled = index < 99;
+                entry.definition.enabled = index >= 100;
                 entry
             })
             .collect();
@@ -341,18 +401,30 @@ async fn the_hundred_and_first_automatic_entry_is_refused() {
         seed(root.path(), vec![snippet(REMOTE, "review")]).await;
         let store = PreambleStore::open(root.path()).await.unwrap();
         let entries = store.snapshot().preambles;
-        assert_eq!(entries.len(), 101);
-        for (entry, allowed) in [(&entries[99], true), (&entries[100], false)] {
+        assert_eq!(entries.len(), 200);
+        for (entry, allowed) in [(&entries[0], true), (&entries[199], false)] {
             let mut definition = entry.definition.clone();
             definition.enabled = true;
-            let revision = store.revision();
-            let result = update(&store, &entry.id, definition, revision, no_references()).await;
+            let before = store.snapshot();
+            let result = update(
+                &store,
+                &entry.id,
+                definition,
+                before.revision,
+                no_references(),
+            )
+            .await;
             match result {
                 Ok(()) => assert!(allowed),
                 Err(error) => {
                     assert!(!allowed, "{error}");
                     assert!(error.to_string().contains("up to 100 automatic"), "{error}");
-                    assert_eq!(store.revision(), revision);
+                    assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
+                    assert_eq!(store.snapshot(), before);
+                    assert_eq!(
+                        PreambleStore::open(root.path()).await.unwrap().snapshot(),
+                        before
+                    );
                 }
             }
         }

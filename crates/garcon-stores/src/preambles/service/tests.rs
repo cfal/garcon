@@ -10,7 +10,7 @@ use serde_json::json;
 use super::*;
 use crate::preambles::{
     catalog_budget::{Violation, composition_violation},
-    matching::preamble_scope_matches,
+    matching::project_matches,
     project_path_service::ProjectInspectOptions,
 };
 
@@ -71,14 +71,10 @@ fn scoped_preamble(id: u64, executor: Option<&str>) -> Preamble {
 fn project_scopes_and_duplicate_path_validation_include_the_executor() {
     let local = scoped_preamble(1, None);
     let remote = scoped_preamble(2, Some(REMOTE));
-    assert!(preamble_scope_matches(&local, "/project/child", None));
-    assert!(!preamble_scope_matches(&local, "/project", Some(REMOTE)));
-    assert!(!preamble_scope_matches(&remote, "/project", None));
-    assert!(preamble_scope_matches(
-        &remote,
-        "/project/child",
-        Some(REMOTE)
-    ));
+    assert!(project_matches(&local, "/project/child", None));
+    assert!(!project_matches(&local, "/project", Some(REMOTE)));
+    assert!(!project_matches(&remote, "/project", None));
+    assert!(project_matches(&remote, "/project/child", Some(REMOTE)));
 
     let plain = json!({"projectPath":"/project","includeNested":true});
     let remote = json!({"projectPath":"/project","includeNested":true,"executorId":REMOTE});

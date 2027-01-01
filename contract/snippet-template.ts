@@ -7,7 +7,6 @@ import {
   RUNTIME_TEMPLATE_VARIABLES,
   type RuntimeTemplateValues,
   matchTemplateTokens,
-  TemplateExpansionTooLongError,
 } from './template-tokens.js';
 
 const INSERTION_VARIABLES = ['arguments', 'project_path'] as const;
@@ -16,13 +15,6 @@ interface SnippetTemplateValues {
   arguments: string;
   projectPath: string;
   context: RuntimeTemplateValues;
-}
-
-export class SnippetExpansionError extends Error {
-  constructor() {
-    super(`Expanded snippet exceeds ${SNIPPET_EXPANDED_MAX_LENGTH} characters`);
-    this.name = 'SnippetExpansionError';
-  }
 }
 
 export class ScheduledSnippetBoundaryError extends Error {
@@ -36,23 +28,18 @@ export function expandScheduledSnippetTemplate(
   template: string,
   values: Pick<SnippetTemplateValues, 'arguments' | 'projectPath'>,
 ): string {
-  try {
-    const replacements = {
-      arguments: escapeDeferredTokens(values.arguments),
-      project_path: escapeDeferredTokens(values.projectPath),
-    };
-    const expanded = expandTemplate(
-      template,
-      INSERTION_VARIABLES,
-      replacements,
-      SNIPPET_EXPANDED_MAX_LENGTH,
-    );
-    assertDeferredTokenBoundaries(template, replacements, expanded);
-    return expanded;
-  } catch (error) {
-    if (error instanceof TemplateExpansionTooLongError) throw new SnippetExpansionError();
-    throw error;
-  }
+  const replacements = {
+    arguments: escapeDeferredTokens(values.arguments),
+    project_path: escapeDeferredTokens(values.projectPath),
+  };
+  const expanded = expandTemplate(
+    template,
+    INSERTION_VARIABLES,
+    replacements,
+    SNIPPET_EXPANDED_MAX_LENGTH,
+  );
+  assertDeferredTokenBoundaries(template, replacements, expanded);
+  return expanded;
 }
 
 function escapeDeferredTokens(value: string): string {
@@ -101,19 +88,14 @@ export function expandSnippetTemplate(
   template: string,
   values: SnippetTemplateValues,
 ): string {
-  try {
-    return expandTemplate(
-      template,
-      SNIPPET_TEMPLATE_VARIABLES,
-      {
-        arguments: values.arguments,
-        project_path: values.projectPath,
-        ...values.context,
-      },
-      SNIPPET_EXPANDED_MAX_LENGTH,
-    );
-  } catch (error) {
-    if (error instanceof TemplateExpansionTooLongError) throw new SnippetExpansionError();
-    throw error;
-  }
+  return expandTemplate(
+    template,
+    SNIPPET_TEMPLATE_VARIABLES,
+    {
+      arguments: values.arguments,
+      project_path: values.projectPath,
+      ...values.context,
+    },
+    SNIPPET_EXPANDED_MAX_LENGTH,
+  );
 }

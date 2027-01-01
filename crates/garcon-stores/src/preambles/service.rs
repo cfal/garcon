@@ -8,8 +8,7 @@ use garcon_contract::{
     preambles::{
         PREAMBLE_CATALOG_MAX_COUNT, Preamble, PreambleDefinition, PreambleErrorCode,
         PreambleProjectPathRule, PreambleScope, PreambleUuid, PreamblesInvalidationReason,
-        PreamblesSnapshot, is_preamble_id, normalize_ordered_preamble_ids,
-        normalize_preamble_definition_input,
+        PreamblesSnapshot, normalize_preamble_definition_input,
     },
 };
 use garcon_js::{Clock, to_iso_string};
@@ -68,16 +67,11 @@ impl PreambleService {
     pub async fn update(
         self: &Rc<Self>,
         expected_revision: u64,
-        id: &Value,
+        id: PreambleUuid,
         input: &Value,
     ) -> Result<PreamblesSnapshot> {
-        let id = preamble_id(id)?.to_owned();
-        let current = self
-            .store
-            .snapshot()
-            .preambles
-            .into_iter()
-            .find(|entry| entry.id == id);
+        let id = id.into_string();
+        let current = self.store.entry(&id);
         let definition = validate_definition(
             input,
             current.as_ref().map(|entry| &entry.definition),
@@ -110,12 +104,7 @@ impl PreambleService {
         expected_revision: u64,
         ids: Vec<PreambleUuid>,
     ) -> Result<PreamblesSnapshot> {
-        let ids: Vec<_> = ids.into_iter().map(PreambleUuid::into_string).collect();
-        if ids.len() > PREAMBLE_CATALOG_MAX_COUNT
-            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
-        {
-            return Err(validation_error().into());
-        }
+        let ids = validate_ids(ids)?;
         let now = self.clock.now_ms();
         let service = self.clone();
         self.store
@@ -139,9 +128,9 @@ impl PreambleService {
     pub async fn remove(
         self: &Rc<Self>,
         expected_revision: u64,
-        id: &Value,
+        id: PreambleUuid,
     ) -> Result<PreamblesSnapshot> {
-        let id = preamble_id(id)?.to_owned();
+        let id = id.into_string();
         let service = self.clone();
         self.store
             .writes
@@ -161,9 +150,9 @@ impl PreambleService {
     pub async fn reorder(
         self: &Rc<Self>,
         expected_revision: u64,
-        ids: &Value,
+        ids: Vec<PreambleUuid>,
     ) -> Result<PreamblesSnapshot> {
-        let ids = validate_order(ids)?;
+        let ids = validate_ids(ids)?;
         let service = self.clone();
         self.store
             .writes
@@ -209,15 +198,14 @@ impl PreambleService {
     }
 }
 
-fn preamble_id(value: &Value) -> Result<&str, PreambleDomainError> {
-    value
-        .as_str()
-        .filter(|_| is_preamble_id(value))
-        .ok_or_else(validation_error)
-}
-
-pub(crate) fn validate_order(value: &Value) -> Result<Vec<String>, PreambleDomainError> {
-    normalize_ordered_preamble_ids(value).ok_or_else(validation_error)
+fn validate_ids(ids: Vec<PreambleUuid>) -> Result<Vec<String>, PreambleDomainError> {
+    let ids: Vec<_> = ids.into_iter().map(PreambleUuid::into_string).collect();
+    if ids.len() > PREAMBLE_CATALOG_MAX_COUNT
+        || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+    {
+        return Err(validation_error());
+    }
+    Ok(ids)
 }
 
 pub async fn validate_definition(

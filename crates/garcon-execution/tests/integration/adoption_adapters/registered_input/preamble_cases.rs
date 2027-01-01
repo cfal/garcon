@@ -34,6 +34,7 @@ impl InputPreambleSelection for Catalog {
         resolve_preamble_selection(
             &session.preamble_selection,
             &PreamblesSnapshot {
+                read_only_reason: None,
                 restorable_preambles: Default::default(),
                 revision: 1,
                 preambles: self.entries.borrow().clone(),
@@ -344,7 +345,7 @@ async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() 
         .run_until(async {
             let mut f = Fixture::new().await;
             let clock = ManualClock::new(0);
-            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None)
+            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock)
                 .await
                 .unwrap();
             assert_eq!(store.revision(), 1);

@@ -2,7 +2,7 @@ use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{snippets::SNIPPET_TEMPLATE_MAX_LENGTH, tickets::TICKET_LIMITS};
+use crate::{preambles::PREAMBLE_CONTENT_MAX_LENGTH, tickets::TICKET_LIMITS};
 
 pub const PROMPT_REFINEMENT_DRAFT_MAX_LENGTH: usize = 64_000;
 pub const PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH: usize = 64_000;
@@ -53,7 +53,7 @@ pub fn is_prompt_refinement_target(value: &Value) -> Option<PromptRefinementTarg
 pub fn prompt_refinement_target_max_length(target: PromptRefinementTarget) -> usize {
     match target {
         PromptRefinementTarget::Prompt => PROMPT_REFINEMENT_DRAFT_MAX_LENGTH,
-        PromptRefinementTarget::SnippetTemplate => SNIPPET_TEMPLATE_MAX_LENGTH,
+        PromptRefinementTarget::SnippetTemplate => PREAMBLE_CONTENT_MAX_LENGTH,
         PromptRefinementTarget::TicketDescription | PromptRefinementTarget::TicketComment => {
             TICKET_LIMITS.body_bytes
         }
@@ -63,7 +63,7 @@ pub fn prompt_refinement_target_max_length(target: PromptRefinementTarget) -> us
 pub fn prompt_refinement_target_output_max_length(target: PromptRefinementTarget) -> usize {
     match target {
         PromptRefinementTarget::Prompt => PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH,
-        PromptRefinementTarget::SnippetTemplate => SNIPPET_TEMPLATE_MAX_LENGTH,
+        PromptRefinementTarget::SnippetTemplate => PREAMBLE_CONTENT_MAX_LENGTH,
         PromptRefinementTarget::TicketDescription | PromptRefinementTarget::TicketComment => {
             TICKET_LIMITS.body_bytes
         }

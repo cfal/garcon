@@ -73,6 +73,7 @@ fn legacy_row(id: &str) -> Value {
 
 fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
     PreamblesSnapshot {
+        read_only_reason: None,
         restorable_preambles: Default::default(),
         revision,
         preambles,
@@ -420,31 +421,4 @@ async fn fails_closed_when_the_persisted_file_exceeds_the_byte_bound() {
         .unwrap();
     catalog.reject_open("maximum file size").await;
     assert_eq!(fs::metadata(catalog.file()).await.unwrap().len(), length);
-}
-
-#[tokio::test]
-async fn automatic_limit_counts_only_enabled_rows_at_any_catalog_position() {
-    run_local(async {
-        let catalog = Catalog::new();
-        let rows: Vec<_> = (0..200)
-            .map(|i| {
-                let mut row = preamble(&numbered_id(i));
-                row.definition.enabled = i >= 100;
-                row
-            })
-            .collect();
-        catalog
-            .seed(json!({"version":2,"revision":1,"preambles":rows,"retiredPreambleIds":[]}))
-            .await;
-        let store = catalog.open().await;
-        let id = numbered_id(0);
-        let error = update(&store, &id, preamble(&id).definition, 1, no_references())
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("100 automatic"), "{error}");
-        assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
-        assert_eq!(store.snapshot().preambles, rows);
-        assert_eq!(catalog.open().await.snapshot(), store.snapshot());
-    })
-    .await;
 }

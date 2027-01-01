@@ -1,10 +1,11 @@
+import { AppShellStore } from '$lib/stores/app-shell.svelte';
 import { settled } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
 import { PREAMBLE_ERROR_CODES, type Preamble } from '$shared/preambles';
 import { ApiError } from '$lib/api/client.js';
-import * as snippets from '$lib/api/preamble-expansion.js';
+import * as snippets from '$lib/api/preambles.js';
 import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import * as catalogApi from '$lib/api/preambles.js';
 import * as selection from '$lib/api/chat-preambles.js';
@@ -73,6 +74,32 @@ describe('inserting script preambles', () => {
 		vi.restoreAllMocks();
 		localStorage.clear();
 	});
+	it('opens the clicked item in the library from the chat composer', async () => {
+		const open = vi.spyOn(AppShellStore.prototype, 'openPreambles');
+		const other = globalPreamble('00000000-0000-4000-8000-000000000002', 'Another', 'Text');
+		show(false, undefined, { revision: 1, preambles: [other, script] });
+		await openInsertWindow();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit Script: garcon-amp' }));
+		expect(open).toHaveBeenCalledWith(expect.any(Function), script.id);
+	});
+
+	it.each([true, false])('reconciles draft chips and the typed trigger when This chat closes (saved=%s)', async saved => {
+		const open = vi.spyOn(AppShellStore.prototype, 'openChatPreambleSelection');
+		const keep = { id: '00000000-0000-4000-8000-000000000002', name: 'Keep' };
+		new ChatDraftStore().setPreambles('chat-1', [{ id: script.id, name: script.title }, keep]);
+		const other = { ...script, id: keep.id, title: keep.name, snippetShortName: 'keep' };
+		const input = show(false, undefined, { revision: 1, preambles: [script, other] });
+		const text = 'Review ;;amp';
+		await fireEvent.input(input, { target: { value: text } });
+		await fireEvent.click(await screen.findByRole('button', { name: /^This chat/ }));
+		expect(open).toHaveBeenCalledWith('chat-1', 'synthetic-view', expect.any(Function));
+		open.mock.calls[0][2]?.(saved ? [script.id] : undefined);
+		await settled();
+		expect(input.value).toBe(saved ? 'Review ' : text);
+		expect(Boolean(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' }))).toBe(!saved);
+		expect(screen.getByRole('button', { name: 'Remove Keep' })).toBeTruthy();
+	});
+
 	it.each(['amp', 'AMP'])('attaches script by exact short name %s with title tooltip and trailing text', async name => {
 		const input = show();
 		await fireEvent.input(input, { target: { value: `/s ${name} notes` } });
@@ -232,27 +259,6 @@ describe('inserting script preambles', () => {
 		expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeNull();
 	});
 
-	it('opens the picker with typed search when no exact short name fits', async () => {
-		vi.spyOn(snippets, 'expandPreamble').mockRejectedValue(
-			new ApiError(404, 'Not found', PREAMBLE_ERROR_CODES.notFound),
-		);
-		const input = show();
-		await fireEvent.input(input, { target: { value: '/s unknownname' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		expect(((await screen.findByRole('combobox')) as HTMLInputElement).value).toBe('unknownname');
-		expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeNull();
-	});
-
-	it('attaches an active script without expanding text for uppercase names', async () => {
-		const load = vi.spyOn(snippets, 'expandPreamble');
-		const input = show(true);
-		await fireEvent.input(input, { target: { value: '/s AMP Review' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		await waitFor(() => expect(input.value).toBe('Review'));
-		expect(screen.queryByRole('button', { name: 'Remove Script: garcon-amp' })).toBeTruthy();
-		expect(load).not.toHaveBeenCalled();
-	});
-
 	it('accepts another invocation from Send while a chip is blocked', async () => {
 		const change = vi.fn();
 		const input = show(false, change);
@@ -388,30 +394,5 @@ describe('inserting script preambles', () => {
 		const row = await screen.findByRole('option', { name: /review/ });
 		expect(row.querySelector('svg')).toBeTruthy();
 		expect(screen.queryByRole('option', { name: /amp/ })).toBeNull();
-	});
-
-	it('reopens Arguments with typed text when server expansion fails', async () => {
-		const pathPrompt: Preamble = {
-			...globalPreamble(
-				'00000000-0000-4000-8000-000000000009',
-				'Path review',
-				'Review {{arguments}} in {{project_path}}',
-			),
-			snippetShortName: 'pathrev',
-		};
-		vi.spyOn(snippets, 'expandPreamble').mockRejectedValueOnce(new Error('Path offline'));
-		show(false, undefined, { revision: 1, preambles: [pathPrompt] });
-		await openInsertWindow('Add to message');
-		await fireEvent.click(await screen.findByRole('option', { name: /pathrev/ }));
-		const field = (await screen.findByRole('textbox', {
-			name: 'Arguments',
-		})) as HTMLTextAreaElement;
-		await fireEvent.input(field, { target: { value: 'keep these words' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-		await waitFor(() =>
-			expect(
-				(screen.getByRole('textbox', { name: 'Arguments' }) as HTMLTextAreaElement).value,
-			).toBe('keep these words'),
-		);
 	});
 });

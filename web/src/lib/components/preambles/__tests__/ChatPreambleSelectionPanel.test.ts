@@ -1,4 +1,5 @@
 import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fixtures.js';
+import { ChatPreambleSelectionController } from '$lib/preambles/chat-selection-controller.svelte.js';
 import ScriptGroupPicker from '../ScriptGroupPicker.svelte';
 import * as client from '$lib/api/client.js';
 import * as chatApi from '$lib/api/chat-preambles.js';
@@ -104,11 +105,13 @@ afterEach(() => cleanup());
 describe('ChatPreambleSelectionPanel', () => {
 	it('renders retained missing selections and offers non-automatic entries without a badge', async () => {
 		const remove = vi.fn();
+		const move = vi.fn();
 		render(ChatPreambleSelectionTestHost, {
 			snapshot: snapshot(),
 			draftIds: [ID_MISSING, ID_DISABLED],
 			projection: unavailableProjection,
 			onRemove: remove,
+			onMove: move,
 		});
 
 		const rows = slots('chat-preamble-selection-row');
@@ -118,6 +121,9 @@ describe('ChatPreambleSelectionPanel', () => {
 		expect((within(nonAutoRow).getByRole('switch') as HTMLButtonElement).disabled).toBe(false);
 		const missingRow = slot('chat-preamble-selection-missing-row');
 		expect(within(missingRow).getByText('Deleted or unavailable')).toBeTruthy();
+		expect(within(missingRow).getByRole('button', { name: 'Move up' }).hasAttribute('disabled')).toBe(true);
+		await fireEvent.click(within(missingRow).getByRole('button', { name: 'Move down' }));
+		expect(move).toHaveBeenCalledWith(ID_MISSING, 'down');
 		await fireEvent.click(within(missingRow).getByRole('switch', { name: /Remove/ }));
 		expect(remove).toHaveBeenCalledWith(ID_MISSING);
 	});
@@ -279,7 +285,6 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
 			onClose: close,
@@ -288,7 +293,7 @@ describe('NewChatPreamblePicker', () => {
 		const dialog = slot('new-chat-preamble-selection-dialog');
 		await fireEvent.keyDown(dialog, { key: 'Enter', ctrlKey: true });
 		expect(apply).not.toHaveBeenCalled();
-		expect(close).toHaveBeenCalledOnce();
+		expect(close).toHaveBeenCalledExactlyOnceWith(false);
 	});
 
 	it('freezes a touched draft through the shared keyboard submission gate', async () => {
@@ -297,7 +302,6 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
 		});
@@ -341,7 +345,7 @@ describe('NewChatPreamblePicker', () => {
 
 		await fireEvent.click(slot('new-chat-preamble-apply'));
 		expect(applyDefaults).toHaveBeenCalledOnce();
-		expect(close).toHaveBeenCalledOnce();
+		expect(close).toHaveBeenCalledExactlyOnceWith(true);
 	});
 
 	it('disables Reset to defaults when an automatic preview cannot be loaded', async () => {
@@ -384,7 +388,7 @@ describe('NewChatPreamblePicker', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
 		expect(applyDefaults).not.toHaveBeenCalled();
-		expect(close).toHaveBeenCalledOnce();
+		expect(close).toHaveBeenCalledExactlyOnceWith(false);
 	});
 
 	it('discards a pending Reset preview when the picker closes and reopens', async () => {
@@ -453,7 +457,6 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onLoadAutomaticPreview: vi.fn().mockRejectedValue(new Error('preview unavailable')),
 			onRefreshPreview: refresh,
@@ -463,7 +466,7 @@ describe('NewChatPreamblePicker', () => {
 			row.textContent?.includes('Eligible conventions'),
 		)!;
 		await fireEvent.click(within(eligibleRow).getByRole('switch', { name: /Remove/ }));
-		await rendered.rerender({ defaultsIds: [], projection: null });
+		await rendered.rerender({ projection: null });
 		await fireEvent.click(slot('new-chat-preamble-reset-defaults'));
 		await waitFor(() => {
 			expect(slot('new-chat-preamble-preview-status').getAttribute('role')).toBe('alert');
@@ -472,7 +475,6 @@ describe('NewChatPreamblePicker', () => {
 		await fireEvent.click(slot('new-chat-preamble-preview-retry'));
 		expect(refresh).toHaveBeenCalledOnce();
 		await rendered.rerender({
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 		});
 
@@ -498,7 +500,6 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onLoadAutomaticPreview: loadAutomaticPreview,
 		});
@@ -507,12 +508,11 @@ describe('NewChatPreamblePicker', () => {
 			row.textContent?.includes('Eligible conventions'),
 		)!;
 		await fireEvent.click(within(eligibleRow).getByRole('switch', { name: /Remove/ }));
-		await rendered.rerender({ defaultsIds: [], projection: null });
+		await rendered.rerender({ projection: null });
 		await fireEvent.click(slot('new-chat-preamble-reset-defaults'));
 		await waitFor(() => expect(loadAutomaticPreview).toHaveBeenCalledOnce());
 
 		await rendered.rerender({
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 		});
 		await waitFor(() => {
@@ -555,13 +555,11 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
 		});
 
 		await rendered.rerender({
-			defaultsIds: [ID_ELIGIBLE, ID_SCOPED],
 			projection: resolvedProjection([ID_ELIGIBLE, ID_SCOPED]),
 		});
 
@@ -581,12 +579,11 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
 		});
 
-		await rendered.rerender({ defaultsIds: [], previewLoading: true, projection: null });
+		await rendered.rerender({ previewLoading: true, projection: null });
 		const pendingRows = slots('chat-preamble-selection-row');
 		const pendingEligibleRow = pendingRows.find((row) =>
 			row.textContent?.includes('Eligible conventions'),
@@ -601,7 +598,6 @@ describe('NewChatPreamblePicker', () => {
 
 		await fireEvent.click(within(pendingScopedRow).getByRole('switch'));
 		await rendered.rerender({
-			defaultsIds: [ID_ELIGIBLE, ID_SCOPED],
 			previewLoading: false,
 			projection: resolvedProjection([ID_ELIGIBLE, ID_SCOPED]),
 		});
@@ -626,14 +622,13 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE],
-			defaultsIds: [ID_ELIGIBLE],
 			projection: resolvedProjection([ID_ELIGIBLE]),
 			onApplyExplicit: apply,
 			onRefreshPreview: refresh,
 		});
 
-		await rendered.rerender({ defaultsIds: [], previewLoading: true, projection: null });
-		await rendered.rerender({ defaultsIds: [], previewLoading: false, projection: null });
+		await rendered.rerender({ previewLoading: true, projection: null });
+		await rendered.rerender({ previewLoading: false, projection: null });
 
 		const failedRows = slots('chat-preamble-selection-row');
 		const failedEligibleRow = failedRows.find((row) =>
@@ -658,7 +653,6 @@ describe('NewChatPreamblePicker', () => {
 			mode: 'new-chat',
 			snapshot: snapshot(),
 			draftIds: [ID_ELIGIBLE, ID_DISABLED],
-			defaultsIds: [ID_ELIGIBLE, ID_DISABLED],
 			projection: resolvedProjection([ID_ELIGIBLE, ID_DISABLED]),
 			onClose: close,
 		});
@@ -955,7 +949,8 @@ describe('script group transitions', () => {
 				projection: resolvedProjection(request.orderedPreambleIds),
 			},
 		}));
-		render(ChatPreambleSelectionTestHost, {
+		const close = vi.spyOn(ChatPreambleSelectionController.prototype, 'close');
+		const rendered = render(ChatPreambleSelectionTestHost, {
 			mode: 'saved-chat', draftIds: [],
 			snapshot: {
 				revision: 4,
@@ -966,9 +961,14 @@ describe('script group transitions', () => {
 				shell.openChatPreambleSelection(chatId, transcriptViewId);
 			},
 		});
+		const dialog = await screen.findByRole('dialog', { name: 'Prompts & scripts in this chat' });
+		await within(dialog).findByRole('searchbox', { name: 'Search' });
+		expect(slot('chat-preamble-selection-scroll-body')).toBeTruthy();
+		expect(slots('chat-preamble-selection-manage-catalog')).toHaveLength(0);
+		expect(slots('chat-preamble-selection-cancel')).toHaveLength(0);
 		const picker = await screen.findByRole('combobox');
 		await waitFor(() => expect((picker as HTMLSelectElement).value).toBe('member'));
-		const button = slot('chat-preamble-selection-save') as HTMLButtonElement;
+		const button = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 		expect(
 			(screen.getByRole('switch', { name: /Add Local only/ }) as HTMLButtonElement).disabled,
 		).toBe(false);
@@ -977,8 +977,9 @@ describe('script group transitions', () => {
 		await fireEvent.change(picker, { target: { value: 'default' } });
 		await fireEvent.click(button);
 		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
-			expectedRevision: 3, orderedPreambleIds: defaults,
+			chatId, transcriptViewId, expectedRevision: 3, orderedPreambleIds: defaults,
 		})));
+		expect(save).toHaveBeenCalledOnce();
 		await waitFor(() =>
 			expect(document.querySelector('[data-slot="chat-preamble-selection-dialog"]')).toBeNull(),
 		);
@@ -991,6 +992,9 @@ describe('script group transitions', () => {
 			await screen.findByRole('switch', { name: /Remove Eligible conventions/ }),
 		);
 		expect(screen.queryByRole('combobox')).toBeNull();
+		expect(slot('chat-preamble-selection-hint').textContent).toContain(
+			'What the agent has read stays in the conversation.',
+		);
 		await fireEvent.keyDown(slot('chat-preamble-selection-dialog'), { key: 'Enter', ctrlKey: true });
 		await waitFor(() =>
 			expect(save).toHaveBeenLastCalledWith(
@@ -1000,6 +1004,9 @@ describe('script group transitions', () => {
 				}),
 			),
 		);
+		expect(save).toHaveBeenCalledTimes(2);
+		rendered.unmount();
+		expect(close).toHaveBeenCalledOnce();
 	});
 });
 

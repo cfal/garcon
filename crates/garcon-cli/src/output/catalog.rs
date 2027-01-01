@@ -22,25 +22,23 @@ fn string_fields(value: &Value, fields: &[&str]) -> Vec<String> {
         .collect()
 }
 
+fn strings(value: &Value) -> impl Iterator<Item = &str> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
 fn automatic_label(entry: &Value) -> String {
-    let list = |value: &Value| {
-        value
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
     let filter = &entry["tagFilter"];
-    let tags = list(&filter["tags"])
-        .iter()
+    let tags = strings(&filter["tags"])
         .map(|tag| format!("tag:{tag}"))
         .collect::<Vec<_>>()
         .join(if filter["mode"] == "all" { " + " } else { ", " });
     [
         scope_places(&entry["scope"]),
-        list(&entry["agentIds"]).join(", "),
+        strings(&entry["agentIds"]).collect::<Vec<_>>().join(", "),
         tags,
     ]
     .into_iter()
@@ -116,11 +114,7 @@ pub fn format_catalog_query_result(
                     ];
                     if scripts {
                         row.push(
-                            entry["groups"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(Value::as_str)
+                            strings(&entry["groups"])
                                 .filter(|group| *group != "default")
                                 .collect::<Vec<_>>()
                                 .join(" "),
@@ -142,11 +136,7 @@ pub fn format_catalog_query_result(
                 vec![
                     field(provider, "id").into(),
                     field(provider, "label").into(),
-                    provider["endpoints"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
+                    strings(&provider["endpoints"])
                         .collect::<Vec<_>>()
                         .join(", "),
                 ]

@@ -352,10 +352,10 @@
 					>
 					<DropdownMenuContent align="end">
 						<DropdownMenuItem onSelect={() => openCreate('text')}
-							><FileText />{m.preambles_script_markdown()}</DropdownMenuItem
+							><FileText />{m.prompts_kind_prompt()}</DropdownMenuItem
 						>
 						<DropdownMenuItem onSelect={() => openCreate('python')}
-							><Code />{m.preambles_script_python()}</DropdownMenuItem
+							><Code />{m.prompts_kind_script()}</DropdownMenuItem
 						>
 						<DropdownMenuSeparator />
 						<DropdownMenuItem onSelect={() => importer?.click()}
@@ -431,7 +431,7 @@
 						/>
 						{#snippet failed()}
 							<div class="rounded-md border border-destructive/50 p-3 text-sm text-destructive">
-								{m.preambles_row_error()}
+								{m.preamble_selection_row_unavailable()}
 							</div>
 						{/snippet}
 					</svelte:boundary>

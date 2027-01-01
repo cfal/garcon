@@ -22,7 +22,7 @@
 <Dialog.Root open={true} requestClose={() => { if (!pending) onClose(); }}>
 	<Dialog.Content class="sm:max-w-lg" showCloseButton={!pending}>
 		<Dialog.Header>
-			<Dialog.Title>{m.preambles_restore_title()}</Dialog.Title>
+			<Dialog.Title>{m.preambles_restore_built_in()}</Dialog.Title>
 			<Dialog.Description>{m.preambles_restore_description()}</Dialog.Description>
 		</Dialog.Header>
 		<div class="max-h-[50dvh] space-y-2 overflow-y-auto" data-slot="preamble-restore-list">

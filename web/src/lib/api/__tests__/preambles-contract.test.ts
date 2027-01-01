@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	createPreamble,
+	expandPreamble,
 	getPreambles,
 	previewScriptPreamble,
 	removePreamble,
@@ -112,5 +113,39 @@ describe('preambles API contract', () => {
 		await expect(removePreamble({ expectedRevision: 1, id: PREAMBLE_ID })).rejects.toThrow(
 			'Invalid preamble mutation response',
 		);
+	});
+
+	it('posts prompt expansion requests with abort propagation and rejects malformed responses', async () => {
+		const valid = {
+			success: true,
+			sourceId: PREAMBLE_ID,
+			sourceUpdatedAt: '2029-01-01T00:00:00.000Z',
+			contextProjectPath: '/repo',
+			contextExecutorId: 'local',
+			expandedText: 'Review the API',
+		};
+		let release!: (response: Response) => void;
+		fetchMock
+			.mockImplementationOnce(() => new Promise<Response>((resolve) => (release = resolve)))
+			.mockResolvedValueOnce(Response.json({ ...valid, expandedText: 42 }));
+
+		const controller = new AbortController();
+		const request = {
+			id: 'review',
+			arguments: { type: 'value' as const, value: 'the API' },
+			context: { type: 'new-chat' as const, chatId: '1787471053739199', projectPath: '/repo' },
+		};
+		const pending = expandPreamble(request, { signal: controller.signal });
+		expect(fetchMock).toHaveBeenCalledWith(
+			'/api/v1/preambles/expand',
+			expect.objectContaining({ method: 'POST', body: JSON.stringify(request) }),
+		);
+		const requestSignal = fetchMock.mock.calls[0][1].signal as AbortSignal;
+		expect(requestSignal.aborted).toBe(false);
+		controller.abort();
+		expect(requestSignal.aborted).toBe(true);
+		release(Response.json(valid));
+		await expect(pending).resolves.toEqual(valid);
+		await expect(expandPreamble(request)).rejects.toThrow('Invalid preamble expansion response');
 	});
 });

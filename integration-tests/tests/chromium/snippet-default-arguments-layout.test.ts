@@ -1,15 +1,9 @@
 import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { openComposerSnippets } from '../../support/composer-actions.js';
+import { setViewport, type ViewportScenario } from '../../support/preamble-dialog.js';
 import { describe, expect, test } from 'bun:test';
-import type { CDPSession, Locator, Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-
-interface ViewportScenario {
-  name: string;
-  width: number;
-  height: number;
-  touch: boolean;
-}
 
 const scenarios: ViewportScenario[] = [
   { name: 'desktop', width: 1_440, height: 900, touch: false },
@@ -18,17 +12,6 @@ const scenarios: ViewportScenario[] = [
   { name: 'mobile landscape', width: 844, height: 390, touch: true },
   { name: 'narrow mobile', width: 320, height: 568, touch: true },
 ];
-
-async function setViewport(page: Page, cdp: CDPSession, scenario: ViewportScenario): Promise<void> {
-  if (scenario.touch) {
-    await cdp.send('Emulation.setTouchEmulationEnabled', {
-      enabled: true,
-      maxTouchPoints: 1,
-    });
-  }
-  await page.setViewportSize({ width: scenario.width, height: scenario.height });
-  expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(!scenario.touch);
-}
 
 async function openNewChat(page: Page, projectPath: string): Promise<Locator> {
   await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();

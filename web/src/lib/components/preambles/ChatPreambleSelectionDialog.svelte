@@ -45,7 +45,7 @@
 	}
 	async function saveSelection(): Promise<void> {
 		if (!controller.canSave) return;
-		if (await controller.save()) appShell.closeChatPreambleSelection(true, controller.baseIds);
+		if (await controller.save()) appShell.closeChatPreambleSelection(controller.baseIds);
 	}
 	function handleSaveSubmit(event: SubmitEvent): void {
 		event.preventDefault();

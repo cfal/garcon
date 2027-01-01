@@ -35,8 +35,7 @@
 		onInsert: SnippetInsertionHandler;
 		onCancelled?: () => void;
 		onReturnFocus: () => void;
-		onOpenLibrary: () => void;
-		onEditItem: (item: PaletteItem) => void;
+		onOpenLibrary: (id?: string) => void;
 	}
 
 	let {
@@ -55,7 +54,6 @@
 		onCancelled,
 		onReturnFocus,
 		onOpenLibrary,
-		onEditItem,
 	}: Props = $props();
 
 	const preambles = getPreambles();
@@ -82,9 +80,6 @@
 		get items() {
 			return paletteItems;
 		},
-		get interactionKey() {
-			return interactionKey;
-		},
 		get words() {
 			return words;
 		},
@@ -93,8 +88,7 @@
 		onAttach: (item) => scriptAttachEnabled?.onAttach(item),
 		onCancelled: () => onCancelled?.(),
 		onReturnFocus: () => onReturnFocus(),
-		onOpenLibrary: () => onOpenLibrary(),
-		onEditItem: (item) => onEditItem(item),
+		onOpenLibrary: (id) => onOpenLibrary(id),
 		get onThisChat() {
 			return onThisChat;
 		},
@@ -116,8 +110,7 @@
 	});
 
 	function handleOpenChange(nextOpen: boolean): void {
-		if (nextOpen) onOpenChange(true);
-		else flushSync(() => onOpenChange(false));
+		if (!nextOpen) flushSync(() => onOpenChange(false));
 	}
 
 	function handleBackToSearch(): void {
@@ -206,7 +199,7 @@
 					<p class="px-3 py-8 text-center text-sm text-muted-foreground">{m.preambles_loading()}</p>
 				{:else if catalogFailed}
 					<div class="flex flex-col items-center gap-3 px-3 py-8 text-center">
-						<p class="text-sm text-destructive">{m.prompts_catalog_load_error()}</p>
+						<p class="text-sm text-destructive">{m.preambles_load_error()}</p>
 						<button
 							type="button"
 							onclick={() => void preambles.refreshInBackground()}
@@ -277,7 +270,7 @@
 										type="button"
 										aria-label={m.preambles_edit_named({ title: item.title })}
 										title={m.preambles_edit_named({ title: item.title })}
-										onclick={() => palette.editItem(item)}
+										onclick={() => palette.openLibrary(item.id)}
 										class="hidden size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex"
 									>
 										<Pencil class="size-4" aria-hidden="true" />
@@ -318,7 +311,7 @@
 				{#if palette.highlightedItem}
 					<button
 						type="button"
-						onclick={() => palette.editHighlighted()}
+						onclick={() => palette.highlightedItem && palette.openLibrary(palette.highlightedItem.id)}
 						class="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:hidden"
 					>
 						<Pencil class="size-3.5 shrink-0" aria-hidden="true" />
