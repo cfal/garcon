@@ -1,6 +1,10 @@
 import * as m from '$lib/paraglide/messages.js';
 import { copyToClipboard } from '$lib/utils/clipboard.js';
-import { isMacKeyboard, type GlobalShortcutId } from './global-shortcuts.js';
+import {
+	globalShortcutBindingFromEvent,
+	isMacKeyboard,
+	type GlobalShortcutId,
+} from './global-shortcuts.js';
 
 type ClipboardShortcutId = Extract<GlobalShortcutId, 'copy' | 'paste'>;
 
@@ -85,6 +89,7 @@ export class ClipboardShortcutHandler {
 			this.#consume(event);
 			return true;
 		}
+		if (!globalShortcutBindingFromEvent(event)) return false;
 		this.#handledPress = null;
 		if (isRemotePageInput(event)) return false;
 		const isCopy = this.deps.matches('copy', event);
@@ -104,8 +109,7 @@ export class ClipboardShortcutHandler {
 
 	#copy(): boolean {
 		const target = focusedElement();
-		if (!target) return false;
-		if (target.closest(TERMINAL_HOST_SELECTOR)) return this.#copyTerminalSelection(target);
+		if (target?.closest(TERMINAL_HOST_SELECTOR)) return this.#copyTerminalSelection(target);
 		if (!hasSelection()) return false;
 		document.execCommand('copy');
 		return true;
@@ -131,8 +135,9 @@ export class ClipboardShortcutHandler {
 		const surface = this.deps.surfaceIdentity(target);
 		const focus = new AbortController();
 		let lostFocus = false;
+		const isActive = (): boolean => document.activeElement === target;
 		const noteBlur = (): void => {
-			if (document.activeElement !== target) lostFocus = true;
+			if (!isActive()) lostFocus = true;
 		};
 		target.addEventListener('blur', noteBlur, { signal: focus.signal });
 		try {
@@ -140,10 +145,11 @@ export class ClipboardShortcutHandler {
 			if (
 				text &&
 				!lostFocus &&
+				isActive() &&
 				this.deps.surfaceIdentity(target) === surface &&
 				acceptsText(target)
 			) {
-				if (target.dispatchEvent(clipboardEvent('paste', text))) {
+				if (target.dispatchEvent(clipboardEvent('paste', text)) && isActive()) {
 					document.execCommand('insertText', false, text);
 				}
 			}

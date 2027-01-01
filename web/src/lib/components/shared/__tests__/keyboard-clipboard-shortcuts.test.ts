@@ -230,6 +230,10 @@ describe('copy and paste shortcuts', () => {
 				expect(pastes).toHaveLength(0);
 				expect(execCommand).not.toHaveBeenCalled();
 			},
+			expectHandledByListener(): void {
+				expect(pastes).toHaveLength(1);
+				expect(execCommand).not.toHaveBeenCalled();
+			},
 			expectPasted(): void {
 				expect(readClipboardText).toHaveBeenCalledOnce();
 				expect(pastes).toHaveLength(1);
@@ -467,13 +471,18 @@ describe('copy and paste shortcuts', () => {
 
 		const press = chord('c');
 		const repeat = chord('c', { repeat: true });
+		const repeatAfterShift = chord('c', { repeat: true });
 		input.dispatchEvent(press);
 		input.dispatchEvent(repeat);
+		expect(localKeydown).not.toHaveBeenCalled();
+		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+		input.dispatchEvent(repeatAfterShift);
 
 		expect(execCommand.mock.calls).toEqual([['copy']]);
 		expect(press.defaultPrevented).toBe(true);
 		expect(repeat.defaultPrevented).toBe(true);
-		expect(localKeydown).not.toHaveBeenCalled();
+		expect(repeatAfterShift.defaultPrevented).toBe(true);
+		expect(localKeydown).toHaveBeenCalledOnce();
 	});
 
 	it('copies the page selection when the focused field has none of its own', () => {
@@ -762,6 +771,34 @@ describe('copy and paste shortcuts', () => {
 		await paste.finish();
 
 		paste.expectAbandoned();
+	});
+
+	it('does nothing when another field became active without a blur of the target', async () => {
+		const paste = beginSlowPaste();
+		const other = document.createElement('input');
+		document.body.append(other);
+		const skipBlur = (event: Event): void => event.stopImmediatePropagation();
+		window.addEventListener('blur', skipBlur, { capture: true });
+
+		other.focus();
+		expect(document.activeElement).toBe(other);
+		await paste.finish();
+		window.removeEventListener('blur', skipBlur, { capture: true });
+		other.remove();
+
+		paste.expectAbandoned();
+	});
+
+	it('does not insert into another field when a paste listener moves the focus', async () => {
+		const paste = beginSlowPaste();
+		const other = document.createElement('input');
+		document.body.append(other);
+		paste.input.addEventListener('paste', () => other.focus());
+
+		await paste.finish();
+		other.remove();
+
+		paste.expectHandledByListener();
 	});
 
 	it('does nothing when the target stopped accepting text while the clipboard was read', async () => {
