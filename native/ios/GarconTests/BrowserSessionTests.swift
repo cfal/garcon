@@ -203,7 +203,6 @@ private extension BrowserSession {
     }
 
     func openFragment(file: StaticString = #filePath, line: UInt = #line) async throws {
-        webView.scrollView.setContentOffset(CGPoint(x: 0, y: -webView.scrollView.adjustedContentInset.top), animated: false)
         let above = try await webView.evaluateJavaScript("""
         (() => {
             window.scrollTo(0, 0);
