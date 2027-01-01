@@ -81,19 +81,19 @@ test('laneForTestPattern maps integration directories to snapshot lanes', () => 
   expect(laneForTestPattern('*.test.js')).toBeUndefined();
 });
 
-test('server runner shard listing partitions the selectServerSuites inventory per backend', () => {
+test('each server runner --list shard matches selectTestFiles on selectServerSuites with lane snapshot durations', () => {
   for (const backend of serverBackends) {
     const total = shardTotals[backend];
-    const selections = Array.from({ length: total }, (_, offset) => {
-      const result = Bun.spawnSync([process.execPath, 'run-server-tests.ts', `--shard=${offset + 1}/${total}`, '--list'], {
+    const inventory = selectServerSuites(scanServerSuiteFiles(integrationRoot), backend);
+    for (let index = 1; index <= total; index++) {
+      const result = Bun.spawnSync([process.execPath, 'run-server-tests.ts', `--shard=${index}/${total}`, '--list'], {
         cwd: integrationRoot,
         env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: backend },
       });
       expect(result.exitCode, result.stderr.toString()).toBe(0);
-      return result.stdout.toString().trim().split('\n').filter(Boolean);
-    });
-    const expected = selectServerSuites(scanServerSuiteFiles(integrationRoot), backend);
-    expectExactPartition(expected, selections);
+      const listed = result.stdout.toString().trim().split('\n').filter(Boolean);
+      expect(listed).toEqual(selectTestFiles(inventory, { index, total }, laneDurations(snapshot, backend)));
+    }
   }
 });
 
@@ -117,7 +117,7 @@ test('real server and Chromium inventories with new, renamed and removed files p
   expectExactPartition(chromiumFiles, shardSlices(chromiumFiles, 3, laneDurations(snapshot, 'chromium')));
 });
 
-test('checked-in snapshot keeps every lane within ten percent of average or explained by its longest file', () => {
+test('checked-in snapshot keeps every lane within ten percent of average unless the heaviest shard is one file', () => {
   const cases = [
     { lane: 'local', total: 4, files: selectServerSuites(scanServerSuiteFiles(integrationRoot), 'local') },
     { lane: 'remote-controller-dials', total: 4, files: selectServerSuites(scanServerSuiteFiles(integrationRoot), 'remote-controller-dials') },
@@ -133,19 +133,22 @@ test('checked-in snapshot keeps every lane within ten percent of average or expl
     const average = totals.reduce((a, b) => a + b, 0) / total;
     const maxTotal = Math.max(...totals);
     const heaviest = totals.indexOf(maxTotal);
-    const longestOnHeaviest = Math.max(...slices[heaviest]!.map(weightOf));
-    expect(maxTotal <= average * 1.1 || maxTotal - average <= longestOnHeaviest, `${lane}: max ${maxTotal}, avg ${average}, longest ${longestOnHeaviest}`).toBe(true);
+    expect(maxTotal <= average * 1.1 || slices[heaviest]!.length === 1, `${lane}: max ${maxTotal}, avg ${average}, files ${slices[heaviest]!.length}`).toBe(true);
   }
 });
 
-test('shell-schedules once selected on a remote backend is assigned to one shard', () => {
-  const remote = selectServerSuites(scanServerSuiteFiles(integrationRoot), 'remote-controller-dials');
-  const simulated = remote.includes('tests/server/shell-schedules.test.ts')
-    ? remote
-    : [...remote, 'tests/server/shell-schedules.test.ts'];
-  const slices = shardSlices(simulated, 4, laneDurations(snapshot, 'remote-controller-dials'));
-  expectExactPartition(simulated, slices);
-  expect(slices.flat().filter(file => file === 'tests/server/shell-schedules.test.ts')).toEqual(['tests/server/shell-schedules.test.ts']);
+test('shell-schedules runs on every backend with a 50 second weight in exactly one shard', () => {
+  const file = 'tests/server/shell-schedules.test.ts';
+  const scanned = scanServerSuiteFiles(integrationRoot);
+  expect(scanned).toContain(file);
+  for (const backend of serverBackends) {
+    const inventory = selectServerSuites(scanned, backend);
+    expect(inventory).toContain(file);
+    expect(laneDurations(snapshot, backend)?.[file]).toBe(50000);
+    const slices = shardSlices(inventory, shardTotals[backend], laneDurations(snapshot, backend));
+    expectExactPartition(inventory, slices);
+    expect(slices.flat().filter(item => item === file)).toEqual([file]);
+  }
 });
 
 test('parseTestArguments strips shard from runner arguments', () => {

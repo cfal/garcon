@@ -18,7 +18,7 @@ if (process.argv.includes('--list')) {
   const label = shard ? `${backend} shard ${shard.index}/${shard.total}` : backend;
   console.log(`Server integration: ${label}, ${shardFiles.length} of ${selected.length} suites`);
   const run = (env: NodeJS.ProcessEnv) => Bun.spawn(
-    [process.execPath, 'test', '--max-concurrency=1', `--timeout=${SERVER_SUITE_TIMEOUT_MS}`, ...testArgs, ...shardFiles.map(file => resolve(cwd, file))],
+    ['bun', 'test', '--max-concurrency=1', `--timeout=${SERVER_SUITE_TIMEOUT_MS}`, ...testArgs, ...shardFiles.map(file => resolve(cwd, file))],
     { cwd, env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
   ).exited;
   process.exit(await withServerSuiteLane(shardFiles, process.env, run));

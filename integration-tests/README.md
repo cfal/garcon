@@ -98,7 +98,7 @@ Await IO before asserting on it. Bun 1.4.2's pending `.resolves`/`.rejects` matc
 
 ## Executor Parity
 
-`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI runs four shards each for Local and controller-dials and three for executor-dials. SACS runs separately in all three modes. Local shard 1 typechecks the entire integration suite, including browser tests. No live credentials are needed.
+`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI runs four shards each for Local and controller-dials and three for executor-dials, assigned longest-first from per-file durations in `scripts/suite-durations.json` with the lane median for unmeasured suites. Refresh those durations from a successful main run with `bun scripts/refresh-suite-durations.ts --run <run-id>`. SACS runs separately in all three modes. Local shard 1 typechecks the entire integration suite, including browser tests. No live credentials are needed.
 
 ```bash
 GARCON_TEST_EXECUTION_BACKEND=remote-controller-dials bun run --cwd integration-tests test:server:lane
@@ -195,7 +195,7 @@ Keep the configured single-test concurrency. The suites exercise process lifecyc
 
 When a proxy is set in your environment, Bun tests still reach `127.0.0.1`, `localhost` and `::1` directly. Cargo tests do too, through a default `NO_PROXY`; if you set your own, include those addresses in it.
 
-CI splits Chromium files across three runners, retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
+CI splits Chromium files across three runners by measured duration in `scripts/suite-durations.json` (unmeasured files get the median; refresh with `bun scripts/refresh-suite-durations.ts --run <run-id>`), retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
 
 The separate WebKit CI lane installs Playwright WebKit with its system dependencies and runs a focused desktop/touch-viewport smoke. Install it locally with `bunx playwright install --with-deps webkit` from `integration-tests/`. This checks another browser engine on Linux, not native Safari, iOS, or macOS. Chromium remains the full rendered-geometry lane.
 
