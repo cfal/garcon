@@ -42,7 +42,7 @@ Các tùy chọn phổ biến và biến môi trường:
 - `GARCON_CURSOR_BINARY`: ghi đè CLI Cursor Agent.
 - `GARCON_FX_BINARY`: ghi đè CLI tác nhân lập trình Vercel fx trên trình thực thi đã chọn. Mặc định là `fx` trên PATH. Xem [Vercel fx](fx.md).
 - `CURSOR_API_KEY`: khóa API Cursor Agent cho các phiên gốc.
-- `GARCON_ANTIGRAVITY_BINARY`: ghi đè CLI Antigravity (`agy`); mặc định là `agy` trên `PATH`. Nếu chương trình bao chặn các lệnh ACP, hãy đặt biến này thành đường dẫn tuyệt đối đến tệp thực thi `agy` trên trình thực thi.
+- `GARCON_ANTIGRAVITY_BINARY`: Đường dẫn đến CLI Antigravity trên trình thực thi đã chọn. Mặc định dùng `agy` trong `PATH` của trình thực thi đó.
 - `GARCON_ANTIGRAVITY_AUTH_METHOD`: phương thức đăng nhập Antigravity: `oauth-personal`, `gemini-api-key` hoặc `agent-platform`. Mặc định là `gemini-api-key` khi `GEMINI_API_KEY` được đặt, nếu không thì là `oauth-personal`. `oauth-business` không còn được hỗ trợ; dùng `oauth-personal` cho tài khoản doanh nghiệp.
 - `GEMINI_API_KEY`: khóa API Gemini cho các phiên Antigravity. Xem [Antigravity](antigravity.md).
 - `GARCON_PI_BINARY` / `PI_BINARY`: tệp thực thi Pi trên trình thực thi này. Trò chuyện, truy vấn đơn lẻ và khám phá mô hình đều dùng cùng ghi đè đó hoặc `pi` trên `PATH` của dịch vụ. CLI tham chiếu là Pi 1.12.0; Garcon không cài SDK Pi.

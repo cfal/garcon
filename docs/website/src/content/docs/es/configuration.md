@@ -52,7 +52,7 @@ No combines archivos TLS con `--no-tls`. Un worker que inicia la conexión recha
 | --- | --- |
 | `CLAUDE_BINARY` | Ejecutable de Claude Code |
 | `GARCON_CODEX_CLI` | Ejecutable de Codex |
-| `GARCON_ANTIGRAVITY_BINARY` | CLI de Google Antigravity. Si un programa intermediario intercepta los comandos de ACP, indica la ruta absoluta de `agy` en el ejecutor. |
+| `GARCON_ANTIGRAVITY_BINARY` | Ejecutable de la CLI de Google Antigravity en el ejecutor seleccionado (por defecto, `agy`) |
 | `GARCON_ANTIGRAVITY_AUTH_METHOD` | `oauth-personal`, `gemini-api-key` o `agent-platform` (`oauth-personal` cubre cuentas de empresa) |
 | `GEMINI_API_KEY` | Clave de API de Antigravity |
 | `GARCON_CURSOR_BINARY` | Ejecutable de Cursor Agent |

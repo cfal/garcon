@@ -52,7 +52,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | --- | --- |
 | `CLAUDE_BINARY` | Claude Code 可執行檔 |
 | `GARCON_CODEX_CLI` | Codex 可執行檔 |
-| `GARCON_ANTIGRAVITY_BINARY` | Google Antigravity CLI。如果包裝程式攔截了 ACP 命令，請指定執行器上 `agy` 的絕對路徑。 |
+| `GARCON_ANTIGRAVITY_BINARY` | 所選執行器上的 Google Antigravity CLI 執行檔（預設為 `agy`） |
 | `GARCON_ANTIGRAVITY_AUTH_METHOD` | `oauth-personal`、`gemini-api-key` 或 `agent-platform`（`oauth-personal` 涵蓋企業帳號） |
 | `GEMINI_API_KEY` | Antigravity API 金鑰 |
 | `GARCON_CURSOR_BINARY` | Cursor Agent 可執行檔 |

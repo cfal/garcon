@@ -52,7 +52,7 @@ TLS のファイルと `--no-tls` を組み合わせないでください。発�
 | --- | --- |
 | `CLAUDE_BINARY` | Claude Code の実行ファイル |
 | `GARCON_CODEX_CLI` | Codex の実行ファイル |
-| `GARCON_ANTIGRAVITY_BINARY` | Google Antigravity CLI。ラッパーが ACP コマンドを処理してしまう場合は、実行環境上の `agy` 本体の絶対パスを指定してください。 |
+| `GARCON_ANTIGRAVITY_BINARY` | 選択した実行環境の Google Antigravity CLI 実行ファイル（既定は `agy`） |
 | `GARCON_ANTIGRAVITY_AUTH_METHOD` | `oauth-personal`、`gemini-api-key`、`agent-platform` のいずれか（`oauth-personal` はエンタープライズアカウントも対象にする） |
 | `GEMINI_API_KEY` | Antigravity の API キー |
 | `GARCON_CURSOR_BINARY` | Cursor Agent の実行ファイル |
