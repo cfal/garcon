@@ -22,7 +22,6 @@ import {
   withChromiumFixture,
   type ChromiumFixture,
 } from '../../support/chromium-fixture.js';
-import { serveLocalTerminalFonts } from '../../support/local-terminal-fonts.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import {
   CLAUDE_BINARY,
@@ -5873,7 +5872,6 @@ describe('Chromium transcript virtualization', () => {
     await withChromiumFixture(
       'transcript-virtualization-geometry',
       async (fixture, markPhase) => {
-        await serveLocalTerminalFonts(fixture.context);
         await fixture.page.setViewportSize({ width: 3_200, height: 900 });
         markPhase('creating the geometry transcript');
         const chatId = await createTranscript(fixture);
@@ -6087,7 +6085,6 @@ describe('Chromium transcript virtualization', () => {
     await withChromiumFixture(
       'transcript-virtualization-retention',
       async (fixture, markPhase) => {
-        await serveLocalTerminalFonts(fixture.context);
         markPhase('creating the retention transcript');
         const chatId = await createTranscript(fixture);
         markPhase('verifying selection retention outside overscan');

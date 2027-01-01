@@ -1,4 +1,3 @@
-import { serveLocalTerminalFonts } from '../../support/local-terminal-fonts.js';
 import { parseTerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { expect } from 'playwright/test';
 import { journey, reviewPause } from '../../acceptance/journey.js';
@@ -7,7 +6,6 @@ import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.
 
 journey('terminal', async (fixture, show) => {
   const { page, integration: { client } } = fixture;
-  await serveLocalTerminalFonts(page.context());
   const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
   await client.waitForTurnTerminal(chatId, turnId);
   let attached = false;

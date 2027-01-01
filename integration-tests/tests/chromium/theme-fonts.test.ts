@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { expect as browserExpect } from "playwright/test";
 import { withChromiumFixture } from "../../support/chromium-fixture.js";
 import { clickWorkspaceWindowAddAction } from "../../support/chromium-workspace.js";
-import { serveLocalTerminalFonts } from "../../support/local-terminal-fonts.js";
 import {
   expectFontSizeMenuFits,
   setTypography,
@@ -155,8 +154,7 @@ test("standalone Markdown keeps its own typography while Interface and chat font
 test("terminal fonts update without clearing output or replacing the shell", async () => {
   await withChromiumFixture(
     "retained terminal typography",
-    async ({ page, context, integration, assertNoBrowserErrors }) => {
-      await serveLocalTerminalFonts(context);
+    async ({ page, integration, assertNoBrowserErrors }) => {
       await page.goto(integration.garcon.baseUrl);
       await clickWorkspaceWindowAddAction(page, "New Terminal");
       const terminal = page.locator(".xterm");
