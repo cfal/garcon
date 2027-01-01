@@ -66,21 +66,24 @@ async function resizeWhenTriggerIsInserted(
   titlebarSelector: string,
   resize: SameFrameResize,
 ): Promise<void> {
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length > 0, resize.target);
   await page.evaluate(({ key, target, style, trigger, tabs }) => {
     const depth = (node: Node | null) => {
       let count = 0;
       for (let current = node; current; current = current.parentNode) count += 1;
       return count;
     };
-    const targets = Array.from(document.querySelectorAll<HTMLElement>(target));
-    const record = { applied: false, targetDepths: targets.map(depth), tabViewportDepth: depth(document.querySelector(tabs)) };
+    const record = { applied: false, targetDepths: [] as number[], tabViewportDepth: 0 };
     Object.defineProperty(window, key, { value: record });
     const observer = new MutationObserver(() => {
       if (!document.querySelector(trigger)) return;
       observer.disconnect();
+      const targets = Array.from(document.querySelectorAll<HTMLElement>(target));
       for (const element of targets) {
         for (const [name, value] of Object.entries(style)) element.style.setProperty(name, value);
       }
+      record.targetDepths = targets.map(depth);
+      record.tabViewportDepth = depth(document.querySelector(tabs));
       record.applied = true;
     });
     observer.observe(document.body, { childList: true, subtree: true });
@@ -98,9 +101,9 @@ async function expectSameFrameResizeApplied(page: Page): Promise<void> {
     key => (window as unknown as Record<string, SameFrameResizeRecord>)[key],
     SAME_FRAME_RESIZE_KEY,
   );
+  expect(record.applied).toBe(true);
   expect(record.targetDepths.length).toBeGreaterThan(0);
   expect(Math.min(...record.targetDepths)).toBeGreaterThanOrEqual(record.tabViewportDepth);
-  expect(record.applied).toBe(true);
 }
 
 async function adaptTitlebarWhileStylesheetLoads(
@@ -156,13 +159,13 @@ async function adaptTitlebarWhileStylesheetLoads(
       `${titlebarSelector} [data-workspace-window-add-trigger]`,
       { polling: 'raf' },
     );
+    if (resize) await expectSameFrameResizeApplied(page);
     await animationFrames(page, FRAMES_WITH_HELD_STYLESHEET);
     releaseStylesheet();
 
     await expect(overflowTrigger).toBeVisible();
     await expect(tabViewport).toHaveAttribute('data-workspace-tab-label-mode', 'full');
     expect(await tabViewport.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    if (resize) await expectSameFrameResizeApplied(page);
     return await page.evaluate(key => [...(window as unknown as Record<string, string[]>)[key] ?? []], WINDOW_ERRORS_KEY);
   } finally {
     releaseStylesheet();
