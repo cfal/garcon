@@ -775,7 +775,7 @@ test('the binary cache covers Rust sources and their compile-time includes', () 
   for (const path of external) expect(copied, 'Docker Rust stage needs ' + path).toContain(path);
 });
 
-test.each(['lightpanda-e2e', 'webkit-e2e', 'transcript-search-scale-gate'])(
+test.each(['lightpanda-e2e', 'webkit-e2e', 'transcript-search-scale-gate', 'acceptance'])(
   '%s rejects every unsuccessful prerequisite before checkout', id => {
     const job = workflow.jobs[id];
     expect(job['continue-on-error']).toBeUndefined();
@@ -783,7 +783,7 @@ test.each(['lightpanda-e2e', 'webkit-e2e', 'transcript-search-scale-gate'])(
     expect(first.if).toBeUndefined();
     expect(first['continue-on-error']).toBeUndefined();
     const builds = { PLAN_RESULT: '${{ needs.plan.result }}', BUILD_RESULT: '${{ needs.build-rust.result }}' };
-    if (browserJobs.includes(id)) builds.WEB_RESULT = '${{ needs.build-web.result }}';
+    if (browserJobs.includes(id) || id === 'acceptance') builds.WEB_RESULT = '${{ needs.build-web.result }}';
     expect(first.env).toEqual(builds);
     for (const variable of Object.keys(builds)) {
       for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
@@ -836,6 +836,7 @@ const plannedJobs = {
     'chromium-e2e-shard': 'chromium',
     'chromium-e2e': 'chromium',
     'webkit-e2e': 'webkit',
+    acceptance: 'acceptance',
   },
   'rust-parity': { 'rust-parity': 'rust_tests', 'release-checks': 'rust_tests' },
   'rust-macos': { 'macos-smoke': 'macos_smoke' },
@@ -845,7 +846,7 @@ const plannedJobs = {
 const requiredNames = new Set([
   'server-tests', 'web-tests', 'build-exe', 'Lightpanda E2E', 'transcript-search-scale-gate',
   'Server protocol integration', 'rust-lint', 'Chromium E2E', 'WebKit E2E', 'rust-parity',
-  'release-checks', 'change-guards', 'macos-smoke',
+  'release-checks', 'change-guards', 'macos-smoke', 'UI acceptance',
 ]);
 
 const readWorkflow = name => Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows', name + '.yml'), 'utf8'));
@@ -883,7 +884,8 @@ test.each(Object.entries(plannedJobs))('%s forwards every selection and fails re
       expect(job.if).toBe('${{ ' + dispatch + condition + ' }}');
       continue;
     }
-    expect(job.if).toBe("${{ !cancelled() && (needs.plan.result != 'success' || " + condition + ") }}");
+    const event = id === 'acceptance' ? "github.event_name == 'pull_request' && " : '';
+    expect(job.if).toBe("${{ !cancelled() && " + event + "(needs.plan.result != 'success' || " + condition + ") }}");
     expect(job['continue-on-error']).toBeUndefined();
     const [first] = job.steps;
     expect(first.if).toBeUndefined();
@@ -921,6 +923,7 @@ test.each([
       if (!requiredNames.has(actual[id].name ?? id)) continue;
       const condition = actual[id].if.slice(3, -2)
         .replace('!cancelled()', '"$CANCELLED" != true')
+        .replace('github.event_name', '"pull_request"')
         .replace('needs.plan.result', '"$PLAN"')
         .replace('needs.plan.outputs.' + key, '"$SELECTED"');
       const result = Bun.spawnSync(['bash', '-c', '[[ ' + condition + ' ]]'], {
@@ -998,6 +1001,7 @@ test('every job in a pull request workflow has a coverage decision', () => {
     'docker-publish': ['verify_pr'],
     'build-exe': ['version'],
   };
+  const pullRequestOnly = { 'integration-tests': ['acceptance-comment'] };
   const outsidePullRequests = {
     'rust-windows': ['linux-aarch64-musl', 'windows-x64-dist'],
     'docker-publish': ['source', 'publish_sha', 'smoke', 'promote_main', 'promote_release'],
@@ -1013,7 +1017,7 @@ test('every job in a pull request workflow has a coverage decision', () => {
   for (const { file, jobs } of pullRequestWorkflows) {
     const name = file.split('.')[0];
     actual.push(name);
-    const expected = [always, selected, outsidePullRequests].flatMap(group => group[name] ?? []);
+    const expected = [always, selected, pullRequestOnly, outsidePullRequests].flatMap(group => group[name] ?? []);
     expect(Object.keys(jobs).sort(), file).toEqual(expected.sort());
     for (const [id, job] of Object.entries(jobs)) {
       const label = file + '/' + id;
@@ -1026,4 +1030,251 @@ test('every job in a pull request workflow has a coverage decision', () => {
     }
   }
   expect(actual.sort()).toEqual(Object.keys({ ...always, ...selected }).sort());
+});
+
+const acceptance = workflow.jobs.acceptance;
+const acceptanceStep = id => acceptance.steps.find(step => step.id === id);
+const uploadAction = 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
+
+test('UI acceptance shares the Chromium shard cache before installing the browser', () => {
+  const setup = job => {
+    const install = job.steps.findIndex(step => step.name === 'Install Chromium');
+    expect(install).toBeGreaterThan(1);
+    return job.steps.slice(install - 2, install);
+  };
+  const [os, cache] = setup(lane);
+  expect(setup(acceptance)).toEqual([os, { ...cache, uses: 'actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830' }]);
+});
+
+test('UI acceptance only needs the plan and both builds and uploads six direct links plus all evidence', () => {
+  expect(acceptance.name).toBe('UI acceptance');
+  expect(acceptance.needs).toEqual(['plan', 'build-rust', 'build-web']);
+  expect(acceptance.permissions).toEqual({ contents: 'read', actions: 'read' });
+  expect(acceptance.env).toEqual({
+    PR_HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
+  });
+  expect(acceptance.outputs).toEqual({ markdown: '${{ steps.summary.outputs.markdown }}' });
+  for (const step of acceptance.steps) {
+    if (step.uses) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
+    expect(step['continue-on-error']).toBeUndefined();
+  }
+  const setup = acceptance.steps.slice(0, acceptance.steps.indexOf(acceptanceStep('record')));
+  expect(setup.find(step => step.uses?.startsWith('actions/checkout@')).with)
+    .toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
+  expect(setup.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => step.with))
+    .toEqual([{ name: 'rust-integration-binaries', path: 'target/release' }, { name: 'integration-web' }]);
+  expect(setup.map(step => step.run)).toEqual(expect.arrayContaining([
+    'bash scripts/stage-rust-test-binaries.sh', 'tar -xf garcon-web.tar -C web/build',
+    'bash scripts/install-playwright-browser.sh chromium',
+  ]));
+  const launchCheck = acceptance.steps.find(step => step.run === 'bash scripts/verify-native-test-launches.sh');
+  expect(acceptance.steps.indexOf(launchCheck)).toBeGreaterThan(acceptance.steps.indexOf(acceptanceStep('record')));
+  expect(acceptanceStep('record').if).toBeUndefined();
+  expect(launchCheck.if).toBeUndefined();
+  for (let i = 1; i <= 6; i++) {
+    const step = acceptanceStep('clip' + i);
+    expect(step.uses).toBe(uploadAction);
+    expect(step.if).toBe("${{ !cancelled() && steps.clips.outputs.clip" + i + " != '' }}");
+    expect(step.with).toEqual({
+      name: '${{ steps.clips.outputs.clip' + i + ' }}',
+      path: '${{ runner.temp }}/${{ steps.clips.outputs.clip' + i + ' }}',
+      archive: false, 'if-no-files-found': 'error', 'retention-days': 14,
+    });
+  }
+  const afterRecording = "${{ !cancelled() && (steps.record.outcome == 'success' || steps.record.outcome == 'failure') }}";
+  expect(acceptanceStep('summary').if).toBe('${{ always() }}');
+  for (const id of ['clips', 'bundle']) expect(acceptanceStep(id).if).toBe(afterRecording);
+  expect(acceptanceStep('bundle').uses).toBe(uploadAction);
+  expect(acceptanceStep('bundle').with).toEqual({
+    name: 'acceptance-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}',
+    path: 'integration-tests/artifacts/acceptance/*.webm\nintegration-tests/artifacts/acceptance/report.json\n',
+    'retention-days': 14, 'if-no-files-found': 'error',
+  });
+  expect(acceptance.steps.at(-1)).toMatchObject({
+    if: '${{ failure() }}', uses: uploadAction,
+    with: { 'retention-days': 7, path: 'integration-tests/artifacts/chromium/' },
+  });
+});
+
+function withAcceptanceRun(run) {
+  const cwd = mkdtempSync(join(tmpdir(), 'acceptance-workflow-'));
+  const env = {
+    PATH: process.env.PATH, GITHUB_OUTPUT: join(cwd, 'output'), GITHUB_STEP_SUMMARY: join(cwd, 'summary'),
+    GITHUB_ENV: join(cwd, 'env'), GITHUB_SERVER_URL: 'https://github.com',
+    RUNNER_TEMP: cwd, PR_HEAD_SHA: 'abcdef0123456789', GITHUB_REPOSITORY: 'org/repo',
+    GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', PR_NUMBER: '7',
+  };
+  const execute = (step, values, stubs = '') => Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', stubs + '\n' + step.run], {
+    cwd, env: { ...env, ...values }, stdout: 'pipe', stderr: 'pipe',
+  });
+  try {
+    run(cwd, env, execute);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test('setup failure publishes the failed commit and run without Bun or a report', () => {
+  withAcceptanceRun((cwd, env, execute) => {
+    const result = execute(acceptanceStep('summary'), { RESULT: 'failure' }, 'bun() { exit 9; }');
+    expect(result.exitCode).toBe(0);
+    const markdown = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+    expect(markdown).toContain('UI acceptance failed before recording');
+    expect(markdown).toContain(env.PR_HEAD_SHA);
+    expect(markdown).toContain('https://github.com/org/repo/actions/runs/123');
+    expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toContain(markdown);
+  });
+});
+
+test('planned IDs reach the recorder as individual arguments and failures still reach the summary', () => {
+  withAcceptanceRun((cwd, env, execute) => {
+    const bun = [
+      'bun() {',
+      '  case "$*" in',
+      '    "run ci:plan --json --base HEAD^1 --head HEAD") echo "$PLAN" ;;',
+      '    "run acceptance --record "*) printf "%s\\n" "$@"; return 7 ;;',
+      '    "scripts/acceptance-report.ts --plan $RUNNER_TEMP/plan.json") test -s "$3"; echo "Scenario passed" ;;',
+      '    *) exit 9 ;;',
+      '  esac',
+      '}',
+    ].join('\n');
+    const select = ids => execute(acceptanceStep('selection'), {
+      PLAN: JSON.stringify({ acceptance: { scenarios: ids.map(id => ({ id })) } }),
+    }, bun);
+    for (const ids of [[], ['bad/path'], ['duplicate', 'duplicate'], ['one,two'], ['one\n']]) {
+      expect(select(ids).exitCode).not.toBe(0);
+    }
+    expect(select(['chat-send', 'queue-edit']).exitCode).toBe(0);
+    const exported = readFileSync(env.GITHUB_ENV, 'utf8').trim();
+    expect(exported).toBe('SCENARIOS=chat-send,queue-edit');
+    const record = execute(acceptanceStep('record'), { SCENARIOS: exported.split('=')[1] }, bun);
+    expect(record.exitCode).toBe(7);
+    expect(record.stdout.toString().trim().split('\n')).toEqual([
+      'run', 'acceptance', '--record', '--scenario', 'chat-send', '--scenario', 'queue-edit',
+    ]);
+    mkdirSync(join(cwd, 'integration-tests/artifacts/acceptance'), { recursive: true });
+    writeFileSync(join(cwd, 'integration-tests/artifacts/acceptance/report.json'), '{}');
+    const summary = acceptanceStep('summary');
+    expect(summary.env.RESULT).toBe('${{ job.status }}');
+    expect(acceptance.steps.indexOf(summary)).toBeGreaterThan(acceptance.steps.findIndex(step => step.name === 'Verify acceptance evidence'));
+    for (const [RESULT, header] of [
+      ['failure', '**UI acceptance failed** · [View run](https://github.com/org/repo/actions/runs/123)'],
+      ['success', '**UI acceptance passed**'],
+    ]) {
+      writeFileSync(env.GITHUB_OUTPUT, '');
+      expect(execute(summary, { RESULT }, bun).exitCode).toBe(0);
+      const markdown = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+      expect(markdown).toBe(header + '\n\nScenario passed\n');
+      const output = readFileSync(env.GITHUB_OUTPUT, 'utf8');
+      const delimiter = output.split('\n')[0].slice('markdown<<'.length);
+      expect(output).toBe('markdown<<' + delimiter + '\n' + markdown + '\n' + delimiter + '\n');
+    }
+  });
+});
+
+test('acceptance requires every selected result, file and current upload receipt', () => {
+  withAcceptanceRun((cwd, env, execute) => {
+    const verify = acceptance.steps.find(step => step.name === 'Verify acceptance evidence');
+    expect(verify.if).toBe(acceptanceStep('clips').if);
+    expect(verify.env.STEPS).toBe('${{ toJSON(steps) }}');
+    expect(acceptance.steps.indexOf(verify)).toBeGreaterThan(acceptance.steps.indexOf(acceptanceStep('bundle')));
+    const ids = Array.from({ length: 7 }, (_, i) => 'journey-' + i);
+    const scenarios = ids.map(id => ({ id, result: 'passed', clip: id + '.webm' }));
+    for (const { clip } of scenarios) writeFileSync(join(cwd, clip), 'clip');
+    const SCENARIOS = ids.join(',');
+    expect(execute(acceptanceStep('clips'), { SCENARIOS }).exitCode).toBe(0);
+    const files = ids.slice(0, 6).map(id => 'acceptance-' + id + '-abcdef0-2.webm');
+    expect(readFileSync(env.GITHUB_OUTPUT, 'utf8').trim().split('\n')).toEqual(files.map((file, i) => 'clip' + (i + 1) + '=' + file));
+    for (const file of files) expect(readFileSync(join(cwd, file), 'utf8')).toBe('clip');
+    const names = ['acceptance-' + env.PR_HEAD_SHA + '-2', ...files];
+    const steps = { record: { outcome: 'success' }, clips: { outcome: 'success' } };
+    names.forEach((_, i) => {
+      steps[i ? 'clip' + i : 'bundle'] = { outcome: 'success', outputs: { 'artifact-id': String(i + 1) } };
+    });
+    const artifacts = names.map((name, i) => [i + 1, name].join('\t')).join('\n');
+    const check = (overrides = {}, rows = scenarios, list = artifacts) => {
+      writeFileSync(join(cwd, 'report.json'), JSON.stringify({ scenarios: rows }));
+      return execute(verify, { SCENARIOS, STEPS: JSON.stringify({ ...steps, ...overrides }), ARTIFACTS: list },
+        'gh() { printf "%s\\n" "$ARTIFACTS"; }').exitCode;
+    };
+    expect(check()).toBe(0);
+    for (const id of ['record', 'clips', 'clip1', 'clip6', 'bundle']) {
+      for (const outcome of ['failure', 'skipped']) {
+        expect(check({ [id]: { ...steps[id], outcome } })).not.toBe(0);
+      }
+    }
+    expect(check({ clip3: { outcome: 'success', outputs: {} } })).not.toBe(0);
+    expect(check({}, scenarios, artifacts.replace(files[0], files[0].replace('-2.webm', '-1.webm')))).not.toBe(0);
+    expect(check({}, scenarios.slice(1))).not.toBe(0);
+    expect(check({}, [...scenarios, scenarios[0]])).not.toBe(0);
+    expect(check({}, [{ ...scenarios[0], result: 'failed' }, ...scenarios.slice(1)])).not.toBe(0);
+    writeFileSync(join(cwd, scenarios.at(-1).clip), '');
+    expect(check()).not.toBe(0);
+  });
+});
+
+test('only same-repository PRs with a report can publish without checking out code', () => {
+  const job = workflow.jobs['acceptance-comment'];
+  expect(job.needs).toBe('acceptance');
+  expect(job.permissions).toEqual({ 'pull-requests': 'write' });
+  expect(job['continue-on-error']).toBe(true);
+  expect(job.concurrency.group).toBe('acceptance-comment-${{ github.event.pull_request.number }}');
+  expect(job.steps).toHaveLength(1);
+  const [step] = job.steps;
+  expect(step.uses).toBeUndefined();
+  expect(step.run).not.toContain('${{');
+  expect(step.env.MARKDOWN).toBe('${{ needs.acceptance.outputs.markdown }}');
+  const condition = job.if
+    .replace('!cancelled()', '"$CANCELLED" != true')
+    .replace('github.event_name', '"$EVENT"')
+    .replace('github.event.pull_request.head.repo.full_name', '"$HEAD"')
+    .replace('github.repository', '"org/repo"')
+    .replace('!github.event.pull_request.head.repo.fork', '"$FORK" != true')
+    .replace('github.actor', '"$ACTOR"')
+    .replace('github.event.pull_request.user.login', '"$AUTHOR"')
+    .replace('needs.acceptance.outputs.markdown', '"$REPORT"');
+  for (const change of [
+    {}, { HEAD: 'fork/repo' }, { FORK: 'true' }, { ACTOR: 'dependabot[bot]' }, { AUTHOR: 'dependabot[bot]' },
+    { EVENT: 'push' }, { CANCELLED: 'true' }, { REPORT: '' },
+  ]) {
+    const result = Bun.spawnSync(['bash', '-c', '[[ ' + condition + ' ]]'], {
+      env: { EVENT: 'pull_request', HEAD: 'org/repo', REPORT: 'report', ...change },
+    });
+    expect(result.exitCode).toBe(Object.keys(change).length ? 1 : 0);
+  }
+});
+
+test('comment publication ignores stale heads and newer evidence and edits only the marked bot comment', () => {
+  withAcceptanceRun((cwd, env, execute) => {
+    const [step] = workflow.jobs['acceptance-comment'].steps;
+    const gh = [
+      'gh() {',
+      '  case "$2" in',
+      '    --paginate) echo "$COMMENTS" ;;',
+      '    repos/org/repo/pulls/7) echo "$CURRENT" ;;',
+      '    --silent) printf "%s %s\\n%s" "$4" "$5" "$7" ;;',
+      '    *) exit 9 ;;',
+      '  esac',
+      '}',
+    ].join('\n');
+    const marker = '<!-- garcon-ui-acceptance -->';
+    const MARKDOWN = 'review\n$(exit 19) "untrusted"';
+    const publish = (comments, head = env.PR_HEAD_SHA) => {
+      const result = execute(step, { MARKDOWN, CURRENT: head, COMMENTS: JSON.stringify(comments) }, gh);
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return result.stdout.toString();
+    };
+    const body = marker + '\n<!-- 123 2 -->\n' + MARKDOWN;
+    const existing = { id: 17, user: { login: 'github-actions[bot]' }, body };
+    const unrelated = [{ ...existing, body: null }, { ...existing, body: '' }, { ...existing, user: { login: 'other' } }, { ...existing, body: 'other' }];
+    expect(publish(unrelated)).toBe('POST repos/org/repo/issues/7/comments\nbody=' + body);
+    expect(publish([...unrelated, existing])).toBe('PATCH repos/org/repo/issues/comments/17\nbody=' + body);
+    expect(publish([existing], 'new-head')).toBe('');
+    expect(publish([], 'new-head')).toBe('');
+    for (const revision of ['124 1', '123 3']) {
+      for (const newline of ['\n', '\r\n']) {
+        expect(publish([{ ...existing, body: body.replace('123 2', revision).replaceAll('\n', newline) }])).toBe('');
+      }
+    }
+  });
 });
