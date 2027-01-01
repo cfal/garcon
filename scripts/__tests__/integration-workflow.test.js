@@ -765,6 +765,14 @@ test('the binary cache covers Rust sources and their compile-time includes', () 
     }
   }
   expect(external.has('THIRD_PARTY_NOTICES.txt')).toBe(true);
+  const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8');
+  const rustStage = dockerfile.split(/^FROM /m).find(stage => / AS rust-build$/m.test(stage));
+  const copied = [...rustStage.matchAll(/^COPY (.+)$/gm)].flatMap(([, args]) => {
+    const paths = args.split(/\s+/);
+    const destination = paths.pop();
+    return paths.filter(path => join(destination, path.split('/').at(-1)).replaceAll('\\', '/') === path);
+  });
+  for (const path of external) expect(copied, 'Docker Rust stage needs ' + path).toContain(path);
 });
 
 test.each(['lightpanda-e2e', 'webkit-e2e', 'transcript-search-scale-gate'])(
