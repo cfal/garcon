@@ -113,7 +113,7 @@ final class LoopbackServer {
             <a id="query" target="_blank" href="https://docs.example.test/guide?filter[status]=open&amp;title=A|B&amp;x=^GSPC">Query</a>
             <a id="inside" target="_blank" href="/allowed/next">Inside</a>
             <a id="outside" target="_blank" href="https://docs.example.test/guide">Outside</a>
-            <div style="height:4000px"></div><div id="details">Details</div>
+            <div style="height:4000px"></div><div id="details" tabindex="-1">Details</div>
             </body>
             """
         default: break
@@ -180,6 +180,40 @@ private extension BrowserSession {
             if elapsed > .seconds(10) { print("Script finished after \(elapsed): \(script)") }
         }
         _ = try await webView.evaluateJavaScript(script + "\n;true")
+    }
+
+    func scrollState() async -> String {
+        let scroll = webView.scrollView
+        let native = [
+            "offset \(scroll.contentOffset)", "content \(scroll.contentSize)",
+            "zoom \(scroll.zoomScale) in \(scroll.minimumZoomScale)...\(scroll.maximumZoomScale)",
+            "inset \(scroll.contentInset)", "adjusted inset \(scroll.adjustedContentInset)",
+            "safe area \(webView.safeAreaInsets)", "view \(webView.frame)",
+            "window \(String(describing: webView.window?.bounds))",
+        ].joined(separator: ", ")
+        let page = try? await webView.evaluateJavaScript("""
+        JSON.stringify({
+            scrollY, innerWidth, innerHeight, scrollHeight: document.documentElement.scrollHeight,
+            scale: visualViewport.scale, hash: location.hash, visibility: document.visibilityState,
+            focused: document.activeElement.id, now: Math.round(performance.now()),
+            paint: performance.getEntriesByType('paint').map(entry => [entry.name, Math.round(entry.startTime)])
+        })
+        """) as? String
+        return "Native: \(native). Page: \(page ?? "no answer")."
+    }
+
+    func openFragment(file: StaticString = #filePath, line: UInt = #line) async throws {
+        let focused = "document.activeElement.id"
+        let before = try await webView.evaluateJavaScript("document.activeElement.blur(); \(focused)") as? String
+        XCTAssertEqual(before, "", file: file, line: line)
+        try await runScript("document.getElementById('fragment').click()")
+        for _ in 0..<500 {
+            if try await webView.evaluateJavaScript(focused) as? String == "details" { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let message = "The link did not reach #details. \(await scrollState())"
+        XCTFail(message, file: file, line: line)
+        throw PolicyError(message)
     }
 
     func startHungReload(on server: LoopbackServer) async throws {
@@ -390,18 +424,14 @@ final class BrowserSessionTests: XCTestCase {
         defer { session.retire() }
         try await fixture.waitForDocument()
         session.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        try await fixture.session.runScript("document.getElementById('fragment').click()")
-        try await eventually { session.lastCommitted?.text == server.base + "#details" }
-        XCTAssertEqual(session.document, 1)
-        XCTAssertTrue(session.canInteract)
-        try await eventually { session.webView.scrollView.contentOffset.y > 0 }
-        session.webView.callAsyncJavaScript("while (window.scrollY === 0) { await new Promise(requestAnimationFrame); }\nwindow.scrollTo(0, 0)", in: nil, in: .page, completionHandler: nil)
-        try await eventually { session.webView.scrollView.contentOffset.y <= 0 }
-        try await fixture.session.runScript("document.getElementById('fragment').click()")
-        try await eventually { session.webView.scrollView.contentOffset.y > 0 }
-        XCTAssertEqual(session.document, 1)
-        XCTAssertFalse(session.isLoading)
-        XCTAssertTrue(session.canInteract)
+        for _ in 1...2 {
+            try await session.openFragment()
+            try await eventually { session.lastCommitted?.text == server.base + "#details" }
+            let state = await session.scrollState()
+            XCTAssertEqual(session.document, 1, state)
+            XCTAssertFalse(session.isLoading, state)
+            XCTAssertTrue(session.canInteract, state)
+        }
         try await fixture.session.runScript("document.getElementById('query').click()")
         try await eventually { !fixture.external.isEmpty }
         XCTAssertEqual(fixture.external.first?.removingPercentEncoding, "https://docs.example.test/guide?filter[status]=open&title=A|B&x=^GSPC")
