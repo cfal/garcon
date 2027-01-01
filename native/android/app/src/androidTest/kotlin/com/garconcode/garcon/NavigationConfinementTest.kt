@@ -1,5 +1,8 @@
 package com.garconcode.garcon
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import android.net.Uri
 import android.webkit.WebResourceRequest
 import com.garconcode.garcon.policy.Deployment
@@ -8,6 +11,7 @@ import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 class NavigationConfinementTest {
@@ -20,6 +24,14 @@ class NavigationConfinementTest {
         override fun hasGesture() = false
         override fun getMethod() = "GET"
         override fun getRequestHeaders(): Map<String, String> = emptyMap()
+    }
+
+    private class Viewer : Instrumentation.ActivityMonitor() {
+        val started = CopyOnWriteArrayList<Intent>()
+        override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+            started += intent
+            return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+        }
     }
 
     private fun assertStayed() {
@@ -101,7 +113,6 @@ class NavigationConfinementTest {
         }
     }
 
-
     @Test fun automaticBlankOutsideIsBlocked() {
         app.connect()
         app.evaluate("const a=document.createElement('a');a.href='" + app.outside + "';a.target='_blank';a.click()")
@@ -140,5 +151,68 @@ class NavigationConfinementTest {
         app.tapPage()
         app.eventually("external confirmation") { app.ui { hasExternalDialog } }
         assertEquals(0, app.other.requestCount)
+    }
+
+    private fun confirmationClosed() = app.eventually("confirmation closed") { !app.ui { hasExternalDialog } }
+
+    @Test fun confirmationStartsNothingBeforeOpenAndAfterCancel() {
+        val viewer = Viewer()
+        app.instrumentation.addMonitor(viewer)
+        try {
+            externalConfirmation()
+            assertTrue(viewer.started.isEmpty())
+            app.clickTag("android:id/button2")
+            confirmationClosed()
+            assertTrue(viewer.started.isEmpty())
+            assertEquals(0, app.other.requestCount)
+        } finally {
+            app.instrumentation.removeMonitor(viewer)
+        }
+    }
+
+    @Test fun openStartsExactlyOneBrowsableIntentForTheLink() {
+        val viewer = Viewer()
+        app.instrumentation.addMonitor(viewer)
+        try {
+            externalConfirmation()
+            app.clickTag("android:id/button1")
+            confirmationClosed()
+            assertNotNull(viewer.started.singleOrNull())
+            val opened = viewer.started.single()
+            assertEquals(Intent.ACTION_VIEW, opened.action)
+            assertEquals(app.outside, opened.dataString)
+            assertEquals(setOf(Intent.CATEGORY_BROWSABLE), opened.categories)
+            assertNull(opened.component)
+            assertEquals(0, app.other.requestCount)
+        } finally {
+            app.instrumentation.removeMonitor(viewer)
+        }
+    }
+
+    @Test fun externalLinkStaysClosedWhenSourceLeftMountBeforeOpen() {
+        val viewer = Viewer()
+        app.instrumentation.addMonitor(viewer)
+        try {
+            externalConfirmation()
+            app.evaluate("history.pushState({}, '', '/sibling')")
+            app.eventually("source left mount") {
+                app.ui { requireNotNull(live).view.url == app.base.replace("mount/", "sibling") }
+            }
+            app.clickTag("android:id/button1")
+            confirmationClosed()
+            assertTrue(viewer.started.isEmpty())
+            assertEquals(0, app.other.requestCount)
+        } finally {
+            app.instrumentation.removeMonitor(viewer)
+        }
+    }
+
+    private fun externalConfirmation() {
+        app.respond = {
+            app.html("<a href='" + app.outside + "' style='position:fixed;inset:0;width:100%;height:100%'>go</a>")
+        }
+        app.connectReady()
+        app.tapPage()
+        app.eventually("confirmation") { app.ui { hasExternalDialog } }
     }
 }
