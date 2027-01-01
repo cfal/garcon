@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.*
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -80,7 +81,7 @@ class MainActivity : ComponentActivity() {
         setContentView(frame)
         launcherColor()
         if (!runCatching { prepareWebView() }.getOrDefault(false)) {
-            frame.addView(TextView(this).apply { setText(R.string.update); textSize = 18f })
+            frame.addView(TextView(this).apply { setText(R.string.update); textSize = 18f; gravity = Gravity.CENTER })
             return
         }
         model.dialog = savedInstanceState?.getBundle("dialog")?.let { saved ->
