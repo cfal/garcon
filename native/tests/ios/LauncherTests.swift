@@ -205,6 +205,7 @@ final class LauncherTests: LauncherTestCase {
         let picker = app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'Recents', 'Browse', 'On My iPhone', 'On My iPad', 'iCloud Drive'}")).firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
         hittable(app.buttons.matching(NSPredicate(format: "label == 'Cancel' OR identifier == 'Cancel'")), "picker Cancel", timeout: 10).tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 15))
         hittable(button("Restored fixture"), "Restored fixture", timeout: 15).tap()
         XCTAssertTrue(visibleEnabled(button("Add Server"), timeout: 15))
         let current = hittable(row("127.0.0.1"), "Current server", timeout: 15)
