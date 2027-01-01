@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
@@ -8,6 +8,8 @@ import KeyboardShortcutsSectionTestHost from './KeyboardShortcutsSectionTestHost
 
 describe('KeyboardShortcutsSection', () => {
 	const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, 'platform');
+	const originalClipboard = Object.getOwnPropertyDescriptor(window.navigator, 'clipboard');
+	const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
 
 	function stubPlatform(platform: string): void {
 		Object.defineProperty(window.navigator, 'platform', {
@@ -16,7 +18,28 @@ describe('KeyboardShortcutsSection', () => {
 		});
 	}
 
+	function stubClipboard(readText?: () => Promise<string>): void {
+		Object.defineProperty(window.navigator, 'clipboard', {
+			value: readText ? { readText } : undefined,
+			configurable: true,
+		});
+	}
+
+	function storedShortcuts(): Record<string, unknown> {
+		return JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}')
+			.globalShortcuts;
+	}
+
+	function button(group: HTMLElement, name: string): HTMLButtonElement {
+		return within(group).getByRole('button', { name });
+	}
+
 	afterEach(() => {
+		window.getSelection()?.removeAllRanges();
+		if (originalClipboard) Object.defineProperty(window.navigator, 'clipboard', originalClipboard);
+		else Reflect.deleteProperty(window.navigator, 'clipboard');
+		if (originalExecCommand) Object.defineProperty(document, 'execCommand', originalExecCommand);
+		else Reflect.deleteProperty(document, 'execCommand');
 		if (originalPlatform) {
 			Object.defineProperty(window.navigator, 'platform', originalPlatform);
 		} else {
@@ -292,5 +315,106 @@ describe('KeyboardShortcutsSection', () => {
 				name: 'Change shortcut for Delete selected chat',
 			}).textContent,
 		).toContain('Ctrl');
+	});
+
+	it('lists Copy and Paste as unassigned until the user assigns them', () => {
+		stubClipboard(async () => 'text');
+		render(KeyboardShortcutsSectionTestHost);
+
+		for (const name of ['Copy', 'Paste']) {
+			const group = screen.getByRole('group', { name });
+			expect(within(group).getByText('Unassigned')).toBeTruthy();
+			expect(within(group).queryByText('System default')).toBeNull();
+			expect(within(group).queryByText('Disabled')).toBeNull();
+			expect(button(group, `Change shortcut for ${name}`).disabled).toBe(false);
+			expect(button(group, 'Remove').disabled).toBe(true);
+			expect(button(group, 'Reset').disabled).toBe(true);
+		}
+	});
+
+	it('assigns, removes, and resets a shortcut that has no default', async () => {
+		stubClipboard(async () => 'text');
+		render(KeyboardShortcutsSectionTestHost);
+		const copy = screen.getByRole('group', { name: 'Copy' });
+
+		await fireEvent.click(button(copy, 'Change shortcut for Copy'));
+		await fireEvent.keyDown(button(copy, 'Change shortcut for Copy'), { key: 'c', altKey: true });
+		expect(within(copy).getByText('Custom')).toBeTruthy();
+		expect(storedShortcuts()).toEqual({ copy: { key: 'c', alt: true } });
+
+		await fireEvent.click(button(copy, 'Remove'));
+		expect(within(copy).getByText('Unassigned')).toBeTruthy();
+		expect(within(copy).getByText('Disabled')).toBeTruthy();
+		expect(storedShortcuts()).toEqual({ copy: null });
+
+		await fireEvent.click(button(copy, 'Reset'));
+		expect(within(copy).queryByText('Disabled')).toBeNull();
+		expect(within(copy).getByText('Unassigned')).toBeTruthy();
+		expect(storedShortcuts()).toEqual({});
+	});
+
+	it('does not offer Paste where the page cannot read the clipboard', () => {
+		stubClipboard();
+		render(KeyboardShortcutsSectionTestHost);
+		const paste = screen.getByRole('group', { name: 'Paste' });
+
+		expect(
+			within(paste).getByText(
+				'Pasting by shortcut needs the iPad app or HTTPS to read the clipboard.',
+			),
+		).toBeTruthy();
+		expect(button(paste, 'Change shortcut for Paste').disabled).toBe(true);
+		expect(
+			button(screen.getByRole('group', { name: 'Copy' }), 'Change shortcut for Copy').disabled,
+		).toBe(false);
+	});
+
+	it('records chords owned by Copy and Paste instead of acting on them', async () => {
+		Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn() });
+		const readClipboardText = vi.fn(async () => 'pasted');
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({
+				globalShortcuts: { copy: { key: 'c', alt: true }, paste: { key: 'v', alt: true } },
+			}),
+		);
+		const selected = document.createElement('p');
+		selected.textContent = 'Selected settings text';
+		document.body.append(selected);
+		const range = document.createRange();
+		range.selectNodeContents(selected);
+		const selection = window.getSelection()!;
+		selection.removeAllRanges();
+		selection.addRange(range);
+		expect(selection.toString()).toBe('Selected settings text');
+		render(KeyboardShortcutsSectionTestHost, {
+			clipboard: { readClipboardText, requestNativePaste: () => false, onClipboardError: vi.fn() },
+		});
+
+		const newChat = screen.getByRole('group', { name: 'New chat' });
+		await fireEvent.click(button(newChat, 'Change shortcut for New chat'));
+		await fireEvent.keyDown(button(newChat, 'Change shortcut for New chat'), {
+			key: 'c',
+			altKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		const rename = screen.getByRole('group', { name: 'Rename selected chat' });
+		await fireEvent.click(button(rename, 'Change shortcut for Rename selected chat'));
+		await fireEvent.keyDown(button(rename, 'Change shortcut for Rename selected chat'), {
+			key: 'v',
+			altKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+
+		expect(storedShortcuts()).toEqual({
+			copy: null,
+			paste: null,
+			'new-chat': { key: 'c', alt: true },
+			'rename-chat': { key: 'v', alt: true },
+		});
+		expect(document.execCommand).not.toHaveBeenCalled();
+		expect(readClipboardText).not.toHaveBeenCalled();
 	});
 });

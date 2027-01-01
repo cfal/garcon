@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import {
 		getAppShell,
 		getLocalSettings,
 		getOptionalTransientLayers,
+		getOptionalWorkspaceShortcuts,
 		hasAppShell,
 	} from '$lib/context';
 	import { Button } from '$lib/components/ui/button';
@@ -24,6 +26,7 @@
 		assignGlobalShortcut,
 		disableGlobalShortcut,
 		formatGlobalShortcut,
+		getDefaultGlobalShortcut,
 		getEffectiveGlobalShortcut,
 		globalShortcutBindingFromEvent,
 		isSafeGlobalShortcutBinding,
@@ -35,6 +38,7 @@
 	const ls = getLocalSettings();
 	const appShell = hasAppShell() ? getAppShell() : null;
 	const transientLayers = getOptionalTransientLayers();
+	const workspaceShortcuts = getOptionalWorkspaceShortcuts();
 	const recordingLayerId = allocateTransientLayerId('shortcut-recording');
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const mobileSendKeyOptions: Array<{ value: MobileSendKey; label: () => string }> = [
@@ -72,6 +76,12 @@
 			},
 			restoreFocus: () => undefined,
 		});
+	});
+
+	$effect(() => {
+		const element = sectionElement;
+		if (!recordingId || !element || !workspaceShortcuts) return;
+		return untrack(() => workspaceShortcuts.registerLocalShortcutOwner(element, () => true));
 	});
 
 	function shortcutLabel(id: GlobalShortcutId): string {
@@ -169,6 +179,8 @@
 {#snippet configurableShortcutRow(entry: ShortcutEntry)}
 	{@const binding = getEffectiveGlobalShortcut(entry.id, ls.globalShortcuts)}
 	{@const hasOverride = Object.hasOwn(ls.globalShortcuts, entry.id)}
+	{@const hasDefault = getDefaultGlobalShortcut(entry.id, isMac) !== null}
+	{@const unavailable = entry.unavailableReason?.() ?? null}
 	<div
 		class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
 		role="group"
@@ -177,11 +189,13 @@
 		<div class="min-w-0">
 			<div class="text-sm font-medium text-foreground">{entry.label()}</div>
 			<div class="mt-0.5 text-xs text-muted-foreground">
-				{#if binding === null}
-					{m.settings_shortcut_disabled()}
+				{#if unavailable}
+					{unavailable}
+				{:else if binding === null}
+					{hasOverride && m.settings_shortcut_disabled()}
 				{:else if hasOverride}
 					{m.settings_shortcut_custom()}
-				{:else}
+				{:else if hasDefault}
 					{m.settings_shortcut_system_default()}
 				{/if}
 			</div>
@@ -191,6 +205,7 @@
 				variant={recordingId === entry.id ? 'default' : 'outline'}
 				size="sm"
 				class="h-auto min-h-8 max-w-full min-w-28 whitespace-normal font-mono"
+				disabled={unavailable !== null}
 				onclick={() => startRecording(entry.id)}
 				onkeydown={(event) => handleBindingKeydown(event, entry.id)}
 				onblur={() => stopRecording(entry.id)}
