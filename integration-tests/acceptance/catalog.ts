@@ -38,19 +38,27 @@ export const scenarios: readonly AcceptanceScenario[] = [
       'Send by button, then press Enter for the next message. Each gets one reply.',
     viewport: DESKTOP,
     paths: [
+      ...rustModule('http', 'routes/{chat_commands,chat_details,chat_export,chat_handoff,chat_messages,chat_order,chat_parent,chat_read,chat_rows,chat_snapshot,chat_tags,chats,commands,combined_messages,session_name}*'),
+      ...rustModule('execution', '{attachment,chat,command,delegated,fork,managed,project,recent,working}*'),
+      'crates/garcon-execution/src/{event_bus,listener_dispatch,execution_*,transcript_*,registered_*}.rs',
+      'crates/garcon-http/src/routes/{workspace_reads,title_generation,transcript_history_error,recorded_refusals}.rs',
+      ...rustModule('chats', '{carryover,handoff,metadata,store,token,transcript,workspace}*'),
       'web/src/lib/components/chat/composer/**',
+      'web/src/lib/components/chat/*',
+      'web/src/lib/components/chat/transcript/**',
+      'web/src/lib/components/rich-text/**',
+      'web/src/lib/chat/{actions,sessions,transcript}/**',
+      'web/src/lib/chat/sync/{chat-processing*,conversation*,ports*}',
+      'web/src/lib/chat/sync/handlers/**',
+      'web/src/lib/chat/conversation/**',
+      'web/src/lib/{browser,components/browser}/**',
+      'web/src/lib/api/{browser,commands,chat-clear}.ts',
+      'crates/garcon-ledger/**',
+      ...rustModule('execution', '{turn,accepted,session}*'),
+      ...rustModule('chats', '{agent,chat,script_invocations}*'),
+      ...rustModule('http', '{server_event_wiring,browser_hub,ws}*'),
       'web/src/lib/chat/composer/**',
-      'web/src/lib/chat/conversation/accepted-input-submission-service.ts',
-      'web/src/lib/chat/conversation/conversation-submission-*.ts',
-      'web/src/lib/chat/conversation/conversation-turn-replies.ts',
-      'web/src/lib/components/chat/transcript/ConversationMessage.svelte',
-      'web/src/lib/components/chat/transcript/UserMessageAttachments.svelte',
       'web/src/lib/api/chats.ts',
-      'crates/garcon-http/src/routes/chat_commands/start.rs',
-      'crates/garcon-http/src/routes/chat_messages.rs',
-      'crates/garcon-http/src/routes/chat_messages/**',
-      'crates/garcon-http/src/routes/chat_rows.rs',
-      'crates/garcon-http/src/routes/chat_rows/**',
       'crates/garcon-execution/src/start_commands.rs',
       'crates/garcon-execution/src/start_commands/**',
     ],
@@ -62,14 +70,15 @@ export const scenarios: readonly AcceptanceScenario[] = [
       'Edit one queued message and remove another. Only the edited message should be delivered.',
     viewport: DESKTOP,
     paths: [
+      'contract/queue-state*.ts',
+      'crates/garcon-contract/src/queue_state*.rs',
       'web/src/lib/components/chat/queue/**',
+      'crates/garcon-execution/src/queue*.rs',
       'web/src/lib/chat/conversation/conversation-queue-controller.svelte.ts',
       'web/src/lib/chat/conversation/queued-input-editor-state.svelte.ts',
       'web/src/lib/chat/conversation/submission-routes.ts',
       'web/src/lib/api/chats.ts',
       'contract/chat-execution-control.ts',
-      'crates/garcon-execution/src/queue_commands.rs',
-      'crates/garcon-execution/src/queue_drainer.rs',
       'crates/garcon-execution/src/queue_drainer/**',
       'crates/garcon-http/src/routes/chat_commands.rs',
       'crates/garcon-http/src/routes/chat_commands/control.rs',
@@ -106,7 +115,11 @@ export const scenarios: readonly AcceptanceScenario[] = [
       'Rapid A/B/A switching keeps each chat draft and leaves the composer and the dock in place.',
     viewport: DESKTOP,
     paths: [
+      'web/src/lib/components/workspace/**',
+      'web/src/lib/workspace/**',
       'web/src/lib/components/layout/AppShell.svelte',
+      ...rustModule('http', 'server_event_wiring*'),
+      ...rustModule('controller', 'chat_surface*'),
       'web/src/lib/components/layout/app-shell-chat-navigation.ts',
       'web/src/lib/components/layout/app-shell-chat-navigation-controller.svelte.ts',
       'web/src/lib/components/layout/app-shell-route-sync.svelte.ts',
@@ -114,9 +127,6 @@ export const scenarios: readonly AcceptanceScenario[] = [
       'web/src/lib/chat/composer/chat-draft-store.svelte.ts',
       'web/src/lib/chat/sync/handlers/sidebar.ts',
       'web/src/lib/components/sidebar/*',
-      'web/src/lib/components/workspace/composer-switch-bridge.svelte.ts',
-      'web/src/lib/components/workspace/retained-chat-surfaces.ts',
-      'web/src/lib/components/workspace/WorkspaceConversationHost.svelte',
     ],
   },
   {
@@ -542,7 +552,10 @@ export const coverage = {
     'web/src/app.css',
     'web/src/hooks.client.ts',
     'web/vite.config.ts',
-    'web/src/routes/**',
+    'web/src/routes/*',
+    'web/src/routes/chat/**',
+    'crates/garcon-http/src/routes/{static,browser}.rs',
+    'crates/garcon-runtime/src/browser/**',
     'web/src/lib/components/layout/**',
     'web/src/lib/components/ui/**',
     'web/src/lib/components/shared/**',
@@ -552,13 +565,28 @@ export const coverage = {
     'web/src/lib/api/request-error-message.ts',
     'web/src/lib/ws/**',
     'web/src/lib/events/**',
-    'web/src/lib/context/**',
     'web/src/lib/utils/**',
-    'web/src/lib/theme/**',
+    'web/src/app.d.ts',
+    'web/src/service-worker/**',
+    'web/static/{icons,licenses}/**',
+    'web/static/{robots.txt,site.webmanifest}',
+    'web/src/lib/{assets,context,deployment,layout,native,overlays,types,workspace}/**',
+    'web/src/lib/components/{icons,virtual,workspace}/**',
     'web/src/lib/i18n/**',
+    'web/src/lib/paraglide/**',
     'web/src/lib/virt/**',
     'contract/**',
-    'crates/garcon-controller/**',
+    'crates/garcon-{base,ipc,outbound,tls,cli}/**',
+    'crates/garcon-contract/**',
+    'crates/garcon-{controller,execution,interface,runtime,http,chats,stores}/Cargo.toml',
+    'crates/garcon-{controller,execution,interface,runtime,http,chats,stores}/src/*.rs',
+    'crates/garcon-controller/{examples,src/attention_tracker,src/execution,src/server,src/workspace_features}/**',
+    'crates/garcon-controller/src/help.txt',
+    'crates/garcon-execution/tools/**',
+    'crates/garcon-http/scripts/**',
+    'crates/garcon-http/src/{cli_listener,controller_cli_routes,http_route,json_codec,listener,route_error}/**',
+    'crates/garcon-interface/src/{errors,testing,versioned_settings}/**',
+    'crates/garcon-stores/src/private_sqlite/**',
     'integration-tests/acceptance/**',
     'integration-tests/support/**',
   ],
@@ -595,12 +623,14 @@ function uncoveredProductFile(path: string): boolean {
 export function selectScenarios(paths: readonly string[]): ScenarioSelection {
   const reasons = new Map<string, string[]>();
   const gaps: string[] = [];
+  const direct = new Map<string, number>();
   const select = (ids: readonly string[], reason: string): void => {
     for (const id of ids) reasons.set(id, [...(reasons.get(id) ?? []), reason]);
   };
   for (const path of new Set(paths)) {
     const implementation = scenarios.find(({ id }) => path === `integration-tests/tests/acceptance/${id}.test.ts`);
     if (implementation) {
+      direct.set(implementation.id, (direct.get(implementation.id) ?? 0) + 1);
       select([implementation.id], path);
       continue;
     }
@@ -608,8 +638,17 @@ export function selectScenarios(paths: readonly string[]): ScenarioSelection {
     const owners = compiledScenarios
       .filter(({ matchers }) => matchesAny(matchers, path))
       .map(({ id }) => id);
-    const isFoundation = matchesAny(foundation, path);
-    if (owners.length > 0) select(owners, path);
+    const isFoundation = matchesAny(foundation, path) && (owners.length === 0 || path.startsWith('web/'));
+    for (const id of owners) {
+      direct.set(id, (direct.get(id) ?? 0) + 1);
+    }
+    select(owners, path);
+    if (path.startsWith('crates/garcon-chats/src/script_invocations')) {
+      gaps.push('The library journey checks default selection and prompt use. Script timeout feedback still needs manual verification.');
+    }
+    if (path.startsWith('crates/garcon-agent-') && owners.length === 1 && owners[0] === 'tool-rendering') {
+      gaps.push(path.split('/')[1] + ' has no recorded provider turn. Tool rendering uses Claude.');
+    }
     if (isFoundation) select(coverage.representativeScenarios, `${path} (shared foundation)`);
     if (owners.length === 0 && !isFoundation && uncoveredProductFile(path)) {
       select([baselineScenarioId], `${path} (no scenario covers it)`);
@@ -619,7 +658,8 @@ export function selectScenarios(paths: readonly string[]): ScenarioSelection {
   return {
     scenarios: scenarios
       .filter(({ id }) => reasons.has(id))
+      .sort((a, b) => (direct.get(b.id) ?? 0) - (direct.get(a.id) ?? 0))
       .map(({ id }) => ({ id, reasons: [...new Set(reasons.get(id)!)] })),
-    gaps,
+    gaps: [...new Set(gaps)],
   };
 }

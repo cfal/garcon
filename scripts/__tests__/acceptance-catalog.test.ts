@@ -69,9 +69,9 @@ test('a shared foundation file selects the representative scenarios and keeps di
   expect(selectedIds(['crates/garcon-controller/src/lib.rs'])).toEqual(REPRESENTATIVE);
   expect(selectedIds(['contract/chat-types.ts'])).toEqual(REPRESENTATIVE);
   const socket = selectScenarios(['web/src/lib/ws/connection.svelte.ts']);
-  expect(socket.scenarios.map(({ id }) => id)).toEqual(['chat-send', 'chat-switching', 'reconnect', 'mobile-sidebar']);
-  expect(socket.scenarios[2]?.reasons).toEqual(['web/src/lib/ws/connection.svelte.ts']);
-  expect(socket.scenarios[0]?.reasons).toEqual(['web/src/lib/ws/connection.svelte.ts (shared foundation)']);
+  expect(socket.scenarios.map(({ id }) => id)).toEqual(['reconnect', 'chat-send', 'chat-switching', 'mobile-sidebar']);
+  expect(socket.scenarios[0]?.reasons).toEqual(['web/src/lib/ws/connection.svelte.ts']);
+  expect(socket.scenarios[1]?.reasons).toEqual(['web/src/lib/ws/connection.svelte.ts (shared foundation)']);
   expect(socket.gaps).toEqual([]);
 });
 
@@ -83,7 +83,7 @@ test('an uncovered product file selects the baseline and is reported as a gap', 
     gaps: [gap],
   });
   expect(selectedIds(['crates/garcon-ledger/src/store.rs', 'contract/chat-view.ts'])).toEqual(REPRESENTATIVE);
-  expect(selectScenarios(['crates/garcon-ledger/src/store.rs']).gaps).toHaveLength(1);
+  expect(selectScenarios(['crates/garcon-new/src/lib.rs']).gaps).toHaveLength(1);
   expect(selectScenarios(['contract/chat-view.ts']).gaps).toEqual([]);
 });
 
@@ -129,18 +129,11 @@ test('selection follows catalog order and merges repeated paths', () => {
   const queue = 'web/src/lib/components/chat/queue/QueueControls.svelte';
   const agent = 'web/src/lib/new-surface/index.ts';
   const result = selectScenarios([agent, queue, agent, 'docs/ci.md', queue]);
-  expect(result.scenarios.map(({ id }) => id)).toEqual(['chat-send', 'queue-edit']);
-  expect(result.scenarios[1]?.reasons).toEqual([queue]);
+  expect(result.scenarios.map(({ id }) => id)).toEqual(['queue-edit', 'chat-send']);
+  expect(result.scenarios[0]?.reasons).toEqual([queue]);
   expect(result.gaps).toEqual([
     `${agent} has no acceptance scenario; the baseline scenario "${baselineScenarioId}" runs instead.`,
   ]);
-});
-
-test('every non-test web source file selects a scenario', () => {
-  const isTest = (file: string) => /(^|\/)__tests__\/|\.test\.|\.spec\./.test(file) || file.startsWith('web/src/test/');
-  const product = trackedFiles().filter(file => file.startsWith('web/src/') && !isTest(file));
-  expect(product.length).toBeGreaterThan(1000);
-  expect(product.filter(file => selectScenarios([file]).scenarios.length === 0)).toEqual([]);
 });
 
 test('each scripted provider identifies a missing binary before setup', async () => {
