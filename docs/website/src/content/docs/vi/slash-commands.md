@@ -19,7 +19,7 @@ Lệnh bắt đầu bằng dấu gạch chéo trong ô soạn tin nhắn do Garc
 | `/tag add <tag>...` hoặc `/tag rm <tag>...` | Thêm hoặc gỡ một hay nhiều thẻ cuộc trò chuyện phân cách bằng khoảng trắng |
 | `/steer <guidance>` | Dẫn dắt lượt đang chạy khi được hỗ trợ |
 | `/st <guidance>` | Tên viết tắt của `/steer` |
-| `/snippet <short-name> [arguments]` hoặc `/s <short-name> [arguments]` | Mở rộng một đoạn mẫu đã lưu có tên vào ô soạn tin nhắn |
+| `/snippet <alias> [arguments]` hoặc `/s <alias> [arguments]` | Mở rộng đoạn mẫu đã lưu theo bí danh hoặc thêm tập lệnh theo đúng bí danh |
 
 Menu nhận biết khả năng và chế độ. Nó cũng hiển thị lệnh tác nhân và kỹ năng tìm thấy. Tên tích hợp trùng khớp được ưu tiên hơn mục tìm thấy; việc có mặt trong menu thôi chưa chứng minh mọi runtime đều hỗ trợ thao tác đó.
 

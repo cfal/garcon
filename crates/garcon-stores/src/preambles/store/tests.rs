@@ -91,7 +91,13 @@ fn scoped(path: &str, executor: Option<&str>, nested: bool, body: &str) -> Pream
 
 async fn restore(store: &Rc<PreambleStore>, ids: Vec<String>, revision: u64) -> Result<()> {
     store
-        .restore_bundled(ids, date_parse(EPOCH).unwrap(), revision, no_references())
+        .restore_bundled(
+            ids,
+            date_parse(EPOCH).unwrap(),
+            revision,
+            no_references(),
+            Default::default(),
+        )
         .await
 }
 
@@ -144,7 +150,7 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
         let directory = root.path().to_str().unwrap();
         let path = root.path().join("preambles.json");
         let clock = ManualClock::new(0);
-        let store = initialize_preamble_store(directory, &clock, None)
+        let store = initialize_preamble_store(directory, &clock, None, Default::default())
             .await
             .unwrap();
         let first = store.snapshot();
@@ -159,7 +165,7 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
         }
         let bytes = fs::read(&path).await.unwrap();
         let later = ManualClock::new(20_000);
-        let reopened = initialize_preamble_store(directory, &later, None)
+        let reopened = initialize_preamble_store(directory, &later, None, Default::default())
             .await
             .unwrap();
         assert_eq!(reopened.snapshot(), first);
@@ -192,7 +198,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
-        let store = initialize_preamble_store(root.path(), &clock, None)
+        let store = initialize_preamble_store(root.path(), &clock, None, Default::default())
             .await
             .unwrap();
         let bundles = bundled::definitions();
@@ -249,6 +255,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         assert!(!deleted_folder.join("data.json").exists());
         let mut custom = edited.definition.clone();
         custom.title = "Custom agent".into();
+        custom.snippet_short_name = deleted.definition.snippet_short_name.clone();
         custom.enabled = true;
         update(&store, &edited.id, custom, 2, no_references())
             .await
@@ -297,6 +304,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         assert!(!deleted_entry.definition.enabled);
         assert_eq!(deleted_entry.definition.scope, PreambleScope::Global);
         assert_eq!(deleted_entry.definition.title, deleted.definition.title);
+        assert_eq!(deleted_entry.definition.snippet_short_name, None);
         let edited_entry = restored
             .preambles
             .iter()
@@ -305,6 +313,10 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         assert!(edited_entry.built_in);
         assert!(edited_entry.definition.enabled);
         assert_eq!(edited_entry.definition.title, edited.definition.title);
+        assert_eq!(
+            edited_entry.definition.snippet_short_name,
+            deleted.definition.snippet_short_name
+        );
         assert_eq!(edited_entry.definition.script, edited.definition.script);
         assert!(
             !root
@@ -400,7 +412,7 @@ async fn restore_refuses_an_unconfirmed_delete_before_touching_its_folder() {
     run_local(async {
         let root = Workspace(tempfile::tempdir().unwrap());
         let clock = ManualClock::new(0);
-        initialize_preamble_store(root.0.path(), &clock, None)
+        initialize_preamble_store(root.0.path(), &clock, None, Default::default())
             .await
             .unwrap();
         let deleted = bundled::definitions()[0].clone();
@@ -437,7 +449,7 @@ async fn restore_refuses_a_retired_folder_that_cannot_be_removed() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
-        let store = initialize_preamble_store(root.path(), &clock, None)
+        let store = initialize_preamble_store(root.path(), &clock, None, Default::default())
             .await
             .unwrap();
         let deleted = &bundled::definitions()[0];
@@ -473,7 +485,7 @@ async fn renamed_script_marker_stays_custom_with_its_composition_error() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(0);
-        let store = initialize_preamble_store(root.path(), &clock, None)
+        let store = initialize_preamble_store(root.path(), &clock, None, Default::default())
             .await
             .unwrap();
         let first = store.snapshot().preambles[0].clone();
@@ -505,7 +517,7 @@ async fn renamed_script_marker_stays_custom_with_its_composition_error() {
         )
         .await
         .unwrap();
-        let reopened = initialize_preamble_store(root.path(), &clock, None)
+        let reopened = initialize_preamble_store(root.path(), &clock, None, Default::default())
             .await
             .unwrap();
         let snapshot = reopened.snapshot();
@@ -612,7 +624,10 @@ async fn defers_bundled_entries_in_source_order_when_the_active_catalog_is_full(
             .unwrap();
         let bundles = bundled::definitions();
         let now = date_parse(EPOCH).unwrap();
-        let install = store.install_bundled(bundles, now, None).await.unwrap();
+        let install = store
+            .install_bundled(bundles, now, None, Default::default())
+            .await
+            .unwrap();
         assert_eq!(install, bundles.len() - 1);
         assert_eq!(store.snapshot().revision, 10);
         assert_eq!(store.snapshot().preambles.last().unwrap().id, bundles[0].id);
@@ -620,7 +635,10 @@ async fn defers_bundled_entries_in_source_order_when_the_active_catalog_is_full(
             &store.snapshot().preambles[..entries.len()],
             entries.as_slice()
         );
-        let full = store.install_bundled(bundles, now, None).await.unwrap();
+        let full = store
+            .install_bundled(bundles, now, None, Default::default())
+            .await
+            .unwrap();
         assert_eq!(full, bundles.len() - 1);
         assert_eq!(
             code(
@@ -730,10 +748,11 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        let installed = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
-            .await
-            .unwrap()
-            .snapshot();
+        let installed =
+            initialize_preamble_store(root.path(), &ManualClock::new(0), None, Default::default())
+                .await
+                .unwrap()
+                .snapshot();
         let rows = expected["preambles"].as_array().unwrap();
         assert_eq!(json!(installed.preambles[..rows.len()]), json!(rows));
     })
@@ -757,13 +776,18 @@ async fn migrates_version_one_and_never_reinstalls_a_retired_bundle() {
         let workspace = root.path().to_str().unwrap();
         let store = PreambleStore::open(workspace).await.unwrap();
         let migrated = json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap();
-        assert_eq!(json::as_number(&migrated["version"]), Some(3.0));
+        assert_eq!(json::as_number(&migrated["version"]), Some(4.0));
         assert_eq!(migrated["retiredPreambleIds"], json!([]));
         assert_eq!(store.snapshot().revision, 42);
         assert_eq!(store.snapshot().preambles[0], original);
         let timestamp = date_parse(EPOCH).unwrap();
         store
-            .install_bundled(std::slice::from_ref(&bundle), timestamp, None)
+            .install_bundled(
+                std::slice::from_ref(&bundle),
+                timestamp,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         store
@@ -772,9 +796,14 @@ async fn migrates_version_one_and_never_reinstalls_a_retired_bundle() {
             .unwrap();
         assert_eq!(store.snapshot().revision, 43);
         assert_eq!(store.lifetime_id_count(), 1);
-        let restart = initialize_preamble_store(workspace, &ManualClock::new(timestamp), None)
-            .await
-            .unwrap();
+        let restart = initialize_preamble_store(
+            workspace,
+            &ManualClock::new(timestamp),
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(restart.snapshot().revision, 44);
         assert_eq!(restart.lifetime_id_count(), bundled::definitions().len());
         assert!(
@@ -1010,7 +1039,13 @@ fn script_source_round_trips_without_storing_guidance_or_accepting_mixed_content
     assert!(normalize_created(entry.clone()).is_err());
     entry.definition.content.clear();
     entry.definition.snippet_short_name = Some("role".into());
-    assert!(normalize_created(entry.clone()).is_err());
+    assert_eq!(
+        normalize_created(entry.clone())
+            .unwrap()
+            .definition
+            .snippet_short_name,
+        Some("role".into())
+    );
     entry.definition.snippet_short_name = None;
     let mut invalid = json!(entry);
     invalid["script"] = json!("run_action()");
@@ -1186,4 +1221,5 @@ async fn change_listeners_can_revalidate_pinned_roles_against_the_published_cata
 }
 mod conversion;
 mod recovery;
+mod short_names;
 mod startup;

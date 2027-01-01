@@ -1,6 +1,6 @@
 import type { Component } from 'svelte';
 import ImagePlus from '@lucide/svelte/icons/image-plus';
-import FileText from '@lucide/svelte/icons/file-text';
+import Scissors from '@lucide/svelte/icons/scissors';
 import Maximize2 from '@lucide/svelte/icons/maximize-2';
 import Sparkles from '@lucide/svelte/icons/sparkles';
 import Square from '@lucide/svelte/icons/square';
@@ -39,7 +39,7 @@ export function composerPromptActions(options: PromptActionOptions) {
 		actions.push({
 			id: 'snippet',
 			label: m.snippets_menu_title(),
-			icon: FileText,
+			icon: Scissors,
 			description: m.snippets_menu_description(),
 			disabled,
 			run: options.onOpenSnippetPalette,

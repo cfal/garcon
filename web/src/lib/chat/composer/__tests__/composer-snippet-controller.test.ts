@@ -4,14 +4,16 @@ import { expandSnippet } from '$lib/api/snippets.js';
 import {
 	ComposerSnippetController,
 	type ComposerSnippetControllerOptions,
+	type ScriptCommandContext,
 } from '$lib/chat/composer/composer-snippet-controller.js';
 import type { SnippetPaletteTriggerState } from '$lib/chat/composer/snippet-palette-trigger-state.svelte.js';
 import {
 	preambleToSelectable,
 	snippetToSelectable,
+	type SelectableScript,
 } from '$lib/snippets/selectable-snippet.js';
 import type { Preamble } from '$shared/preambles';
-import type { ExpandSnippetResponse, Snippet } from '$shared/snippets';
+import { SNIPPET_ERROR_CODES, type ExpandSnippetResponse, type Snippet } from '$shared/snippets';
 
 vi.mock('$lib/api/snippets.js', () => ({ expandSnippet: vi.fn() }));
 const mockExpandSnippet = vi.mocked(expandSnippet);
@@ -148,7 +150,7 @@ describe('ComposerSnippetController', () => {
 		expect(env.palette.dismiss).not.toHaveBeenCalled();
 	});
 
-	it.each(['Review', 'review.name'])('refuses the invalid short name %s', async (shortName) => {
+	it.each(['review.name', 'bad!name'])('refuses the invalid short name %s', async (shortName) => {
 		const env = setup();
 		await env.controller.expandInvocation({
 			kind: 'valid',
@@ -567,4 +569,148 @@ describe('ComposerSnippetController', () => {
 		await runningSlash;
 		expect(env.onExpanded).not.toHaveBeenCalled();
 	});
+
+	it('lowercases /s once so REVIEW expands the snippet review', async () => {
+		const env = setup();
+		env.setText('/s REVIEW');
+		await env.controller.expandInvocation({ kind: 'valid', shortName: 'REVIEW', arguments: { type: 'default' } });
+		expect(env.onExpanded).toHaveBeenCalledWith('Review open PRs for chat-1', 'Review open PRs for chat-1'.length);
+		expect(mockExpandSnippet).not.toHaveBeenCalled();
+	});
+
+	const scriptCtx = (
+		palette: unknown,
+		add: (script: SelectableScript) => void,
+		availableScripts: SelectableScript[] = [],
+	): ScriptCommandContext => ({
+		palette: palette as ScriptCommandContext['palette'],
+		scripts: () => availableScripts,
+		add,
+	});
+	const mockPalette = () => ({ reset: vi.fn(), updateDetectedTrigger: vi.fn(), complete: vi.fn(), dismiss: vi.fn() });
+
+	it('asks the server for a valid short name even when an old snippet list is loaded', async () => {
+		const env = setup();
+		mockExpandSnippet.mockResolvedValueOnce({
+			...pathSnippetResponse,
+			shortName: 'fresh_name',
+			expandedText: 'From server',
+		});
+		env.setText('/s FRESH_NAME');
+		const palette = mockPalette();
+		await env.controller.expandInvocation(
+			{ kind: 'valid', shortName: 'FRESH_NAME', arguments: { type: 'default' } },
+			scriptCtx(palette, vi.fn()),
+		);
+		expect(mockExpandSnippet).toHaveBeenCalledTimes(1);
+		expect(env.onExpanded).toHaveBeenCalledWith('From server', 'From server'.length);
+		expect(palette.updateDetectedTrigger).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['is not available here', []],
+		['lost it while the chat was being prepared', [{ source: 'script', key: `script:${preamble.id}`, id: preamble.id, shortName: 'Script: garcon-amp', title: 'Script: garcon-amp', body: '' }]],
+	] satisfies [string, SelectableScript[]][])('opens picker with search when the script with the short name %s', async (_case, available) => {
+		const namedScript: Preamble = {
+			...preamble,
+			title: 'Script: garcon-amp',
+			script: 'preamble(name="Amp")',
+			content: '',
+			snippetShortName: 'amp',
+		};
+		const env = setup({
+			preambles: {
+				hasLoaded: true,
+				preambles: [namedScript],
+				loadInBackground: async () => {},
+				refreshIfLoaded: vi.fn(async () => {}),
+			},
+		});
+		env.setText('/s amp');
+		const palette = mockPalette();
+		const add = vi.fn();
+		await env.controller.expandInvocation(
+			{ kind: 'valid', shortName: 'amp', arguments: { type: 'default' } },
+			scriptCtx(palette, add, available),
+		);
+		expect(add).not.toHaveBeenCalled();
+		expect(mockExpandSnippet).not.toHaveBeenCalled();
+		expect(palette.updateDetectedTrigger).toHaveBeenCalledWith(expect.objectContaining({ query: 'amp' }), '/s amp');
+	});
+
+	it('opens picker only for SNIPPET_NOT_FOUND and shows other 404 errors as errors', async () => {
+		const envMissingChat = setup();
+		mockExpandSnippet.mockRejectedValueOnce(new ApiError(404, 'Missing chat', SNIPPET_ERROR_CODES.chatNotFound));
+		envMissingChat.setText('/s missing_chat_name');
+		const palette1 = mockPalette();
+		await envMissingChat.controller.expandInvocation(
+			{ kind: 'valid', shortName: 'missing_chat_name', arguments: { type: 'default' } },
+			scriptCtx(palette1, vi.fn()),
+		);
+		expect(envMissingChat.notifyError).toHaveBeenCalledOnce();
+		expect(palette1.updateDetectedTrigger).not.toHaveBeenCalled();
+
+		const envPlain404 = setup();
+		mockExpandSnippet.mockRejectedValueOnce(new ApiError(404, 'Plain 404'));
+		envPlain404.setText('/s plain_missing');
+		const palettePlain = mockPalette();
+		await envPlain404.controller.expandInvocation(
+			{ kind: 'valid', shortName: 'plain_missing', arguments: { type: 'default' } },
+			scriptCtx(palettePlain, vi.fn()),
+		);
+		expect(envPlain404.notifyError).toHaveBeenCalledOnce();
+		expect(palettePlain.updateDetectedTrigger).not.toHaveBeenCalled();
+
+		const envNotFound = setup();
+		mockExpandSnippet.mockRejectedValueOnce(new ApiError(404, 'Not found', SNIPPET_ERROR_CODES.notFound));
+		envNotFound.setText('/s MISSING_NAME');
+		const palette2 = mockPalette();
+		await envNotFound.controller.expandInvocation(
+			{ kind: 'valid', shortName: 'MISSING_NAME', arguments: { type: 'default' } },
+			scriptCtx(palette2, vi.fn()),
+		);
+		expect(envNotFound.notifyError).not.toHaveBeenCalled();
+		expect(palette2.updateDetectedTrigger).toHaveBeenCalledWith(
+			expect.objectContaining({ query: 'missing_name' }),
+			'/s MISSING_NAME',
+		);
+	});
+
+	it('does not add a script when snippet and script share a name in client lists and refreshes both', async () => {
+		const scriptAmp: Preamble = {
+			...preamble,
+			title: 'Script: garcon-amp',
+			script: 'preamble(name="Amp")',
+			content: '',
+			snippetShortName: 'amp',
+		};
+		const refreshPreambles = vi.fn(async () => {});
+		const refreshSnippets = vi.fn(async () => {});
+		const env = setup({
+			snippets: {
+				hasLoaded: true,
+				snippets: [{ ...snippet, shortName: 'amp' }],
+				loadInBackground: async () => {},
+				refreshIfLoaded: refreshSnippets,
+			},
+			preambles: {
+				hasLoaded: true,
+				preambles: [scriptAmp],
+				loadInBackground: async () => {},
+				refreshIfLoaded: refreshPreambles,
+			},
+		});
+		env.setText('/s amp');
+		const palette = mockPalette();
+		const add = vi.fn();
+		const selectableScript: SelectableScript = { source: 'script', key: `script:${scriptAmp.id}`, id: scriptAmp.id, shortName: 'amp', title: scriptAmp.title, body: '' };
+		await env.controller.expandInvocation(
+			{ kind: 'valid', shortName: 'amp', arguments: { type: 'default' } },
+			scriptCtx(palette, add, [selectableScript]),
+		);
+		expect(add).not.toHaveBeenCalled();
+		expect(refreshSnippets).toHaveBeenCalledTimes(1);
+		expect(refreshPreambles).toHaveBeenCalledTimes(1);
+	});
+
 });

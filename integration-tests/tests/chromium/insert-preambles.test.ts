@@ -68,7 +68,7 @@ test('adds scripts in a new chat and with run, steer and queue', async () => {
           await page.getByRole('button', { name: /Add to prompt|More composer actions/ }).click();
           await page.getByRole('menuitem', { name: /Snippets/ }).click();
           for (const name of ['amp', 'task', 'ticket']) {
-            await page.getByRole('option', { name: new RegExp('garcon-' + name) }).click();
+            await page.getByRole('dialog', { name: 'Insert Snippet' }).getByRole('option', { name: new RegExp('^' + name + '\\b') }).click();
           }
           await page.keyboard.press('Escape');
         } else {

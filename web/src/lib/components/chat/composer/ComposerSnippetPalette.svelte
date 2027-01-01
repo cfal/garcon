@@ -8,7 +8,7 @@
 	import type { SnippetInsertionHandler } from '$lib/chat/composer/snippet-insertion.js';
 	import { normalizeSnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
 	import {
-		selectableSnippetPreview,
+		paletteItemDetail,
 		selectableSnippets,
 		type SelectableScript,
 	} from '$lib/snippets/selectable-snippet.js';
@@ -91,7 +91,7 @@
 	const paletteItems = $derived.by(() =>
 		catalogsLoading || catalogsFailed
 			? []
-			: [...selectableSnippets(snippets.snippets, preambles.preambles), ...(scripts?.items ?? [])],
+			: selectableSnippets(snippets.snippets, preambles.preambles, scripts?.items ?? []),
 	);
 	const palette = new ComposerSnippetPaletteState(uid, {
 		get snippets() {
@@ -270,7 +270,7 @@
 										{/if}
 									</span>
 									<span class="block truncate text-xs text-muted-foreground">
-										{selectableSnippetPreview(snippet)}
+										{paletteItemDetail(snippet)}
 									</span>
 								</span>
 								{#if snippet.source === 'script' && scripts?.has(snippet.id)}

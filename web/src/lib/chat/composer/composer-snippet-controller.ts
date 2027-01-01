@@ -13,8 +13,6 @@ import {
 	type SnippetCatalogLookup,
 } from '$lib/snippets/local-snippet-expansion.js';
 import {
-	findScript,
-	scriptName,
 	type SelectableScript,
 	type SelectableSnippet,
 } from '$lib/snippets/selectable-snippet.js';
@@ -25,6 +23,7 @@ import {
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import {
+	SNIPPET_ERROR_CODES,
 	SNIPPET_SHORT_NAME_PATTERN,
 	snippetTemplateUsesArguments,
 	type ExpandSnippetResponse,
@@ -145,62 +144,58 @@ export class ComposerSnippetController<Prepared> {
 
 	async expandInvocation(command: SnippetCommand, scripts?: ScriptCommandContext): Promise<void> {
 		if (!this.options.isConversationInput() || this.options.isTransformPending()) return;
+		const shortName = command.shortName.toLowerCase();
+		const openSearch = scripts && (() => this.#openSnippetSearch(scripts.palette, shortName));
+		if (!SNIPPET_SHORT_NAME_PATTERN.test(shortName)) {
+			if (openSearch) openSearch();
+			else this.options.notifications.error(m.snippets_command_name_invalid());
+			return;
+		}
 		if (scripts) {
+			const { preambles, getText } = this.options;
+			const text = getText();
 			const current = this.#expansion.beginLookup();
+			const stale = () => !current() || getText() !== text;
 			try {
-				if ((await this.#runScript(command, scripts, current)) || !current()) return;
+				await preambles.loadInBackground();
+				if (stale()) return;
+				const named = preambles.preambles.find((item) => item.script && item.snippetShortName === shortName);
+				if (named) {
+					if ((scripts.prepare && !(await scripts.prepare(current))) || stale()) return;
+					if (hasLoadedShortNameConflict(shortName, this.options)) {
+						await this.#cancelStaleSelection(['snippet', 'preamble']);
+						return;
+					}
+					const script = scripts
+						.scripts()
+						.find((item) => item.id === named.id && item.shortName === shortName);
+					if (script) {
+						scripts.add(script);
+						const remaining = command.arguments.type === 'value' ? command.arguments.value : '';
+						void this.options.onExpanded(remaining, remaining.length);
+					} else {
+						openSearch?.();
+					}
+					return;
+				}
 			} finally {
 				if (current()) this.cancel();
 			}
 		}
-		if (!SNIPPET_SHORT_NAME_PATTERN.test(command.shortName)) {
-			this.options.notifications.error(m.snippets_command_name_invalid());
-			return;
-		}
-		await this.#execute({
-			kind: 'slash',
-			shortName: command.shortName,
-			argumentsInput: command.arguments,
-		});
+		await this.#execute(
+			{ kind: 'slash', shortName, argumentsInput: command.arguments },
+			openSearch,
+		);
 	}
 
-	async #runScript(
-		{ shortName, arguments: rest }: SnippetCommand,
-		{ palette, prepare, scripts, add }: ScriptCommandContext,
-		current: () => boolean,
-	): Promise<boolean> {
-		const { snippets, preambles, getText, onExpanded } = this.options;
-		const text = getText();
-		const stale = () => !current() || getText() !== text;
-		const query = shortName.toLowerCase();
-		const matches = (name: string) => name.toLowerCase().includes(query);
-		await preambles.loadInBackground();
-		if (stale()) return true;
-		if (!preambles.preambles.some((item) => item.script && matches(scriptName(item.title)))) return false;
-		if (SNIPPET_SHORT_NAME_PATTERN.test(shortName)) {
-			await snippets.loadInBackground();
-			if (stale()) return true;
-			if (!snippets.hasLoaded || findLoadedSelectableSnippetByShortName(shortName, this.options)) return false;
-		}
-		if ((prepare && !(await prepare(current))) || stale()) return true;
-		const items = scripts();
-		if (!items.some((item) => matches(item.shortName))) return false;
-		const words = rest.type === 'value' ? rest.value : '';
-		const fullTitle = words && findScript(items, `${shortName} ${words}`);
-		const script = fullTitle || findScript(items, shortName);
-		if (script) {
-			add(script);
-			const remaining = fullTitle ? '' : words;
-			void onExpanded(remaining, remaining.length);
-			return true;
-		}
-		const end = /^\/\S+\s+(?:script:\s*)?\S+/i.exec(text)?.[0].length ?? text.length;
+	#openSnippetSearch(palette: SnippetPaletteTriggerState, shortName: string): void {
+		const text = this.options.getText();
+		const end = /^\/\S+\s+\S+/.exec(text)?.[0].length ?? text.length;
 		palette.reset();
 		palette.updateDetectedTrigger({ start: 0, end, query: shortName }, text);
-		return true;
 	}
 
-	async #execute(invocation: SnippetInvocation): Promise<SnippetInsertionResult> {
+	async #execute(invocation: SnippetInvocation, onNotFound?: () => void): Promise<SnippetInsertionResult> {
 		const sourceExecutionKey = this.options.getExecutionKey();
 		const sourceText = this.options.getText();
 		this.options.beforeExpand?.();
@@ -259,6 +254,10 @@ export class ComposerSnippetController<Prepared> {
 		} catch (error) {
 			if (error instanceof ApiError && error.status === 404) {
 				this.#refreshSources(['snippet', 'preamble']);
+				if (onNotFound && error.errorCode === SNIPPET_ERROR_CODES.notFound) {
+					onNotFound();
+					return 'cancelled';
+				}
 			}
 			await this.#notifyAndSettle(
 				m.snippets_expand_error({ detail: snippetErrorDetail(error) }),

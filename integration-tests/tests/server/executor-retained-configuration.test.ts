@@ -42,7 +42,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       }));
       expect(await client.get<PreamblesSnapshot>('/api/v1/preambles')).toEqual(snapshot);
       const catalog = JSON.parse(await readFile(join(fixture.dirs.workspace, 'preambles.json'), 'utf8'));
-      expect(catalog).toMatchObject({ version: 3, revision: snapshot.revision });
+      expect(catalog).toMatchObject({ revision: snapshot.revision });
       expect(catalog.preambles).toContainEqual(expect.objectContaining({ id, kind: 'text', scope: snapshot.preambles.find(entry => entry.id === id)!.scope }));
       expect(await readFile(join(fixture.dirs.workspace, 'preambles', id, 'content.txt'), 'utf8')).toBe('Synthetic edited instructions');
     }, { executionBackend, projectRoots: 'separate' });

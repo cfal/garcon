@@ -44,6 +44,12 @@ describe('preamble filter', () => {
 		expect(filterPreambles(items, '   ')).toEqual(items);
 	});
 
+	it('finds preambles by assigned short name', () => {
+		const item = preamble({ script: 'return 1', content: '', snippetShortName: 'amp' });
+		expect(matchesPreambleFilter(item, 'AMP')).toBe(true);
+		expect(matchesPreambleFilter(preamble({ snippetShortName: undefined }), 'amp')).toBe(false);
+	});
+
 	it('keeps disabled preambles searchable', () => {
 		expect(matchesPreambleFilter(preamble({ enabled: false }), 'repository')).toBe(true);
 	});

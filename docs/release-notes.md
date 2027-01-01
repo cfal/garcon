@@ -1,3 +1,11 @@
+## Script aliases
+
+Script preambles can have an alias for `/s` and the picker, and the built-in
+ones get theirs at the first start if they are free. The `preambles.json` catalog
+becomes version 4, which older versions of Garcon cannot read. To go back, stop
+Garcon and put both `preambles.json` and the `preambles/` folder back from copies
+made before the update.
+
 ## Script approvals for scheduled prompts
 
 A workflow prompt scheduled for an existing chat may need approval again
@@ -20,18 +28,18 @@ for tickets and `Script: garcon-captain` for Captain.
 
 ## Preamble backups and rollback
 
-On first start Garcon keeps the original catalog as `preambles.v1.json` or
-`preambles.v2.json`, then converts it to version 3. If a backup or body file
-already exists with different contents, Garcon starts with the old list
-read-only and shows the reason. Keep both copies and resolve the conflict
-before restarting.
+On first start Garcon keeps a version 1 or 2 catalog as `preambles.v1.json` or
+`preambles.v2.json` and converts it to version 4. A version 3 catalog moves to
+version 4 in place. If a backup or body file already exists with different
+contents, Garcon starts with the old list read-only and shows the reason.
+Keep both copies and resolve the conflict before restarting.
 
-Back up `preambles.json` and the entire `preambles/` folder together.
-Older versions cannot read version 3. To roll back, stop Garcon and copy
-the saved original over `preambles.json` before starting the older version.
-This loses changes made since conversion. If you edit preambles in the older
-version, stop Garcon and move the `preambles/` folder and `preambles.v2.json`
-(or `preambles.v1.json`) to a safe place before upgrading again.
+Back up `preambles.json` and the entire `preambles/` folder together before
+updating. Older versions cannot read version 4. To roll back, stop Garcon and put
+both saved copies back before starting the older version. This loses changes made
+since conversion. Moving the `preambles/` folder and `preambles.v2.json` (or
+`preambles.v1.json`) aside before a new upgrade is only needed for version 1 and 2
+catalogs edited in the older version.
 
 ## Upgrading from the Bun server
 

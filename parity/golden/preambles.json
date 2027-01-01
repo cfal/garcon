@@ -6,8 +6,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122341,
-          "sha256": "76fb95f072b461e5e1d1b703eb43672e515754d5db57aacb278ddd5cdb83f0fe"
+          "length": 122594,
+          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2056,8 +2056,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 105657,
-          "sha256": "2c7c98e7153b28055e8dae8a4bd46727020aad69c4d33bffb9eb77bfba37496c"
+          "length": 105881,
+          "sha256": "378457473bc9f0b1599a3b7ce8e7369f8e1f989f584a5bcf6e142807e69f53a0"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2078,8 +2078,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101266,
-          "sha256": "0f97ebc447cf9b891e8755f20787731d59cc67eb0f0a478df75140b8faf35e67"
+          "length": 101463,
+          "sha256": "77e3bc307224529ac09544db0c587ced8d52bd54060917cfe54e9cdf74d2c758"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2101,7 +2101,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A snippet named taken already exists",
+            "error": "The preamble \"With snippet name\" already uses the alias taken",
             "errorCode": "PREAMBLE_SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -2126,8 +2126,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101278,
-          "sha256": "b2a7227e3f416df8193e50c415e0e66eaf93892fb6fcaee2fb789e1d333b032f"
+          "length": 101475,
+          "sha256": "c236d53d6cde6bee8924a83dd33b11a2f36b5bec6211e230f835ce6bd91faa3b"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2200,8 +2200,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101250,
-          "sha256": "68587e160d1401f986ddddbbb2bb33a51e25189440d1479f1c5e0baa1e170246"
+          "length": 101447,
+          "sha256": "4720908c991062ad3bc59466136ee8b31ba9d41ad7e849c873f00ab6da25e3dd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2378,8 +2378,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97113,
-          "sha256": "3cbdf5133343201a61dcacd89754a2ae0e2c1cb2bb74d0e2f80e2d857b444624"
+          "length": 97282,
+          "sha256": "e80d5eaf88c0dcb7c77b0c7eaeddb8d8e336635882892f1754e36e5a113e1f04"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2426,8 +2426,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97085,
-          "sha256": "b9dbfbb5aa8807633f8a6dbd52093f11a192d71ae3667b0df7330dfe08c2cf65"
+          "length": 97254,
+          "sha256": "a7fc541fa65c073f601ee5fa92fabb8aa532a6040cf991032511e427b97a8a7e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2682,8 +2682,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97113,
-          "sha256": "f00ead72ce0c3ee4dc9cb85952a2688d12301c696235dbd9308a36e8458c085a"
+          "length": 97282,
+          "sha256": "29854088bd38953f966e470846373c62bfcf94201931f9f38470c6175c7ea565"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2704,8 +2704,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97085,
-          "sha256": "ae0ee2d79e0374bf619f1cb7e6bea12ff53c9827804fcbd2110c777d3d355c59"
+          "length": 97254,
+          "sha256": "ee5b0d928e22816d7ae6da3b166dabdeb7881087a318eeccc94f872a94e69967"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2726,8 +2726,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97393,
-          "sha256": "40751566e3a53e73bae91365040ef27429c8cb2ff92b772c7d3f1f9db07c9788"
+          "length": 97562,
+          "sha256": "7b2100290fdbaa6c6e88f510f92027c55f765b0e48b1b780ff772c3f6aec477c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2801,7 +2801,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A snippet named custom already exists",
+            "error": "The preamble \"Custom global\" already uses the alias custom",
             "errorCode": "PREAMBLE_SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -2853,7 +2853,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A snippet named taken already exists",
+            "error": "The preamble \"Still with snippet name\" already uses the alias taken",
             "errorCode": "PREAMBLE_SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -2930,8 +2930,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97697,
-          "sha256": "de98d0d44d0b8d7976c0c129866a61def0602f09233ff2a5b1d1126b066da8c2"
+          "length": 97866,
+          "sha256": "07afbd6b18c2731f69438b05302c7e4de27da2ebfa68e9e3ae6bdaff02e15853"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2978,8 +2978,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98068,
-          "sha256": "916bf7d652eaaa5662bdfbdd4673ba45e21bbe55f927a6d647db2a59b26bde0d"
+          "length": 98237,
+          "sha256": "8b28b3899f4e1efb29dce3877bee4dcbb02ee73492e4ebcb4b723a1af75d667e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3000,8 +3000,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3116,7 +3116,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98769",
+          "content-length": "98938",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3153,8 +3153,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3215,8 +3215,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -12027,7 +12027,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98769",
+          "content-length": "98938",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -12064,8 +12064,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -12126,8 +12126,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -13034,7 +13034,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98769",
+          "content-length": "98938",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -13071,8 +13071,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -13133,8 +13133,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -14249,7 +14249,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98769",
+          "content-length": "98938",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14286,8 +14286,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -14348,8 +14348,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15568,7 +15568,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98769",
+          "content-length": "98938",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -15605,8 +15605,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15667,8 +15667,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98040,
-          "sha256": "228ccc4a990ae24c53a04d6765a1482839003dd7c23c1cbc68965335c26b7353"
+          "length": 98209,
+          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15957,6 +15957,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "amp",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -15974,6 +15975,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "manager",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -15991,6 +15993,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "workflow",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -16008,6 +16011,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "schedule",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -16025,6 +16029,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "message",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -16042,6 +16047,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "task",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -16180,7 +16186,7 @@
                 "b8d27419-1996-4e4a-a339-598a0c5aae78"
               ],
               "revision": 9,
-              "version": 3
+              "version": 4
             }
           },
           "workspace/preambles/cd0161e4-f5ab-4f2e-ab25-1db7347d742b/content.txt": {

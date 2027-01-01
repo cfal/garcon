@@ -20,7 +20,8 @@ pub async fn initialize_snippet_and_preamble_stores(
 ) -> Result<SnippetAndPreambleStores> {
     let workspace_dir = workspace_dir.as_ref();
     let snippets = SnippetStore::open(workspace_dir).await?;
-    let preambles = initialize_preamble_store(workspace_dir, clock, retain).await?;
+    let preambles =
+        initialize_preamble_store(workspace_dir, clock, retain, snippets.short_names()).await?;
     assert_catalogs_do_not_overlap(&snippets, &preambles)?;
     Ok(SnippetAndPreambleStores {
         snippets,
@@ -59,7 +60,7 @@ mod tests {
             fs::write(&path, serde_json::to_vec(&contents).unwrap()).await.unwrap();
             let now = ManualClock::new(timestamp);
             let error = initialize_snippet_and_preamble_stores(workspace, &now, None).await.err().unwrap();
-            assert_eq!(error.to_string(), "Snippet and preamble catalogs contain the same short name: shared");
+            assert_eq!(error.to_string(), "Snippet and preamble catalogs contain the same alias: shared");
             let mut fixed: serde_json::Value = garcon_js::json::from_slice(&fs::read(&path).await.unwrap()).unwrap();
             fixed["preambles"][0]["snippetShortName"] = serde_json::json!("separate");
             fs::write(&path, serde_json::to_vec(&fixed).unwrap()).await.unwrap();

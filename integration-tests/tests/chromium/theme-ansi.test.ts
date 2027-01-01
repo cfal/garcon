@@ -90,10 +90,12 @@ test('Terminal UI Style squares composer surfaces without changing Standard', as
       }
       await input.fill(';;');
       const palette = page.getByRole('dialog', { name: 'Insert Snippet' });
+      const paletteSearch = palette.getByRole('combobox', { name: 'Search snippets' });
+      await paletteSearch.fill('review');
       const option = palette.getByRole('option', { name: /^review\b/ });
       await browserExpect(option).toHaveAttribute('aria-selected', 'true');
       await checkCorners([option]);
-      await palette.getByRole('combobox', { name: 'Search snippets' }).press('Enter');
+      await paletteSearch.press('Enter');
       await browserExpect(palette).toHaveCount(0);
       await browserExpect(input).toHaveValue('Synthetic snippet text');
       await input.fill('Synthetic retained draft');

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PREAMBLE_FILE_CONTEXT_SEPARATOR } from '$shared/preambles';
+import { PREAMBLE_FILE_CONTEXT_SEPARATOR, type Preamble } from '$shared/preambles';
 import { PreambleFormState } from '../preamble-form-state.svelte';
 
 describe('PreambleFormState', () => {
@@ -59,6 +59,44 @@ describe('PreambleFormState', () => {
 		expect(form.canSave).toBe(false);
 		form.snippetShortName = '';
 		expect(form.buildDefinition()).not.toHaveProperty('snippetShortName');
+	});
+
+	it('allows optional short names on scripts and keeps their source', () => {
+		const script: Preamble = {
+			id: '00000000-0000-4000-8000-000000000001',
+			builtIn: true,
+			enabled: false,
+			title: 'Script: garcon-amp',
+			snippetShortName: 'amp',
+			content: '',
+			script: 'preamble(name="Amp")',
+			scope: { type: 'global' as const },
+			agentIds: [],
+			tagFilter: { mode: 'any' as const, tags: [] },
+			createdAt: '2029-01-01T00:00:00.000Z',
+			updatedAt: '2029-01-01T00:00:00.000Z',
+		};
+		const form = new PreambleFormState(script);
+		expect(form.hasChanges).toBe(false);
+		expect(form.buildDefinition()).toMatchObject({ snippetShortName: 'amp', script: script.script, content: '' });
+
+		form.snippetShortName = 'custom_script';
+		expect(form.hasChanges).toBe(true);
+		expect(form.snippetShortNameError).toBeNull();
+		expect(form.buildDefinition()).toMatchObject({ snippetShortName: 'custom_script', script: script.script });
+
+		form.snippetShortName = '';
+		expect(form.buildDefinition()).not.toHaveProperty('snippetShortName');
+		expect(form.canSave).toBe(true);
+
+		form.snippetShortName = 'Bad Name';
+		expect(form.snippetShortNameError).not.toBeNull();
+		expect(form.canSave).toBe(false);
+
+		const { snippetShortName: _name, builtIn: _builtIn, ...scriptBase } = script;
+		const ownScript = new PreambleFormState({ ...scriptBase, id: 'own-script' });
+		expect(ownScript.snippetShortName).toBe('');
+		expect(ownScript.buildDefinition()).not.toHaveProperty('snippetShortName');
 	});
 
 	it('round-trips agent and tag filters and normalizes newly entered tags', () => {
@@ -194,7 +232,7 @@ describe('PreambleFormState', () => {
 	});
 });
 
-it('builds script definitions without a snippet name', () => {
+it('builds script definitions with or without an optional short name', () => {
 	const form = new PreambleFormState(null, true);
 	form.title = 'example';
 	form.snippetShortName = 'example';
@@ -205,10 +243,13 @@ it('builds script definitions without a snippet name', () => {
 		title: 'example',
 		content: '',
 		script: 'source\n',
+		snippetShortName: 'example',
 		scope: { type: 'global' },
 		agentIds: [],
 		tagFilter: { mode: 'any', tags: [] },
 	});
+	form.snippetShortName = '';
+	expect(form.buildDefinition()).not.toHaveProperty('snippetShortName');
 });
 
 it('measures the Python source limit in UTF-8 bytes', () => {

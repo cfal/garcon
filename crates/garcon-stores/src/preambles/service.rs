@@ -131,6 +131,7 @@ impl PreambleService {
                             now,
                             expected_revision,
                             service.retain.clone(),
+                            service.short_names.snippet_names(),
                         ),
                     )
                     .await
@@ -188,12 +189,12 @@ impl PreambleService {
         let short_names = self.short_names.clone();
         move || {
             if let Some(name) = name
-                && short_names
-                    .has_conflict(&name, id.as_deref().map(SnippetShortNameOwner::Preamble))
+                && let Some(message) = short_names
+                    .conflict_message(&name, id.as_deref().map(SnippetShortNameOwner::Preamble))
             {
                 return Err(PreambleDomainError::new(
                     PreambleErrorCode::SNIPPET_NAME_CONFLICT,
-                    format!("A snippet named {name} already exists"),
+                    message,
                     409,
                 )
                 .into());

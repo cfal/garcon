@@ -5707,6 +5707,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "captain",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5724,6 +5725,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "agent",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5741,6 +5743,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "task",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5758,6 +5761,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "message",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5775,6 +5779,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "schedule",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5792,6 +5797,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "ticket",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5809,6 +5815,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "amp",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5826,6 +5833,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "manager",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5843,6 +5851,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "workflow",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5870,7 +5879,7 @@
               ],
               "retiredPreambleIds": [],
               "revision": 1,
-              "version": 3
+              "version": 4
             }
           },
           "workspace/tickets.sqlite": {

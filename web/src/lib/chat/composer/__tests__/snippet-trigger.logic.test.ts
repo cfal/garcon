@@ -91,7 +91,7 @@ describe('findSnippetTrigger', () => {
 	it('stops matching once the query is broken by other characters', () => {
 		expect(findSnippetTrigger(';;rev ', 6, ';;')).toBeNull();
 		expect(findSnippetTrigger(';;rev.x', 7, ';;')).toBeNull();
-		expect(findSnippetTrigger(';;Rev', 5, ';;')).toBeNull();
+		expect(findSnippetTrigger(';;rev!', 6, ';;')).toBeNull();
 	});
 
 	it('bounds the caret and rejects a caret inside a short name', () => {
@@ -145,4 +145,9 @@ describe('applySnippetTriggerReplacement', () => {
 		const replacement = applySnippetTriggerReplacement(';;word', { start: 0, end: 6 }, 'code();');
 		expect(replacement.text).toBe('code();');
 	});
+
+	it('recognises an uppercase snippet trigger query', () => {
+		expect(findSnippetTrigger(';;AMP', 5, ';;')).toEqual({ start: 0, end: 5, query: 'AMP' });
+	});
+
 });

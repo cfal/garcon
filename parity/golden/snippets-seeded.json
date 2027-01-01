@@ -709,8 +709,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122615,
-          "sha256": "af0d5d75438247355070f87d55029b629ccc32357824c5e2bd08fce4381dd37b"
+          "length": 122868,
+          "sha256": "029d93201eb2625c455bd2c7f1e4fee7f442c865248010ca4b1f40d947e7df77"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -732,7 +732,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A snippet named guide already exists",
+            "error": "The preamble \"Guide\" already uses the alias guide",
             "errorCode": "SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -758,7 +758,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A snippet named guide already exists",
+            "error": "The preamble \"Guide\" already uses the alias guide",
             "errorCode": "SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -8700,6 +8700,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "captain",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8717,6 +8718,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "agent",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8734,6 +8736,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "task",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8751,6 +8754,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "message",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8768,6 +8772,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "schedule",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8785,6 +8790,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "ticket",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8802,6 +8808,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "amp",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8819,6 +8826,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "manager",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8836,6 +8844,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "workflow",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -8881,7 +8890,7 @@
               ],
               "retiredPreambleIds": [],
               "revision": 2,
-              "version": 3
+              "version": 4
             }
           },
           "workspace/preambles/{{expand-preamble-source.body.sourceId}}/content.txt": {

@@ -19,7 +19,7 @@ Composer slash commands are handled by Garcon or the selected integration. They 
 | `/tag add <tag>...` or `/tag rm <tag>...` | Add or remove one or more space-separated chat tags |
 | `/steer <guidance>` | Guide the active turn where supported |
 | `/st <guidance>` | Alias for `/steer` |
-| `/snippet <short-name> [arguments]` or `/s <short-name> [arguments]` | Expand a named saved snippet into the composer |
+| `/snippet <alias> [arguments]` or `/s <alias> [arguments]` | Expand a saved snippet by alias, or add a script by its exact alias |
 
 The menu is capability- and mode-aware. It also shows discovered agent commands and skills. A matching built-in name takes precedence over discovery; menu presence alone does not prove that every runtime supports its operation.
 

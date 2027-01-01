@@ -61,7 +61,7 @@ export function findSnippetTrigger(
 	const boundedCaret = Math.max(0, Math.min(caret, value.length));
 	if (/[a-z0-9_-]/i.test(value[boundedCaret] ?? '')) return null;
 	const prefix = value.slice(0, boundedCaret);
-	const pattern = new RegExp(`(^|\\s)${escapeRegExp(triggerPrefix)}([a-z0-9_-]*)$`);
+	const pattern = new RegExp(`(^|\\s)${escapeRegExp(triggerPrefix)}([a-z0-9_-]*)$`, 'i');
 	const match = prefix.match(pattern);
 	if (!match || match.index === undefined) return null;
 	const leadingWhitespace = match[1] ?? '';

@@ -33,7 +33,7 @@ describe('SnippetsSection', () => {
 		const search = screen.getByRole('searchbox', { name: 'Search snippets' }) as HTMLInputElement;
 		await fireEvent.input(search, { target: { value: 'review' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit review' }));
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Short name' }), {
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Alias' }), {
 			target: { value: 'audit' },
 		});
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Snippet text' }), {
@@ -56,7 +56,7 @@ describe('SnippetsSection', () => {
 		await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
 		await fireEvent.click(add);
 
-		const name = screen.getByRole('textbox', { name: 'Short name' }) as HTMLInputElement;
+		const name = screen.getByRole('textbox', { name: 'Alias' }) as HTMLInputElement;
 		const template = screen.getByRole('textbox', { name: 'Snippet text' });
 		const defaultArguments = screen.getByRole('textbox', {
 			name: 'Default arguments (optional)',
@@ -64,7 +64,7 @@ describe('SnippetsSection', () => {
 		const save = screen.getByRole('button', { name: 'Save' });
 		expect(
 			screen.getByText(
-				'Use /snippet <short-name> [arguments] or /s <short-name> [arguments]. Names use lowercase letters, numbers, _, or -; maximum 64 characters.',
+				'Use /snippet <alias> [arguments] or /s <alias> [arguments]. Aliases use lowercase letters, numbers, _, or -; maximum 64 characters.',
 			),
 		).toBeTruthy();
 		await fireEvent.input(name, { target: { value: ' Review' } });
@@ -119,7 +119,7 @@ describe('SnippetsSection', () => {
 	it('preserves an invalid default until its arguments token is restored', async () => {
 		render(SnippetsSectionTestHost);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Add snippet' }));
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Short name' }), {
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Alias' }), {
 			target: { value: 'review_api' },
 		});
 		const template = screen.getByRole('textbox', { name: 'Snippet text' });
@@ -147,7 +147,7 @@ describe('SnippetsSection', () => {
 	it('enforces the default limit and saves from either multiline field shortcut', async () => {
 		render(SnippetsSectionTestHost);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Add snippet' }));
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Short name' }), {
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Alias' }), {
 			target: { value: 'review_api' },
 		});
 		const template = screen.getByRole('textbox', { name: 'Snippet text' });
@@ -186,7 +186,7 @@ describe('SnippetsSection', () => {
 		expect(dialog.className).toContain('var(--app-sheet-height,100dvh)');
 		expect(dialog.className).toContain('overflow-hidden');
 		expect(dialog.querySelector('.overflow-y-auto')).toBeTruthy();
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Short name' }), {
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Alias' }), {
 			target: { value: 'unfinished' },
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -239,7 +239,7 @@ describe('SnippetsSection', () => {
 	it('keeps the form dialog controlled while a save is pending', async () => {
 		render(SnippetsSectionTestHost, { blockSave: true });
 		await fireEvent.click(await screen.findByRole('button', { name: 'Add snippet' }));
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Short name' }), {
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Alias' }), {
 			target: { value: 'review_api' },
 		});
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Snippet text' }), {

@@ -1,4 +1,3 @@
-import { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fixtures.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1754,7 +1753,7 @@ describe('NewChatForm', () => {
 		const input = await renderSubmittableForm(onStartChat, {
 			preambleSnapshot: {
 				revision: 1,
-				preambles: [{ ...globalPreamble(id, 'Script: garcon-amp', ''), script: 'example' }],
+				preambles: [{ ...globalPreamble(id, 'Script: garcon-amp', ''), script: 'example', snippetShortName: 'amp' }],
 			},
 		});
 		await waitFor(() => expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalled());
@@ -1805,7 +1804,7 @@ describe('NewChatForm', () => {
 			preambleSnapshot: null,
 			loadPreambles: async () => ({
 				revision: 2,
-				preambles: [{ ...globalPreamble(id, 'Script: garcon-amp', ''), script: 'example' }],
+				preambles: [{ ...globalPreamble(id, 'Script: garcon-amp', ''), script: 'example', snippetShortName: 'amp' }],
 			}),
 		});
 		await screen.findByText('Team');
@@ -1821,9 +1820,7 @@ describe('NewChatForm', () => {
 	});
 
 	it('ignores a cancelled script preview failure during another snippet expansion', async () => {
-		const load = vi.spyOn(SnippetsStore.prototype, 'loadInBackground');
 		const { input, pending } = await submitScriptDuringPreview();
-		await load.mock.results[0].value;
 		await fireEvent.keyDown(input, { key: 'Escape' });
 		const review = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(review.promise);

@@ -267,7 +267,9 @@ describe('script preambles', () => {
     const entry = preamble(TEST_ID_ONE, { script, content: '' });
     expect(normalizePreamblesSnapshot({ revision: 1, preambles: [entry] })?.preambles[0]).toEqual(entry);
     expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, id: TEST_ID_ONE + ':team' }] })).toBeNull();
-    for (const change of [{ content: 'body' }, { snippetShortName: 'team' }, { script: ' ' }, { script: 1 }]) {
+    const named = { ...entry, snippetShortName: 'team' };
+    expect(normalizePreamblesSnapshot({ revision: 1, preambles: [named] })?.preambles[0]).toEqual(named);
+    for (const change of [{ content: 'body' }, { script: ' ' }, { script: 1 }]) {
       expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, ...change }] })).toBeNull();
     }
   });

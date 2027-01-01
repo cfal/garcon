@@ -16,7 +16,7 @@ import type { PromptComposerProps } from './prompt-composer-props.js';
 import { ChatPreambleSelectionController } from '$lib/preambles/chat-selection-controller.svelte.js';
 import { preambleScriptKind } from '$lib/components/preambles/preamble-kind.js';
 import { projectDraftSelection } from '$lib/preambles/selection-projection.js';
-import { scriptName, selectableScripts, type SelectableScript } from '$lib/snippets/selectable-snippet.js';
+import { selectableScripts, type SelectableScript } from '$lib/snippets/selectable-snippet.js';
 import { preambleCatalogId } from '$shared/preambles';
 
 interface Options extends Pick<PromptComposerProps, 'transcriptViewId' | 'scriptPermission'> {
@@ -53,7 +53,7 @@ export class ComposerPreambles {
 	readonly attached = $derived(
 		this.#composer.preambles.map(({ id, name }) => {
 			const entry = this.#catalog.snapshot?.preambles.find((item) => item.id === id);
-			return { id, name: entry ? scriptName(entry.title) : name, script: true };
+			return { id, name: entry?.title ?? name, script: true };
 		}),
 	);
 	readonly #scripts = $derived(
@@ -65,8 +65,7 @@ export class ComposerPreambles {
 		(this.#selection.projection?.eligiblePreambles ?? []).map(({ id, title }) => {
 			const { preambles } = this.#catalog;
 			const script = preambleScriptKind(preambles, id) === true;
-			const name = preambles.find((item) => item.id === preambleCatalogId(id))?.title ?? title;
-			return { id, name: script ? scriptName(name) : name, script };
+			return { id, name: preambles.find((item) => item.id === preambleCatalogId(id))?.title ?? title, script };
 		}),
 	);
 	readonly #chosen = $derived([
@@ -175,7 +174,7 @@ export class ComposerPreambles {
 		this.attached.some((item) => item.id === id) ||
 		this.#selection.draftIds.some((entry) => preambleCatalogId(entry) === id);
 
-	#add = ({ id, shortName: name }: SelectableScript): void => {
+	#add = ({ id, title: name }: SelectableScript): void => {
 		if (!this.attached.some(item => item.id === id)) this.#composer.preambles = [...this.#composer.preambles, { id, name }];
 	};
 

@@ -207,6 +207,15 @@ impl SnippetStore {
         self.catalog.drain().await;
     }
 
+    pub(crate) fn short_names(&self) -> HashSet<String> {
+        self.catalog.with_state(|file| {
+            file.snippets
+                .iter()
+                .map(|entry| entry.definition.short_name.clone())
+                .collect()
+        })
+    }
+
     pub fn snapshot(&self) -> SnippetsSnapshot {
         self.catalog.with_state(|file| SnippetsSnapshot {
             revision: file.revision,

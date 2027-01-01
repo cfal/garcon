@@ -18,7 +18,7 @@
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import Settings from '@lucide/svelte/icons/settings';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
-	import Braces from '@lucide/svelte/icons/braces';
+	import Scissors from '@lucide/svelte/icons/scissors';
 	import ChartSpline from '@lucide/svelte/icons/chart-spline';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Workflow from '@lucide/svelte/icons/workflow';
@@ -224,7 +224,7 @@
 					{m.sidebar_actions_preambles()}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowSnippets}>
-					<Braces class="h-3.5 w-3.5" />
+					<Scissors class="h-3.5 w-3.5" />
 					{m.snippets_title()}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowWorkflows}>

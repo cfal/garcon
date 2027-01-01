@@ -38,7 +38,9 @@ export class ComposerSnippetPaletteState {
 	argumentsDialogOpen = $state(false);
 
 	#filteredSnippets = $derived.by(() =>
-		searchSnippets(this.#options.snippets, this.query, (snippet) => snippet.body),
+		searchSnippets(this.#options.snippets, this.query, (item) =>
+			item.source === 'script' ? `${item.title} ${item.body}` : item.body,
+		),
 	);
 
 	#highlightedIndex = $derived.by(() => {

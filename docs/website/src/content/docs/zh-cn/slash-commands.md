@@ -19,7 +19,7 @@ description: "查询 Garcon 内置的斜杠命令，涵盖上下文管理、分�
 | `/tag add <tag>...` 或 `/tag rm <tag>...` | 添加或移除一个或多个以空格分隔的聊天标签 |
 | `/steer <guidance>` | 在集成支持时引导当前正在进行的轮次 |
 | `/st <guidance>` | `/steer` 的别名 |
-| `/snippet <short-name> [arguments]` 或 `/s <short-name> [arguments]` | 把已保存的命名片段展开到输入框中 |
+| `/snippet <alias> [arguments]` 或 `/s <alias> [arguments]` | 按别名展开已保存片段，或按精确别名添加脚本 |
 
 菜单会根据具体能力和聊天模式变化，也会显示发现的智能体命令和技能。同名的内置命令优先于发现的命令；仅凭菜单里出现了某个条目，并不能证明每种运行环境都支持它的操作。
 

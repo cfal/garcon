@@ -314,7 +314,7 @@ async fn broadcasts_each_snippet_and_preamble_catalog_mutation() {
                 revision += 1;
                 let disk = read_json(&workspace.join("preambles.json")).await;
                 assert_eq!(disk["revision"], revision);
-                assert_eq!(disk["version"], 3);
+                assert_eq!(disk["version"], 4);
                 let store = garcon_stores::preambles::store::PreambleStore::open(&workspace).await.unwrap();
                 assert_eq!(serde_json::to_value(store.snapshot()).unwrap(),reply["snapshot"]);
             }

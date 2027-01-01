@@ -140,11 +140,11 @@ describe('PreamblesSection', () => {
 	it('shows both insertion shortcuts for a short name without prefixing the name', async () => {
 		const entry = { ...globalPreamble('one', 'Notes', 'Text'), snippetShortName: 'review' };
 		show([entry]);
-		const tip = screen.getByTitle(/\/s review or ;;review/);
+		const tip = screen.getByTitle(/\/s review to insert this text/);
 		expect(tip.textContent).toBe('review');
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Notes' }));
 		await settings();
-		expect(screen.getByText(/\/s review or ;;review/)).toBeTruthy();
+		expect(screen.getByText(/\/s review to insert this text/)).toBeTruthy();
 	});
 
 	it('saves a built-in edit in place and restores the shipped version from the editor', async () => {
@@ -391,7 +391,7 @@ describe('PreamblesSection', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Global conventions' }));
 		await settings();
 		const shortName = await screen.findByRole('textbox', {
-			name: 'Snippet short name (optional)',
+			name: 'Alias (optional)',
 		});
 		await fireEvent.input(shortName, { target: { value: 'existing' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));

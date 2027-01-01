@@ -21,9 +21,9 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
         let fields = row.as_object_mut().ok_or("Invalid preamble")?;
         let (script, built_in) = match fields.remove("kind").as_ref().and_then(Value::as_str) {
             Some("text") => (false, false),
-            Some("script") if !fields.contains_key("snippetShortName") => (true, false),
+            Some("script") => (true, false),
             Some("built-in") => (false, true),
-            _ => return Err("Invalid preamble kind or snippet name".into()),
+            _ => return Err("Invalid preamble kind".into()),
         };
         let digest = fields
             .remove("sha256")
@@ -116,10 +116,11 @@ fn load_entry(row: &mut Value, record: &Record, text: String) -> Result<Preamble
 pub(in crate::preambles::store) async fn restore(
     path: &Path,
     value: &mut Value,
+    version: u8,
     writer: &dyn AtomicBytesWriter,
 ) -> Result<PreamblesFile> {
     let mut records = metadata_rows(value)?;
-    let mut file = parse_file(value)?;
+    let mut file = parse_file(value, version)?;
     if let Err(error) = sync_directory(containing_dir(path)).await {
         file.freeze(format!(
             "Cannot flush the folder containing {}. {error}",

@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages.js';
 import { preambleCatalogId, type Preamble } from '$shared/preambles';
 
 export function isManualOnly(preamble: Preamble | null): boolean {
@@ -16,4 +17,15 @@ export function preambleScriptKind(
 	const baseId = preambleCatalogId(selectionId);
 	const found = preambles.find((preamble) => preamble.id === baseId);
 	return found ? found.script !== undefined || isManualOnly(found) : null;
+}
+
+export function snippetShortNameHelp(input: { name: string; script: boolean; trigger: string }): string {
+	if (!input.name) {
+		return input.script
+			? m.preambles_snippet_short_name_script_unnamed_help({ trigger: input.trigger })
+			: m.preambles_snippet_short_name_unnamed_help({ trigger: input.trigger });
+	}
+	return input.script
+		? m.preambles_snippet_short_name_script_help({ name: input.name, trigger: input.trigger })
+		: m.preambles_snippet_short_name_help({ name: input.name, trigger: input.trigger });
 }

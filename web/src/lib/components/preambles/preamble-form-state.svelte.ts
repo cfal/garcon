@@ -85,7 +85,7 @@ export class PreambleFormState {
 	});
 
 	get snippetShortNameError(): string | null {
-		if (this.isScript || !this.snippetShortName) return null;
+		if (!this.snippetShortName) return null;
 		if (!SNIPPET_SHORT_NAME_PATTERN.test(this.snippetShortName)) {
 			return m.preambles_snippet_short_name_invalid();
 		}
@@ -211,10 +211,8 @@ export class PreambleFormState {
 			title: this.title.trim(),
 			...(this.isScript
 				? { content: '', script: text }
-				: {
-						content: text,
-						...(this.snippetShortName && { snippetShortName: this.snippetShortName }),
-					}),
+				: { content: text }),
+			...(this.snippetShortName && { snippetShortName: this.snippetShortName }),
 			agentIds: [...this.agentIds],
 			tagFilter: { mode: this.tagFilterMode, tags: [...this.tagFilterTags] },
 			scope: this.#buildScope(),

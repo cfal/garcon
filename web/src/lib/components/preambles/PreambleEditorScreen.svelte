@@ -48,7 +48,7 @@
 	import Upload from '@lucide/svelte/icons/upload';
 	import * as m from '$lib/paraglide/messages.js';
 	import { PreambleFormState, ScriptCheck } from './preamble-form-state.svelte.js';
-	import { isManualOnly } from './preamble-kind.js';
+	import { isManualOnly, snippetShortNameHelp } from './preamble-kind.js';
 	import PreambleAutomaticFilters from './PreambleAutomaticFilters.svelte';
 	import PreambleStoragePanel from './PreambleStoragePanel.svelte';
 
@@ -124,11 +124,13 @@
 	let input: HTMLInputElement;
 	const TAB =
 		'min-w-0 h-11 border-b-2 border-transparent px-1 text-xs font-medium text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:text-foreground sm:px-2 sm:text-sm';
-	const sourceChanged = $derived(
-		preamble &&
-			(form.title !== preamble.title ||
-				buffer.dirty ||
-				form.snippetShortName !== (preamble.snippetShortName ?? '')),
+	const sourceChanged = $derived(preamble && (form.title !== preamble.title || buffer.dirty));
+	const shortNameHelp = $derived(
+		snippetShortNameHelp({
+			name: form.snippetShortName,
+			script: isScript,
+			trigger: settings.snippetTrigger,
+		}),
 	);
 	const blocked = $derived(disabled || stale || !form.canSave || !form.hasChanges);
 	async function readFile(selected: File) {
@@ -462,7 +464,7 @@
 						allowDirectChats={settings.allowDirectChats}
 					/>
 				{/if}{/if}
-			{#if !isScript}
+			{#if !isManualOnly(preamble)}
 				<div class="space-y-1.5">
 					<label for="preamble-snippet-short-name" class="text-sm font-medium text-foreground">
 						{m.preambles_snippet_short_name_label()}
@@ -478,10 +480,7 @@
 						class="h-10 w-full rounded-md border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
 					/>
 					<p id="preamble-snippet-short-name-help" class="text-xs text-muted-foreground">
-						{m.preambles_snippet_short_name_help({
-							name: form.snippetShortName || 'review',
-							trigger: settings.snippetTrigger,
-						})}
+						{shortNameHelp}
 					</p>
 					<p id="preamble-snippet-short-name-error" class="min-h-4 text-xs text-destructive">
 						{form.snippetShortNameError ?? ''}

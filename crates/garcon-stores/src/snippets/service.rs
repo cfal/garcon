@@ -116,13 +116,12 @@ impl SnippetService {
     fn check_name(&self, name: String, id: Option<String>) -> impl FnOnce() -> Result<()> + use<> {
         let short_names = self.short_names.clone();
         move || {
-            if short_names.has_conflict(&name, id.as_deref().map(SnippetShortNameOwner::Snippet)) {
-                return Err(SnippetDomainError::new(
-                    SnippetErrorCode::NAME_CONFLICT,
-                    format!("A snippet named {name} already exists"),
-                    409,
-                )
-                .into());
+            if let Some(message) = short_names
+                .conflict_message(&name, id.as_deref().map(SnippetShortNameOwner::Snippet))
+            {
+                return Err(
+                    SnippetDomainError::new(SnippetErrorCode::NAME_CONFLICT, message, 409).into(),
+                );
             }
             Ok(())
         }
@@ -157,11 +156,7 @@ impl SnippetService {
         let input = validate_expansion_request(input)?;
         let snippet = self.store.get_by_short_name(&input.short_name);
         let preamble = if snippet.is_none() {
-            self.preambles
-                .get_by_snippet_short_name(&input.short_name)
-                .filter(|entry| {
-                    !entry.definition.unavailable() && !entry.definition.content.is_empty()
-                })
+            self.preambles.expandable_snippet(&input.short_name)
         } else {
             None
         };

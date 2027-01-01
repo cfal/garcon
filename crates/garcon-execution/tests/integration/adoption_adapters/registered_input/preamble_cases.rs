@@ -345,7 +345,7 @@ async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() 
         .run_until(async {
             let mut f = Fixture::new().await;
             let clock = ManualClock::new(0);
-            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None)
+            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None, Default::default())
                 .await
                 .unwrap();
             assert_eq!(store.revision(), 1);

@@ -936,8 +936,8 @@ describe('Settings', () => {
 			expect(screen.getByText('/tag <add|rm> <tag> [tag...]')).toBeTruthy();
 			expect(screen.getByText('/steer <prompt>')).toBeTruthy();
 			expect(screen.getByText('/st <prompt>')).toBeTruthy();
-			expect(screen.getByText('/snippet <short-name> [arguments]')).toBeTruthy();
-			expect(screen.getByText('/s <short-name> [arguments]')).toBeTruthy();
+			expect(screen.getByText('/snippet <alias> [arguments]')).toBeTruthy();
+			expect(screen.getByText('/s <alias> [arguments]')).toBeTruthy();
 		} finally {
 			appShell.closeSettings();
 			rendered.unmount();

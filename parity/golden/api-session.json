@@ -512,8 +512,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122341,
-          "sha256": "76fb95f072b461e5e1d1b703eb43672e515754d5db57aacb278ddd5cdb83f0fe"
+          "length": 122594,
+          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2933,7 +2933,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "122837",
+          "content-length": "123090",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2970,8 +2970,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122341,
-          "sha256": "76fb95f072b461e5e1d1b703eb43672e515754d5db57aacb278ddd5cdb83f0fe"
+          "length": 122594,
+          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3032,8 +3032,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122341,
-          "sha256": "76fb95f072b461e5e1d1b703eb43672e515754d5db57aacb278ddd5cdb83f0fe"
+          "length": 122594,
+          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -5077,6 +5077,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "captain",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5094,6 +5095,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "agent",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5111,6 +5113,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "task",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5128,6 +5131,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "message",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5145,6 +5149,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "schedule",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5162,6 +5167,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "ticket",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5179,6 +5185,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "amp",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5196,6 +5203,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "manager",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5213,6 +5221,7 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "workflow",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5240,7 +5249,7 @@
               ],
               "retiredPreambleIds": [],
               "revision": 1,
-              "version": 3
+              "version": 4
             }
           },
           "workspace/snippets.json": {
