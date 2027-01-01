@@ -62,10 +62,12 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
-    func testSeed() {
+    func testSeed() async {
         continueAfterFailure = false
         app.launch()
+        let seedCount = await pageRequestCount()
         enterServer(fixtureURL, named: "Synthetic")
+        await waitForPageRequest(after: seedCount)
         XCTAssertTrue(legacyLoads(button("Seed one")))
         expectPage("Seed one")
         if isIPad && hasScenes {
@@ -93,12 +95,14 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
-    func testUpgraded() {
+    func testUpgraded() async {
         continueAfterFailure = false
+        let beforeConnect = await pageRequestCount()
         app.launch()
         if !hasScenes {
             savedServer()
         }
+        await waitForPageRequest(after: beforeConnect)
         let route = hasScenes && isIPad ? "two" : "one"
         let pageLabel = "Restored \(route)"
         expectLoadedPage(pageLabel, row: "Synthetic")
@@ -115,9 +119,11 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
-    func testRollback() {
+    func testRollback() async {
         continueAfterFailure = false
+        let beforeLaunch = await pageRequestCount()
         app.launch()
+        await waitForPageRequest(after: beforeLaunch)
         let entries = app.buttons.matching(NSPredicate(format: "label == 'Open server' OR label BEGINSWITH 'Rollback '"))
         XCTAssertTrue(legacyLoads(entries))
         let entry = hittable(entries, "chooser or restored page")

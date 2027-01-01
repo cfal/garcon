@@ -29,7 +29,11 @@ async function exerciseLauncher(device, family) {
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname !== '/mount/') return new Response(null, { status: 404 });
+      const path = new URL(request.url).pathname;
+      if (path === '/requests') {
+        return new Response(String(visits), { headers: { 'Cache-Control': 'no-store' } });
+      }
+      if (path !== '/mount/') return new Response(null, { status: 404 });
       const visit = visits++;
       const label = ['Reload fixture', 'Return from reload'][visit] ?? 'Restored fixture';
       return new Response(`<meta name="viewport" content="width=device-width"><button hidden>${label}</button>
@@ -72,6 +76,7 @@ async function exerciseLauncher(device, family) {
   try {
     await runUITest(cwd, device, 'LauncherTests', resolve(artifacts, `ios-${family}.xcresult`), {
       fixtureURL: `http://127.0.0.1:${server.port}/mount/`,
+      requestsURL: `http://127.0.0.1:${server.port}/requests`,
       failureURL: `http://127.0.0.1:${gateway.port}/failure/`,
       isIPad: String(isIPad),
       stalledURL: `http://127.0.0.1:${stalled.port}/`,
