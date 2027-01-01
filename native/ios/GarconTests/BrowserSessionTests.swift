@@ -138,10 +138,11 @@ final class SessionFixture {
 
     private let clock = Clock()
 
-    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(120)) throws {
+    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(120),
+         paste: @escaping @MainActor (WKWebView) -> Void = { $0.paste(nil) }) throws {
         let deployment = try Deployment.parse(server.base)
         let time = clock
-        session = try BrowserSession(deployment: deployment, timeout: timeout, clock: { time.time })
+        session = try BrowserSession(deployment: deployment, timeout: timeout, clock: { time.time }, paste: paste)
         let window = try keyWindow()
         session.webView.frame = window.bounds
         window.addSubview(session.webView)
@@ -163,6 +164,10 @@ final class SessionFixture {
     func terminate(at time: TimeInterval) {
         clock.time = time
         session.webViewWebContentProcessDidTerminate(session.webView)
+    }
+
+    func advanceClock(by seconds: TimeInterval) {
+        clock.time += seconds
     }
 
     func waitForDocument(_ count: Int = 1, file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -231,16 +236,8 @@ final class BrowserSessionTests: XCTestCase {
     }
 
     @MainActor
-    private func startServer() async throws -> LoopbackServer {
-        let server = try LoopbackServer()
-        addTeardownBlock { await MainActor.run { server.stop() } }
-        try await server.start()
-        return server
-    }
-
-    @MainActor
     func testConnectBridgeFramesAppearanceAndRetirement() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
@@ -274,7 +271,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testPushStateOutsideMountStopsSteeringAndReloadsAllowedPath() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
@@ -308,7 +305,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testRedirectsAndHTTPFailures() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         for code in ["302", "307", "308", "502"] {
             let fixture = try SessionFixture(server, path: code)
             defer { fixture.session.retire() }
@@ -327,7 +324,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testTimeoutAndRefusal() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let stalled = try SessionFixture(server, path: "hung", timeout: .seconds(8))
         defer { stalled.session.retire() }
         try await eventually { stalled.failure != nil }
@@ -342,7 +339,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testNewWindowActions() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         for useLink in [true, false] {
             let fixture = try SessionFixture(server)
             defer { fixture.session.retire() }
@@ -371,7 +368,7 @@ final class BrowserSessionTests: XCTestCase {
              ["https://docs.example.test/guide"])
         ]
         for (script, expected, external) in cases {
-            let server = try await startServer()
+            let server = try await loopbackServer()
             defer { server.stop() }
             let fixture = try SessionFixture(server)
             let session = fixture.session
@@ -386,7 +383,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testReloadRedirectOutsideMountFailsBeforeDeadline() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
@@ -403,7 +400,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testUnexplainedPolicyInterruptionFailsImmediately() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         for connecting in [true, false] {
             let fixture = try SessionFixture(server, path: connecting ? "hung" : "")
             let session = fixture.session
@@ -431,7 +428,7 @@ final class BrowserSessionTests: XCTestCase {
     @MainActor
     func testPageCanReplaceSlowReloadWithoutFalseRedirect() async throws {
         for replacement in ["location.reload()", "location.assign('/allowed/next')"] {
-            let server = try await startServer()
+            let server = try await loopbackServer()
             defer { server.stop() }
             let fixture = try SessionFixture(server)
             let session = fixture.session
@@ -449,7 +446,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testBridgeActionsAndFragmentPopup() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }
@@ -492,7 +489,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testSceneRestoreChooserCancelAndCloseRollback() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let store = try SelectionStore(file: temporaryStoreFile())
         let deployment = try Deployment.parse(server.base)
         try store.select(deployment, name: "Work")
@@ -575,7 +572,7 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertTrue(session.canInteract)
         XCTAssertEqual(session.background, UIColor(red: 0, green: 0, blue: 0, alpha: 1))
 
-        let other = try await startServer()
+        let other = try await loopbackServer()
         other.rejectRoot = true
         controller.chooseInPlace()
         let otherDeployment = try Deployment.parse(other.base)
@@ -602,7 +599,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testBackgroundSavesRouteWhileWebKitIsLoading() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let store = try SelectionStore(file: temporaryStoreFile())
         let deployment = try Deployment.parse(server.base)
         let committed = try XCTUnwrap(CanonicalURL.parse(server.base + "committed"))
@@ -631,7 +628,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testRenamingOpenServerUpdatesSavedRoute() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let store = try SelectionStore(file: temporaryStoreFile())
         let deployment = try Deployment.parse(server.base)
         try store.select(deployment, name: "Work")
@@ -652,7 +649,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testFailedRowSurvivesRemovalFromAnotherChooser() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         server.rejectRoot = true
         let store = try SelectionStore(file: temporaryStoreFile())
         let fixture = try sceneFixture(store: store, id: "failed-active")
@@ -679,7 +676,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testLocalRemoveAndEditClearFailedAttempt() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         server.rejectRoot = true
         let file = try temporaryStoreFile()
         let store = try SelectionStore(file: file)
@@ -718,7 +715,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testEscapeDismissesChooser() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let store = try SelectionStore(file: temporaryStoreFile())
         let deployment = try Deployment.parse(server.base)
         try store.select(deployment, name: "Work")
@@ -736,8 +733,8 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testServerSwitchReleasesRetiredSession() async throws {
-        let first = try await startServer()
-        let second = try await startServer()
+        let first = try await loopbackServer()
+        let second = try await loopbackServer()
         let store = try SelectionStore(file: temporaryStoreFile())
         let fixture = try sceneFixture(store: store, id: "test")
         let controller = fixture.controller
@@ -757,7 +754,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testLostLiveRetryCanStartFreshCandidate() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let store = try SelectionStore(file: temporaryStoreFile())
         let fixture = try sceneFixture(store: store, id: "retry")
         let controller = fixture.controller
@@ -793,7 +790,7 @@ final class BrowserSessionTests: XCTestCase {
 
     @MainActor
     func testSupersededReloadAndRapidTermination() async throws {
-        let server = try await startServer()
+        let server = try await loopbackServer()
         let fixture = try SessionFixture(server)
         let session = fixture.session
         defer { session.retire() }

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SvelteMap } from 'svelte/reactivity';
 import type {
 	TerminalAttachmentState,
 	TerminalClientSession,
@@ -8,7 +9,7 @@ import * as m from '$lib/paraglide/messages.js';
 import TerminalWindowMenuItemsTestHost from './TerminalWindowMenuItemsTestHost.svelte';
 
 const fakes = vi.hoisted(() => ({
-	sessions: {} as Record<string, TerminalClientSession>,
+	sessions: new Map<string, TerminalClientSession>(),
 	fontSize: 'default',
 	clipboardMessage: '',
 	closeBlocked: false,
@@ -26,7 +27,7 @@ vi.mock('$lib/context', () => ({
 		executorIdFor: () => 'local',
 		executorLabel: () => 'Local',
 		get sessions() {
-			return fakes.sessions;
+			return Object.fromEntries(fakes.sessions);
 		},
 		ensureRuntime: fakes.ensureRuntime,
 		reattach: fakes.reattach,
@@ -71,10 +72,16 @@ async function openMenu(): Promise<void> {
 	await fireEvent.click(screen.getByRole('button', { name: m.workspace_window_actions() }));
 }
 
+function setSessions(...sessions: TerminalClientSession[]): void {
+	fakes.sessions.clear();
+	for (const session of sessions) fakes.sessions.set(session.metadata.terminalId, session);
+}
+
 describe('TerminalWindowMenuItems', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		fakes.sessions = { 'terminal-1': terminalSession('attached') };
+		fakes.sessions = new SvelteMap();
+		setSessions(terminalSession('attached'));
 		fakes.fontSize = 'default';
 		fakes.clipboardMessage = '';
 		fakes.closeBlocked = false;
@@ -114,8 +121,11 @@ describe('TerminalWindowMenuItems', () => {
 	it.each([
 		['connecting', true],
 		['attached', false],
+		['detached', true],
+		['taken-over', true],
+		['unavailable', true],
 	] as const)('sets paste availability while %s', async (attachmentState, disabled) => {
-		fakes.sessions = { 'terminal-1': terminalSession(attachmentState) };
+		setSessions(terminalSession(attachmentState));
 		render(TerminalWindowMenuItemsTestHost, { terminalId: 'terminal-1' });
 		await openMenu();
 
@@ -124,11 +134,25 @@ describe('TerminalWindowMenuItems', () => {
 		if (disabled) {
 			await fireEvent.click(paste);
 			expect(fakes.ensureRuntime).not.toHaveBeenCalled();
+			expect(fakes.pasteFromClipboard).not.toHaveBeenCalled();
 		}
 	});
 
+	it('disables paste when an attached terminal becomes detached', async () => {
+		render(TerminalWindowMenuItemsTestHost, { terminalId: 'terminal-1' });
+		await openMenu();
+		const paste = () => screen.getByRole('menuitem', { name: m.terminal_paste() });
+		expect(paste().getAttribute('aria-disabled')).toBe('false');
+
+		setSessions(terminalSession('detached'));
+		await waitFor(() => expect(paste().getAttribute('aria-disabled')).toBe('true'));
+		await fireEvent.click(paste());
+		expect(fakes.ensureRuntime).not.toHaveBeenCalled();
+		expect(fakes.pasteFromClipboard).not.toHaveBeenCalled();
+	});
+
 	it('reattaches a detached terminal', async () => {
-		fakes.sessions = { 'terminal-1': terminalSession('detached') };
+		setSessions(terminalSession('detached'));
 		render(TerminalWindowMenuItemsTestHost, { terminalId: 'terminal-1' });
 		await openMenu();
 

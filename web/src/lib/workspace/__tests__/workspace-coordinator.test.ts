@@ -45,6 +45,7 @@ import type { TerminalExecutorInventory } from '$lib/terminal/sessions/terminal-
 import { SurfaceFrameRegistry } from '../surface-frame-registry';
 import { SurfaceFrameBridge } from '../surface-frame-context';
 import { WorkspaceShortcutDispatcher, type WorkspaceShortcutDeps } from '../workspace-shortcuts';
+import { inertClipboardShortcutPorts } from '../../../test/clipboard-shortcuts';
 import type { WorkspaceLayoutSnapshot } from '../surface-types';
 import {
 	resolveWorkspaceSplitAdmission,
@@ -405,6 +406,7 @@ function createShortcutDispatcher(
 		navigation: { requestNavigateChatAbove: vi.fn(), requestNavigateChatBelow: vi.fn() },
 		commands: { execute: vi.fn(async () => true), isEnabled: () => true },
 		localSettings: { globalShortcuts: {} },
+		clipboard: inertClipboardShortcutPorts,
 		onError: vi.fn(),
 		...overrides,
 	});

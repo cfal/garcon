@@ -49,6 +49,10 @@ following in both source and formatted composer modes:
 - Native selection, Copy, Paste, Cut, Undo, Redo, and context menus still work in
   the composer and terminal. Menu behavior remains unmodified and unqualified
   until this check passes.
+- A Paste shortcut pastes exactly once per key press into the focused composer,
+  dialog, or terminal, does nothing without a Control, Command or Option chord or
+  a function key pressed within one second, and shows **Allow Paste** only for
+  text copied in another app.
 - External-link alerts show the target, suppress duplicates, and open an
   associated app or the default browser only after **Open** revalidates the
   request, document revision, and cooldown. **Cancel** and stale alerts never

@@ -337,6 +337,7 @@ final class SceneController: UIViewController {
                   ExternalLinkPolicy.allows(target, from: source, deployment: session.deployment) else { return }
             UIApplication.shared.open(url)
         })
+        session.resetInput()
         present(prompt, animated: true)
     }
 }

@@ -19,9 +19,12 @@ function stubPlatform(platform: string): void {
 	Object.defineProperty(window.navigator, 'platform', { value: platform, configurable: true });
 }
 
-function stubClipboard(readText?: () => Promise<string>): void {
+function stubClipboard(
+	readText?: () => Promise<string>,
+	writeText?: (text: string) => Promise<void>,
+): void {
 	Object.defineProperty(window.navigator, 'clipboard', {
-		value: readText ? { readText } : undefined,
+		value: readText || writeText ? { readText, writeText } : undefined,
 		configurable: true,
 	});
 }
@@ -213,14 +216,47 @@ it.each(['Linux x86_64', 'Win32'])('leaves Ctrl+V to the browser on %s', async (
 
 it.each(['MacIntel', 'iPad', 'iPhone'])('keeps Ctrl+V clipboard paste on %s', async (platform) => {
 	stubPlatform(platform);
-	const readText = vi.fn(async () => 'pasted');
+	const read = Promise.withResolvers<string>();
+	const readText = vi.fn(() => read.promise);
 	stubClipboard(readText);
 	const { runtime, onInput } = await createRuntime();
+	await enableBracketedPaste(runtime);
+	runtime.inputControls.toggleModifier('alt');
 
 	const event = keydown(runtime, { key: 'v', code: 'KeyV', keyCode: 86, ctrlKey: true });
 
 	expect(event.defaultPrevented).toBe(true);
-	await vi.waitFor(() => expect(onInput).toHaveBeenCalledWith('pasted'));
 	expect(readText).toHaveBeenCalledOnce();
+	read.resolve('one\r\ntwo\nthree');
+	await vi.waitFor(() => expect(onInput).toHaveBeenCalledOnce());
+	expect(onInput.mock.calls).toEqual([['\x1b[200~one\rtwo\rthree\x1b[201~']]);
 	expect(runtime.clipboardMessage).toBe('');
+	expect(runtime.inputControls.altMode).toBe('pending');
+});
+
+it('copies a terminal selection on Ctrl+C without sending input', async () => {
+	const writeText = vi.fn(async () => undefined);
+	stubClipboard(undefined, writeText);
+	const { runtime, onInput } = await createRuntime();
+	vi.spyOn(runtime.terminal, 'hasSelection').mockReturnValue(true);
+	vi.spyOn(runtime.terminal, 'getSelection').mockReturnValue('selected text');
+
+	const event = keydown(runtime, { key: 'c', code: 'KeyC', keyCode: 67, ctrlKey: true });
+
+	expect(event.defaultPrevented).toBe(true);
+	await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('selected text'));
+	expect(writeText).toHaveBeenCalledOnce();
+	expect(onInput).not.toHaveBeenCalled();
+});
+
+it('sends an interrupt on Ctrl+C without a terminal selection', async () => {
+	const writeText = vi.fn(async () => undefined);
+	stubClipboard(undefined, writeText);
+	const { runtime, onInput } = await createRuntime();
+	vi.spyOn(runtime.terminal, 'hasSelection').mockReturnValue(false);
+
+	keydown(runtime, { key: 'c', code: 'KeyC', keyCode: 67, ctrlKey: true });
+
+	expect(onInput.mock.calls).toEqual([['\x03']]);
+	expect(writeText).not.toHaveBeenCalled();
 });

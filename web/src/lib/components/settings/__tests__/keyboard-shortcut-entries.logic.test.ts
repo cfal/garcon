@@ -23,6 +23,17 @@ describe('keyboard shortcut entries', () => {
 		expect(shortcutKeys.get('Scroll down half a page')).toEqual(['Ctrl', 'D']);
 	});
 
+	it('lists Copy and Paste as global shortcuts without defaults', () => {
+		const copy = GLOBAL_SHORTCUTS.find((entry) => entry.id === 'copy');
+		const paste = GLOBAL_SHORTCUTS.find((entry) => entry.id === 'paste');
+
+		expect(copy?.label()).toBe('Copy');
+		expect(copy?.unavailableReason).toBeUndefined();
+		expect(paste?.label()).toBe('Paste');
+		expect(getEffectiveGlobalShortcut('copy', {})).toBeNull();
+		expect(getEffectiveGlobalShortcut('paste', {})).toBeNull();
+	});
+
 	it('documents the schedule-in command syntax', () => {
 		expect(SLASH_COMMANDS).toEqual(
 			expect.arrayContaining([expect.objectContaining({ command: '/in <duration> <prompt>' })]),

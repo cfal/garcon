@@ -1,3 +1,5 @@
+import type { NativeHost } from './server-chooser';
+
 export const NATIVE_KEYBOARD_EVENT = 'garcon-native-key';
 
 export type NativeKeyboardEnvironment = Readonly<{ hardwareConnected: boolean; softwareHeight: number }>;
@@ -12,6 +14,7 @@ export interface NativeKeyboard {
 	setPointerPolicy?(rects: readonly NativePointerRect[] | null): void;
 	suppressContextMenu?(durationMs?: number): void;
 	setSteerShortcutActive(active: boolean): void;
+	paste?(): void;
 }
 
 export interface NativeSteerAdmission {
@@ -62,6 +65,28 @@ export function setNativeSteerShortcutActive(active: boolean): void {
 	getNativeKeyboard()?.setSteerShortcutActive(active);
 }
 
+export function requestNativePaste(target?: Window): boolean {
+	const keyboard = getNativeKeyboard(target);
+	if (typeof keyboard?.paste !== 'function') return false;
+	keyboard.paste();
+	return true;
+}
+
+function nativeHost(target?: Window): NativeHost | null {
+	const host = (target ?? (typeof window === 'undefined' ? undefined : window))?.__GARCON_NATIVE__;
+	return host?.version === 1 ? host : null;
+}
+
+function isAndroidNativeHost(host: NativeHost | null): boolean {
+	return host !== null && !host.keyboard && !host.titlebar;
+}
+
+export function canPasteByShortcut(target?: Window): boolean {
+	if (typeof getNativeKeyboard(target)?.paste === 'function') return true;
+	if (isAndroidNativeHost(nativeHost(target))) return false;
+	return typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
+}
+
 export function subscribeNativeKeyboard(
 	target: Window,
 	onSteerOrSubmit: () => void,
@@ -106,6 +131,5 @@ export function suppressNativeContextMenu(durationMs?: number, target?: Window):
 }
 
 export function setNativeBackgroundColor(hex: string, target?: Window): void {
-	const host = (target ?? (typeof window === 'undefined' ? undefined : window))?.__GARCON_NATIVE__;
-	if (host?.version === 1) host.appearance?.setBackgroundColor?.(hex);
+	nativeHost(target)?.appearance?.setBackgroundColor?.(hex);
 }

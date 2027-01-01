@@ -95,6 +95,9 @@
         steerShortcutActive = active;
         window.webkit?.messageHandlers?.garconKeyboard?.postMessage(active ? 'on' : 'off');
       },
+      paste() {
+        window.webkit?.messageHandlers?.garconKeyboard?.postMessage('paste');
+      },
     });
   }
   if (platform === 'desktop') {

@@ -7,8 +7,10 @@ import type { FocusOwner, SurfaceDescriptor } from './surface-types.js';
 import {
 	getEffectiveGlobalShortcut,
 	globalShortcutMatchesEvent,
+	isComposingShortcutKey,
 	type GlobalShortcutId,
 } from './global-shortcuts.js';
+import { ClipboardShortcutHandler, type ClipboardShortcutPorts } from './clipboard-shortcuts.js';
 import {
 	closestWorkspaceScrollRegion,
 	scrollWorkspaceRegion,
@@ -77,6 +79,7 @@ export interface WorkspaceShortcutDeps {
 	navigation: Pick<NavigationStore, 'requestNavigateChatAbove' | 'requestNavigateChatBelow'>;
 	localSettings: Pick<LocalSettingsStore, 'globalShortcuts'>;
 	commands: ShortcutCommands;
+	clipboard: ClipboardShortcutPorts;
 	onError(error: unknown): void;
 }
 
@@ -93,8 +96,15 @@ export class WorkspaceShortcutDispatcher {
 	#lastWheelTarget?: WeakRef<Element>;
 	#lastWheelRegionRevision = -1;
 	#pendingPointerFocus: { region: HTMLElement } | null = null;
+	readonly #clipboard: ClipboardShortcutHandler;
 
-	constructor(private readonly deps: WorkspaceShortcutDeps) {}
+	constructor(private readonly deps: WorkspaceShortcutDeps) {
+		this.#clipboard = new ClipboardShortcutHandler({
+			...deps.clipboard,
+			matches: (id, event) => this.matchesGlobalShortcut(id, event),
+			surfaceIdentity: (target) => this.#surfaceIdentity(target),
+		});
+	}
 
 	setCommandMenuHandler(handler: (() => void) | null): void {
 		this.#toggleCommandMenu = handler;
@@ -181,15 +191,18 @@ export class WorkspaceShortcutDispatcher {
 	}
 
 	handle(event: KeyboardEvent): void {
-		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === 'Process') return;
+		if (event.defaultPrevented || isComposingShortcutKey(event)) return;
+		let locallyOwned: boolean | null = null;
+		const isLocallyOwned = (): boolean => (locallyOwned ??= this.#isLocallyOwned(event));
 		if (
 			event.key === 'Escape' &&
 			this.deps.transients.topVisibleKind() === 'file-dialog' &&
-			this.#isLocallyOwned(event)
+			isLocallyOwned()
 		) {
 			return;
 		}
 		if (event.key === 'Escape' && this.deps.transients.handleEscape(event)) return;
+		if (this.#clipboard.handle(event, isLocallyOwned)) return;
 		const matches = (id: GlobalShortcutId) => this.matchesGlobalShortcut(id, event);
 		const explicitOwner = this.#ownerForTarget(event.target);
 		const modalOwnsTarget =
@@ -198,7 +211,7 @@ export class WorkspaceShortcutDispatcher {
 		if (this.deps.transients.makesMainInert && !modalOwnsTarget) {
 			return;
 		}
-		if (this.#isLocallyOwned(event)) return;
+		if (isLocallyOwned()) return;
 		if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) return;
 		const owner = explicitOwner ?? this.deps.workspace.focusOwner;
 		const ownerDescriptor =
@@ -377,6 +390,14 @@ export class WorkspaceShortcutDispatcher {
 			if (target.closest('[data-workspace-chat-list]')) return { kind: 'chat-list' as const };
 		}
 		return null;
+	}
+
+	#surfaceIdentity(target: EventTarget | null): string | null {
+		const owner = this.#ownerForTarget(target);
+		const surfaceId =
+			owner?.kind === 'surface' || owner?.kind === 'window-chrome' ? owner.surfaceId : null;
+		const descriptor = surfaceId ? this.deps.workspace.layout.surface(surfaceId) : null;
+		return descriptor ? JSON.stringify(descriptor) : null;
 	}
 
 	#isLocallyOwned(event: KeyboardEvent): boolean {

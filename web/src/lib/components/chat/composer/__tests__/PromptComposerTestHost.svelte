@@ -60,6 +60,7 @@
 		WorkspaceShortcutDispatcher,
 		type WorkspaceShortcutDeps,
 	} from '$lib/workspace/workspace-shortcuts.js';
+	import { inertClipboardShortcutPorts } from '../../../../../test/clipboard-shortcuts';
 	import { CANONICAL_CHAT_SURFACE_ID } from '$lib/workspace/canonical-layout.js';
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
@@ -579,6 +580,7 @@
 			},
 			commands: { execute: async () => false, isEnabled: () => false },
 			localSettings: { globalShortcuts: {} },
+			clipboard: inertClipboardShortcutPorts,
 			onError: () => undefined,
 		}),
 	);

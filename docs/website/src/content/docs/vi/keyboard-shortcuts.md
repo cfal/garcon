@@ -23,6 +23,7 @@ Mở **Cài đặt > Ứng dụng > Phím tắt** để thay đổi hoặc tắt
 | Bật/tắt toàn màn hình cửa sổ | Ctrl+Shift+F |
 | Cài đặt | Primary+, |
 | Cuộn nửa trang lên / xuống | Ctrl+U / Ctrl+D |
+| Sao chép / Dán | Chưa gán |
 
 ## Trình soạn thảo tệp {#file-editor}
 
@@ -47,3 +48,5 @@ Trên macOS, phím mặc định để chuyển về tệp trước/đến tệp
 Chọn một thao tác trong Phím tắt và ghi lại tổ hợp phím mong muốn. Tổ hợp gán cần có phím bổ trợ hoặc phím chức năng; việc gõ thông thường phải vẫn dùng được trong trình soạn thảo văn bản. Hãy xem tổ hợp bị thay thế trước khi chấp nhận thay đổi. Tắt hẳn một thao tác nếu phím tắt trình duyệt của nó hữu ích hơn.
 
 Tùy chọn thuộc về trình duyệt này. Trình duyệt hoặc thiết bị khác có thể dùng phím tắt khác. Tìm kiếm trong Cài đặt có thể giúp tìm các điều khiển giao diện và bàn phím mà không thay đổi tác nhân hay cấu hình thực thi của máy chủ.
+
+**Sao chép** và **Dán** ban đầu chưa được gán. Cmd+C, Cmd+V, Ctrl+C và Ctrl+V vẫn hoạt động dù bạn gán tổ hợp nào. Sao chép sao chép phần đang chọn, kể cả trong terminal. Dán cần ứng dụng iPad hoặc trang được cung cấp qua HTTPS; khi không có cách nào, Cài đặt sẽ nêu lý do. Trình soạn thảo tệp ở chế độ Vim giữ Ctrl+C và Ctrl+V cho riêng nó.

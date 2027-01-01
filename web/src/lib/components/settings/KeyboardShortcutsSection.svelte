@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import {
 		getAppShell,
 		getLocalSettings,
 		getOptionalTransientLayers,
+		getOptionalWorkspaceShortcuts,
 		hasAppShell,
 	} from '$lib/context';
 	import { Button } from '$lib/components/ui/button';
@@ -35,6 +37,7 @@
 	const ls = getLocalSettings();
 	const appShell = hasAppShell() ? getAppShell() : null;
 	const transientLayers = getOptionalTransientLayers();
+	const workspaceShortcuts = getOptionalWorkspaceShortcuts();
 	const recordingLayerId = allocateTransientLayerId('shortcut-recording');
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const mobileSendKeyOptions: Array<{ value: MobileSendKey; label: () => string }> = [
@@ -74,11 +77,18 @@
 		});
 	});
 
+	$effect(() => {
+		const element = sectionElement;
+		if (!recordingId || !element || !workspaceShortcuts) return;
+		return untrack(() => workspaceShortcuts.registerLocalShortcutOwner(element, () => true));
+	});
+
 	function shortcutLabel(id: GlobalShortcutId): string {
 		return CONFIGURABLE_SHORTCUTS.find((entry) => entry.id === id)?.label() ?? id;
 	}
 
-	function startRecording(id: GlobalShortcutId): void {
+	function startRecording(id: GlobalShortcutId, button: HTMLElement): void {
+		button.focus();
 		recordingId = id;
 		feedback = null;
 	}
@@ -88,11 +98,11 @@
 	}
 
 	function reportAssignment(
-		binding: GlobalShortcutBinding,
+		binding: GlobalShortcutBinding | null,
 		unassignedIds: GlobalShortcutId[],
 	): void {
 		feedback =
-			unassignedIds.length > 0
+			binding && unassignedIds.length > 0
 				? m.settings_shortcut_conflict_reassigned({
 						shortcut: formatGlobalShortcut(binding, isMac).join('+'),
 						command: unassignedIds.map(shortcutLabel).join(', '),
@@ -128,8 +138,7 @@
 		const result = resetGlobalShortcut(ls.globalShortcuts, id);
 		ls.set('globalShortcuts', result.overrides);
 		recordingId = null;
-		const binding = getEffectiveGlobalShortcut(id, result.overrides);
-		if (binding) reportAssignment(binding, result.unassignedIds);
+		reportAssignment(getEffectiveGlobalShortcut(id, result.overrides), result.unassignedIds);
 	}
 </script>
 
@@ -169,6 +178,7 @@
 {#snippet configurableShortcutRow(entry: ShortcutEntry)}
 	{@const binding = getEffectiveGlobalShortcut(entry.id, ls.globalShortcuts)}
 	{@const hasOverride = Object.hasOwn(ls.globalShortcuts, entry.id)}
+	{@const unavailable = entry.unavailableReason?.() ?? null}
 	<div
 		class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
 		role="group"
@@ -177,11 +187,11 @@
 		<div class="min-w-0">
 			<div class="text-sm font-medium text-foreground">{entry.label()}</div>
 			<div class="mt-0.5 text-xs text-muted-foreground">
-				{#if binding === null}
-					{m.settings_shortcut_disabled()}
+				{#if unavailable}
+					{unavailable}
 				{:else if hasOverride}
-					{m.settings_shortcut_custom()}
-				{:else}
+					{binding ? m.settings_shortcut_custom() : m.settings_shortcut_disabled()}
+				{:else if binding}
 					{m.settings_shortcut_system_default()}
 				{/if}
 			</div>
@@ -191,7 +201,8 @@
 				variant={recordingId === entry.id ? 'default' : 'outline'}
 				size="sm"
 				class="h-auto min-h-8 max-w-full min-w-28 whitespace-normal font-mono"
-				onclick={() => startRecording(entry.id)}
+				disabled={unavailable !== null}
+				onclick={(event) => startRecording(entry.id, event.currentTarget)}
 				onkeydown={(event) => handleBindingKeydown(event, entry.id)}
 				onblur={() => stopRecording(entry.id)}
 				aria-label={m.settings_shortcut_change_aria({ command: entry.label() })}

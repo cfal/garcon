@@ -44,6 +44,7 @@ import { WorkspaceDomainBindings } from './workspace-domain-bindings.svelte.js';
 import { TerminalLayoutBinding } from '$lib/workspace/terminal-layout-binding.js';
 import { WorkspaceLayoutPersistence } from '$lib/workspace/workspace-layout-persistence.js';
 import { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts.js';
+import { requestNativePaste } from '$lib/native/native-keyboard.js';
 import { WorkbenchCommandRegistry } from './workbench-commands.svelte.js';
 import { DeletedRunSurfaceCloser } from './deleted-run-surface-closer.js';
 import { DirectoryLinkOpener } from './directory-link-opener.js';
@@ -466,6 +467,12 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		navigation: deps.navigation,
 		commands,
 		localSettings: deps.localSettings,
+		clipboard: {
+			readClipboardText: () => navigator.clipboard.readText(),
+			requestNativePaste: () => requestNativePaste(),
+			onClipboardError: (message) =>
+				deps.notifications.error(message, { key: 'clipboard-shortcut' }),
+		},
 		onError: (error) =>
 			deps.notifications.error(error instanceof Error ? error.message : m.workspace_open_failed()),
 	});
