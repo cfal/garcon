@@ -107,7 +107,7 @@ async function realDirectories(path: string): Promise<string[]> {
 
 async function findSelectedRun(dir: string, options: Options) {
   const base = join(dir, options.backend);
-  const names = (await realDirectories(base)).filter(name => name.startsWith(`${options.campaign}-`));
+  const names = (await realDirectories(base)).filter(name => name.startsWith(`${options.campaign}-`)).sort();
   const matches: Array<{ runDir: string; manifest: Json; fixture: Json }> = [];
   for (const name of names) {
     const runDir = join(base, name);
@@ -121,8 +121,8 @@ async function findSelectedRun(dir: string, options: Options) {
       if (names.length === 1) throw error;
     }
   }
-  if (matches.length !== 1) throw new ReplayFailure('incompatible', `expected one matching campaign directory in ${options.backend}, found ${matches.length}`);
-  return matches[0]!;
+  if (!matches.length) throw new ReplayFailure('incompatible', `no failed ${options.campaign} campaign recorded for ${options.backend}`);
+  return { ...matches[0]!, count: matches.length };
 }
 
 async function localInfo(): Promise<LocalInfo> {
@@ -156,7 +156,7 @@ async function replayFailure(options: Options) {
       const dl = await runCommand(['gh', 'run', 'download', options.runId, '--repo', options.repo, '--name', 'bombadil', '--dir', downloadDir], ROOT, process.env, 120_000);
       if (dl.code !== 0) throw new ReplayFailure('expired', `GitHub artifact unavailable: ${dl.output.split('\n')[0]}`);
 
-      const { runDir, manifest, fixture } = await findSelectedRun(downloadDir, options);
+      const { runDir, manifest, fixture, count } = await findSelectedRun(downloadDir, options);
       const summaryOk = !!manifest.summary && typeof manifest.summary === 'object';
       const exitOk = manifest.exitCode === null || typeof manifest.exitCode === 'number';
       if (typeof manifest.garconRevision !== 'string' || typeof manifest.bombadilVersion !== 'string'
@@ -167,6 +167,7 @@ async function replayFailure(options: Options) {
       const recipe = (fixture.recipe ?? {}) as Json, webBuild = (fixture.webBuild ?? {}) as Json;
       if (typeof recipe.turnsPerChat !== 'number' || typeof webBuild.hash !== 'string') throw new ReplayFailure('incompatible', 'fixture.json is missing required fields');
       lines.push(
+        `Recorded failures: ${count}, replaying the one at ${manifest.viewport.join('x')}`,
         `Original commit: ${manifest.garconRevision} (run headSha ${String(viewJson.headSha)})`,
         `Versions: Bombadil ${manifest.bombadilVersion}, Chrome ${manifest.chromeVersion}`,
         `Fixture: backend=${String(fixture.backend)}, campaign=${String(fixture.campaign)}, turnsPerChat=${recipe.turnsPerChat}, webBuildHash=${webBuild.hash}`,

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -192,7 +192,14 @@ test('campaign selection matches instrument mode and active case and bad args fa
     expect(runCli(sb, {}, ['--run', '123', '--backend', 'local', '--campaign', 'navigation', '--instrument']).last).toBe('Outcome: reproduced');
     writeDownload(sb, {}, {}, traceText('invariants'), 'active');
     writeReplay(sb, {}, 'active-replay1');
-    expect(runCli(sb, {}, ['--run', '123', '--backend', 'local', '--campaign', 'active']).last).toBe('Outcome: reproduced');
+    const active = ['--run', '123', '--backend', 'local', '--campaign', 'active'];
+    expect(runCli(sb, {}, active).last).toBe('Outcome: reproduced');
+    const phone = join(sb.download, 'local/active-zyx987');
+    cpSync(join(sb.download, 'local/active-abc123'), phone, { recursive: true });
+    writeFileSync(join(phone, 'run.json'), JSON.stringify(manifest({ viewport: [390, 844] })));
+    const both = runCli(sb, {}, active);
+    expect(both.out).toContain('Recorded failures: 2, replaying the one at 1440x900');
+    expect(both.last).toBe('Outcome: reproduced');
     expect(runCli(sb, {}, ['--run', '1; rm -rf /', '--backend', 'local', '--campaign', 'navigation']).last).toBe('Outcome: incompatible');
   });
 });

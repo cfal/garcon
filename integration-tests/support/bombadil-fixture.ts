@@ -65,7 +65,6 @@ export async function runBombadilCampaign({ campaign, instrument = false, viewpo
       token = fixture.garcon.authToken ?? undefined;
       fixtureDiagnostics = () => fixture.diagnostics();
       backend = fixture.diagnostics().executionBackend;
-      backend = fixture.diagnostics().executionBackend;
       const { client, executionDirs, directAgents, fakeProviders } = fixture;
       const chatA = '1700000000000001';
       const chatB = '1700000000000002';
