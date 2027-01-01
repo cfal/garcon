@@ -1,10 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { baselineScenarioId, selectScenarios } from '../integration-tests/acceptance/catalog.ts';
 import {
-  ADDING_RULES, CHECK_IDS, CLASSES, INTEGRATION_CHECKS, MACOS_CONTENT, PATH_RULES, SCENARIO_LIMIT,
-  type ClassRule, type ChangeClass, type CheckId, type PathRule,
+  ADDING_RULES, BUILD_PROBE, CHECK_COMMANDS, CHECK_IDS, CI_ONLY, CLASSES, FAST, INTEGRATION_CHECKS,
+  MACOS_CONTENT, PARITY_EXTRA, PATH_RULES, PROBE_ENV, REVIEW_GATES, SCENARIO_LIMIT, SERVER_CHECKS, WEB_BUILD,
+  type ChangeClass, type CheckId, type PathRule,
 } from './ci-policy.ts';
 
 export interface PlannedFile {
@@ -18,7 +20,7 @@ export interface CiPlan {
   head: string;
   scope: 'full' | 'affected';
   files: PlannedFile[];
-  checks: Record<CheckId, { run: boolean; reasons: string[] }>;
+  checks: Record<CheckId, { run: boolean; reasons: string[]; command: string }>;
   acceptance: { scenarios: { id: string; reasons: string[] }[]; gaps: string[]; exclusion?: string };
 }
 
@@ -30,7 +32,7 @@ interface Options {
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-const usage = 'usage: bun scripts/ci-plan.ts [--json] [--full] [--base <commit> --head <commit>] | --github';
+const usage = 'usage: bun scripts/ci-plan.ts [--json | --fast | --affected] [--full] [--base <commit> --head <commit>] | --github';
 const classOrder = Object.keys(CLASSES) as ChangeClass[];
 const globs = new Map<string, Bun.Glob>();
 
@@ -57,7 +59,7 @@ export function classifyPath(path: string): ChangeClass[] {
 }
 
 export function acceptancePlan(files: readonly PlannedFile[], forced: boolean, select = selectScenarios): CiPlan['acceptance'] {
-  const eligible = files.filter(file => file.classes.some(name => (CLASSES[name] as ClassRule).checks.includes('acceptance')));
+  const eligible = files.filter(file => file.classes.some(name => CLASSES[name].checks.some(check => check === 'acceptance')));
   if (!forced && !eligible.length) {
     return { scenarios: [], gaps: [], exclusion: 'No changed file requires UI acceptance.' };
   }
@@ -80,6 +82,14 @@ export function acceptancePlan(files: readonly PlannedFile[], forced: boolean, s
   return { scenarios, gaps };
 }
 
+function commands(check: CheckId, acceptance: CiPlan['acceptance']): string[] {
+  if (check !== 'acceptance') return CHECK_COMMANDS[check];
+  const ids = acceptance.scenarios.map(entry => entry.id);
+  if (!ids.length) ids.push(baselineScenarioId);
+  const args = ids.map(id => `--scenario ${id}`).join(' ');
+  return CHECK_COMMANDS.acceptance.map(line => line === WEB_BUILD ? line : `${line} ${args}`);
+}
+
 export function buildPlan(files: readonly PlannedFile[], input: { base: string; head: string; forced?: string }): CiPlan {
   const counts = new Map<ChangeClass, number>();
   for (const file of files) {
@@ -93,10 +103,11 @@ export function buildPlan(files: readonly PlannedFile[], input: { base: string; 
     for (const check of CLASSES[name].checks) reasons[check].push(detail);
   }
   const forced = input.forced ?? (counts.has('ci') ? 'workflow or planner files changed' : undefined);
+  const acceptance = acceptancePlan(files, Boolean(forced));
   const checks = Object.fromEntries(CHECK_IDS.map(check => {
     const details = forced ? [forced] : reasons[check];
     const run = details.length > 0;
-    return [check, { run, reasons: run ? details : ['no changed file requires it'] }];
+    return [check, { run, command: commands(check, acceptance).join(' && '), reasons: run ? details : ['no changed file requires it'] }];
   }));
   return {
     version: 1,
@@ -105,7 +116,7 @@ export function buildPlan(files: readonly PlannedFile[], input: { base: string; 
     scope: forced ? 'full' : 'affected',
     files: [...files],
     checks: checks as CiPlan['checks'],
-    acceptance: acceptancePlan(files, Boolean(forced)),
+    acceptance,
   };
 }
 
@@ -202,9 +213,138 @@ function summary(plan: CiPlan): string {
     }),
     '',
     plan.acceptance.exclusion ?? `Acceptance scenarios: ${plan.acceptance.scenarios.map(entry => entry.id).join(', ')}`,
+    ...(plan.checks.rust_tests.run ? ['', PARITY_EXTRA] : []),
+    '',
     ...plan.acceptance.gaps.map(gap => `    ${JSON.stringify(gap)}`),
     '',
   ].join('\n');
+}
+
+interface Work {
+  steps: string[][];
+  skipped: string[];
+}
+
+function words(line: string): string[] {
+  return line.split(' ');
+}
+
+export function affectedCommands(plan: CiPlan): Work {
+  const steps = SERVER_CHECKS.map(words);
+  const skipped: string[] = [];
+  for (const gate of REVIEW_GATES) steps.push([...words(gate), plan.base, plan.head]);
+  const built = new Set<string>();
+  for (const id of CHECK_IDS) {
+    const check = plan.checks[id];
+    if (!check.run || CI_ONLY[id]) {
+      skipped.push(`${id}: ${check.run ? CI_ONLY[id] : check.reasons.join(', ')}`);
+      continue;
+    }
+    if (id === 'rust_tests') skipped.push(PARITY_EXTRA);
+    for (const line of commands(id, plan.acceptance)) {
+      if (built.has(line)) continue;
+      if (line === WEB_BUILD || line === BUILD_PROBE) built.add(line);
+      steps.push(words(line));
+    }
+  }
+  return { steps, skipped };
+}
+
+function nearbyTests(root: string, paths: string[]): string[] {
+  const tests = new Set(paths.filter(path => /\.test\.[jt]s$/.test(path)));
+  for (const path of paths) {
+    if (tests.has(path)) continue;
+    const neighbour = FAST.neighbours.get(path);
+    if (neighbour && existsSync(join(root, neighbour))) tests.add(neighbour);
+    const stem = path.split('/').pop()!.replace(/(?:\.svelte)?\.[^.]+$/, '');
+    const directory = dirname(path);
+    for (const folder of [directory, directory + '/__tests__']) {
+      for (const ending of ['.test.ts', '.logic.test.ts', '.test.js']) {
+        const test = `${folder}/${stem}${ending}`;
+        if (existsSync(join(root, test))) tests.add(test);
+      }
+    }
+  }
+  return [...tests];
+}
+
+export function fastCommands(root: string, plan: CiPlan): Work {
+  const paths = plan.files.map(file => file.path);
+  const existing = paths.filter(path => existsSync(join(root, path)));
+  const touches = (...areas: string[]) => paths.some(path => areas.some(area => path.startsWith(area + '/')));
+  const steps: string[][] = [];
+  const skipped = CHECK_IDS.map(id => {
+    const reason = plan.checks[id].run ? CI_ONLY[id] ?? 'full check deferred to ci:affected' : 'unaffected';
+    return `${id}: ${reason}`;
+  });
+  const add = (line: string, ...args: string[]) => steps.push([...words(line), ...args]);
+  const limit = (items: string[], max: number) => {
+    if (items.length > max) skipped.push(`Fast limit: ${items.slice(max).join(', ')}`);
+    return items.slice(0, max);
+  };
+  if (touches('web', 'contract')) {
+    const sources = existing.filter(path => /^web\/.*\.(?:svelte|[jt]s)$/.test(path));
+    const lint = limit(sources, FAST.maxFiles).map(path => './' + path.slice(4));
+    add(FAST.webCheck);
+    if (lint.length) add(FAST.webLint, ...lint);
+  }
+  if (touches('contract', 'scripts', 'parity') || paths.includes('package.json')) add(FAST.serverCheck);
+  if (touches('contract', 'integration-tests')) add(FAST.integrationCheck);
+  if (touches('docs/website')) add(FAST.siteCheck);
+  if (paths.some(path => ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'].includes(path))) {
+    add(FAST.rustWorkspaceFormat);
+    add(FAST.rustWorkspaceCheck);
+  }
+  const crates = [...new Set(paths.map(path => /^crates\/(garcon-[\w-]+)\//.exec(path)?.[1])
+    .filter((name): name is string => !!name && existsSync(join(root, 'crates', name, 'Cargo.toml'))))];
+  if (crates.length) add(FAST.evalHost);
+  for (const name of limit(crates, FAST.maxCrates)) {
+    add(FAST.rustFormat, name);
+    add(FAST.rustLint, name, '--', '-D', 'warnings');
+    add(FAST.rustTest, name);
+  }
+  const candidates = existing.filter(path =>
+    /^(web\/src|scripts|contract|parity\/src|native)\//.test(path)
+    || /^integration-tests\/tests\/(server|sacs|e2e|chromium|webkit|acceptance)\//.test(path)
+    || FAST.neighbours.has(path));
+  const tests = limit(nearbyTests(root, candidates), FAST.maxTests);
+  const webTests = tests.filter(path => path.startsWith('web/'));
+  const unitTests = tests.filter(path => !/^(web|integration-tests)\//.test(path));
+  const integration = tests.filter(path => path.startsWith('integration-tests/'));
+  if (webTests.length) add(FAST.webTest, ...webTests.map(path => path.slice(4)));
+  if (unitTests.length) add(FAST.unitTest, ...unitTests.map(path => './' + path));
+  if (integration.length) {
+    add(FAST.prepare);
+    if (integration.some(path => /tests\/(chromium|webkit|e2e|acceptance)\//.test(path))) add(WEB_BUILD);
+    const probe = integration.some(path => /tests\/(server|e2e)\//.test(path));
+    if (probe) add(BUILD_PROBE);
+    add(probe ? `${PROBE_ENV} ${FAST.integrationTest}` : FAST.integrationTest, ...integration.map(path => './' + path.slice('integration-tests/'.length)));
+  }
+  if (!tests.length && !crates.length) skipped.push('No touched or neighbouring tests found');
+  return { steps, skipped };
+}
+
+function execute(root: string, work: Work): number {
+  for (const reason of work.skipped) console.log(`Skip ${reason}`);
+  for (const [index, step] of work.steps.entries()) {
+    console.log('$', step.map(arg => Bun.$.escape(arg)).join(' '));
+    const args = [...step];
+    const env = { ...process.env };
+    if (args[0] === PROBE_ENV) {
+      args.shift();
+      env.GARCON_TEST_RUST_CLI_PROBE = join(root, 'target/release/examples/ipc-restart-probe');
+    }
+    if (args[0].startsWith('GARCON_TEST_EXECUTION_BACKEND=')) {
+      env.GARCON_TEST_EXECUTION_BACKEND = args.shift()!.split('=')[1];
+    }
+    const result = spawnSync(args[0], args.slice(1), { cwd: root, env, stdio: 'inherit' });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      for (const rest of work.steps.slice(index + 1)) console.log('Skip after failure:', rest.join(' '));
+      return result.status ?? 1;
+    }
+  }
+  return 0;
 }
 
 function main(): void {
@@ -213,16 +353,19 @@ function main(): void {
     options: {
       base: { type: 'string' },
       head: { type: 'string' },
+      fast: { type: 'boolean', default: false },
+      affected: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       github: { type: 'boolean', default: false },
       full: { type: 'boolean', default: false },
     },
   });
+  if ([values.json, values.github, values.fast, values.affected].filter(Boolean).length > 1) throw new Error(usage);
   const env = process.env;
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
   const forced = env.CI_PLAN_FULL === 'true' ? 'CI_PLAN_FULL=true' : undefined;
   if (values.github) {
-    if (values.base || values.head || values.json || values.full) throw new Error(usage);
+    if (values.base || values.head || values.full) throw new Error(usage);
     if (!env.GITHUB_OUTPUT || !env.GITHUB_STEP_SUMMARY) throw new Error('missing GitHub output or summary path');
     const plan = githubPlan(root, env, forced);
     appendFileSync(env.GITHUB_STEP_SUMMARY, summary(plan));
@@ -234,7 +377,17 @@ function main(): void {
     console.log(JSON.stringify(plan));
     return;
   }
+  if (values.fast || values.affected) {
+    const work = values.fast ? fastCommands(root, plan) : affectedCommands(plan);
+    process.exitCode = execute(root, work);
+    return;
+  }
   console.log(summary(plan));
+  console.log('server-tests:', SERVER_CHECKS.join(' && '));
+  console.log('change-guards:', REVIEW_GATES.map(gate => `${gate} ${plan.base} ${plan.head}`).join(' && '));
+  for (const id of CHECK_IDS) {
+    if (plan.checks[id].run) console.log(`${id}${CI_ONLY[id] ? ' (CI only)' : ''}: ${plan.checks[id].command}`);
+  }
   for (const file of plan.files) console.log(`${JSON.stringify(file.path)}: ${file.classes.join(', ')}`);
 }
 

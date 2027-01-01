@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { baselineScenarioId, selectScenarios } from '../../integration-tests/acceptance/catalog.ts';
-import { acceptancePlan, buildPlan, classifyPath, githubOutput, type CiPlan } from '../ci-plan.ts';
+import { acceptancePlan, affectedCommands, buildPlan, classifyPath, fastCommands, githubOutput, type CiPlan } from '../ci-plan.ts';
 import { CHECK_IDS, CLASSES, type ChangeClass, type CheckId } from '../ci-policy.ts';
 import { rustPathSites } from '../repository-layout-checks.ts';
 
@@ -406,3 +406,141 @@ test('harness baseline keeps its slot, catalog order, reasons and reported omiss
     scenarios: [{ id: 'bad\noutput', reasons: [] }], gaps: [],
   }))).toThrow('Invalid acceptance scenario ID');
 });
+
+test('affected commands cover selected checks, share the web build and leave hosted work to CI', () => {
+  const result = plan('scripts/ci-policy.ts');
+  const work = affectedCommands(result);
+  const commands = work.steps.map(args => args.join(' '));
+  for (const id of CHECK_IDS) {
+    expect(result.checks[id].command.length).toBeGreaterThan(0);
+    if (['live_providers', 'macos_smoke', 'windows_smoke', 'darwin_dist'].includes(id)) {
+      expect(work.skipped.some(detail => detail.startsWith(id + ':'))).toBe(true);
+    } else {
+      for (const command of result.checks[id].command.split(' && ')) expect(commands).toContain(command);
+    }
+  }
+  expect(commands.filter(line => line === 'cargo build --locked --release -p garcon-cli --example ipc-restart-probe')).toHaveLength(1);
+  expect(commands).toContain('cargo build --locked --profile ci-test --workspace --bins --example workspace-shutdown-process --example ipc-restart-probe');
+  expect(commands).toContain('bun scripts/test-workspace-writes-shutdown.ts target/ci-test');
+  expect(work.skipped.join(' ')).toContain('two-account IPC');
+  expect(commands.filter(line => line === 'bun run build')).toHaveLength(1);
+  expect(commands.filter(line => line.includes('integration-tests typecheck'))).toHaveLength(1);
+  expect(commands.some(line => line.includes('test:live'))).toBe(false);
+  expect(commands).toContain(`bun run acceptance --record --scenario ${baselineScenarioId}`);
+  for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials']) {
+    expect(commands).toContain(`GARCON_TEST_EXECUTION_BACKEND=${backend} bun test --max-concurrency=1 integration-tests/tests/server/opencode-scripted-permission-limit.test.ts`);
+    expect(commands).toContain(`GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe" GARCON_TEST_EXECUTION_BACKEND=${backend} bun run test:integration:server`);
+  }
+});
+
+test('prose keeps only the always-run checks and reports skipped work', () => {
+  const result = plan('docs/notes.md');
+  const affected = affectedCommands(result);
+  expect(affected.skipped).toHaveLength(CHECK_IDS.length);
+  expect(affected.steps.map(step => step.join(' '))).toEqual([
+    'bun run typecheck:server', 'bun run --cwd integration-tests typecheck', 'bun run test:server',
+    'bun scripts/protocol-review-gate.ts base head', 'bun scripts/translation-review-gate.ts base head',
+  ]);
+  expect(fastCommands(root, result).steps).toEqual([]);
+});
+
+test('fast commands find neighbours, deduplicate tests and keep paths as single arguments', () => repository(cwd => {
+  const name = 'web/src/lib/with spaces';
+  const testPath = 'web/src/lib/__tests__/with spaces.logic.test.ts';
+  write(cwd, name + '.ts');
+  write(cwd, testPath);
+  write(cwd, 'integration-tests/tests/live/a.test.ts');
+  const result = fastCommands(cwd, plan(name + '.ts', testPath, 'integration-tests/tests/live/a.test.ts', 'web/gone.ts'));
+  expect(result.steps.slice(0, 2)).toEqual([
+    ['bun', 'run', '--cwd', 'web', 'check'],
+    ['bun', 'run', '--cwd', 'web', 'eslint', '--no-warn-ignored', '--max-warnings=0', './' + name.slice(4) + '.ts', './' + testPath.slice(4)],
+  ]);
+  expect(result.steps.flat()).not.toContain('prettier');
+  expect(result.steps).toContainEqual(['bun', 'run', '--cwd', 'web', 'test', testPath.slice(4)]);
+  expect(result.steps.flat()).not.toContain('./gone.ts');
+  expect(result.steps.flat().join(' ')).not.toContain('live/');
+  expect(fastCommands(cwd, plan(name + '.ts')).steps).toContainEqual(['bun', 'run', '--cwd', 'web', 'test', testPath.slice(4)]);
+}));
+
+test('fast commands check owning crates and report the limits', () => repository(cwd => {
+  const paths = ['a', 'b', 'c'].map(name => `crates/garcon-${name}/Cargo.toml`);
+  const tests = Array.from({ length: 7 }, (_, i) => `scripts/__tests__/${i}.test.ts`);
+  for (const path of [...paths, ...tests]) write(cwd, path);
+  const work = fastCommands(cwd, plan(...paths, ...tests));
+  expect(work.steps.slice(0, 5).map(step => step.join(' '))).toEqual([
+    'bun run typecheck:server',
+    'cargo build --locked --profile dev -p garcon-monty-worker --example garcon-eval-test-host',
+    'cargo fmt --check -p garcon-a',
+    'cargo clippy --locked --all-targets -p garcon-a -- -D warnings',
+    'cargo test --locked -p garcon-a',
+  ]);
+  expect(work.steps.flat()).not.toContain('garcon-c');
+  expect(work.skipped.join(' ')).toContain('garcon-c');
+  expect(work.skipped.join(' ')).toContain(tests[6]);
+}));
+
+test('fast CLI returns the first failure and skips remaining commands', () => repository(cwd => {
+  write(cwd, 'package.json', JSON.stringify({ scripts: { 'typecheck:server': 'exit 23' } }));
+  write(cwd, 'scripts/__tests__/later.test.ts');
+  const failed = cli(cwd, ['--fast']);
+  expect(failed.status).toBe(23);
+  expect(failed.stdout).toContain('Skip after failure: bun test ./scripts/__tests__/later.test.ts');
+  expect(cli(cwd, ['--fast', '--affected']).status).not.toBe(0);
+}));
+
+test('affected CLI runs the always-on steps for prose without dispatching product checks', () => repository(cwd => {
+  write(cwd, 'package.json', JSON.stringify({ scripts: { 'typecheck:server': 'echo server-types', 'test:server': 'echo server-units' } }));
+  write(cwd, 'integration-tests/package.json', JSON.stringify({ scripts: { typecheck: 'echo integration-types' } }));
+  for (const gate of ['protocol', 'translation']) write(cwd, `scripts/${gate}-review-gate.ts`, `console.log('${gate}-checked')`);
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'fixture checks');
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  write(cwd, 'docs/a.md', 'prose');
+  const result = cli(cwd, ['--affected']);
+  expect(result.status).toBe(0);
+  for (const marker of ['server-types', 'integration-types', 'server-units', 'protocol-checked', 'translation-checked']) {
+    expect(result.stdout).toContain(marker);
+  }
+  expect(result.stdout).toContain('Skip acceptance');
+  expect(result.stdout).not.toContain('bun run build');
+}));
+
+test('fast commands select the checks for each changed area', () => repository(cwd => {
+  const steps = (path: string) => fastCommands(cwd, plan(path)).steps.map(step => step.join(' '));
+  expect(steps('docs/website/page.ts')).toEqual(['bun run --cwd docs/website check']);
+  expect(steps('Cargo.lock')).toEqual(['cargo fmt --all --check', 'cargo check --locked --workspace']);
+  expect(steps('contract/a.ts')).toEqual([
+    'bun run --cwd web check', 'bun run typecheck:server', 'bun run --cwd integration-tests typecheck',
+  ]);
+  write(cwd, 'scripts/a.test.ts');
+  expect(steps('scripts/a.test.ts')).toEqual(['bun run typecheck:server', 'bun test ./scripts/a.test.ts']);
+  for (const lane of ['server', 'e2e', 'chromium']) {
+    const path = `integration-tests/tests/${lane}/a.test.ts`;
+    write(cwd, path);
+    const test = `bun test --cwd integration-tests --max-concurrency=1 --timeout=120000 ./tests/${lane}/a.test.ts`;
+    expect(steps(path)).toEqual([
+      'bun run --cwd integration-tests typecheck', 'bun scripts/prepare-integration-binaries.js',
+      ...lane === 'server' ? [] : ['bun run build'],
+      ...lane === 'chromium' ? [test] : [
+        'cargo build --locked --release -p garcon-cli --example ipc-restart-probe',
+        `GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe" ${test}`,
+      ],
+    ]);
+  }
+}));
+
+test.skipIf(process.platform === 'win32')('affected CLI passes each backend to its child process', () => repository(cwd => {
+  for (const tool of ['bun', 'cargo']) {
+    writeFileSync(join(cwd, '.git', tool), '#!/bin/sh\nprintf "%s|%s|%s\\n" "$GARCON_TEST_EXECUTION_BACKEND" "$GARCON_TEST_RUST_CLI_PROBE" "$*" >> trace\n', { mode: 0o755 });
+  }
+  write(cwd, 'integration-tests/tests/server/a.test.ts');
+  const result = cli(cwd, ['--affected'], {
+    PATH: join(cwd, '.git') + ':' + process.env.PATH, GARCON_TEST_EXECUTION_BACKEND: '', GARCON_TEST_RUST_CLI_PROBE: '',
+  });
+  expect(result.status, result.stderr).toBe(0);
+  const trace = readFileSync(join(cwd, 'trace'), 'utf8').trim().split('\n');
+  const lanes = ['local', 'remote-controller-dials', 'remote-executor-dials'];
+  expect(trace.filter(line => line.endsWith('test:integration:server'))).toEqual(
+    lanes.map(lane => `${lane}|${cwd}/target/release/examples/ipc-restart-probe|run test:integration:server`));
+  expect(trace.filter(line => line.endsWith('opencode-scripted-permission-limit.test.ts')).map(line => line.split('|')[0])).toEqual(lanes);
+}));

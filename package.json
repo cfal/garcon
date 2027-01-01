@@ -27,6 +27,8 @@
   },
   "scripts": {
     "ci:plan": "bun scripts/ci-plan.ts",
+    "ci:fast": "bun scripts/ci-plan.ts --fast",
+    "ci:affected": "bun scripts/ci-plan.ts --affected",
     "setup": "bun scripts/setup.js",
     "setup:integration": "bun install --cwd integration-tests --frozen-lockfile",
     "setup:tunnel": "bun scripts/setup-tunnel.js",

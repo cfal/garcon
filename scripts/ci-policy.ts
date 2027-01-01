@@ -158,3 +158,94 @@ export const MACOS_CONTENT = {
 } as const;
 
 export const SCENARIO_LIMIT = 6;
+
+export const CI_ONLY: Partial<Record<CheckId, string>> = {
+  live_providers: 'requires provider credentials',
+  darwin_dist: 'requires Apple Silicon',
+  macos_smoke: 'requires a macOS runner',
+  windows_smoke: 'requires a Windows runner',
+};
+
+export const SERVER_CHECKS = [
+  'bun run typecheck:server',
+  'bun run --cwd integration-tests typecheck',
+  'bun run test:server',
+];
+
+export const REVIEW_GATES = ['bun scripts/protocol-review-gate.ts', 'bun scripts/translation-review-gate.ts'];
+
+export const WEB_BUILD = 'bun run build';
+
+const backends = ['local', 'remote-controller-dials', 'remote-executor-dials'];
+export const BUILD_PROBE = 'cargo build --locked --release -p garcon-cli --example ipc-restart-probe';
+export const PROBE_ENV = 'GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe"';
+export const PARITY_EXTRA = 'CI also runs two-account IPC, case ledger and storage fence accounting, and long renders.';
+
+export const CHECK_COMMANDS: Record<CheckId, string[]> = {
+  web: [
+    'bun run --cwd web check:translations',
+    'bun run --cwd web check',
+    'bun run --cwd web lint',
+    'bun run --cwd web check:unused',
+    'bun run --cwd web test',
+  ],
+  lightpanda: [WEB_BUILD, BUILD_PROBE, `${PROBE_ENV} bun run test:integration:e2e`],
+  chromium: [WEB_BUILD, 'bun run test:integration:chromium'],
+  webkit: [WEB_BUILD, 'bun run test:integration:webkit'],
+  acceptance: [WEB_BUILD, 'bun run acceptance --record'],
+  server_matrix: [BUILD_PROBE, ...backends.map(
+    backend => `${PROBE_ENV} GARCON_TEST_EXECUTION_BACKEND=${backend} bun run test:integration:server`,
+  )],
+  search_scale: ['bun run test:search-gate'],
+  live_providers: ['bun run test:live'],
+  rust_tests: [
+    'bun run rust:test',
+    'cargo build --locked --profile ci-test --workspace --bins --example workspace-shutdown-process --example ipc-restart-probe',
+    'bun scripts/test-workspace-writes-shutdown.ts target/ci-test',
+    'cargo build --locked --workspace --release',
+    'cargo test --locked --release -p garcon-agent-codex --lib --test cases code_mode_command_parser',
+    'bun test --max-concurrency=1 integration-tests/tests/server/codex-scripted-fork-projection-race.test.ts integration-tests/tests/server/remote-provider-credential-release.test.ts',
+    ...backends.map(backend => `GARCON_TEST_EXECUTION_BACKEND=${backend} bun test --max-concurrency=1 integration-tests/tests/server/opencode-scripted-permission-limit.test.ts`),
+  ],
+  rust_lint: [
+    'cargo fmt --all --check',
+    'cargo machete --with-metadata',
+    'cargo deny --locked check',
+    'cargo clippy --locked --release --all-targets -- -D warnings',
+    'cargo clippy --locked --release --target x86_64-pc-windows-gnu --all-targets -- -D warnings',
+  ],
+  linux_dist: [
+    WEB_BUILD, 'bun run build-exe:compile', 'bun run build-exe:smoke',
+    'bash scripts/build-linux.sh musl --executor-only',
+    'bun parity/cli.ts replay --build dist/rust/bin/garcon-controller --report dist/replay-native.md',
+    'diff -u parity/replay-report-native.md dist/replay-native.md',
+  ],
+  darwin_dist: ['bun run build', 'bash scripts/build-darwin.sh'],
+  macos_smoke: ['cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor', 'bun scripts/smoke-rust-processes.js target/debug'],
+  windows_smoke: ['cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor', 'bun scripts/smoke-rust-processes.js target/debug --cli-ipc'],
+};
+
+export const FAST = {
+  maxTests: 6,
+  maxFiles: 100,
+  neighbours: new Map([
+    ['scripts/ci-policy.ts', 'scripts/__tests__/ci-plan.test.ts'],
+    ['integration-tests/acceptance/catalog.ts', 'scripts/__tests__/acceptance-catalog.test.ts'],
+  ]),
+  maxCrates: 2,
+  webLint: 'bun run --cwd web eslint --no-warn-ignored --max-warnings=0',
+  webCheck: 'bun run --cwd web check',
+  webTest: 'bun run --cwd web test',
+  serverCheck: 'bun run typecheck:server',
+  integrationCheck: 'bun run --cwd integration-tests typecheck',
+  siteCheck: 'bun run --cwd docs/website check',
+  unitTest: 'bun test',
+  prepare: 'bun scripts/prepare-integration-binaries.js',
+  integrationTest: 'bun test --cwd integration-tests --max-concurrency=1 --timeout=120000',
+  rustWorkspaceFormat: 'cargo fmt --all --check',
+  rustWorkspaceCheck: 'cargo check --locked --workspace',
+  rustFormat: 'cargo fmt --check -p',
+  rustLint: 'cargo clippy --locked --all-targets -p',
+  evalHost: 'cargo build --locked --profile dev -p garcon-monty-worker --example garcon-eval-test-host',
+  rustTest: 'cargo test --locked -p',
+} as const;
