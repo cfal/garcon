@@ -36,7 +36,7 @@ afterEach(() => {
 	restoreProperty(window.navigator, 'clipboard', originalClipboard);
 });
 
-async function createRuntime(): Promise<{
+async function createRuntime(attach = true): Promise<{
 	runtime: TerminalRuntime;
 	onInput: ReturnType<typeof vi.fn<(data: string) => void>>;
 	host: HTMLElement;
@@ -52,7 +52,7 @@ async function createRuntime(): Promise<{
 	const host = document.createElement('div');
 	document.body.append(host);
 	runtimes.push({ runtime, host });
-	await runtime.attach(host).ready;
+	if (attach) await runtime.attach(host).ready;
 	return { runtime, onInput, host };
 }
 
@@ -180,6 +180,42 @@ it('pastes from the toolbar through terminal.paste with bracketed mode and no mo
 	await expect(runtime.pasteFromClipboard()).resolves.toBe(false);
 	expect(runtime.clipboardMessage).toBe(m.shell_errors_clipboard_failed());
 	expect(onInput).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])('pastes before attach with bracketed paste %s', async (bracketed) => {
+	const readText = vi.fn(async () => 'one\x1b[31m\r\ntwo\nthree');
+	stubClipboard(readText);
+	const { runtime, onInput } = await createRuntime(false);
+	if (bracketed) await enableBracketedPaste(runtime);
+	const paste = vi.spyOn(runtime.terminal, 'paste');
+	const input = vi.spyOn(runtime.terminal, 'input');
+	const normalized = 'one\x1b[31m\rtwo\rthree';
+	const expected = bracketed ? `\x1b[200~${normalized}\x1b[201~` : normalized;
+
+	expect(runtime.terminal.textarea).toBeUndefined();
+	expect(runtime.terminal.modes.bracketedPasteMode).toBe(bracketed);
+	await expect(runtime.pasteFromClipboard()).resolves.toBe(true);
+
+	expect(runtime.clipboardMessage).toBe('');
+	expect(paste).not.toHaveBeenCalled();
+	expect(input.mock.calls).toEqual([[expected, true]]);
+	expect(onInput.mock.calls).toEqual([[expected]]);
+});
+
+it('sends nothing when disposed while the clipboard is read', async () => {
+	const readText = Promise.withResolvers<string>();
+	stubClipboard(() => readText.promise);
+	const { runtime, onInput } = await createRuntime();
+	const paste = vi.spyOn(runtime.terminal, 'paste');
+	const input = vi.spyOn(runtime.terminal, 'input');
+	const pending = runtime.pasteFromClipboard();
+	runtime.dispose();
+	readText.resolve('one\ntwo');
+
+	await expect(pending).resolves.toBe(false);
+	expect(paste).not.toHaveBeenCalled();
+	expect(input).not.toHaveBeenCalled();
+	expect(onInput).not.toHaveBeenCalled();
 });
 
 it.each(['Linux x86_64', 'Win32'])('leaves Ctrl+V to the browser on %s', async (platform) => {

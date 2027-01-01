@@ -270,6 +270,7 @@ export class TerminalRuntime {
 	async pasteFromClipboard(): Promise<boolean> {
 		try {
 			const text = await navigator.clipboard.readText();
+			if (this.#disposed) return false;
 			if (!text) {
 				this.clipboardMessage = m.shell_errors_clipboard_empty();
 				return false;
@@ -300,7 +301,15 @@ export class TerminalRuntime {
 	#pasteText(text: string): void {
 		this.#pasting = true;
 		try {
-			this.terminal.paste(text);
+			if (this.terminal.textarea) {
+				this.terminal.paste(text);
+				return;
+			}
+			const normalized = text.replace(/\r?\n/g, '\r');
+			const data = this.terminal.modes.bracketedPasteMode
+				? `\x1b[200~${normalized}\x1b[201~`
+				: normalized;
+			this.terminal.input(data, true);
 		} finally {
 			this.#pasting = false;
 		}
