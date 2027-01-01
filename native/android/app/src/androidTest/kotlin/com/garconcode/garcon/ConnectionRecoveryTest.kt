@@ -1,5 +1,6 @@
 package com.garconcode.garcon
 
+import android.os.SystemClock
 import okhttp3.mockwebserver.*
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -49,12 +50,15 @@ class ConnectionRecoveryTest {
         app.eventually("add server enabled") { app.ui { live == null } && app.enabled("add_server") }
     }
 
-    @Test fun noResponseTimesOutAndOffersRetry() {
+    @Test fun noResponseTimesOutAfterTenSecondsAndOffersRetry() {
         app.respond = { MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) }
+        val submitted = SystemClock.elapsedRealtime()
         app.submit()
         app.takeRequest("/mount/")
+        app.eventually("timeout notice") { app.exists("retry") && app.ui { choosing } }
+        val elapsed = SystemClock.elapsedRealtime() - submitted
+        assertTrue("Timed out after $elapsed ms", elapsed in 9_500L..14_000L)
         app.status("The server did not respond in time.")
-        assertTrue(app.ui { choosing } && app.exists("retry"))
     }
 
     @Test fun selfSignedCertificateCannotCommit() {
@@ -66,7 +70,7 @@ class ConnectionRecoveryTest {
             app.submit("https://127.0.0.1:" + https.port + "/mount/")
             app.status("Unable to load the server.")
             assertTrue(app.ui { live == null })
-            assertNull(https.takeRequest(250, java.util.concurrent.TimeUnit.MILLISECONDS)?.path)
+            assertNull(https.takeRequest(250, TimeUnit.MILLISECONDS)?.path)
         }
     }
 

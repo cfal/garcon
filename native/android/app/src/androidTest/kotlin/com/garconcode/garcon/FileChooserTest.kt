@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.ClipData
 import android.content.ContentValues
 import android.net.Uri
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.webkit.WebChromeClient.FileChooserParams
 import com.garconcode.garcon.policy.Deployment
@@ -18,7 +17,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 class FileChooserTest {
     @get:Rule val app = GarconRule()
-    @Volatile private var uploads = 0
 
     private data class Launched(val action: String?, val openable: Boolean, val type: String?,
         val mimes: List<String>?, val multiple: Boolean)
@@ -28,6 +26,7 @@ class FileChooserTest {
         @Volatile var missing = false
         @Volatile var hold = false
         @Volatile var outcome: List<Uri>? = null
+        @Volatile var choice = 0
         @Volatile var opened = 0
         val launched = CopyOnWriteArrayList<Launched>()
         override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
@@ -39,7 +38,7 @@ class FileChooserTest {
                     if (missing) "missing.Picker" else StubPicker::class.java.name)
                 intent.putExtra("cancel", cancel)
                 intent.putExtra("hold", hold)
-                val items = outcome ?: if (multiple) files.toList() else listOf(files.first())
+                val items = outcome ?: if (multiple) files.toList() else listOf(files[choice])
                 val clip = ClipData.newRawUri("one", items.first())
                 items.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
                 intent.clipData = clip
@@ -66,9 +65,7 @@ class FileChooserTest {
                 requireNotNull(resolver.openOutputStream(uri)).use { it.write(byteArrayOf(0, 10, -1, index.toByte())) }
             }
             val attribute = if (multiple) "multiple" else ""
-            app.respond = { request ->
-                if (request.path == "/mount/upload") uploads++
-                app.html("""<input type=file $attribute accept="text/plain" style="position:fixed;inset:0;width:100%;height:100%">
+            app.respond = { app.html("""<input type=file $attribute accept="text/plain" style="position:fixed;inset:0;width:100%;height:100%">
                   <script>
                     const input = document.querySelector('input');
                     input.onchange = async () => {
@@ -135,12 +132,12 @@ class FileChooserTest {
         app.opened()
         app.awaitJs("document.readyState==='complete'")
         app.eventually("picker result") { app.ui { live?.chrome?.picking == false } }
-        SystemClock.sleep(500)
-        assertEquals(0, uploads)
+        monitor.choice = 1
+        app.tapPage()
+        uploaded(2)
+        monitor.choice = 0
         app.tapPage()
         uploaded(1)
-        SystemClock.sleep(500)
-        assertEquals(1, uploads)
     }
 
     private fun fileChooserParams(accept: Array<String> = emptyArray<String>()) = object : FileChooserParams() {

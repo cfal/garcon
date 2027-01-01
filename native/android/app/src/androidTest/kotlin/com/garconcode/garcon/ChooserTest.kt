@@ -153,8 +153,9 @@ class ChooserTest {
             okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
         app.submit()
         app.takeRequest("/mount/")
+        app.eventually("back available") { app.ready("back") }
         app.clickTag("back")
-        app.eventually("saved row") { app.exists("row:" + app.base) }
+        app.eventually("saved row and add server") { app.exists("row:" + app.base) && app.ready("add_server") }
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         MainActivity.disk.execute {
@@ -384,16 +385,5 @@ class ChooserTest {
         app.setField("address", "https://example.test/")
         app.eventually("no insecure warning") { !app.exists("insecure") }
         app.clickTag("dismiss")
-    }
-
-    @Test fun cancelIsVisibleDuringHangingFirstConnection() {
-        app.respond = { okhttp3.mockwebserver.MockResponse().setSocketPolicy(
-            okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
-        app.submit()
-        app.takeRequest("/mount/")
-        app.eventually("back available") { app.enabled("back") }
-        app.clickTag("back")
-        app.eventually("add server enabled") { app.enabled("add_server") }
-        assertTrue(app.ui { live == null })
     }
 }
