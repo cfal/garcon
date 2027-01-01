@@ -75,6 +75,7 @@ impl Operations {
                 .map_err(|_| refuse())?,
             session_scope_digest: None,
             presentation: ScriptApprovalPresentation {
+                snippet: None,
                 workflow: None,
                 summary: "Archive a direct child".into(),
                 details: vec![format!(

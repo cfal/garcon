@@ -1,4 +1,5 @@
 <script lang="ts" generics="Decision extends string">
+	import type { snippetPresentation } from './snippet-approval.js';
 	import WorkflowSaveVersion from '../../workflows/WorkflowSaveVersion.svelte';
 	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	const diffView = lazyRenderer(() => import('../../workflows/WorkflowSourceDiffView.svelte'));
@@ -15,6 +16,7 @@
 		requestedAt,
 		details,
 		workflow,
+		snippet,
 		decisions,
 		disabled = false,
 		error,
@@ -24,13 +26,15 @@
 		requestedAt?: string;
 		details: readonly string[];
 		workflow?: WorkflowApproval;
+		snippet?: ReturnType<typeof snippetPresentation>;
 		decisions: readonly { value: Decision; label: string; deny?: boolean }[];
 		disabled?: boolean;
 		error?: string;
 		onDecision: (decision: Decision) => void;
 	} = $props();
 	let shown = $state<HTMLElement>();
-	const waiting = $derived(workflow?.previousSource !== undefined && !shown);
+	const change = $derived(snippet ?? workflow);
+	const waiting = $derived(change?.previousSource !== undefined && !shown);
 	type Step = WorkflowApproval['steps'][number];
 	const steps = $derived(workflow?.steps ?? []);
 	const chats = $derived(steps.filter((step) => !step.command));
@@ -62,7 +66,7 @@
 		</div>
 	{/snippet}
 	{#snippet body()}
-		<p class="wrap-anywhere text-sm font-medium">{operation}</p>
+		<p class="wrap-anywhere text-sm" class:font-bold={!!snippet} class:font-medium={!snippet}>{operation}</p>
 		{#if workflow?.version}
 			<WorkflowSaveVersion version={workflow.version} />
 		{/if}
@@ -121,21 +125,37 @@
 						{/each}
 					</ol>
 				{/if}
-				{#if workflow.source !== null && workflow.previousSource !== undefined}
+			</div>
+		{/if}
+		{#if change && change.source !== null}
+			<div class="mt-2 min-w-0 text-sm">
+				{#if change.previousSource !== undefined}
 					{#await diffView() then WorkflowSourceDiffView}
 						<div bind:this={shown}>
-							<WorkflowSourceDiffView previous={workflow.previousSource} current={workflow.source} />
+							<WorkflowSourceDiffView
+								previous={change.previousSource}
+								current={change.source}
+								label={snippet ? m.script_approval_snippet_changes() : undefined}
+							/>
 						</div>
 					{:catch}
-						<pre bind:this={shown} class="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{workflow.source}</pre>
+						<div bind:this={shown}>
+							<p class="font-medium">{m.tickets_before()}</p>
+							<pre class="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{change.previousSource}</pre>
+							<p class="font-medium">{m.tickets_after()}</p>
+							<pre class="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{change.source}</pre>
+						</div>
 					{/await}
-				{:else if workflow.source !== null}
-					<details open={workflow.steps.length === 0}>
-						<summary class="cursor-pointer py-1 font-medium">{m.workflow_source_label()}</summary>
-						<pre class="max-h-[40dvh] overflow-auto rounded-md bg-background/70 p-2 font-mono text-xs">{workflow.source}</pre>
+				{:else}
+					<details open={workflow?.steps.length === 0}>
+						<summary class="cursor-pointer py-1 font-medium">{snippet?.label ?? m.workflow_source_label()}</summary>
+						<pre class="max-h-[40dvh] overflow-auto rounded-md bg-background/70 p-2 font-mono text-xs" class:whitespace-pre-wrap={!!snippet} class:wrap-anywhere={!!snippet}>{change.source}</pre>
 					</details>
 				{/if}
 			</div>
+		{/if}
+		{#if snippet?.previousSource !== undefined}
+			<p class="mt-2 text-sm">{m.script_approval_snippet_replaced()}</p>
 		{/if}
 		{#if error}<p role="alert" class="mt-2 wrap-anywhere text-sm text-destructive">{error}</p>{/if}
 	{/snippet}

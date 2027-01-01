@@ -653,7 +653,7 @@ impl ScriptInvocationPorts for Ports {
         };
         let values = store.preamble_values(&library.id).await.map_err(|_| {
             format!(
-                "Cannot read data for preamble {:?}. Check it in Settings.",
+                "Cannot read data for snippet {:?}. Check it in Snippets.",
                 access.title
             )
         })?;
@@ -850,7 +850,7 @@ impl ChatScripts {
         store: Rc<TranscriptLedgerStore>,
         ledger: Rc<TranscriptLedgerService>,
         settings: Rc<SettingsStore>,
-        preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
+        preambles: Rc<garcon_stores::preambles::service::PreambleService>,
         approvals: Rc<ScriptApprovalBroker>,
         activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
         messages: Rc<garcon_chats::agent_command_composition::InterAgentMessageComposition>,
@@ -875,7 +875,7 @@ impl ChatScripts {
             ownership,
             store,
             executors: execution.runtime.manager.clone(),
-            preambles,
+            preambles: preambles.store.clone(),
             settings,
         });
         let usage = Rc::new(ScriptUsage::default());
@@ -895,6 +895,7 @@ impl ChatScripts {
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
             operations: Operations {
+                preambles,
                 workflows: Default::default(),
                 feeds: services.feeds,
                 agents: execution.runtime.registry.clone(),

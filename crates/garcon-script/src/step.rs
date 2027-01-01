@@ -102,6 +102,11 @@ fn replay(call: &ScriptCall, answer: &ScriptAnswer) -> Result<Json, Failure> {
                     call,
                     ScriptCall::ReadChat(_)
                         | ScriptCall::GetChildWorkflow { .. }
+                        | ScriptCall::GetSnippet { .. }
+                        | ScriptCall::CheckScript { .. }
+                        | ScriptCall::CreateTextSnippet { .. }
+                        | ScriptCall::CreateScriptSnippet { .. }
+                        | ScriptCall::UpdateSnippet { .. }
                         | ScriptCall::SetPreambleData { .. }
                         | ScriptCall::DeletePreambleData { .. }
                 ) || crate::results::plain_data(&v, 0))

@@ -3,11 +3,14 @@
 	import { decideScriptApproval } from '$lib/api/script-permissions';
 	import type { ScriptPolicySession } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { snippetPresentation } from './snippet-approval.js';
 	import ScriptApprovalCard from './ScriptApprovalCard.svelte';
 
 	let { session, approval }: { session: ScriptPolicySession; approval: PendingScriptApproval } = $props();
 	let error = $state<string>();
 
+	const snippet = $derived(approval.operation.snippet && snippetPresentation(approval.operation.snippet));
+	const presentation = $derived(snippet ?? approval.operation);
 	const decisions = $derived([
 		{ value: 'allow-once' as const, label: m.chat_permission_allow_once() },
 		...(approval.allowsSession
@@ -28,9 +31,10 @@
 
 <div class="pt-2">
 	<ScriptApprovalCard
-		operation={approval.operation.summary}
+		operation={presentation.summary}
+		{snippet}
 		requestedAt={approval.requestedAt}
-		details={approval.automaticTurn ? [m.script_approval_automatic_turn(), ...approval.operation.details] : approval.operation.details}
+		details={approval.automaticTurn ? [m.script_approval_automatic_turn(), ...presentation.details] : presentation.details}
 		workflow={approval.operation.workflow}
 		{decisions}
 		disabled={!session.canDecide(approval.approvalId)}

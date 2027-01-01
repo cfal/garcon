@@ -188,7 +188,7 @@ async fn preview(request: HttpRequest) -> RouteResult {
             return RouteError::envelope(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 code,
-                "Preamble preview request too large",
+                "Snippet preview request too large",
                 false,
             )
             .into_response();

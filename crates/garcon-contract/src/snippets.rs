@@ -90,7 +90,7 @@ pub enum SnippetArgumentsInput {
     Value { value: String },
 }
 
-pub(crate) fn valid_alias(name: &str) -> bool {
+pub fn valid_alias(name: &str) -> bool {
     SNIPPET_SHORT_NAME_PATTERN.is_match(name)
         && !crate::garcon_command_results::is_command_uuid(name)
 }

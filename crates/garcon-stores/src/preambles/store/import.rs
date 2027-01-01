@@ -99,7 +99,7 @@ pub(super) async fn load(path: &Path, writer: &dyn AtomicBytesWriter) -> Result<
         )
         .await
     {
-        let reason = format!("Cannot update prompt selections. {error}");
+        let reason = format!("Cannot update snippet selections. {error}");
         for entry in &mut current.preambles {
             if !matches!(entry.definition.scope, PreambleScope::Global) {
                 if let Some(source) = &mut entry.definition.script {

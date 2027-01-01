@@ -23,7 +23,7 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             Some("text") => (false, false),
             Some("script") => (true, false),
             Some("built-in") => (false, true),
-            _ => return Err("Invalid preamble kind".into()),
+            _ => return Err("Invalid snippet kind".into()),
         };
         let digest = fields
             .remove("sha256")
@@ -66,7 +66,7 @@ async fn resolve(
 ) -> Result<(Loaded, Option<PathBuf>)> {
     let dir = folder(path, id, false)
         .await?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Missing preamble folder"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Missing snippet folder"))?;
     let body = Body::new(&dir, if record.script { "script" } else { "text" });
     if metadata(&body.other).await?.is_some()
         || metadata(&body.other.with_added_extension("new"))
@@ -74,7 +74,7 @@ async fn resolve(
             .is_some()
     {
         create_logger("preambles").warn(&format!(
-            "Leaving files of the other kind in preamble folder {id}"
+            "Leaving files of the other kind in snippet folder {id}"
         ));
     }
     match body.resolve(&record.digest).await? {
@@ -108,7 +108,7 @@ fn load_entry(row: &mut Value, record: &Record, text: String) -> Result<Preamble
     } else {
         row["content"] = text.into();
     }
-    let entry = normalize_stored_preamble(row).ok_or("The preamble file is empty or too long.")?;
+    let entry = normalize_stored_preamble(row).ok_or("The snippet file is empty or too long.")?;
     crate::preambles::scripts::validate_definition(&entry.definition)?;
     Ok(entry)
 }
@@ -144,7 +144,7 @@ pub(in crate::preambles::store) async fn restore(
             } else {
                 file.preambles[index].built_in = true;
                 file.preambles[index].definition.text_error =
-                    Some("This built-in preamble is not part of this version of Garcon.".into());
+                    Some("This built-in snippet is not part of this version of Garcon.".into());
                 file.broken.insert(id.clone(), record.digest.clone());
             }
             continue;
@@ -170,7 +170,7 @@ pub(in crate::preambles::store) async fn restore(
                     && !record.script
                     && !matches!(&e, StoreError::Io(err) if err.kind() == io::ErrorKind::NotFound)
                 {
-                    file.freeze(format!("Cannot read prompt {id}. {e}"));
+                    file.freeze(format!("Cannot read snippet {id}. {e}"));
                 }
                 disable(&mut file, index, record, e.to_string());
             }
@@ -210,11 +210,11 @@ pub(in crate::preambles::store) fn check_composition(file: &mut PreamblesFile) {
         let reason = match composition_violation(&file.preambles[..=index]) {
             Ok(None) => continue,
             Ok(Some(Violation::InvalidExpansion)) =>
-                "The prompt cannot be expanded with these default arguments".into(),
+                "The snippet cannot be expanded with these default arguments".into(),
             Ok(Some(Violation::CombinedLimit { .. })) =>
-                "The combined preamble text is too long. Shorten this preamble to use it immediately, or turn off other preambles and restart Garcon.".into(),
+                "The combined snippet text is too long. Shorten this snippet to use it immediately, or turn off other snippets and restart Garcon.".into(),
             Ok(Some(Violation::FileContextSeparator { .. })) =>
-                "The combined preamble text contains a reserved separator. Edit this preamble to remove it.".into(),
+                "The combined snippet text contains a reserved separator. Edit this snippet to remove it.".into(),
             Err(error) => error.to_string(),
         };
         let entry = &mut file.preambles[index];
@@ -270,7 +270,7 @@ pub(in crate::preambles::store) async fn inspect(
                 occupied.insert(id.to_string());
             }
             create_logger("preambles")
-                .warn(&format!("Leaving unknown preamble folder {id} untouched"));
+                .warn(&format!("Leaving unknown snippet folder {id} untouched"));
         }
     }
     occupied

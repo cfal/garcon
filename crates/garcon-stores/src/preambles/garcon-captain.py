@@ -24,7 +24,7 @@ This chat is {{chat_id}} and today is {{current_date}} (UTC). Use only one block
 
 ## Find
 
-- catalog() lists agents, prompts and scripts. If more contains agents or preambles, pass the corresponding offset to list_agents(offset=...) or list_preambles(offset=...). Follow next_offset on subsequent pages. For another executor, give its executor_id to catalog, list_agents, models and the start.
+- catalog() lists agents and snippets. If more contains agents or preambles, pass the corresponding offset to list_agents(offset=...) or list_preambles(offset=...). Follow next_offset on subsequent pages. For another executor, give its executor_id to catalog, list_agents, models and the start.
 - models("claude", "haiku") matches every word against the model, label, provider name and provider_id. Omit the words to list all models. Choose model, provider_id and endpoint_id from one entry and permission_mode and reasoning_effort from the agent. A start with agent_id or provider_id needs model. Never silently substitute a selection.
 - find() lists all accessible chats. In find(query), bare words match title, project path, tags and message previews. Use | for alternatives in title:, tag:, agent:, model:, project:, id:, parent: and source:. Repeat session: for alternative native session IDs. Repeated agent:, model: and project: widen the match. Each title, tag and ID group must match.
 - Use status:active or status:unread and is:pinned, is:normal or is:archived. Only is: accepts negation, as in is:!archived. Use created-before:, created-after:, updated-before: or updated-after: with a date (midnight UTC) or a datetime with timezone. Updated means transcript activity.

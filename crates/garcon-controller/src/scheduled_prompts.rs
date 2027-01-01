@@ -274,6 +274,10 @@ impl ScheduledPrompts {
         self.store.has_workflow_prompt(id) || self.store.has_workflow_grant(id)
     }
 
+    pub(crate) fn count_schedules(&self, matches: impl Fn(&ScheduledPrompt) -> bool) -> usize {
+        self.store.count_matching(matches)
+    }
+
     pub(crate) fn script_schedule(&self, id: &str) -> Option<ScheduledPrompt> {
         self.store.get(id).filter(|_| !self.has_schedule_grant(id))
     }

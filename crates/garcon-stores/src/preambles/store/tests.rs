@@ -426,7 +426,7 @@ async fn unknown_built_in_stays_editable_and_does_not_block_start() {
                 .definition
                 .text_error
                 .as_deref(),
-            Some("This built-in preamble is not part of this version of Garcon.")
+            Some("This built-in snippet is not part of this version of Garcon.")
         );
         store
             .create(preamble(LOCAL), 7, no_references())
@@ -589,7 +589,7 @@ async fn renamed_script_marker_stays_custom_with_its_composition_error() {
                 .text_error
                 .as_deref()
                 .unwrap()
-                .contains("combined preamble text is too long")
+                .contains("combined snippet text is too long")
         );
     })
     .await;

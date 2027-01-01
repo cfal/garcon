@@ -141,6 +141,7 @@ impl WorkflowRunService {
                 let presentation = ScriptApprovalPresentation {
                     summary: format!("Delete workflow '{}'{}?", def.name, suffix),
                     details,
+                    snippet: None,
                     workflow: Some(WorkflowApproval {
                         version: Some(self.saved_version(&def.id, def.head_revision).await?),
                         steps: Vec::new(),
@@ -272,6 +273,7 @@ impl WorkflowRunService {
                 None => format!("Create workflow '{}'?", summary.name),
             },
             details,
+            snippet: None,
             workflow: Some(WorkflowApproval {
                 version,
                 inputs: "{}".into(),

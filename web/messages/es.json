@@ -474,6 +474,53 @@
 	"script_grants_revoke_named": "Revocar {operation}",
 	"script_grants_error": "No se pudo revocar esta aprobación de sesión.",
 	"script_approval_automatic_turn": "Garcon trata este turno como automático.",
+	"script_approval_snippet_create_text": "¿Crear el fragmento de texto «{title}»{alias}?",
+	"script_approval_snippet_create_script": "¿Crear el fragmento de script «{title}»{alias}?",
+	"script_approval_snippet_update_text": "¿Actualizar el fragmento de texto «{title}»{alias}?",
+	"script_approval_snippet_update_script": "¿Actualizar el fragmento de script «{title}»{alias}?",
+	"script_approval_snippet_manual": "El uso automático está desactivado. Ningún chat lo usará hasta que alguien lo seleccione.",
+	"script_approval_snippet_chats": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} chat",
+				"countPlural=many": "{count} chats",
+				"countPlural=other": "{count} chats"
+			}
+		}
+	],
+	"script_approval_snippet_schedules": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} programación",
+				"countPlural=many": "{count} programaciones",
+				"countPlural=other": "{count} programaciones"
+			}
+		}
+	],
+	"script_approval_snippet_usage": "Se usa en {usage}.",
+	"script_approval_snippet_next": "Los chats ejecutarán el código nuevo a partir de su próximo script, con sus propios permisos.",
+	"script_approval_snippet_delivery": "Los chats recibirán el texto nuevo la próxima vez que Garcon envíe este fragmento.",
+	"script_approval_snippet_all": "Se aplica automáticamente a los chats nuevos de todos los proyectos.",
+	"script_approval_snippet_selected": "Se aplica automáticamente a los chats nuevos de los proyectos seleccionados.",
+	"script_approval_snippet_all_filtered": "Se aplica automáticamente a los chats nuevos de todos los proyectos, solo para ciertos agentes o etiquetas.",
+	"script_approval_snippet_selected_filtered": "Se aplica automáticamente a los chats nuevos de los proyectos seleccionados, solo para ciertos agentes o etiquetas.",
+	"script_approval_snippet_removed": "Elimina el grupo «{name}».",
+	"script_approval_snippet_replaced": "No se conserva la versión anterior.",
+	"script_approval_snippet_changes": "Cambios propuestos",
 	"script_approval_title": "Se requiere aprobación para el script",
 	"script_approval_allow_session": "Permitir durante esta sesión",
 	"script_approval_changed": "No se pudo confirmar esta aprobación de Script.",
@@ -4409,10 +4456,11 @@
 	"script_permissions_group_child_chats": "Chats hijos",
 	"script_permissions_group_any_chat": "Cualquier chat",
 	"script_permissions_group_this_chat": "Este chat",
-	"script_permissions_value_hint": "Ask requiere una respuesta. Deny bloquea la operación. Allow omite la aprobación para cambios en fragmentos solo cuando el agente ejecuta herramientas en Bypass Permissions.",
+	"script_permissions_value_hint": "Ask requiere una respuesta. Deny bloquea la operación. Allow permite guardar fragmentos sin aprobación. Para cambiar los datos guardados de los scripts, Allow solo omite la aprobación si el agente ejecuta herramientas en Bypass Permissions.",
 	"script_permissions_always_allowed_hint": "A menos que Script esté desactivado, un chat siempre puede guardar su propio estado, añadirse notas y leer los resultados de sus chats hijos.",
 	"script_permissions_ceiling_off_notice": "Script está desactivado para este ejecutor o límite de inicio, por lo que estas opciones no tienen efecto hasta que se active.",
 	"script_permissions_rule_run_child_chats": "Iniciar, reanudar y detener chats hijos",
+	"script_permissions_rule_snippets": "Fragmentos",
 	"script_permissions_rule_preamble_data": "Cambiar los datos de scripts guardados entre chats",
 	"script_permissions_rule_archive_child_chat": "Archivar chats hijos",
 	"script_permissions_rule_delete_child_chat": "Eliminar chats hijos",

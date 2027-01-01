@@ -584,7 +584,6 @@ test('the Custom Script editor applies rules within the limits and cancelling ke
     await expect(startChild).toHaveValue('deny');
     await expect(editor.locator('[data-script-limit="run_child_chats"]')).toHaveText('Limit: Ask');
     await expect(editor.locator('[data-script-limit="delete_child_chat"]')).toHaveText('Limit: Deny');
-    await expect(editor.getByText('Ask requires someone to answer. Deny blocks the operation. Allow skips approval for snippet changes only when the agent runs tools in Bypass Permissions.', { exact: true })).toBeVisible();
     await expect(editor.getByText("Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.", { exact: true })).toBeVisible();
     await expect(editor.getByText('Unattended turns may have stricter limits.', { exact: false })).toHaveCount(0);
     for (const option of ['allow', 'ask', 'deny']) {

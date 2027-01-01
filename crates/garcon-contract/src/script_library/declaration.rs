@@ -77,7 +77,7 @@ pub(super) fn parse(
     budget: &mut GroupBudget,
 ) -> Result<Library, String> {
     if !call.arguments.args.is_empty() {
-        return Err("Expected named preamble fields".into());
+        return Err("Expected named preamble() fields".into());
     }
     let mut metadata = BTreeMap::new();
     for kw in &call.arguments.keywords {
@@ -95,7 +95,7 @@ pub(super) fn parse(
     let mut groups = BTreeMap::new();
     let declared = fields(metadata.remove("groups").ok_or("Missing groups")?)?;
     if declared.len() > MAX_GROUPS {
-        return Err(format!("Expected at most {MAX_GROUPS} preamble groups"));
+        return Err(format!("Expected at most {MAX_GROUPS} snippet groups"));
     }
     for (key, value) in declared {
         if !valid_group(key) {

@@ -40,7 +40,7 @@ fn validate_guidance(parsed: &Library) -> Result<()> {
         if utf16::len(&content) > PREAMBLE_CONTENT_MAX_LENGTH
             || content.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR)
         {
-            return Err(invalid("Invalid script preamble guidance").into());
+            return Err(invalid("Invalid script snippet guidance").into());
         }
         render_preamble_content(&content, &TEMPLATE_VALIDATION_VALUES)
             .map_err(|e| invalid(e.to_string()))?;
@@ -51,7 +51,7 @@ fn validate_guidance(parsed: &Library) -> Result<()> {
 pub(super) fn validate_definition(definition: &PreambleDefinition) -> Result<()> {
     if let Some(source) = &definition.script {
         if !definition.content.is_empty() {
-            return Err(invalid("Script preambles cannot have text content").into());
+            return Err(invalid("Script snippets cannot have text content").into());
         }
         if let Ok(library) = source.library() {
             validate_guidance(library)?;

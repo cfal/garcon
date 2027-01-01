@@ -198,6 +198,9 @@ impl ScriptEffect {
                         operation,
                         Function::SetPreambleData
                             | Function::DeletePreambleData
+                            | Function::CreateTextSnippet
+                            | Function::CreateScriptSnippet
+                            | Function::UpdateSnippet
                             | Function::CreateSavedWorkflow
                             | Function::UpdateSavedWorkflow
                             | Function::DeleteSavedWorkflow

@@ -195,7 +195,7 @@ impl ScriptStepRequest {
         {
             return Err((
                 ScriptErrorCode::InvalidArgument,
-                "Invalid script preamble selection.",
+                "Invalid script snippet selection.",
             ));
         }
         match &self.profile {
@@ -566,6 +566,34 @@ pub enum ScriptCall {
     ChatStatus(ScriptChatStatus),
     ListAgents(ScriptListAgents),
     ListModels(ScriptListModels),
+    GetSnippet {
+        #[serde(rename = "ref")]
+        reference: String,
+    },
+    CheckScript {
+        source: String,
+    },
+    CreateTextSnippet {
+        title: String,
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        alias: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        default_arguments: Option<String>,
+    },
+    CreateScriptSnippet {
+        source: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        alias: Option<String>,
+    },
+    UpdateSnippet {
+        #[serde(rename = "ref")]
+        reference: String,
+        content: String,
+        expected_revision: String,
+    },
     ListPreambles(ScriptListPreambles),
     RenameChat(ScriptRenameChat),
     ArchiveChat(ScriptArchiveChat),
@@ -747,6 +775,15 @@ pub enum ScriptCallResult {
     ChatStatus(ScriptChatStatusResult),
     ListAgents(ScriptListAgentsResult),
     ListModels(ScriptListModelsResult),
+    GetSnippet {
+        entry: Box<SnippetEntry>,
+    },
+    CheckScript {
+        check: ScriptCheck,
+    },
+    CreateTextSnippet(SnippetReceipt),
+    CreateScriptSnippet(SnippetReceipt),
+    UpdateSnippet(SnippetReceipt),
     ListPreambles(ScriptListPreamblesResult),
     RenameChat(ScriptRenameChatResult),
     ArchiveChat(ScriptArchiveChatResult),

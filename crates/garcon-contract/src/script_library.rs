@@ -25,7 +25,7 @@ impl GroupBudget {
         self.0 = self
             .0
             .checked_sub(bytes)
-            .ok_or("Combined preamble groups exceed 1 MiB")?;
+            .ok_or("Combined snippet groups exceed 1 MiB")?;
         Ok(())
     }
 }
@@ -103,13 +103,13 @@ impl Library {
             .get(group)
             .ok_or_else(|| format!("This script has no group called {group:?}"))?;
         if !valid_library_id(id) {
-            return Err("Invalid preamble ID".into());
+            return Err("Invalid snippet ID".into());
         }
         let mut bytes = 0;
         let mut append = |part: &str| {
             bytes += part.len();
             if bytes > MAX_LIBRARY_BYTES {
-                return Err("Selected preamble exceeds 256 KiB");
+                return Err("Selected snippet exceeds 256 KiB");
             }
             emit(part);
             Ok(())
@@ -119,7 +119,7 @@ impl Library {
             append(
                 role.source
                     .get(start..span.start)
-                    .ok_or("Invalid preamble source range")?,
+                    .ok_or("Invalid snippet source range")?,
             )?;
             append("\"")?;
             append(id)?;
@@ -133,7 +133,7 @@ impl Library {
         append(
             role.source
                 .get(start..)
-                .ok_or("Invalid preamble source range")?,
+                .ok_or("Invalid snippet source range")?,
         )?;
         Ok(bytes)
     }
@@ -185,19 +185,19 @@ fn check_complexity(
             T::Minus | T::Plus | T::Tilde | T::Not | T::DoubleStar | T::Star | T::If => {
                 cost.recursive_operators += 1
             }
-            T::Lambda | T::Await | T::Yield => return Err("Unsupported preamble expression".into()),
+            T::Lambda | T::Await | T::Yield => return Err("Unsupported snippet expression".into()),
             T::Identifier if !source[lexer.current_range()].is_ascii() => {
                 return Err("Expected ASCII identifiers".into());
             }
             T::FStringStart | T::TStringStart | T::Semi | T::Unknown | T::Complex => {
-                return Err("Unsupported preamble syntax".into());
+                return Err("Unsupported snippet syntax".into());
             }
             _ => {}
         }
         cost.tokens += 1;
         if indentation + delimiters.len() > 24 || cost.recursive_operators > 32 || cost.tokens > 256
         {
-            return Err("Preamble statement too complex".into());
+            return Err("Snippet statement too complex".into());
         }
     }
 }
@@ -225,14 +225,14 @@ type Symbols<'a> = BTreeMap<&'a str, &'a Stmt>;
 
 pub fn parse_library(source: &str) -> Result<Library, String> {
     if source.len() > MAX_LIBRARY_BYTES {
-        return Err("Preamble exceeds 256 KiB".into());
+        return Err("Snippet exceeds 256 KiB".into());
     }
     if source
         .bytes()
         .enumerate()
         .any(|(i, byte)| byte == 0 || byte == b'\r' && source.as_bytes().get(i + 1) != Some(&b'\n'))
     {
-        return Err("Invalid preamble source".into());
+        return Err("Invalid snippet source".into());
     }
     let mut lexer = ruff_python_parser::lexer::lex(source, ruff_python_parser::Mode::Module);
     check_complexity(source, &mut lexer)

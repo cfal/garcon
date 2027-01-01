@@ -309,6 +309,7 @@ async fn standard_schedule_writes_share_one_ask_rule() {
             exact_digest: [1; 32],
             session_scope_digest: Some([2; 32]),
             presentation: ScriptApprovalPresentation {
+                snippet: None,
                 workflow: None,
                 summary: "Schedule a prompt in this chat".into(),
                 details: vec![],
@@ -364,6 +365,7 @@ async fn prior_disclosure_revoked_during_ask_cannot_admit_or_grant_the_next_call
         exact_digest: [1; 32],
         session_scope_digest: Some([2; 32]),
         presentation: ScriptApprovalPresentation {
+            snippet: None,
             workflow: None,
             summary: "Send a synthetic update".into(),
             details: vec![],
@@ -1249,4 +1251,30 @@ fn long_paths_leave_the_recipient_identity_visible_on_a_full_card() {
         }
         assert!(line.len() <= 512);
     }
+}
+
+#[test]
+fn script_checks_return_syntax_errors_and_group_signatures() {
+    use garcon_contract::script::ScriptCheck;
+    assert!(matches!(
+        super::snippets::check_script("# test\n)"),
+        ScriptCheck::Invalid {
+            ok: false,
+            line: Some(2),
+            ..
+        }
+    ));
+    let source = "def review(value):\n    return value\npreamble(name='Test', groups={'default':{'exports':[review]}})";
+    let ScriptCheck::Valid {
+        ok: true,
+        bytes,
+        name,
+        groups,
+    } = super::snippets::check_script(source)
+    else {
+        panic!("expected valid script")
+    };
+    assert_eq!(bytes, source.len());
+    assert_eq!(name, "Test");
+    assert!(groups["default"][0].contains("review(value)"));
 }

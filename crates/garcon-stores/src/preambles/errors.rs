@@ -24,7 +24,7 @@ impl PreambleDomainError {
     pub fn unknown_reference(name: &str) -> Self {
         Self::new(
             PreambleErrorCode::NOT_FOUND,
-            format!("No prompt or script is called {name:?}."),
+            format!("No snippet is called {name:?}."),
             404,
         )
     }
@@ -66,7 +66,7 @@ pub(super) fn assert_catalog_composition(preambles: &[Preamble]) -> Result<()> {
         Violation::InvalidExpansion => {
             return Err(PreambleDomainError::new(
                 PreambleErrorCode::COMBINED_LIMIT_EXCEEDED,
-                "The prompt cannot be expanded with these default arguments",
+                "The snippet cannot be expanded with these default arguments",
                 422,
             )
             .into());
@@ -87,7 +87,7 @@ pub(super) fn assert_catalog_composition(preambles: &[Preamble]) -> Result<()> {
     let scope = path.as_deref().unwrap_or("the global scope");
     Err(PreambleDomainError::new(
         code,
-        format!("Combined matching preambles {message} at {scope}"),
+        format!("Combined matching snippets {message} at {scope}"),
         status,
     )
     .into())

@@ -622,7 +622,7 @@ fn bounds_selected_source_independently_of_guidance() {
             .into();
     assert_eq!(
         as_domain_error(error.as_ref()).unwrap().message,
-        "Selected script preambles exceed 512 KiB"
+        "Selected script snippets exceed 512 KiB"
     );
 }
 
@@ -664,8 +664,8 @@ preamble(name="Notes", groups={
 fn strict_selection_reports_the_first_invalid_entry() {
     let catalog = snapshot([preamble(A, "Text", "ordinary", Value::Null)]);
     for (ids, expected) in [
-        ([A, A, MISSING], "Select each prompt or script only once"),
-        ([MISSING, A, A], "Requested prompt or script is missing"),
+        ([A, A, MISSING], "Select each snippet only once"),
+        ([MISSING, A, A], "The requested snippet is missing"),
     ] {
         let error: Box<dyn std::error::Error> = script_requirements(&selection(&ids), &catalog)
             .unwrap_err()
@@ -690,7 +690,7 @@ fn validation_and_pinning_apply_the_same_expanded_source_limit() {
         let error: Box<dyn std::error::Error> = error.into();
         assert_eq!(
             as_domain_error(error.as_ref()).unwrap().message,
-            "Selected preamble exceeds 256 KiB"
+            "Selected snippet exceeds 256 KiB"
         );
     }
 }

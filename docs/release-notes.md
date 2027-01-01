@@ -1,3 +1,17 @@
+## Agents can write snippets
+
+Select **garcon-snippets** to ask an agent to write a text snippet or a
+script snippet. The new `snippets` rule controls reading contents and saving
+changes. Existing custom rule sets deny both until you enable them.
+Standard asks before each save. Privileged saves immediately.
+
+For text snippets, `list_preambles()` now returns `kind: "text"` instead of `"prompt"`.
+
+The names `get_snippet`, `check_script`, `create_text_snippet`,
+`create_script_snippet` and `update_snippet` are now reserved. A script
+that defines one of these names appears as unavailable with the reason.
+Rename the definition and its uses in **Snippets**.
+
 ## Snippets
 
 The library is called **Snippets** again, with text snippets for reusable text

@@ -184,7 +184,7 @@ async fn submit_start(
                     error
                         .response_error
                         .as_deref()
-                        .unwrap_or("Unknown prompt or script")
+                        .unwrap_or("Unknown snippet")
                         .trim_end_matches('.')
                 ))
                 .into());

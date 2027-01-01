@@ -6,8 +6,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 128201,
-          "sha256": "3bfd9a1867968fed12596ea9cbe5d9f746b3d927471cdcb2a8964a10e274ce1f"
+          "length": 133528,
+          "sha256": "010700b0df374cb9bc0d95b88aa90af7fd6e786ee7880619200c99ae06670bfa"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -380,8 +380,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127959,
-          "sha256": "775abe78b72338bfddf445bcb41f6fd2d607a3a6e1a965c6f973b172977e474c"
+          "length": 133286,
+          "sha256": "efe46a2845b83a847c0d4fb1278eb1f4a6c35b4ddd88613a39ae94a8d6409259"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -1146,6 +1146,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid27}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -1631,7 +1649,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid27}}",
+                  "{{uuid28}}",
                   0
                 ]
               ],
@@ -1816,7 +1834,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid28}}",
+                  "{{uuid29}}",
                   0,
                   0
                 ]
@@ -1847,8 +1865,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127931,
-          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
+          "length": 133258,
+          "sha256": "f79fc30d4059aaf5016795fee2bd6f0584bb1091984d11ac4123f97edb862426"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -1870,7 +1888,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "No prompt or script is called \"a10b\".",
+            "error": "No snippet is called \"a10b\".",
             "errorCode": "PREAMBLE_NOT_FOUND",
             "retryable": false,
             "success": false
@@ -1949,7 +1967,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "129387",
+          "content-length": "134814",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -1986,8 +2004,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127931,
-          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
+          "length": 133258,
+          "sha256": "f79fc30d4059aaf5016795fee2bd6f0584bb1091984d11ac4123f97edb862426"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2048,8 +2066,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127931,
-          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
+          "length": 133258,
+          "sha256": "f79fc30d4059aaf5016795fee2bd6f0584bb1091984d11ac4123f97edb862426"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2151,7 +2169,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2257,7 +2275,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2363,7 +2381,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2469,7 +2487,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2575,7 +2593,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2681,7 +2699,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2787,7 +2805,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2893,7 +2911,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2999,7 +3017,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3105,7 +3123,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3211,7 +3229,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3317,7 +3335,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3423,7 +3441,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3606,7 +3624,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "129387",
+          "content-length": "134814",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3643,8 +3661,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127931,
-          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
+          "length": 133258,
+          "sha256": "f79fc30d4059aaf5016795fee2bd6f0584bb1091984d11ac4123f97edb862426"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3705,8 +3723,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127931,
-          "sha256": "08e00c364ef6db3595e83f52bd8f578f1f1ab72644ae16b876c4b8ae9ae809e6"
+          "length": 133258,
+          "sha256": "f79fc30d4059aaf5016795fee2bd6f0584bb1091984d11ac4123f97edb862426"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3808,7 +3826,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid prompt expansion request",
+            "error": "Invalid snippet expansion request",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4577,6 +4595,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid27}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5062,7 +5098,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid27}}",
+                  "{{uuid28}}",
                   0
                 ]
               ],
@@ -5247,7 +5283,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid28}}",
+                  "{{uuid29}}",
                   0,
                   0
                 ]

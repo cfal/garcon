@@ -57,6 +57,7 @@ Garcon 附带以下脚本片段，默认关闭：
 | `garcon-amp` | `amp` | 在独立子聊天中咨询 Oracle、Finder、Librarian 和 Reporter。 |
 | `garcon-manager` | `manager` | 带领由持久子聊天组成的团队。 |
 | `garcon-workflow` | `workflow` | 编写、保存并启动工作流。 |
+| `garcon-snippets` | `snippets` | 编写、检查并保存片段。 |
 
 内置条目跟随已安装的版本。只有没有其他条目使用内置别名时，该别名才会出现；如果已被使用，该条目没有别名，只能按标题查找。Garcon 不会为了解决冲突而重命名用户条目。
 

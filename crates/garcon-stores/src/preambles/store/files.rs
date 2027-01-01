@@ -203,7 +203,7 @@ async fn stage(
         }
         let dir = folder(path, &entry.id, true)
             .await?
-            .ok_or("Missing preamble folder")?;
+            .ok_or("Missing snippet folder")?;
         let body = Body::new(&dir, kind);
         let current = regular(&body.current).await?;
         let changing_kind = old.is_some_and(|entry| source(entry).0 != kind);
@@ -223,7 +223,7 @@ async fn stage(
         } else {
             let abandoned = recovery::abandoned_writes(&dir)
                 .await?
-                .ok_or_else(|| format!("Preamble folder {} is not empty", dir.display()))?;
+                .ok_or_else(|| format!("Snippet folder {} is not empty", dir.display()))?;
             for file in abandoned {
                 remove(&file).await?;
             }
@@ -299,7 +299,7 @@ async fn read(path: &Path) -> io::Result<Loaded> {
     if !regular(path).await? {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "Missing preamble file",
+            "Missing snippet file",
         ));
     }
     let file = fs::File::open(path).await?;
@@ -311,12 +311,12 @@ async fn read(path: &Path) -> io::Result<Loaded> {
     if bytes.len() > MAX_LIBRARY_BYTES {
         return Ok(Loaded {
             digest: hash(&format!("oversized:{}:{:?}", meta.len(), meta.modified()?)),
-            text: Err(io::Error::other("Preamble file is too large")),
+            text: Err(io::Error::other("Snippet file is too large")),
         });
     }
     Ok(Loaded {
         digest: format!("{:x}", Sha256::digest(&bytes)),
-        text: String::from_utf8(bytes).map_err(|_| io::Error::other("Preamble file is not UTF-8")),
+        text: String::from_utf8(bytes).map_err(|_| io::Error::other("Snippet file is not UTF-8")),
     })
 }
 
@@ -358,11 +358,11 @@ pub(super) async fn convert(
     for entry in &file.preambles {
         let dir = folder(path, &entry.id, true)
             .await?
-            .ok_or("Missing preamble folder")?;
+            .ok_or("Missing snippet folder")?;
         let (kind, text) = source(entry);
         let body = Body::new(&dir, kind);
         if regular(&body.other).await? || regular(&body.pending).await? {
-            return Err(format!("Conflicting preamble files in {}", dir.display()).into());
+            return Err(format!("Conflicting snippet files in {}", dir.display()).into());
         }
         keep(writer, &body.current, text.as_bytes()).await?;
     }

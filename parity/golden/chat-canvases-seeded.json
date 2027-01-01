@@ -688,6 +688,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -835,7 +853,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0
                 ]
               ],
@@ -1020,7 +1038,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   0,
                   0
                 ]
@@ -4395,6 +4413,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -4542,7 +4578,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0
                 ]
               ],
@@ -4727,7 +4763,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   0,
                   0
                 ]

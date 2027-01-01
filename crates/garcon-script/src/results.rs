@@ -67,6 +67,11 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(recipients)
         }
+        (Call::GetSnippet { .. }, Answer::GetSnippet { entry }) => direct(entry),
+        (Call::CheckScript { .. }, Answer::CheckScript { check }) => direct(check),
+        (Call::CreateTextSnippet { .. }, Answer::CreateTextSnippet(v))
+        | (Call::CreateScriptSnippet { .. }, Answer::CreateScriptSnippet(v))
+        | (Call::UpdateSnippet { .. }, Answer::UpdateSnippet(v)) => direct(v),
         (Call::GetSavedWorkflow(r), Answer::GetSavedWorkflow(v))
             if v.workflow.workflow_id == r.workflow_id =>
         {

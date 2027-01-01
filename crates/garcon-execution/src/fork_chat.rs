@@ -454,7 +454,7 @@ impl ForkChatService {
             if is_preamble_application_notice_detail(detail))
         {
             return Err(unavailable(
-                "Fork message cannot split a preamble application from its user input",
+                "Fork message cannot split a snippet application from its user input",
             )
             .into());
         }

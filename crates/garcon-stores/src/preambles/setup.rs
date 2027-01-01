@@ -15,7 +15,7 @@ pub async fn initialize_preamble_store(
     for preamble in snapshot.preambles {
         if let Some(error) = preamble.definition.script_error() {
             create_logger("preambles").warn(&format!(
-                "The script of preamble \"{}\" is unavailable. {error}",
+                "The script snippet \"{}\" is unavailable. {error}",
                 preamble.definition.title
             ));
         }

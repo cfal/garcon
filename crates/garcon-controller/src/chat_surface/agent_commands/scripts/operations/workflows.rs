@@ -197,6 +197,7 @@ impl Operations {
                 (
                     Write::Stop(run_id),
                     ScriptApprovalPresentation {
+                        snippet: None,
                         workflow: None,
                         summary: format!("Stop workflow {}", run.name),
                         details: vec![run_id.to_string()],

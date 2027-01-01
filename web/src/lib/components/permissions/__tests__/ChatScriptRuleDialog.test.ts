@@ -14,6 +14,9 @@ it('keeps the script rule sheet full width until the fine-pointer breakpoint', a
 		onCloseAutoFocus: vi.fn(),
 	});
 	const dialog = await screen.findByRole('dialog');
+	expect(dialog.querySelector('[data-script-rule="snippets"]')?.textContent).toContain(
+		'Snippets',
+	);
 	expect(dialog.querySelector('[data-script-rule="preamble_data"]')?.textContent).toContain(
 		'Change stored script data across chats',
 	);

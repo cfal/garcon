@@ -418,7 +418,10 @@ async fn the_hundred_and_first_automatic_entry_is_refused() {
                 Ok(()) => assert!(allowed),
                 Err(error) => {
                     assert!(!allowed, "{error}");
-                    assert!(error.to_string().contains("up to 100 automatic"), "{error}");
+                    assert!(
+                        error.to_string().contains("100 snippets can be automatic"),
+                        "{error}"
+                    );
                     assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
                     assert_eq!(store.snapshot(), before);
                     assert_eq!(

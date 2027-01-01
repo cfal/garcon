@@ -68,11 +68,22 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `fork_chat` | Fork or copy history on start | Deny | Ask |
 | `answer_requests` | Answer one agent request in another chat or a child workflow question | Deny | Deny |
 | `reply_parent` | Reply to the parent | Deny | Allow |
+| `snippets` | Read, create and update snippets | Deny | Ask |
 | `workflows` | Create, change and delete saved workflows | Deny | Ask |
 | `schedules` | Create, update, enable, disable or delete schedules | Deny | Ask |
 | `read_tickets` | Read tickets | Allow | Allow |
 | `write_tickets` | Change tickets | Deny | Ask |
 | `preamble_data` | Set or delete a shared script data key | Deny | Ask |
+
+The `snippets` rule covers all snippets across executors. Deny blocks reading
+contents and saving changes. A custom set missing this rule denies both.
+Ask permits reads and asks before each save. Allow saves immediately.
+Bypass does not change the rule. Before approving, review the change,
+affected chats and schedules, automatic use and any removed groups.
+Garcon checks the snippet and permissions again before writing.
+
+Listing metadata and checking proposed source need no snippet permission.
+These calls are unavailable in emit-only turns.
 
 Writing script data changes shared settings across all chats and executors. Even with
 Allow, Garcon asks unless the agent runs its own tools in Bypass Permissions.
