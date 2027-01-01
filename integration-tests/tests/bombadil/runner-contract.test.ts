@@ -280,10 +280,10 @@ test('missing and truncated traces fail closed', async () => {
     expect(await throwingRejectionOf(readTrace(join(directory, 'absent')))).toThrow();
     await writeFile(join(directory, 'broken'), '{"timestamp":');
     expect(await throwingRejectionOf(readTrace(join(directory, 'broken')))).toThrow();
-    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 1, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 5, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0,
+    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0, observations: [] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 1, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 5, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0,
       observations: [{ complete: true }, { complete: false }] })).toThrow('required workflow');
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect } from 'bun:test';
 import { assertBombadilNotInterrupted, BombadilRunError, bombadilArtifactRoot, runBombadil } from '../bombadil/run.js';
+import { SEED_TURNS_PER_CHAT } from '../bombadil/campaign-catalog.js';
 import { appendCampaignSummaryRecord, buildCampaignSummary } from '../bombadil/summary.js';
 import type { TraceSummary } from '../bombadil/trace.js';
 import { terminalOutcomesMatch, type ExpectedTurn } from '../bombadil/settlement.js';
@@ -12,7 +13,6 @@ import { withIntegrationFixture } from './integration-fixture.js';
 import { requireCurrentWebBuild } from './web-build-gate.js';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const SEED_TURNS_PER_CHAT = 8;
 const campaignPrompts: Record<Campaign, string[]> = {
   navigation: [],
   submission: ['bombadilclick', 'bombadilenter'],

@@ -52,6 +52,7 @@
     "test:integration:chromium": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:chromium",
     "test:integration:webkit": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:webkit",
     "test:bombadil": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:bombadil",
+    "bombadil:replay": "bun integration-tests/bombadil/replay.ts",
     "test:search-gate": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:search-gate",
     "test:search-endurance": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:search-endurance",
     "test:live": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:live",

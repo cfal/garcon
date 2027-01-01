@@ -49,7 +49,7 @@ jobs:
         working-directory: integration-tests
         env:
           BOMBADIL_ARTIFACT_DIR: ${{ github.workspace }}/integration-tests/artifacts/bombadil/contracts
-        run: exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/summary.test.ts tests/bombadil/leftover-check.test.ts
+        run: exec bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts tests/bombadil/summary.test.ts tests/bombadil/replay.test.ts tests/bombadil/leftover-check.test.ts
       - name: Run Bombadil campaigns (local)
         if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
         timeout-minutes: 10

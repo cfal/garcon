@@ -6,6 +6,7 @@ import {
   appendCampaignSummaryRecord, buildCampaignSummary, formatCampaignSummarySection, readCampaignSummaryRecords,
 } from '../../bombadil/summary.js';
 import { readTrace, requireCoverage, type TraceSummary } from '../../bombadil/trace.js';
+import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
 const summaryScript = resolve(import.meta.dir, '../../bombadil/summary.ts');
 
@@ -49,7 +50,8 @@ test('readTrace summarizes action kinds, distinct transitions, gaps and violatio
     expect(() => requireCoverage(violated)).toThrow('violations');
 
     await writeFile(path, `${lines.join('\n')}\n${JSON.stringify({ timestamp: 2, action: 7, state: { url: 'u' }, snapshots: [], violations: [] })}\n`);
-    await expect(readTrace(path)).rejects.toThrow('Invalid Bombadil 0.7.10 trace entry');
+    const malformedError = await throwingRejectionOf(readTrace(path));
+    expect(malformedError).toThrow('Invalid Bombadil 0.7.10 trace entry');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -58,7 +60,7 @@ test('readTrace summarizes action kinds, distinct transitions, gaps and violatio
 function sampleSummary(overrides: Partial<TraceSummary> = {}): TraceSummary {
   return {
     states: 120, actions: 119, actionsByKind: { 'custom:garcon-explore': 30, Click: 20, Wait: 69 },
-    distinctTransitions: 75, violations: 0, maxCaptureGapMs: 123.6,
+    distinctTransitions: 75, violations: 0, violatedNames: [], maxCaptureGapMs: 123.6,
     observations: [{ kind: 'garcon-bombadil-v1', complete: true }], ...overrides,
   };
 }
@@ -154,7 +156,7 @@ test('summary JSONL persistence and CLI write to GITHUB_STEP_SUMMARY or stdout',
 
 test('failed campaigns report parsed summary counts and missing summaries render n/a', () => {
   const failingTrace = sampleSummary({
-    states: 43, actions: 42, violations: 1,
+    states: 43, actions: 42, violations: 1, violatedNames: ['invariants'],
     observations: [{ complete: true }], distinctTransitions: null,
   });
   const withTrace = buildCampaignSummary({
