@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
+import { scenarios } from '../../integration-tests/acceptance/catalog.ts';
 import { DISTRIBUTION_SERVER_SUITES } from '../../integration-tests/support/server-suite-inventory.ts';
 
 const root = resolve(import.meta.dir, '../..');
@@ -31,6 +32,7 @@ const lanes = [
   ...directoryLanes.map(({ directory }) => ({
     name: directory, include: [`integration-tests/tests/${directory}/**/*.{test,spec}.{js,jsx,ts,tsx}`],
   })),
+  { name: 'acceptance', include: ['integration-tests/tests/acceptance/*.test.ts'] },
   { name: 'chromium', include: ['integration-tests/tests/chromium/*.test.ts'] },
   { name: 'webkit', include: ['integration-tests/tests/webkit/*.test.ts'] },
   { name: 'windows teardown probe', include: ['integration-tests/tests/windows/ipc-teardown-probe.test.ts'] },
@@ -48,6 +50,10 @@ function owners(file, definitions = lanes) {
 test('inventory patterns match the executable discovery commands', () => {
   expect(rootScripts.test).toBe('bun run test:server && bun run --cwd native test && bun run --cwd web test');
   expect(rootScripts['test:server']).toBe(`bun test ./${pattern('contract')} && bun test ./${pattern('scripts')} && bun test ./${pattern('scripts typescript')} && bun test ./${pattern('parity')} && bun run test:transcript-inventory`);
+  expect(rootScripts.acceptance).toBe('bun scripts/acceptance-run.ts');
+  expect([...new Bun.Glob(pattern('acceptance')).scanSync({ cwd: root })].sort())
+    .toEqual(scenarios
+      .map(({ id }) => pattern('acceptance').replace('*', id)).sort());
   expect(scripts('web').test).toBe('vitest run');
   expect(scripts('native').test).toBe(`bun test ${pattern('native launcher').replace(/^native\//, '')}`);
   for (const [name, target] of [

@@ -1,0 +1,35 @@
+import { expect } from 'bun:test';
+import { expect as visible } from 'playwright/test';
+import type { ChromiumFixture } from '../support/chromium-fixture.js';
+import { assistantContents, userContents } from '../support/chat-assertions.js';
+
+export async function seed({ integration }: ChromiumFixture, content: string) {
+  const chatId = integration.newChatId();
+  const turn = await integration.client.startDirectChat({
+    chatId, content, projectPath: integration.executionDirs.project, agent: integration.directAgents.openAi,
+  });
+  return { chatId, turnId: turn.turnId };
+}
+
+export async function openChat({ page, integration }: ChromiumFixture, chatId: string) {
+  await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+  const composer = page.getByPlaceholder('Reply...', { exact: true }).describe('Reply');
+  await visible(composer).toBeVisible();
+  return composer;
+}
+
+export async function transcript(
+  { integration, page }: ChromiumFixture, chatId: string, prompts: string[], replies: string[],
+) {
+  const { messages } = await integration.client.getMessages(chatId);
+  expect(userContents(messages)).toEqual(prompts);
+  expect(assistantContents(messages)).toEqual(replies);
+  const rows = page.locator('[data-chat-row-id]');
+  for (const text of [...prompts, ...replies]) {
+    const item = rows.getByText(text, { exact: true }).describe('Reply');
+    await visible(item).toHaveCount(1);
+    await visible(item).toBeVisible();
+    await visible(item.locator('xpath=ancestor::*[@data-chat-row-id][1]')).not.toHaveAttribute('data-chat-row-id', /^optimistic:/);
+    await visible(item).toBeInViewport();
+  }
+}

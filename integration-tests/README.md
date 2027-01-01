@@ -203,6 +203,30 @@ The separate WebKit CI lane installs Playwright WebKit with its system dependenc
 
 Transcript inventory supports direct `test`/`it`/`describe` registrations, `each`, `skipIf`/`runIf`, and `concurrent`/`serial`. Titles may use literal strings, template fragments, and literal object tables in `for...of` loops. Keep case IDs in those forms: registration aliases, computed titles, arbitrary function bodies, focused/inverted tests, and statically skipped declarations do not count. Platform conditions and nonliteral loop bounds are not evaluated. This is a source-inventory guard, not a JavaScript interpreter or proof that every matrix case executed; runtime suites own that evidence.
 
+## UI acceptance
+
+Install the root and integration dependencies, install Playwright Chromium from
+`integration-tests/` and run `bun run build` at the root. From the root, use
+`bun run acceptance --list` to find a journey.
+
+```sh
+bun run acceptance --scenario chat-send --scenario queue-edit --record
+bun run acceptance --all
+```
+
+These Bun tests use isolated Chromium sessions and synthetic providers. Steering
+uses the pinned Codex CLI against a scripted model. The phone journey uses a
+390 × 844 Chromium viewport. Recording starts after setup and replaces the
+catalog's previous WebMs and `report.json` in `integration-tests/artifacts/acceptance/`.
+Without `--record`, the same checks run without video or review pauses.
+
+For a failure, check the Bun assertion and local Chromium diagnostics. The
+report includes only a safe error summary. Share only the intended clips and
+report. To exercise the video validator against good and damaged clips, run
+`bun integration-tests/acceptance/check-clips.ts` at the root. To add a journey, pair an entry in `acceptance/catalog.ts` with
+`tests/acceptance/<id>.test.ts`. Prepare data before `show`, then drive the UI
+and assert the observable result inside it.
+
 ## Bombadil Exploration
 
 `bun run test:bombadil` is a separate Linux-only, credential-free lane. Install
