@@ -3,7 +3,9 @@ import { expect as browserExpect } from 'playwright/test';
 import type { Locator, Page } from 'playwright';
 import {
   parseTerminalStreamClientMessage,
+  parseTerminalStreamServerMessage,
   type TerminalStreamClientMessage,
+  type TerminalStreamServerMessage,
 } from '../../../contract/terminal.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
@@ -54,10 +56,17 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
   await withChromiumFixture('copy-paste-shortcuts', async ({ page, context, integration, assertNoBrowserErrors }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const sent: TerminalStreamClientMessage[] = [];
-    page.on('websocket', socket => socket.on('framesent', frame => {
-      const parsed = parseTerminalStreamClientMessage(JSON.parse(String(frame.payload)));
-      if (parsed) sent.push(parsed);
-    }));
+    const received: TerminalStreamServerMessage[] = [];
+    page.on('websocket', socket => {
+      socket.on('framesent', frame => {
+        const parsed = parseTerminalStreamClientMessage(JSON.parse(String(frame.payload)));
+        if (parsed) sent.push(parsed);
+      });
+      socket.on('framereceived', frame => {
+        const parsed = parseTerminalStreamServerMessage(JSON.parse(String(frame.payload)));
+        if (parsed) received.push(parsed);
+      });
+    });
     const chatId = integration.newChatId();
     const started = await integration.client.startDirectChat({
       chatId,
@@ -130,22 +139,24 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
     const terminal = page.locator('.xterm');
     const terminalInput = page.locator('.xterm-helper-textarea');
     await browserExpect(terminal).toBeVisible();
+    await browserExpect.poll(
+      () => received.some(message => message.type === 'terminal-attached'),
+      { timeout: 15_000 },
+    ).toBe(true);
     await terminalInput.focus();
     await page.keyboard.type("printf '\\033[?2004h'; printf 'paste-%s\\n' ready");
     await page.keyboard.press('Enter');
     await browserExpect(terminal).toContainText('paste-ready', { timeout: 15_000 });
     await terminalInput.focus();
     sent.length = 0;
-    const inputs = () => sent.filter(message => message.type === 'terminal-input');
-    const terminalPastes = () =>
-      inputs().filter(message => message.data.startsWith('\x1b[200~')).map(message => message.data);
-    const bracketedPaste = [`\x1b[200~${copied.replace(/\r?\n/g, '\r')}\x1b[201~`];
+    const inputs = () => sent.filter(message => message.type === 'terminal-input').map(message => message.data);
+    const bracketedPaste = `\x1b[200~${copied.replace(/\r?\n/g, '\r')}\x1b[201~`;
 
     await page.keyboard.press('Alt+V');
-    await browserExpect.poll(terminalPastes, { timeout: 15_000 }).toEqual(bracketedPaste);
+    await browserExpect.poll(() => inputs().includes(bracketedPaste), { timeout: 15_000 }).toBe(true);
     await page.keyboard.type('x');
-    await browserExpect.poll(() => inputs().some(message => message.data === 'x'), { timeout: 15_000 }).toBe(true);
-    expect(terminalPastes()).toEqual(bracketedPaste);
+    await browserExpect.poll(() => inputs().includes('x'), { timeout: 15_000 }).toBe(true);
+    expect(inputs().slice(0, inputs().indexOf('x') + 1)).toEqual([bracketedPaste, 'x']);
     expect(await clipboardEvents()).toEqual({ copy: 2, paste: 2 });
     assertNoBrowserErrors();
   }, undefined, { serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
