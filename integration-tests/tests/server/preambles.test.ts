@@ -35,6 +35,7 @@ const BUNDLED_PREAMBLES = [
   { id: '93741e2a-fc84-47c3-a3d6-7cb9851919ad', title: 'garcon-amp' },
   { id: '02c4ff52-571d-437e-b0ce-9785b0f5918d', title: 'garcon-manager' },
   { id: 'a42f7939-4761-4aa5-8f5f-6d7ad9a28d41', title: 'garcon-workflow' },
+  { id: '6ec43c6b-1826-4e4a-b45a-37222f1806cd', title: 'garcon-snippets' },
   { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'All calls' },
 ] as const;
 
@@ -112,7 +113,7 @@ async function expectPreambleSlashBlocked(request: Promise<unknown>): Promise<vo
     status: 422,
     body: {
       errorCode: 'PREAMBLE_SLASH_COMMAND_BLOCKED',
-      error: 'Matching preambles haven’t been sent yet. Start with a regular message before using provider slash commands.',
+      error: 'Matching snippets haven’t been sent yet. Start with a regular message before using provider slash commands.',
     },
   });
 }
@@ -552,24 +553,11 @@ describe('preambles', () => {
 
       const slashForkChatId = fixture.newChatId();
       await fixture.client.forkChat({ sourceChatId, chatId: slashForkChatId });
-      let slashFailure: unknown;
-      try {
-        await fixture.client.runDirectChat({
-          chatId: slashForkChatId,
-          content: '/provider-command',
-          agent: fixture.directAgents.openAi,
-        });
-      } catch (error) {
-        slashFailure = error;
-      }
-      expect(slashFailure).toBeInstanceOf(GarconApiError);
-      expect(slashFailure).toMatchObject({
-        status: 422,
-        body: {
-          errorCode: 'PREAMBLE_SLASH_COMMAND_BLOCKED',
-          error: 'Matching preambles haven\u2019t been sent yet. Start with a regular message before using provider slash commands.',
-        },
-      });
+      await expectPreambleSlashBlocked(fixture.client.runDirectChat({
+        chatId: slashForkChatId,
+        content: '/provider-command',
+        agent: fixture.directAgents.openAi,
+      }));
       expect(userContents((await fixture.client.getMessages(slashForkChatId)).messages)).not.toContain(
         '/provider-command',
       );
@@ -600,7 +588,7 @@ describe('preambles', () => {
         'queued preamble slash-command rejection',
         { afterIndex: queuedSlashCursor },
       );
-      expect(queuedSlashFailure.error).toContain('Matching preambles haven’t been sent yet');
+      expect(queuedSlashFailure.error).toContain('Matching snippets haven’t been sent yet');
       const rejectedQueue = (await fixture.client.getExecutionControl(queuedSlashForkChatId)).queue;
       expect(rejectedQueue.entries).toHaveLength(0);
       expect(rejectedQueue.recentlyDispatched).toHaveLength(0);

@@ -326,7 +326,7 @@ impl ChatPreambleSelectionService {
         if session.preamble_selection.revision != input.expected_revision {
             return Err(DomainError::new(
                 ErrorCode::PREAMBLE_SELECTION_REVISION_CONFLICT,
-                "The chat preamble selection changed in another client; refresh and try again.",
+                "The chat snippet selection changed in another client; refresh and try again.",
                 409,
                 true,
             )
@@ -360,7 +360,7 @@ impl ChatPreambleSelectionService {
         {
             return Err(DomainError::new(
                 ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
-                "Requested prompt or script is missing",
+                "The requested snippet is missing",
                 422,
                 false,
             )
@@ -430,7 +430,7 @@ impl ChatPreambleSelectionService {
                 detail: LedgerNoticeDetail::PreambleSelectionChanged(detail),
                 ..
             } => detail.selection_revision,
-            _ => return Err("Expected a preamble selection notice".into()),
+            _ => return Err("Expected a snippet selection notice".into()),
         };
         Ok(addition_start.is_none().then(|| {
             outcome(

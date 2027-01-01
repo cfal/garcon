@@ -422,6 +422,7 @@ fn guard_executor_removal(
 }
 
 pub(super) struct FeatureRoutes {
+    pub preambles: Rc<garcon_stores::preambles::service::PreambleService>,
     pub folders: RouteMap<Route>,
     pub saved_searches: RouteMap<Route>,
     pub session_names: RouteMap<Route>,
@@ -452,8 +453,9 @@ pub(super) fn build_routes(
     let folders = create_folder_routes(&settings, clock.clone());
     let saved_searches = create_saved_search_routes(&settings, clock.clone());
     let session_names = create_session_name_routes(&settings, chats.registry());
-    let catalog_routes =
-        catalog_configuration::catalog_routes(catalogs.preambles, chats, clock.clone())?;
+    let preambles =
+        catalog_configuration::preamble_service(catalogs.preambles, chats, clock.clone());
+    let catalog_routes = catalog_configuration::catalog_routes(&preambles, chats)?;
     let provider_utilities = provider_utility_routes::create_provider_utility_routes(
         chats,
         providers.access(),
@@ -509,6 +511,7 @@ pub(super) fn build_routes(
         stores.auth_routes,
     )?;
     Ok(FeatureRoutes {
+        preambles,
         folders,
         saved_searches,
         session_names,
@@ -526,6 +529,7 @@ pub(super) async fn bind_services(
     chats: &mut StartedChatSurface,
     stores: &OpenedStores<'_>,
     features: &ComposedFeatures<'_>,
+    preambles: Rc<garcon_stores::preambles::service::PreambleService>,
     prepared_tickets: PreparedTickets,
     ticket_owner: &mut Option<TicketRuntimeOwner>,
 ) -> Result<Rc<TicketRuntime>, Box<dyn Error>> {
@@ -551,6 +555,7 @@ pub(super) async fn bind_services(
     features.workflows.bind_tickets(tickets.clone())?;
     features.workflows.recover_registry().await;
     chats.bind_agent_commands(
+        preambles,
         startup.clock.clone(),
         features.chat_ids.clone(),
         features.scheduled,

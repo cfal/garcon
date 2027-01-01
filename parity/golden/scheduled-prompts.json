@@ -2269,6 +2269,24 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
+                  "id": "{{uuid10}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
                   "id": "5bdf6aa6-6abe-4e97-8e40-be733a45c340",
                   "kind": "built-in",
                   "scope": {
@@ -2494,7 +2512,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid10}}",
+                  "{{uuid11}}",
                   0
                 ]
               ],
@@ -2679,7 +2697,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0,
                   0
                 ]
@@ -30134,6 +30152,24 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
+                  "id": "{{uuid10}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
                   "id": "5bdf6aa6-6abe-4e97-8e40-be733a45c340",
                   "kind": "built-in",
                   "scope": {
@@ -30561,7 +30597,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid10}}",
+                  "{{uuid11}}",
                   0
                 ]
               ],
@@ -30746,7 +30782,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0,
                   0
                 ]

@@ -29,6 +29,10 @@ return page
 </garcon-script>
 ```
 
+To save reusable text or Python functions, select
+[garcon-snippets](garcon-script-preambles.md#write-a-snippet-with-an-agent).
+A chat can [check a script](garcon-script-reference.md#snippets) before saving it.
+
 ## Add a visible note
 
 When Script is on, this appends a collapsed Markdown note without starting a turn. Omit `return`

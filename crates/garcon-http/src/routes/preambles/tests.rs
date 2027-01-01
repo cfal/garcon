@@ -360,7 +360,7 @@ preamble(name="Example", version="1", description="Roles", groups={
         }
         let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": "x".repeat(MAX_LIBRARY_BYTES+1)})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(body["error"], "Preamble exceeds 256 KiB");
+        assert_eq!(body["error"], "Snippet exceeds 256 KiB");
         let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script":"x".repeat(PREVIEW_BODY_MAX_BYTES)})).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
         assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
@@ -463,14 +463,14 @@ async fn restore_rejects_empty_duplicate_and_ineligible_selections() {
             let root = tempfile::tempdir().unwrap();
             let service = service(root.path(), Rc::new(RefCell::new(Vec::new()))).await;
             for (ids, reason) in [
-                (json!([ID, ID]), "Preamble is invalid"),
+                (json!([ID, ID]), "Snippet is invalid"),
                 (
                     json!([]),
-                    "Select one or more deleted or edited built-in preambles",
+                    "Select one or more deleted or edited built-in snippets",
                 ),
                 (
                     json!([ID]),
-                    "Select one or more deleted or edited built-in preambles",
+                    "Select one or more deleted or edited built-in snippets",
                 ),
             ] {
                 let (status, body) = request(
@@ -514,7 +514,7 @@ async fn expands_prompts_by_alias_or_id_for_cli() {
             json!({"id":"reviw","arguments":{"type":"default"},"context":{"type":"cli"}})).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(result["errorCode"], "PREAMBLE_NOT_FOUND");
-        assert_eq!(result["error"], r#"No prompt or script is called "reviw"."#);
+        assert_eq!(result["error"], r#"No snippet is called "reviw"."#);
     }).await;
 }
 

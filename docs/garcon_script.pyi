@@ -32,6 +32,7 @@ class Rules(TypedDict):
     reply_parent: NotRequired[Rule]
     schedules: NotRequired[Rule]
     workflows: NotRequired[Rule]
+    snippets: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
     write_tickets: NotRequired[Rule]
     preamble_data: NotRequired[Rule]
@@ -384,13 +385,36 @@ class PreambleScope(TypedDict):
 
 class PreambleSummary(TypedDict):
     id: str
-    kind: Literal["prompt", "script"]
+    kind: Literal["text", "script"]
     alias: NotRequired[str]
     title: str
     scope: PreambleScope
     is_default: bool
     description: NotRequired[str]
     groups: NotRequired[list[str]]
+
+class SnippetReceipt(TypedDict):
+    id: str
+    title: str
+    alias: str | None
+    revision: str
+
+class SnippetEntry(SnippetReceipt):
+    kind: Literal["text", "script"]
+    content: str
+    default_arguments: str | None
+    groups: dict[str, list[str]]
+    automatic: bool
+    built_in: bool
+    error: str | None
+
+class ScriptCheck(TypedDict):
+    ok: bool
+    bytes: NotRequired[int]
+    name: NotRequired[str]
+    groups: NotRequired[dict[str, list[str]]]
+    error: NotRequired[str]
+    line: NotRequired[int | None]
 
 class PreamblePage(TypedDict):
     items: list[PreambleSummary]
@@ -1066,6 +1090,11 @@ def list_models(
     endpoint_id: str = ...,
     executor_id: str = ...,
 ) -> ModelPage: ...
+def get_snippet(ref: str) -> SnippetEntry: ...
+def check_script(source: str) -> ScriptCheck: ...
+def create_text_snippet(title: str, text: str, *, alias: str = ..., default_arguments: str = ...) -> SnippetReceipt: ...
+def create_script_snippet(source: str, *, title: str = ..., alias: str = ...) -> SnippetReceipt: ...
+def update_snippet(ref: str, content: str, *, expected_revision: str) -> SnippetReceipt: ...
 def list_preambles(*, limit: int = ..., offset: int = ...) -> PreamblePage: ...
 def answer_permission(chat_id: str, request_id: str, decision: Literal["allow", "deny"]) -> ChatReceipt: ...
 def answer_question(chat_id: str, request_id: str, answers: list[QuestionAnswer]) -> ChatReceipt: ...

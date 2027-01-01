@@ -231,8 +231,8 @@ fn parse_references<'a>(
     }
     let mut seen = HashSet::with_capacity(ids.len());
     ids.map(|value| {
-        let selection = value.ok_or("contains an invalid preamble ID")?;
-        let (id, _) = split(selection).ok_or("contains an invalid preamble ID")?;
+        let selection = value.ok_or("contains an invalid snippet ID")?;
+        let (id, _) = split(selection).ok_or("contains an invalid snippet ID")?;
         if !seen.insert(id.to_ascii_lowercase()) {
             return Err("contains a duplicate ID");
         }
@@ -406,7 +406,7 @@ impl<'de> Deserialize<'de> for ScriptSource {
             type Value = ScriptSource;
 
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a script preamble source string")
+                formatter.write_str("a script snippet source string")
             }
 
             fn visit_str<E: serde::de::Error>(self, source: &str) -> Result<Self::Value, E> {

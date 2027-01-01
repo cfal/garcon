@@ -50,7 +50,12 @@ pub fn render_script_preamble(
             continue;
         };
         let name = function.qualified_name();
-        writeln!(&mut result, "{meaning}{}\n", approval(value)).ok()?;
+        writeln!(
+            &mut result,
+            "{meaning}{}\n",
+            approval(value.filter(|_| function != Call::GetSnippet))
+        )
+        .ok()?;
         writeln!(&mut result, "~~~python\nreturn {name}{arguments}\n~~~\n").ok()?;
         if function == Call::SendMessage {
             writeln!(
@@ -148,7 +153,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::StartChildChat => (
             "('Review the example changes', preambles=['11111111-1111-4111-8111-111111111111:member'])",
-            "Start a direct child and keep its chat_id and turn_id for watch_child_turns or get_child_turn. Select prompts and scripts in order by alias or UUID, once per entry. Append :group for a named group. Omit preambles for an empty selection.",
+            "Start a direct child and keep its chat_id and turn_id for watch_child_turns or get_child_turn. Select snippets in order by alias or UUID, once per entry. Append :group for a named group. Omit preambles for an empty selection.",
         ),
         Call::ResumeChat => (
             "('1700000000000001', 'Continue')",
@@ -226,9 +231,26 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
             "('codex', limit=25)",
             "List models with provider IDs and provider names in {items, total, next_offset?}. Use model, provider_id and endpoint_id from the same item. Pass executor_id for another executor in scope, and next_offset as offset while present.",
         ),
+        Call::GetSnippet => ("(\"review\")", "Read a snippet and its revision."),
+        Call::CheckScript => (
+            "('preamble(name=\"Review\", groups={\"default\":{\"guidance\":\"Review\"}})')",
+            "Check a script snippet without saving it.",
+        ),
+        Call::CreateTextSnippet => (
+            "(\"Review\", \"Review this change\", alias=\"review\")",
+            "Save a text snippet.",
+        ),
+        Call::CreateScriptSnippet => (
+            "('preamble(name=\"Review\", groups={\"default\":{\"guidance\":\"Review\"}})', alias=\"review\")",
+            "Save a script snippet.",
+        ),
+        Call::UpdateSnippet => (
+            "(\"review\", \"Review this change\", expected_revision=\"revision\")",
+            "Replace only the snippet content.",
+        ),
         Call::ListPreambles => (
             "(limit=50)",
-            "List prompts and scripts in {items, total, next_offset?}. Pass an alias or id, optionally followed by :group, in start_chat preambles. kind is prompt or script. is_default marks automatic use. Pass next_offset as offset while present.",
+            "List snippets in {items, total, next_offset?}. Pass an alias or id, optionally followed by :group, in start_chat preambles. kind is text or script. is_default marks automatic use. Pass next_offset as offset while present.",
         ),
         Call::RenameChat => ("('Example review')", "Rename this chat."),
         Call::ArchiveChat => ("('1700000000000001')", "Archive a verified chat."),
@@ -394,7 +416,7 @@ mod tests {
         if let Some((meaning, _)) = before {
             assert_eq!(
                 meaning.trim_end().ends_with("asks for approval first."),
-                grant == ScriptPermissionValue::Ask,
+                grant == ScriptPermissionValue::Ask && call != "get_snippet(",
                 "{call}"
             );
         }
@@ -435,6 +457,15 @@ mod tests {
     fn each_call_follows_only_its_own_rule() {
         let groups: [(&[Key], &[&str]); Key::ALL.len()] = [
             (&[Key::PreambleData], &[]),
+            (
+                &[Key::Snippets],
+                &[
+                    "get_snippet(",
+                    "create_text_snippet(",
+                    "create_script_snippet(",
+                    "update_snippet(",
+                ],
+            ),
             (
                 &[Key::RunChildChats],
                 &[
@@ -564,6 +595,7 @@ mod tests {
         let text = render(custom(&[]), &ScriptPermissions::default()).unwrap();
         for call in [
             "return chat_id()",
+            "return check_script(",
             "return list_child_chats(",
             "return watch_child_turns(",
             "return get_child_turn(",

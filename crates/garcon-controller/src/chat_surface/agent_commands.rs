@@ -63,7 +63,7 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
     pub scheduled: &'a Rc<ScheduledPrompts>,
     pub tickets: Rc<TicketRuntime>,
     pub providers: Rc<ApiProviderService>,
-    pub preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
+    pub preambles: Rc<garcon_stores::preambles::service::PreambleService>,
     pub script_approvals: Rc<crate::script_permissions::broker::ScriptApprovalBroker>,
     pub script_activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
     pub services: super::ScriptChatServices,

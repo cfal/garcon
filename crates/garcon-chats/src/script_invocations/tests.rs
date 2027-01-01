@@ -1380,7 +1380,7 @@ async fn failed_steps_use_only_verified_pinned_library_locations() {
             assert_eq!(error.line, Some(3));
             assert_eq!(
                 error.message,
-                "Python failed while running the script. Preamble team.py:3."
+                "Python failed while running the script. Snippet team.py:3."
             );
             for (_, result) in &results[1..] {
                 let error = result.error.as_ref().unwrap();
@@ -1729,7 +1729,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
         assert!(message.len() <= MAX_SCRIPT_DIAGNOSTIC_BYTES && !message.is_empty());
         assert_eq!(
             step_failure(code, Some("team"), Some(3), detail, 2, "team").message,
-            format!("{message} Preamble team.py:3."),
+            format!("{message} Snippet team.py:3."),
             "{name}"
         );
     }

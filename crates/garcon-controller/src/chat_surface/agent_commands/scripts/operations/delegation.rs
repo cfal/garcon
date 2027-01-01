@@ -379,7 +379,7 @@ impl Operations {
                 });
             }
             details.push(workspace::approval_preview(format!(
-                "Prompts and scripts: {}",
+                "Snippets: {}",
                 titles.join(", ")
             )));
         }
@@ -418,6 +418,7 @@ impl Operations {
                 )
             },
             presentation: ScriptApprovalPresentation {
+                snippet: None,
                 workflow: None,
                 summary: if independent {
                     "Start an independent chat"
@@ -801,6 +802,7 @@ impl Operations {
                 )
             },
             presentation: ScriptApprovalPresentation {
+                snippet: None,
                 workflow: None,
                 summary: summary.into(),
                 details: vec![target.summary()],

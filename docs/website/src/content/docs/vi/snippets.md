@@ -57,6 +57,7 @@ Garcon cung cấp các đoạn mẫu script sau, tắt theo mặc định:
 | `garcon-amp` | `amp` | Tham vấn Oracle, Finder, Librarian và Reporter trong các chat con riêng biệt. |
 | `garcon-manager` | `manager` | Dẫn dắt một nhóm các chat con bền vững. |
 | `garcon-workflow` | `workflow` | Viết, lưu và bắt đầu quy trình. |
+| `garcon-snippets` | `snippets` | Viết, kiểm tra và lưu đoạn mẫu. |
 
 Các mục tích hợp theo phiên bản đã cài đặt. Bí danh tích hợp chỉ xuất hiện khi chưa có mục nào khác sử dụng nó; nếu đã có, mục tích hợp không có bí danh và được tìm theo tiêu đề. Garcon không bao giờ đổi tên mục của người dùng để giải quyết xung đột.
 

@@ -337,6 +337,17 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 }),
             )
         }
+        ScriptCall::GetSnippet { .. } => workspace_answer(
+            |entry| ScriptCallResult::GetSnippet { entry },
+            json!({"kind":"text","id":"id","title":"Review","revision":"rev","alias":null,"content":"Notes","groups":{},"default_arguments":null,"error":null,"automatic":false,"built_in":false}),
+        ),
+        ScriptCall::CheckScript { source } => workspace_answer(
+            |check| ScriptCallResult::CheckScript { check },
+            json!({"ok":true,"bytes":source.len(),"name":"Review","groups":{}}),
+        ),
+        ScriptCall::CreateTextSnippet { .. } => workspace_answer(ScriptCallResult::CreateTextSnippet,json!({"id":"id","title":"Review","alias":null,"revision":"rev"})),
+        ScriptCall::CreateScriptSnippet { .. } => workspace_answer(ScriptCallResult::CreateScriptSnippet,json!({"id":"id","title":"Review","alias":null,"revision":"rev"})),
+        ScriptCall::UpdateSnippet { .. } => workspace_answer(ScriptCallResult::UpdateSnippet,json!({"id":"id","title":"Review","alias":null,"revision":"rev"})),
         ScriptCall::GetSavedWorkflow(r)=>workspace_answer(ScriptCallResult::GetSavedWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1,"source":"text"})),
         ScriptCall::CreateSavedWorkflow(_)=>workspace_answer(ScriptCallResult::CreateSavedWorkflow,json!({"workflow_id":"id","name":"Review","inputs":{},"revision":1})),
         ScriptCall::UpdateSavedWorkflow(r)=>workspace_answer(ScriptCallResult::UpdateSavedWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1})),
@@ -396,7 +407,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::ListPreambles(_) => workspace_answer(
             ScriptCallResult::ListPreambles,
-            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"kind":"prompt","is_default":true}],"total":1}),
+            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"kind":"text","is_default":true}],"total":1}),
         ),
         ScriptCall::ListSchedules(_) => workspace_answer(
             ScriptCallResult::ListSchedules,
@@ -571,7 +582,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
     .unwrap();
     let examples: Vec<_> = python_examples(&text).collect();
     let ordinary = || ScriptFunction::all().filter(|function| !function.preamble_only());
-    assert_eq!(ordinary().count(), 69);
+    assert_eq!(ordinary().count(), 74);
     assert_eq!(examples.len(), ordinary().count() + 2);
     for function in ordinary() {
         let prefix = format!("return {}(", function.qualified_name());
@@ -743,7 +754,7 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
         });
         let expected = ScriptStepReply::Done {
             result: if source.starts_with("return ") {
-                ScriptReturn::Value(serde_json::from_value(value).unwrap())
+                ScriptReturn::Value(garcon_contract::script::returned_value(value).unwrap())
             } else {
                 ScriptReturn::Silent
             },

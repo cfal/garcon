@@ -32,7 +32,12 @@ impl ScriptCall {
             Self::DeletePreambleData { id, key } => {
                 crate::script_library::valid_library_id(id) && super::valid_data_key(key)
             }
-            Self::ChatId
+            Self::GetSnippet { .. }
+            | Self::CheckScript { .. }
+            | Self::CreateTextSnippet { .. }
+            | Self::CreateScriptSnippet { .. }
+            | Self::UpdateSnippet { .. }
+            | Self::ChatId
             | Self::ArchiveChildChat(_)
             | Self::StopChat(_)
             | Self::StopChildChat(_)

@@ -18,7 +18,7 @@ stop_child_chat(chat_id)
 archive_child_chat(chat_id)
 delete_child_chat(chat_id)
 
-start_child_chat inherits this chat's project and permission mode by default and starts without prompts or scripts. Select them in preambles by alias or UUID, with :group for a named group. Take exact values from list_agents and list_models; agent_id or provider_id also requires model. Use ref to find an accepted launch in list_child_chats, not as an idempotency key. copy_history=True copies the committed transcript, not a native session or filesystem snapshot, and also needs fork_chat permission.
+start_child_chat inherits this chat's project and permission mode by default and starts without snippets. Select them in preambles by alias or UUID, with :group for a named group. Take exact values from list_agents and list_models; agent_id or provider_id also requires model. Use ref to find an accepted launch in list_child_chats, not as an idempotency key. copy_history=True copies the committed transcript, not a native session or filesystem snapshot, and also needs fork_chat permission.
 
 Use script_permissions="read-only", "off" or a dictionary of rules.
 

@@ -42,7 +42,7 @@ fn write_failure(
                 index,
                 function,
                 "PREAMBLE_DATA_UNKNOWN",
-                "Check the preamble data before retrying the write.",
+                "Check the snippet data before retrying the write.",
             ),
         );
     }
@@ -52,7 +52,7 @@ fn write_failure(
             index,
             function,
             "PREAMBLE_DATA_WRITE_FAILED",
-            "Could not write the preamble data.",
+            "Could not write the snippet data.",
         ),
     };
     (ScriptEffectStatus::Rejected, failure)
@@ -75,12 +75,12 @@ fn current_title(
         .libraries
         .as_ref()
         .and_then(|libraries| libraries.iter().find(|library| library.id == id))
-        .ok_or("The preamble is no longer selected.")?;
+        .ok_or("The snippet is no longer selected.")?;
     scope
         .preambles
         .data_access(library)?
         .map(|access| access.title)
-        .ok_or_else(|| "The preamble no longer uses stored data.".into())
+        .ok_or_else(|| "The snippet no longer uses stored data.".into())
 }
 
 impl Operations {
@@ -97,7 +97,7 @@ impl Operations {
                 request.index,
                 function,
                 "PREAMBLE_DATA_REFUSED",
-                "This preamble cannot change that key.",
+                "This snippet cannot change that key.",
             )
         };
         let snapshot = request.preamble.ok_or_else(refuse)?;
@@ -117,7 +117,7 @@ impl Operations {
                 request.index,
                 function,
                 "PREAMBLE_DATA_UNAVAILABLE",
-                &format!("Cannot read data for preamble {title:?}. Check it in Settings."),
+                &format!("Cannot read data for snippet {title:?}. Check it in Snippets."),
             )
         })?;
         if current.get(key) != expected {
@@ -125,7 +125,7 @@ impl Operations {
                 request.index,
                 function,
                 "PREAMBLE_DATA_CHANGED",
-                &format!("Preamble key {key:?} changed."),
+                &format!("Snippet key {key:?} changed."),
             ));
         }
         let operation = ScriptOperation {
@@ -136,6 +136,7 @@ impl Operations {
                 .map_err(|_| refuse())?,
             session_scope_digest: None,
             presentation: ScriptApprovalPresentation {
+                snippet: None,
                 workflow: None,
                 summary: format!("Change data for {title} across all chats"),
                 details: vec![
@@ -158,7 +159,7 @@ impl Operations {
                 request.index,
                 function,
                 "PREAMBLE_DATA_CHANGED",
-                "The preamble was renamed. Check completed effects before retrying.",
+                "The snippet was renamed. Check completed effects before retrying.",
             ));
         }
         let change = DataChange::Write {

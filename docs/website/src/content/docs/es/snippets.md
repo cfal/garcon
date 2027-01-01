@@ -57,6 +57,7 @@ Garcon incluye estos fragmentos de script, desactivados de forma predeterminada:
 | `garcon-amp` | `amp` | Consultar a Oracle, Finder, Librarian y Reporter en chats secundarios separados. |
 | `garcon-manager` | `manager` | Dirigir un equipo de chats secundarios persistentes. |
 | `garcon-workflow` | `workflow` | Escribir, guardar e iniciar flujos de trabajo. |
+| `garcon-snippets` | `snippets` | Escribir, comprobar y guardar fragmentos. |
 
 Las entradas integradas siguen la versión instalada. Un alias integrado solo aparece si otra entrada no lo usa ya; en ese caso, la entrada no tiene alias y se encuentra por su título. Garcon nunca renombra una entrada del usuario para resolver un conflicto.
 

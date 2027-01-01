@@ -57,8 +57,8 @@ fn restricted_start_error(mut error: Box<dyn Error>, names: &[String]) -> Box<dy
         && domain.code == super::ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID
     {
         domain.message = match names {
-            [name] => format!("Prompt or script {name} can't be used."),
-            _ => "The selected prompts or scripts can't be used.".into(),
+            [name] => format!("Snippet {name} can't be used."),
+            _ => "The selected snippets can't be used.".into(),
         };
     }
     error
@@ -159,7 +159,7 @@ mod tests {
             false,
         );
         let error = restricted_start_error(Box::new(error), &["review".into()]);
-        assert_eq!(error.to_string(), "Prompt or script review can't be used.");
+        assert_eq!(error.to_string(), "Snippet review can't be used.");
     }
 
     fn body() -> serde_json::Value {

@@ -448,7 +448,7 @@ fn rejects_recursive_expression_shapes_before_ast_construction() {
         let source = format!("def unused(): return {expression}\n{FILE}");
         assert_eq!(
             parse_library(&source).unwrap_err(),
-            "Line 1: Preamble statement too complex"
+            "Line 1: Snippet statement too complex"
         );
     }
     assert_eq!(
@@ -508,7 +508,7 @@ fn byte_limits_accept_the_exact_maximum_and_refuse_one_more_byte() -> Result<(),
     parse_library(&exact_file)?;
     assert_eq!(
         parse_library(&format!("{exact_file} ")).unwrap_err(),
-        "Preamble exceeds 256 KiB"
+        "Snippet exceeds 256 KiB"
     );
 
     let request = |total: usize| ScriptStepRequest {
@@ -543,7 +543,7 @@ fn byte_limits_accept_the_exact_maximum_and_refuse_one_more_byte() -> Result<(),
         request((512 << 10) + 1).validate(),
         Err((
             ScriptErrorCode::InvalidArgument,
-            "Invalid script preamble selection."
+            "Invalid script snippet selection."
         ))
     );
     Ok(())

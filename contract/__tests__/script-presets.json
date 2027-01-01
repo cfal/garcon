@@ -13,6 +13,7 @@
     "reply_parent": "deny",
     "schedules": "deny",
     "workflows": "deny",
+    "snippets": "deny",
     "read_tickets": "allow",
     "write_tickets": "deny",
     "preamble_data": "deny"
@@ -31,6 +32,7 @@
     "reply_parent": "allow",
     "schedules": "ask",
     "workflows": "ask",
+    "snippets": "ask",
     "read_tickets": "allow",
     "write_tickets": "ask",
     "preamble_data": "ask"
@@ -49,6 +51,7 @@
     "reply_parent": "allow",
     "schedules": "allow",
     "workflows": "allow",
+    "snippets": "allow",
     "read_tickets": "allow",
     "write_tickets": "allow",
     "preamble_data": "allow"

@@ -814,7 +814,7 @@ describe('garcon-cli', () => {
       missing.splice(-1, 0, '--preamble', 'reviw');
       const refused = await runCli(missing);
       expect(refused).toMatchObject({ exitCode: 2, stdout: '' });
-      expect(refused.stderr).toContain('No prompt or script is called "reviw". Nothing was started.');
+      expect(refused.stderr).toContain('No snippet is called "reviw". Nothing was started.');
       for (const references of [['puck', puckId], ['amp:reviewer']]) {
         const impossible = startArguments(fixture, 'never launched');
         impossible.splice(-1, 0, ...references.flatMap(reference => ['--preamble', reference]));

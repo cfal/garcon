@@ -110,6 +110,36 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
 }
 
 remote_fault_test! {
+async fn nullable_snippet_fields_survive_replay_before_an_update() {
+    in_both_directions(async |fixture| {
+        let instance = fixture.client.get_info(None).await.unwrap().instance_id;
+        let mut script = request("return update_snippet('review', 'new', expected_revision=get_snippet('review')['revision'])");
+        let reply = fixture.client.step_script(&instance, script.clone(), None).await.unwrap();
+        let ScriptStepReply::Need { index: 0, call, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(call, ScriptCall::GetSnippet { reference: "review".into() });
+        script.answers.push(ScriptAnswer {
+            index: 0,
+            call_digest: call.digest().unwrap(),
+            outcome: ScriptOutcome::Success(serde_json::from_value(json!({
+                "kind":"get_snippet","entry":{
+                    "kind":"script","id":"id","title":"Review","revision":"before","alias":"review",
+                    "content":"source","groups":{},"default_arguments":null,"error":null,
+                    "automatic":true,"built_in":false
+                }
+            })).unwrap()),
+        });
+        let reply = fixture.client.step_script(&instance, script, None).await.unwrap();
+        let ScriptStepReply::Need { index: 1, call, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(call, ScriptCall::UpdateSnippet {
+            reference: "review".into(),
+            content: "new".into(),
+            expected_revision: "before".into(),
+        });
+    }).await;
+}
+}
+
+remote_fault_test! {
 async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip() {
     in_both_directions(async |fixture| {
         let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;

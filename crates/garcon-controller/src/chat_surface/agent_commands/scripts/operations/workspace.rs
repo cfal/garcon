@@ -565,6 +565,7 @@ impl Operations {
             exact_digest,
             session_scope_digest,
             presentation: ScriptApprovalPresentation {
+                snippet: None,
                 workflow: None,
                 summary: summary.into(),
                 details,

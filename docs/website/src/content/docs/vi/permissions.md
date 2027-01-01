@@ -48,6 +48,8 @@ Chọn **Mẫu có sẵn** để điền toàn bộ quy tắc. Sửa một quy t
 
 Mỗi quy tắc là **Cho phép**, **Hỏi** hoặc **Từ chối**. **Cho phép** thường chạy ngay lập tức. Việc thay đổi dữ liệu script vẫn cần được phê duyệt trừ khi tác nhân tự chạy công cụ của mình ở chế độ Bỏ qua kiểm tra quyền. Cuộc trò chuyện Direct API (trực tiếp qua API) luôn cần phê duyệt cho những thay đổi này. **Hỏi** tạm dừng để chờ quyết định của bạn trong cuộc trò chuyện. **Từ chối** là quyết định cuối cùng.
 
+Quy tắc `snippets` kiểm soát việc tác nhân đọc và lưu đoạn mẫu. Chế độ Chỉ đọc từ chối cả hai thao tác. Tiêu chuẩn cho phép đọc và yêu cầu phê duyệt trước mỗi lần lưu. Đặc quyền lưu ngay lập tức. Trước khi phê duyệt, hãy kiểm tra những cuộc trò chuyện và lịch nào đang dùng đoạn mẫu này. Garcon không giữ lại phiên bản cũ.
+
 `run_chats` kiểm soát việc bắt đầu, tiếp tục và dừng bất kỳ cuộc trò chuyện nào trong phạm vi. Chỉ đọc từ chối quyền này, Tiêu chuẩn hỏi và Đặc quyền cho phép. Các lệnh gọi liên quan đến cuộc trò chuyện con kiểm tra `run_child_chats` riêng. Việc theo dõi hoặc đọc một lượt bằng `watch_turns` hoặc `get_turn` yêu cầu `read_chats` ngay cả với cuộc trò chuyện con trực tiếp.
 
 Mục **Script được làm việc ở đâu?** giới hạn phạm vi áp dụng các quy tắc theo máy.

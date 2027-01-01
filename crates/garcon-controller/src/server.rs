@@ -542,6 +542,7 @@ async fn bind_controller(
         chats,
         &stores,
         &features,
+        routes.preambles.clone(),
         prepared_tickets,
         &mut resources.tickets,
     )

@@ -139,6 +139,11 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
         f(&self.0.state.borrow())
     }
 
+    pub(crate) fn draft(&self) -> Result<P::State> {
+        self.0.persistence.check()?;
+        Ok((*self.0.readable()?).clone())
+    }
+
     pub(crate) async fn acquire_revision(
         &self,
         expected_revision: u64,
@@ -214,11 +219,15 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
 }
 
 impl<P: CatalogPolicy> Inner<P> {
-    fn check_readable(&self, expected_revision: u64) -> Result<Rc<P::State>> {
+    fn readable(&self) -> Result<Rc<P::State>> {
         if self.unknown_durability.get() {
             return Err(P::unknown_durability_error());
         }
-        let current = self.state.borrow().clone();
+        Ok(self.state.borrow().clone())
+    }
+
+    fn check_readable(&self, expected_revision: u64) -> Result<Rc<P::State>> {
+        let current = self.readable()?;
         if P::revision(&current) != expected_revision {
             return Err(P::revision_conflict_error(&current));
         }

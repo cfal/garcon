@@ -216,7 +216,7 @@ describe('ExecutorsDialog', () => {
 		const scriptSection = script.closest('section')!;
 		expect(
 			screen.getByText(
-				'Ask requires someone to answer. Deny blocks the operation. Allow skips approval for snippet changes only when the agent runs tools in Bypass Permissions.',
+				'Ask requires someone to answer. Deny blocks the operation. Allow saves snippets without approval. For changes to stored script data, Allow skips approval only when the agent runs tools in Bypass Permissions.',
 			),
 		).toBeTruthy();
 		expect(screen.queryByLabelText('Get chat ID')).toBeNull();

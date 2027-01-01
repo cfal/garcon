@@ -57,6 +57,7 @@ Garcon ships these script snippets, switched off by default:
 | `garcon-amp` | `amp` | Consult Oracle, Finder, Librarian, and Reporter in separate child chats. |
 | `garcon-manager` | `manager` | Lead a team of persistent child chats. |
 | `garcon-workflow` | `workflow` | Write, save, and start workflows. |
+| `garcon-snippets` | `snippets` | Write, check and save snippets. |
 
 Built-in entries follow the installed version. A shipped alias appears only if another entry does not already use it; otherwise the entry has no alias and is found by title. Garcon never renames a user entry to resolve a conflict.
 

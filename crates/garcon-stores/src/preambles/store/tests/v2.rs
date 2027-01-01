@@ -263,8 +263,8 @@ async fn persists_unique_snippet_aliases_and_removes_an_alias_on_update() {
 async fn rejects_persisted_duplicate_malformed_or_overlapping_tombstones() {
     let catalog = Catalog::new();
     for (active, retired, message) in [
-        (vec![], vec![A, A], "invalid retired preamble ID"),
-        (vec![], vec![A, "not-a-uuid"], "invalid retired preamble ID"),
+        (vec![], vec![A, A], "invalid retired snippet ID"),
+        (vec![], vec![A, "not-a-uuid"], "invalid retired snippet ID"),
         (vec![preamble(A)], vec![A], "both active and retired"),
     ] {
         let bytes = catalog

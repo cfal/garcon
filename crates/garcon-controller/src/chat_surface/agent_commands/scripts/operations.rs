@@ -45,6 +45,7 @@ use workspace::schedules::Change as ScheduleChange;
 
 #[derive(Clone)]
 pub(super) struct Operations {
+    pub preambles: Rc<garcon_stores::preambles::service::PreambleService>,
     pub workflows: std::cell::OnceCell<std::rc::Weak<crate::workflows::WorkflowRunService>>,
     pub feeds: Rc<garcon_chats::chat_transient_feed::ChatTransientFeedStore>,
     pub usage: Rc<ScriptUsage>,
@@ -78,6 +79,7 @@ mod archive_child;
 mod delegation;
 mod messaging;
 mod preamble_data;
+mod snippets;
 mod watches;
 mod workflows;
 mod workspace;
@@ -381,6 +383,11 @@ impl Operations {
             | ScriptCall::StopChildWorkflow { .. }
             | ScriptCall::ListChildChats { .. }
             | ScriptCall::SearchTranscripts(_)
+            | ScriptCall::GetSnippet { .. }
+            | ScriptCall::CheckScript { .. }
+            | ScriptCall::CreateTextSnippet { .. }
+            | ScriptCall::CreateScriptSnippet { .. }
+            | ScriptCall::UpdateSnippet { .. }
             | ScriptCall::ListPreambles(_)
             | ScriptCall::TicketRead { .. }
             | ScriptCall::TicketWrite { .. }
@@ -472,6 +479,11 @@ impl Operations {
                 ScriptCall::ChatStatus(input) => self.chat_status(&request, input).await,
                 ScriptCall::ListAgents(input) => self.list_agents(&request, input).await,
                 ScriptCall::ListModels(input) => self.list_models(&request, input).await,
+                ScriptCall::GetSnippet { .. }
+                | ScriptCall::CheckScript { .. }
+                | ScriptCall::CreateTextSnippet { .. }
+                | ScriptCall::CreateScriptSnippet { .. }
+                | ScriptCall::UpdateSnippet { .. } => self.snippet(&request).await,
                 ScriptCall::ListPreambles(input) => self.list_preambles(&request, input).await,
                 ScriptCall::RenameChat(input) => self.rename_chat(&request, input).await,
                 ScriptCall::ArchiveChat(input) => self.archive_chat(&request, input).await,
@@ -910,6 +922,7 @@ fn message_operation(
         exact_digest,
         session_scope_digest: Some(digest(&("send_message", exact_digest))?),
         presentation: ScriptApprovalPresentation {
+            snippet: None,
             workflow: None,
             summary: "Send a message to the listed chats".into(),
             details: targets

@@ -24,15 +24,15 @@ use garcon_stores::preambles::{
     service::PreambleService,
 };
 
-pub(super) fn catalog_routes(
+pub(super) fn preamble_service(
     store: &Rc<PreambleStore>,
     chats: &StartedChatSurface,
     clock: Rc<dyn Clock>,
-) -> Result<RouteMap<Route>, Box<dyn Error>> {
+) -> Rc<PreambleService> {
     let inspect = Rc::new(CatalogProjectInspector(chats.executors().clone()));
-    let preambles = Rc::new(PreambleService {
+    Rc::new(PreambleService {
         store: store.clone(),
-        inspect_project: inspect.clone(),
+        inspect_project: inspect,
         retain: chats.retain_executor_references().clone(),
         clock,
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
@@ -52,7 +52,14 @@ pub(super) fn catalog_routes(
                 }
             }
         }),
-    });
+    })
+}
+
+pub(super) fn catalog_routes(
+    preambles: &Rc<PreambleService>,
+    chats: &StartedChatSurface,
+) -> Result<RouteMap<Route>, Box<dyn Error>> {
+    let store = &preambles.store;
     Ok(compose_routes([
         &create_commands_routes(
             chats.registry(),
@@ -60,7 +67,7 @@ pub(super) fn catalog_routes(
             chats.agent_registry().clone(),
         ),
         &create_preamble_routes(store),
-        &create_preamble_mutation_routes(&preambles, {
+        &create_preamble_mutation_routes(preambles, {
             let registry = chats.registry();
             move |id| {
                 registry
@@ -68,7 +75,11 @@ pub(super) fn catalog_routes(
                     .map(|chat| (chat.project_path, chat.executor_id))
             }
         }),
-        &create_chat_preamble_routes(&chats.preamble_selection, store.clone(), inspect),
+        &create_chat_preamble_routes(
+            &chats.preamble_selection,
+            store.clone(),
+            preambles.inspect_project.clone(),
+        ),
     ])?)
 }
 

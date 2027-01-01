@@ -1,6 +1,6 @@
 export const SCRIPT_PERMISSION_KEYS = [
 	'run_child_chats', 'archive_child_chat', 'delete_child_chat', 'run_chats', 'read_chats', 'send_message', 'manage_chats',
-	'archive_chat', 'fork_chat', 'answer_requests', 'reply_parent', 'schedules', 'workflows', 'read_tickets', 'write_tickets', 'preamble_data',
+	'archive_chat', 'fork_chat', 'answer_requests', 'reply_parent', 'schedules', 'workflows', 'snippets', 'read_tickets', 'write_tickets', 'preamble_data',
 ] as const;
 
 export type ScriptPermissionKey = (typeof SCRIPT_PERMISSION_KEYS)[number];
@@ -88,7 +88,22 @@ export interface WorkflowApproval {
     }[];
     source: string | null;
 }
+export interface SnippetApproval {
+	kind: 'text' | 'script';
+	title: string;
+	alias: string | null;
+	source: string;
+	previousSource: string | null;
+	defaultArguments?: string | null;
+	automatic: 'off' | 'all-projects' | 'selected-projects';
+	filtered: boolean;
+	chats: number;
+	schedules: number;
+	removedGroups: string[];
+}
+
 export interface ScriptApprovalPresentation {
+	snippet?: SnippetApproval;
     workflow?: WorkflowApproval;
 	summary: string;
 	details: string[];
@@ -176,7 +191,7 @@ export function scriptPreset(preset: ScriptPreset): ScriptRules {
 	}
 	if (preset === 'standard') {
 		for (const key of ['run_child_chats', 'delete_child_chat', 'run_chats', 'manage_chats', 'archive_chat', 'fork_chat',
-			'schedules', 'workflows', 'write_tickets', 'preamble_data'] as const) rules[key] = 'ask';
+			'schedules', 'workflows', 'snippets', 'write_tickets', 'preamble_data'] as const) rules[key] = 'ask';
 	}
 	if (preset === 'privileged') {
 		for (const key of SCRIPT_PERMISSION_KEYS) rules[key] = 'allow';

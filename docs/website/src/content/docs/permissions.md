@@ -48,6 +48,8 @@ Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. M
 
 Each rule is **Allow**, **Ask** or **Deny**. **Allow** normally runs at once. Changing script data still requires approval unless the agent runs its own tools in Bypass Permissions. Direct API chats always need approval for these changes. **Ask** pauses for your decision in the chat. **Deny** is final.
 
+The `snippets` rule controls whether an agent can read and save snippets. Read-only denies both. Standard allows reads and asks before every save. Privileged saves immediately. Before approving, check which chats and schedules use the snippet. Garcon does not keep the old version.
+
 `run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Watching or reading a turn with `watch_turns` or `get_turn` requires `read_chats` even for a direct child.
 
 **Where can Script work** limits which machines the rules reach.

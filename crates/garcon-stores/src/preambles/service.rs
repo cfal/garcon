@@ -169,7 +169,7 @@ impl PreambleService {
             .await
     }
 
-    async fn mutate(
+    pub(super) async fn mutate(
         &self,
         reason: PreamblesInvalidationReason,
         work: impl Future<Output = Result<()>>,
@@ -189,7 +189,7 @@ impl PreambleService {
                 (self.on_invalidated)(reason);
                 Err(PreambleDomainError::new(
                     PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
-                    "The preambles catalog was saved, but its durability could not be confirmed. Restart the server before further catalog changes.",
+                    "The snippet library was saved, but its durability could not be confirmed. Restart the server before further catalog changes.",
                     503,
                 ).into())
             }
@@ -280,7 +280,7 @@ fn same_rule(a: &PreambleProjectPathRule, b: &PreambleProjectPathRule) -> bool {
 fn validation_error() -> PreambleDomainError {
     PreambleDomainError::new(
         PreambleErrorCode::VALIDATION_FAILED,
-        "Preamble is invalid",
+        "Snippet is invalid",
         400,
     )
 }

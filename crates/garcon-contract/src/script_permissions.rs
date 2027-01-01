@@ -37,13 +37,14 @@ pub enum ScriptPermissionKey {
     ReplyParent,
     Schedules,
     Workflows,
+    Snippets,
     ReadTickets,
     WriteTickets,
     PreambleData,
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
@@ -57,6 +58,7 @@ impl ScriptPermissionKey {
         Self::ReplyParent,
         Self::Schedules,
         Self::Workflows,
+        Self::Snippets,
         Self::ReadTickets,
         Self::WriteTickets,
         Self::PreambleData,
@@ -80,6 +82,7 @@ impl ScriptPermissionKey {
             | Self::ForkChat
             | Self::Schedules
             | Self::Workflows
+            | Self::Snippets
             | Self::PreambleData
             | Self::WriteTickets => ScriptPermissionValue::Ask,
             Self::ArchiveChildChat
@@ -566,9 +569,43 @@ pub struct WorkflowApproval {
     pub source: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SnippetKind {
+    Text,
+    Script,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SnippetAutomatic {
+    Off,
+    AllProjects,
+    SelectedProjects,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetApproval {
+    pub kind: SnippetKind,
+    pub title: String,
+    pub alias: Option<String>,
+    pub source: String,
+    pub previous_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_arguments: Option<String>,
+    pub automatic: SnippetAutomatic,
+    pub filtered: bool,
+    pub chats: usize,
+    pub schedules: usize,
+    pub removed_groups: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptApprovalPresentation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<Box<SnippetApproval>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<WorkflowApproval>,
     pub summary: String,

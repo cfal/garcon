@@ -236,6 +236,77 @@ impl TranscriptSearchAdoption for EmptyWorkspace {
     }
 }
 
+#[test]
+fn get_snippet_disclosure_ends_when_the_rule_changes() {
+    let rule = Rc::new(Cell::new(ScriptPermissionValue::Ask));
+    let (origin, approvals) = workspace_policy(rule.clone(), ScriptPermissionKey::Snippets);
+    let entry = serde_json::from_value(serde_json::json!({
+        "id":"11111111-1111-4111-8111-111111111111", "kind":"text", "title":"Notes",
+        "alias":null, "revision":"a".repeat(64), "content":"Private", "default_arguments":null,
+        "groups":{}, "automatic":false, "built_in":false, "error":null
+    }))
+    .unwrap();
+    let outcome = super::super::snippets::read(
+        0,
+        ScriptCallResult::GetSnippet { entry },
+        &approvals,
+        &origin,
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert!(outcome.answer.is_ok());
+    let disclose = outcome.disclosure.unwrap();
+    assert!(disclose());
+    rule.set(ScriptPermissionValue::Deny);
+    assert!(!disclose());
+}
+
+#[test]
+fn snippet_answers_count_their_envelope_towards_the_limit() {
+    let allow = Rc::new(Cell::new(ScriptPermissionValue::Allow));
+    let (origin, approvals) = workspace_policy(allow, ScriptPermissionKey::Snippets);
+    use garcon_contract::script::{SCRIPT_MAX_VALUE_BYTES, ScriptOutcome};
+    let read = |answer| {
+        super::super::snippets::read(0, answer, &approvals, &origin, &CancellationToken::new())
+    };
+    let get = |n| {
+        serde_json::from_value(serde_json::json!({"kind":"get_snippet", "entry":{
+        "id":"11111111-1111-4111-8111-111111111111", "kind":"text", "title":"Notes",
+        "alias":null, "revision":"a".repeat(64), "content":"x".repeat(n), "default_arguments":null,
+        "groups":{}, "automatic":false, "built_in":false, "error":null
+    }})).unwrap()
+    };
+    let check = |n| {
+        serde_json::from_value(serde_json::json!({"kind":"check_script", "check":{
+            "ok":true, "bytes":1, "name":"Test", "groups":{"default":["x".repeat(n)]}
+        }}))
+        .unwrap()
+    };
+    let space = |answer| {
+        SCRIPT_MAX_VALUE_BYTES
+            - serde_json::to_vec(&ScriptOutcome::Success(answer))
+                .unwrap()
+                .len()
+    };
+    let limit = space(get(0));
+    assert!(read(get(limit)).is_ok());
+    assert_eq!(read(get(limit + 1)).err().unwrap().code, "SNIPPET_REFUSED");
+    let limit = space(check(0));
+    assert!(matches!(
+        read(check(limit)).unwrap().answer,
+        Ok(ScriptCallResult::CheckScript {
+            check: garcon_contract::script::ScriptCheck::Valid { .. }
+        })
+    ));
+    let checked = read(check(limit + 1));
+    assert!(matches!(
+        checked.unwrap().answer,
+        Ok(ScriptCallResult::CheckScript {
+            check: garcon_contract::script::ScriptCheck::Invalid { ok: false, .. }
+        })
+    ));
+}
+
 async fn workspace_authority(
     rule: Rc<Cell<ScriptPermissionValue>>,
     key: ScriptPermissionKey,
@@ -245,13 +316,10 @@ async fn workspace_authority(
     workspace_authority_with_details(rule, key, request, signal, Vec::new()).await
 }
 
-pub(super) async fn workspace_authority_with_details(
+fn workspace_policy(
     rule: Rc<Cell<ScriptPermissionValue>>,
     key: ScriptPermissionKey,
-    request: &impl serde::Serialize,
-    signal: &CancellationToken,
-    details: Vec<String>,
-) -> Result<Authorized, ScriptPolicyError> {
+) -> (ScriptOrigin, Rc<ScriptApprovalBroker>) {
     let origin = ScriptOrigin {
         chat_id: ChatId::parse_str(SOURCE).unwrap(),
         transcript_view_id: "source-view".into(),
@@ -281,6 +349,17 @@ pub(super) async fn workspace_authority_with_details(
         Rc::new(ManualClock::new(300_000)),
         garcon_chats::script_activities::ScriptActivityStore::no_notify(),
     ));
+    (origin, approvals)
+}
+
+pub(super) async fn workspace_authority_with_details(
+    rule: Rc<Cell<ScriptPermissionValue>>,
+    key: ScriptPermissionKey,
+    request: &impl serde::Serialize,
+    signal: &CancellationToken,
+    details: Vec<String>,
+) -> Result<Authorized, ScriptPolicyError> {
+    let (origin, approvals) = workspace_policy(rule, key);
     let operation = ScriptOperation {
         request_ordinal: 1,
         call_index: 0,
@@ -288,6 +367,7 @@ pub(super) async fn workspace_authority_with_details(
         exact_digest: digest(request).unwrap(),
         session_scope_digest: None,
         presentation: ScriptApprovalPresentation {
+            snippet: None,
             workflow: None,
             summary: "Read synthetic workspace data".into(),
             details,

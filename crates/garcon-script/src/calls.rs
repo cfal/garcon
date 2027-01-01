@@ -177,6 +177,14 @@ pub(crate) fn parse_call(
         Function::AddRow => ScriptCall::AddRow(options(fields)?),
         Function::AddChatRow => ScriptCall::AddChatRow(options(fields)?),
         Function::ListModels => ScriptCall::ListModels(options(fields)?),
+        Function::GetSnippet
+        | Function::CheckScript
+        | Function::CreateTextSnippet
+        | Function::CreateScriptSnippet
+        | Function::UpdateSnippet => {
+            fields.insert("kind".into(), json!(function));
+            options(fields)?
+        }
         Function::ListPreambles => ScriptCall::ListPreambles(options(fields)?),
         Function::RenameChat => ScriptCall::RenameChat(options(fields)?),
         Function::SetChatTags => ScriptCall::SetChatTags(options(fields)?),
