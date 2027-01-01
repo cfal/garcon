@@ -5,7 +5,10 @@ import { openChat, transcript } from './chat.js';
 import { journey, reviewPause } from './journey.js';
 
 interface ScriptedProvider extends ChromiumFixtureOptions {
-  model: { assertSettled(): void };
+  model: {
+    assertSettled(): void;
+    requests(): readonly { lastUserText: string; userTexts: readonly string[]; body: Record<string, unknown> }[];
+  };
   dispose(): void | Promise<void>;
 }
 
@@ -57,6 +60,16 @@ export function providerJourney(
       await transcript(fixture, chatId, [command, question], [intro, answer]);
     });
   }, async run => {
-    await runScriptedProvider(await setup(intro, answer), run);
+    const environment = await setup(intro, answer);
+    await runScriptedProvider(environment, async options => {
+      await run(options);
+      const requests = environment.model.requests();
+      expect(requests).toHaveLength(2);
+      expect(requests[0].lastUserText).toContain(command);
+      const followUp = requests[1];
+      expect(followUp.lastUserText).toContain(question);
+      expect(followUp.userTexts.slice(0, -1).join('\n')).toContain(command);
+      expect(JSON.stringify(followUp.body.messages ?? followUp.body.input)).toContain(intro);
+    });
   });
 }

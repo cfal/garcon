@@ -39,9 +39,12 @@ journey('public-share', async (fixture, show) => {
   await page.getByPlaceholder('Reply...', { exact: true }).fill(draft);
   await show(async () => {
     await page.getByRole('button', { name: 'Chat actions', exact: true }).last().describe('Chat actions').click();
-    const shared = page.waitForResponse('**/api/v1/chats/share');
-    await page.getByRole('menuitem', { name: 'Share', exact: true }).describe('Share').click();
-    const { shareUrl }: ShareChatResponse = await (await shared).json();
+    const [shared] = await Promise.all([
+      page.waitForResponse('**/api/v1/chats/share'),
+      page.getByRole('menuitem', { name: 'Share', exact: true }).describe('Share').click(),
+    ]);
+    expect(shared.ok()).toBe(true);
+    const { shareUrl }: ShareChatResponse = await shared.json();
     await expect(page.getByRole('button', { name: 'Copy Link' })).toBeVisible();
     await reviewPause(1200);
     const url = fixture.integration.garcon.baseUrl + shareUrl;
@@ -55,12 +58,21 @@ journey('public-share', async (fixture, show) => {
     const body = await snapshot.text();
     expect(body).not.toContain(privateAnswer);
     expect(body).toContain('Answer withheld');
-    await page.goto(url);
-    await expect(page.getByText('Review the project notes.', { exact: true }).last()).toBeVisible();
-    await expect(page.getByText('echo:Review the project notes.', { exact: true }).last()).toBeVisible();
-    await expect(page.getByPlaceholder('Reply...', { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/echo Ready/).first()).toBeVisible();
-    expect(await page.content()).not.toContain(privateAnswer);
-    expect(await page.content()).not.toContain(draft);
+    const checkShare = async (viewer: typeof page) => {
+      await viewer.goto(url);
+      await expect(viewer.getByText('Review the project notes.', { exact: true }).last()).toBeVisible();
+      await expect(viewer.getByText('echo:Review the project notes.', { exact: true }).last()).toBeVisible();
+      await expect(viewer.getByPlaceholder('Reply...', { exact: true })).toHaveCount(0);
+      await expect(viewer.getByText(/echo Ready/).first()).toBeVisible();
+      expect(await viewer.content()).not.toContain(privateAnswer);
+      expect(await viewer.content()).not.toContain(draft);
+    };
+    const anonymous = await fixture.browser.newContext();
+    try {
+      await checkShare(await anonymous.newPage());
+    } finally {
+      await anonymous.close();
+    }
+    await checkShare(page);
   });
 });

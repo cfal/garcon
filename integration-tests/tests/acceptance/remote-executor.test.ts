@@ -23,7 +23,7 @@ journey('remote-executor', async (fixture, show) => {
     const endpoint = '/api/v1/executors/' + client.executorId;
     await client.patch(endpoint, { enabled: false });
     await expect(surface.getByRole('status').filter({ hasText: 'Files unavailable' })).toBeVisible();
-    await source.press('Control+a');
+    await source.press('ControlOrMeta+a');
     await page.keyboard.insertText('Release notes ready for review');
     const save = surface.getByRole('button', { name: 'Save', exact: true });
     await expect(save).toBeDisabled();
@@ -31,7 +31,7 @@ journey('remote-executor', async (fixture, show) => {
     expect(await readFile(path, 'utf8')).toBe('Draft notes');
     await client.patch(endpoint, { enabled: true });
     await expect(save).toBeEnabled();
-    await source.press('Control+s');
+    await source.press('ControlOrMeta+s');
     await expect.poll(() => readFile(path, 'utf8')).toBe('Release notes ready for review');
     expect(await readFile(local, 'utf8')).toBe('Local copy');
   });

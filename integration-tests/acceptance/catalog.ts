@@ -226,7 +226,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
   {
     id: 'settings',
     title: 'Remember a preference',
-    expectation: 'Change the send shortcut and reopen Settings after a reload to verify it stuck.',
+    expectation: 'Enable transcript search and Shift+Enter to send. Both should survive a reload.',
     viewport: DESKTOP,
     paths: [
       'crates/garcon-http/src/routes/telegram.rs',
@@ -269,7 +269,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
   {
     id: 'search',
     title: 'Find a conversation',
-    expectation: 'Search for a phrase from a message and jump to its transcript.',
+    expectation: 'Search for observatory and jump to the older matching message.',
     viewport: DESKTOP,
     paths: [
       'web/src/lib/components/sidebar/search/**',
@@ -330,7 +330,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
   {
     id: 'new-chat-model',
     title: 'Choose a model',
-    expectation: 'Start a new chat with the selected provider and model and verify the response.',
+    expectation: 'Choose Release Writer instead of the default model and verify that it answers.',
     viewport: DESKTOP,
     paths: [
       ...rustModule('http', 'routes/cli_updates'),
@@ -363,7 +363,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
   {
     id: 'prompts-scripts',
     title: 'Use a library prompt',
-    expectation: 'Enable the workflow script by default, then create and send a reusable prompt.',
+    expectation: 'Start a chat with the default workflow guide and send a reusable prompt.',
     viewport: DESKTOP,
     paths: [
       'contract/{preamble,script-permission,chat-preamble}*.ts',
@@ -434,7 +434,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
   {
     id: 'public-share',
     title: 'Review a public chat',
-    expectation: 'Open a public snapshot and verify that private content stays out.',
+    expectation: 'Open the shared chat without signing in. Private answers and drafts should stay out.',
     viewport: DESKTOP,
     paths: [
       'contract/share-types*.ts',

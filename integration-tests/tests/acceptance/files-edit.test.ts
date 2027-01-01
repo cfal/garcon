@@ -21,9 +21,9 @@ journey('files-edit', async (fixture, show) => {
   await show(async () => {
     await entry('notes.txt').click();
     await expect(source).toHaveText('Draft notes');
-    await source.press('Control+a');
+    await source.press('ControlOrMeta+a');
     await page.keyboard.insertText('Release notes ready for review');
-    await source.press('Control+s');
+    await source.press('ControlOrMeta+s');
     await expect.poll(() => readFile(path, 'utf8')).toBe('Release notes ready for review');
     await page.getByRole('tab', { name: 'Files', exact: true }).describe('Files').click();
     await fixture.withExpectedConsoleErrors(['Failed to load resource: the server responded with a status of 400 (Bad Request)'], async () => {
@@ -31,7 +31,7 @@ journey('files-edit', async (fixture, show) => {
       await expect(surface.getByText(/not valid UTF-8/).first()).toBeVisible();
     });
     await expect(surface.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-    await page.keyboard.press('Control+s');
+    await page.keyboard.press('ControlOrMeta+s');
     expect(await readFile(invalid)).toEqual(bytes);
   });
 });

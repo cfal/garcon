@@ -8,11 +8,11 @@ journey('chat-switching', async (fixture, show) => {
   const { page, integration: { client, fakeProviders } } = fixture;
   const prompt = 'Plan the garden.';
   const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
+  const plan = 'Plan the kitchen.';
+  const kitchenReply = fakeProviders.openAi.holdNext({ lastUserText: plan });
   try {
     const a = await seed(fixture, prompt);
     await held.received;
-    const plan = 'Plan the kitchen.';
-    const kitchenReply = fakeProviders.openAi.holdNext({ lastUserText: plan });
     const b = await seed(fixture, plan);
     await kitchenReply.received;
     kitchenReply.releaseText(['Lighting', 'Flooring', 'Storage', 'Paint', 'Fixtures', 'Appliances', 'Windows', 'Shelving']
@@ -81,6 +81,7 @@ journey('chat-switching', async (fixture, show) => {
       await check(b.chatId, kitchen);
     });
   } finally {
+    kitchenReply.releaseEcho();
     held.releaseEcho();
   }
 });

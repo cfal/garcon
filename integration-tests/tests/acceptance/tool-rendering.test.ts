@@ -28,7 +28,18 @@ journey('tool-rendering', async (fixture, show) => {
     const group = page.locator('[data-chat-tool-group-count="3"]');
     await expect(group).toBeInViewport();
     if (await group.getAttribute('aria-expanded') === 'false') await group.describe('Show tool activity').click();
-    await expect(page.locator('[data-chat-row-id]').getByText('status.txt', { exact: true }).first()).toBeInViewport();
+    const rows = page.locator('[data-chat-row-id]');
+    const command = rows.getByText('echo Draft > status.txt');
+    await expect(command).toBeVisible();
+    await expect(command).toBeInViewport();
+    for (const label of ['Read', 'Edit']) {
+      const row = rows.filter({ has: page.getByText(label, { exact: true }) });
+      for (const text of [label, 'status.txt']) {
+        const item = row.getByText(text, { exact: true });
+        await expect(item).toBeVisible();
+        await expect(item).toBeInViewport();
+      }
+    }
     await reviewPause(1600);
   });
 }, async run => {

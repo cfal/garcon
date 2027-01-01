@@ -38,9 +38,12 @@ journey('workflows', async ({ page, integration }, show) => {
     ]);
     expect(response.ok()).toBe(true);
     await expect(preview).toBeVisible();
-    const started = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/v1/workflows/runs'));
-    await launch.locator('[data-workflow-start]').describe('Start workflow').click();
-    const { run }: WorkflowRunResponse = await (await started).json();
+    const [started] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/v1/workflows/runs')),
+      launch.locator('[data-workflow-start]').describe('Start workflow').click(),
+    ]);
+    expect(started.ok()).toBe(true);
+    const { run }: WorkflowRunResponse = await started.json();
     const detail = await waitForRunDetail(integration, run.runId, value => value.run.status !== 'running');
     expect(detail.run.status).toBe('completed');
     expect(detail.result).toBe('Release checklist ready');

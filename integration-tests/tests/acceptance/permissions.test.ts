@@ -17,8 +17,17 @@ journey('permissions', async (fixture, show) => {
   await integration.client.waitForTransientPermission(chatId, () => true);
   await openChat(fixture, chatId);
   await show(async () => {
-    await page.getByRole('button', { name: 'Allow once', exact: true }).describe('Allow draft').click();
-    await page.getByRole('button', { name: 'Deny', exact: true }).describe('Deny publishing').click();
+    const decide = async (command: string, choice: string) => {
+      const action = page.getByRole('button', { name: choice, exact: true });
+      const pending = page.locator('[data-chat-row-id]').filter({ has: action });
+      await pending.getByText('View tool input').describe('Review command').click();
+      const card = pending.filter({ hasText: command });
+      await expect(card.getByText(command, { exact: false })).toBeVisible();
+      await card.getByRole('button', { name: choice, exact: true }).describe(choice).click();
+      await expect(card).toHaveCount(0);
+    };
+    await decide('touch draft.txt', 'Allow once');
+    await decide('touch published.txt', 'Deny');
     await page.getByRole('radio', { name: /Review/ }).describe('Review').check();
     await page.getByRole('button', { name: 'Submit answer', exact: true }).describe('Submit answer').click();
     await integration.client.waitForTurnTerminal(chatId, turn.turnId);

@@ -8,9 +8,14 @@ journey('chat-send', async (fixture, show) => {
   const prompts = ['Plan a day at the coast.'];
   const replies = ['Start with a walk along the shore.'];
   const first = fakeProviders.openAi.holdNext({ lastUserText: prompts[0] });
-  const { chatId, turnId } = await seed(fixture, prompts[0]);
-  await first.received;
-  first.releaseText(replies[0]);
+  const started = seed(fixture, prompts[0]);
+  try {
+    await Promise.all([started, first.received]);
+    first.releaseText(replies[0]);
+  } finally {
+    first.releaseEcho();
+  }
+  const { chatId, turnId } = await started;
   await client.waitForTurnTerminal(chatId, turnId);
   const composer = await openChat(fixture, chatId);
   const send = page.getByRole('button', { name: 'Send message', exact: true }).describe('Send');
