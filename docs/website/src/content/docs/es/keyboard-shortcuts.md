@@ -49,4 +49,4 @@ Selecciona una acción en Atajos de teclado y graba la combinación de teclas de
 
 Las preferencias pertenecen a este navegador. Otro navegador u otro dispositivo puede usar atajos distintos. La búsqueda de Configuración puede ayudar a localizar los controles de interfaz y de teclado sin cambiar los agentes ni la configuración de ejecución del servidor.
 
-**Copiar** y **Pegar** empiezan sin asignar. Cmd+C, Cmd+V, Ctrl+C y Ctrl+V siguen funcionando sea cual sea la asignación. Copiar copia la selección actual, también en el terminal. Pegar necesita la app de iPad o una página servida por HTTPS; cuando no hay ninguna de las dos, Configuración lo indica.
+**Copiar** y **Pegar** empiezan sin asignar. Cmd+C, Cmd+V, Ctrl+C y Ctrl+V siguen funcionando sea cual sea la asignación. Copiar copia la selección actual, también en el terminal. Pegar necesita la app de iPad o una página servida por HTTPS; cuando no hay ninguna de las dos, Configuración lo indica. Un editor de archivos en modo Vim se reserva Ctrl+C y Ctrl+V.

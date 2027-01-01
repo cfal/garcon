@@ -49,4 +49,4 @@ Select an action in Shortcuts and record the desired key combination. Bindings r
 
 Preferences belong to this browser. Another browser or device can use different shortcuts. Settings search can help locate interface and keyboard controls without changing the server's agents or execution configuration.
 
-**Copy** and **Paste** start unassigned. Cmd+C, Cmd+V, Ctrl+C and Ctrl+V keep working whatever you assign. Copy copies the current selection, including in the terminal. Paste needs the iPad app or a page served over HTTPS; where neither is available, Settings says so.
+**Copy** and **Paste** start unassigned. Cmd+C, Cmd+V, Ctrl+C and Ctrl+V keep working whatever you assign. Copy copies the current selection, including in the terminal. Paste needs the iPad app or a page served over HTTPS; where neither is available, Settings says so. A file editor in Vim mode keeps Ctrl+C and Ctrl+V for itself.
