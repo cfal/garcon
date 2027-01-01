@@ -204,6 +204,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
+      - name: Turn off file indexing
+        run: sudo mdutil -a -i off
       - run: brew install xcodegen
       - run: bun install --frozen-lockfile
       - run: bun run ios:generate
@@ -273,6 +275,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
+      - name: Turn off file indexing
+        run: sudo mdutil -a -i off
       - run: brew install xcodegen
       - run: bun install --frozen-lockfile
       - run: bun run ios:generate
