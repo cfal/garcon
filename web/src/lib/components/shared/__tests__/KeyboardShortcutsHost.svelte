@@ -19,6 +19,7 @@
 	import type { FocusOwner } from '$lib/workspace/surface-types.js';
 	import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 	import type { Attachment } from 'svelte/attachments';
+	import type { Snippet } from 'svelte';
 	import {
 		managedWorkspaceScrollRegion,
 		type WorkspaceHalfPageDirection,
@@ -61,9 +62,11 @@
 		globalShortcuts?: GlobalShortcutOverrides;
 		clipboard?: ClipboardShortcutPorts;
 		chatId?: string;
+		children?: Snippet;
 	}
 
 	let {
+		children,
 		authSuspended = false,
 		appShell,
 		navigation,
@@ -302,3 +305,5 @@
 		{/if}
 	</div>
 {/if}
+
+{@render children?.()}
