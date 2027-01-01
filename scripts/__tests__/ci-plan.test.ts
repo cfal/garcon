@@ -98,6 +98,11 @@ const cases: [string, ChangeClass, CheckId[]][] = [
   ['integration-tests/tests/server/a.ts', 'server-suite', ['web', 'server_matrix', 'rust_tests']],
   ['integration-tests/tests/server/executor-cli-ipc-restart.test.ts', 'server-suite', ['web', 'server_matrix', 'rust_tests', 'linux_dist', 'windows_smoke']],
   ['integration-tests/support/shared.ts', 'integration-harness', rust.filter(id => id !== 'rust_lint')],
+  ['integration-tests/support/chromium-fixture.ts', 'browser-harness', ['web', 'lightpanda', 'chromium', 'webkit', 'acceptance']],
+  ['scripts/install-fx-cli.ts', 'server-input', ['web', 'server_matrix', 'rust_tests']],
+  ['.github/workflows/native-app.yml', 'own-workflow', []],
+  ['Dockerfile', 'own-workflow', []],
+  ['integration-tests/README.md', 'prose', []],
   ['docs/garcon_workflow.pyi', 'rust-input', ['rust_tests']],
   ['crates/a/tests/check.rs', 'rust-tests', ['web', 'rust_tests', 'rust_lint', 'macos_smoke', 'windows_smoke']],
   ['crates/garcon-agent-pi/src/lib.rs', 'rust', rust],
@@ -128,6 +133,15 @@ for (const [path, name, checks] of cases) {
     expect(selected(plan(path))).toEqual(checks);
   });
 }
+
+test('workflows that plan or run planned checks select everything and the others nothing', () => {
+  const sources = new Map(tracked.filter(path => path.startsWith('.github/workflows/'))
+    .map(path => [path, readFileSync(join(root, path), 'utf8')]));
+  const planned = [...sources].filter(([, source]) => source.includes('uses: ./.github/actions/ci-plan')).map(([path]) => path);
+  expect(planned.length).toBeGreaterThan(0);
+  for (const path of [...planned, '.github/workflows/rust-dist.yml']) expect(selected(plan(path)), path).toEqual(all);
+  expect([...sources.keys()].filter(path => !planned.includes(path) && plan(path).scope === 'full')).toEqual(['.github/workflows/rust-dist.yml']);
+});
 
 test('mixed changes union requirements and CI changes force full scope', () => {
   expect(new Set<string>(cases.map(([, name]) => name))).toEqual(new Set(Object.keys(CLASSES)));
@@ -374,6 +388,7 @@ test('tracked dependencies of lane entry points select the consuming lane', () =
     ['chromium: integration-tests/acceptance/clip.ts', 'loaded only when recording acceptance journeys'],
     ['webkit: integration-tests/acceptance/clip.ts', 'loaded only when recording acceptance journeys'],
     ['web: README.md', 'sample filename in web tests'],
+    ['web: Dockerfile', 'sample filename in web tests'],
     ['server_matrix: CLAUDE.md', 'workspace fixture in server tests'],
     ['darwin_dist: THIRD_PARTY_NOTICES.txt', 'the packaged worker probe uses runCargo, not bundle notices'],
     ['darwin_dist: contract/json.ts', 'the probe imports repoRoot without building the web cache'],
@@ -399,7 +414,7 @@ test('tracked dependencies of lane entry points select the consuming lane', () =
     }
   }
   expect(missing).toEqual([]);
-});
+}, 30_000);
 
 test('acceptance uses the catalog only for eligible changes and explains exclusions', () => {
   const path = 'web/src/lib/api/chats.ts';

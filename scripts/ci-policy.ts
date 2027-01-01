@@ -26,6 +26,7 @@ export const CLASSES = {
   'prose': { checks: [], reason: 'documentation that no gated check reads' },
   'site': { checks: [], reason: 'documentation site, checked by its own workflow' },
   'native': { checks: [], reason: 'native shell, built by its own workflow' },
+  'own-workflow': { checks: [], reason: 'covered by a workflow outside this plan' },
   'bombadil': { checks: [], reason: 'Bombadil exploration, run nightly' },
   'script-tests': { checks: [], reason: 'script unit tests, run with the server tests' },
   'web': { checks: ['web', 'lightpanda', 'chromium', 'webkit', 'acceptance', 'search_scale'], reason: 'shipped web app' },
@@ -48,6 +49,10 @@ export const CLASSES = {
   'server-suite': {
     checks: ['server_matrix', 'rust_tests'],
     reason: 'server integration suite',
+  },
+  'browser-harness': {
+    checks: ['lightpanda', 'chromium', 'webkit', 'acceptance'],
+    reason: 'helpers used only by browser tests',
   },
   'integration-harness': {
     checks: [
@@ -73,7 +78,22 @@ export const CLASSES = {
 
 export type ChangeClass = keyof typeof CLASSES;
 
+const workflowsOutsidePlan = [
+  'bombadil', 'code-health', 'docker-publish', 'docs', 'native-app', 'native-clips', 'rerun-unassigned-jobs', 'rust-coverage',
+  'rust-property-exploration', 'search-endurance', 'server-tests', 'storage-decision-gate', 'web-coverage',
+];
+
+const browserHelpers = [
+  'accepted-response-loss', 'browser-errors', 'chat-list-fixture', 'chromium-fixture', 'chromium-workspace', 'color-contrast',
+  'composer-actions', 'dialog-resize', 'e2e-fixture', 'executor-ui', 'fixture-setup', 'library-prompt', 'lightpanda-preambles',
+  'lightpanda-virtual-scroll', 'lightpanda-workspace-geometry', 'local-settings-seed', 'local-terminal-fonts', 'preamble-dialog',
+  'spa-driver', 'terminal-appearance', 'transcript-cache-seed', 'typography', 'viewport-fit', 'web-browser-bundle',
+  'web-build-gate', 'workflow-browser', 'workflow-browser-scenarios', 'workspace-titlebar-scenarios', 'workspace-window-add-action',
+];
+
 export const PATH_RULES: readonly PathRule[] = [
+  { glob: `.github/workflows/{${workflowsOutsidePlan.join(',')}}.yml`, class: 'own-workflow' },
+  { glob: '.github/pull_request_template.md', class: 'prose' },
   { glob: '.github/**', class: 'ci' },
   { glob: 'scripts/ci-*.ts', class: 'ci' },
 
@@ -89,9 +109,11 @@ export const PATH_RULES: readonly PathRule[] = [
 
   { glob: '{package.json,bun.lock,bunfig.toml,Cargo.toml,Cargo.lock,rust-toolchain.toml,clippy.toml,deny.toml}', class: 'packaging' },
   { glob: '{.cargo,patches}/**', class: 'packaging' },
-  { glob: '{LICENSE,.gitattributes,.gitignore,.dockerignore,Dockerfile,install.sh}', class: 'packaging' },
-  { glob: 'docker-compose*.yml', class: 'packaging' },
+  { glob: '{LICENSE,.gitattributes,.gitignore,install.sh}', class: 'packaging' },
+  { glob: '{.dockerignore,Dockerfile,docker-compose*.yml}', class: 'own-workflow' },
   { glob: 'native/package.json', class: 'packaging' },
+  { glob: 'scripts/install-{antigravity,fx}-cli.ts', class: 'server-input' },
+  { glob: 'scripts/install-playwright-browser.sh', class: 'browser-harness' },
   { glob: 'scripts/{build,smoke,release,install}-*', class: 'packaging' },
 
   { glob: 'parity/**', class: 'rust' },
@@ -105,6 +127,7 @@ export const PATH_RULES: readonly PathRule[] = [
   { glob: 'web/src/test/**', class: 'web-tests' },
   { glob: 'web/**', class: 'web' },
 
+  { glob: 'integration-tests/**/*.md', class: 'prose' },
   { glob: 'integration-tests/tests/chromium/**', class: 'chromium-tests' },
   { glob: 'integration-tests/tests/webkit/**', class: 'webkit-tests' },
   { glob: 'integration-tests/tests/e2e/**', class: 'lightpanda-tests' },
@@ -115,6 +138,8 @@ export const PATH_RULES: readonly PathRule[] = [
   { glob: 'integration-tests/tests/search-gate/**', class: 'search-suite' },
   { glob: 'integration-tests/tests/live/**', class: 'live-suite' },
   { glob: 'integration-tests/tests/windows/**', class: 'windows-suite' },
+  { glob: `integration-tests/support/{${browserHelpers.join(',')}}.ts`, class: 'browser-harness' },
+  { glob: 'integration-tests/fixtures/{canvas-provider,chat-feed-app-switch}/**', class: 'browser-harness' },
   { glob: 'integration-tests/**', class: 'integration-harness' },
 
   { glob: 'scripts/__tests__/**', class: 'script-tests' },
@@ -142,6 +167,7 @@ export const ADDING_RULES: readonly PathRule[] = [
   { glob: 'integration-tests/tests/server/{support-contract,claude-scripted-interrupt}.test.ts', class: 'distribution' },
   { glob: 'crates/{garcon-cli,garcon-eval-client}/tests/**', class: 'distribution' },
   { glob: 'native/{scripts/distribution.js,src-tauri/Cargo.lock,src-tauri/tauri.conf.json}', class: 'distribution' },
+  { glob: 'scripts/install-{antigravity,fx}-cli.ts', class: 'rust-input' },
   { glob: 'web/src/lib/workflows/simulation/workflow-presets.ts', class: 'server-input' },
   { glob: 'crates/garcon-http/tests/cases/json-boundary/**', class: 'server-input' },
   { glob: 'crates/garcon-runtime/tests/fixtures/fake-gh.js', class: 'gh-fixture' },

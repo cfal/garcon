@@ -17,11 +17,12 @@ The planner compares the tested merge commit with its first parent. Both parents
 
 | Change | What it adds |
 | --- | --- |
-| Prose | No extra checks unless a build or test reads it. The website and native app have separate workflows. |
+| Prose | No extra checks unless a build or test reads it. |
+| Website, native app, Docker files and workflows that run no planned check | No extra checks. They have workflows of their own. |
 | Web app | Web checks, all three browser lanes, UI acceptance and search at scale. The search gate loads the web search store and test app modules. Unit tests usually need only web checks. |
 | Rust source or shared contract | Server matrix, search, live providers, browser and web checks, acceptance, Rust tests and lint, Linux distribution and platform smoke tests. macOS paths or markers in either revision add Darwin distribution. |
-| Tests and fixtures | Owning suites and their consumers. Knip also reads Rust, integration, script and native sources. Shared integration helpers can affect every browser, server and platform lane. |
-| Packaging, workflows, planner or unclassified paths | Every check. Uncertainty cannot authorize a skip. |
+| Tests and fixtures | Owning suites and their consumers. Knip also reads Rust, integration, script and native sources. Helpers that only browser tests use select the browser lanes. Other integration helpers can affect every browser, server and platform lane. |
+| Packaging, other workflows, planner or unclassified paths | Every check. Uncertainty cannot authorize a skip. |
 
 Server tests and change guards always run on PRs. Only an explicit `false` allows a gated job to skip. A selected job checks that planning and its prerequisite builds succeeded. A failed plan fails the required checks. A cancelled run cannot satisfy the ruleset. Web tests and Rust lint plan inside their jobs. The build summary verifies selected builds succeeded and excluded builds skipped.
 
