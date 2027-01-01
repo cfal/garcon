@@ -945,6 +945,7 @@ describe('ConversationFeedVirtualController', () => {
 		publishDocumentVisibility('hidden');
 		await exposure.replaceSurface();
 		expect(exposure.controller.isReady()).toBe(false);
+		expect(exposure.controller.viewportPosition()).toBeNull();
 		publishDocumentVisibility('visible');
 		await settleController();
 
@@ -1015,6 +1016,24 @@ describe('ConversationFeedVirtualController', () => {
 		expect(exposure.controller.snapshot.positions.itemAt(1_999)?.size).toBe(80);
 	});
 
+	it('keeps a full measurement reset made while hidden', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const { exposure } = await renderController();
+		ResizeObserverHarness.emit(exposure.viewport()!, 400, 200);
+		await settleController();
+		exposure.controller.scrollToEnd();
+		await settleController();
+		expect(exposure.controller.snapshot.positions.itemAt(11)?.size).toBe(40);
+
+		publishDocumentVisibility('hidden');
+		await exposure.resetMeasurements();
+		publishDocumentVisibility('visible');
+		await settleController();
+
+		expect(exposure.controller.snapshot.positions.itemAt(11)?.size).toBe(40);
+	});
+
 	it.each(['requested while the app is hidden', 'in flight when the app hides'])('completes a target scroll %s', async timing => {
 		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
 		ios.mockReturnValue(true);
@@ -1054,8 +1073,32 @@ describe('ConversationFeedVirtualController', () => {
 		expect(exposure.controller.isReady()).toBe(true);
 		await exposure.replaceSurface();
 		expect(exposure.controller.isReady()).toBe(true);
+		const { exposure: hiddenExposure } = await renderController();
 		publishDocumentVisibility('visible');
 		expect(exposure.controller.isReady()).toBe(true);
+		expect(hiddenExposure.controller.isReady()).toBe(true);
+	});
+
+	it('removes its document visibility listener on unmount', async () => {
+		using ios = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports');
+		ios.mockReturnValue(true);
+		const addListener = vi.spyOn(document, 'addEventListener');
+		const removeListener = vi.spyOn(document, 'removeEventListener');
+		try {
+			const { unmount } = await renderController();
+			const visibilityListener = addListener.mock.calls.find(([type]) => type === 'visibilitychange')?.[1];
+			expect(visibilityListener).toBeTypeOf('function');
+			unmount();
+			expect(
+				removeListener.mock.calls.some(
+					([type, listener]) => type === 'visibilitychange' && listener === visibilityListener,
+				),
+			).toBe(true);
+		} finally {
+			cleanup();
+			addListener.mockRestore();
+			removeListener.mockRestore();
+		}
 	});
 
 	it.each([true, false])('wakes measurement once when a hidden surface becomes ready (pinned %s)', async initialPinned => {
