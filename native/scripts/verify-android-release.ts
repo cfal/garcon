@@ -173,6 +173,12 @@ export function verifySingleManifest(names: string[], format: 'apk' | 'aab' = 'a
   check(manifests.length === 1 && manifests[0] === expected, 'Expected exactly one AndroidManifest.xml');
 }
 
+export function verifyPayload(names: string[], format: 'apk' | 'aab' = 'apk') {
+  const required = format === 'aab' ? ['base/dex/classes.dex', 'base/assets/bridge.js']
+    : ['classes.dex', 'assets/bridge.js'];
+  check(required.every(name => names.includes(name)), 'Missing Android code or bridge script');
+}
+
 function verifyPackage(apk: string, options: Options, exec: Run) {
   const dump = (type: string, ...args: string[]) => exec([buildTool('aapt2'), 'dump', type, apk, ...args]).toString();
   const badging = dump('badging');
@@ -203,6 +209,7 @@ function verifyAab(aab: string, options: Options, exec: Run) {
   const entries = exec(['unzip', '-Z1', aab]).toString().split(/\r?\n/);
   verifyNoNativeCode(entries, 'aab');
   verifySingleManifest(entries, 'aab');
+  verifyPayload(entries, 'aab');
 }
 
 export function verifyAndroidRelease(options: Options & { apk: string; aab: string }, exec: Run = run) {
@@ -211,6 +218,7 @@ export function verifyAndroidRelease(options: Options & { apk: string; aab: stri
   const entries = exec(['unzip', '-Z1', options.apk]).toString().split(/\r?\n/);
   verifyNoNativeCode(entries);
   verifySingleManifest(entries);
+  verifyPayload(entries);
   verifyAab(options.aab, options, exec);
 }
 
