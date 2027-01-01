@@ -20,7 +20,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
   let phase = 'Seed';
   let visits = 0;
   let screenshots = 0;
-  const restored = new Set();
+  const restored = [];
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     idleTimeout: 0,
@@ -44,7 +44,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       const headers = new Headers({ 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
       if (phase === 'Seed') headers.set('Set-Cookie', 'upgrade=preserved; Path=/mount/; Max-Age=86400; HttpOnly');
       else if (!request.headers.get('cookie')?.includes('upgrade=preserved')) return new Response('Lost cookie', { status: 403 });
-      if (phase === 'Restored') restored.add(route);
+      if (phase === 'Restored') restored.push(route);
       return new Response(`<meta name="viewport" content="width=device-width"><body style="background:rgb(${routeColors[route].join(',')})">
         <script>
           if ('${phase}' === 'Seed') localStorage.setItem('upgrade', 'preserved');
@@ -96,8 +96,11 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
       }
       if (step === 'Upgraded') {
-        if (hasScenes && family === 'iPad') assert.ok(restored.has('two'));
-        else assert.deepEqual([...restored], ['one']);
+        if (hasScenes && family === 'iPad') {
+          assert.equal(restored.filter(route => route === 'two').length, 1, 'The restored page must load exactly once');
+        } else {
+          assert.deepEqual(restored, ['one'], 'The restored page must load exactly once');
+        }
       }
     }
   } finally {

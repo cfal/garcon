@@ -78,6 +78,14 @@ final class UpgradeTests: LauncherTestCase {
     }
 
     @MainActor
+    private func expectRestoredPage(_ label: String) {
+        let timedOut = app.staticTexts["The server did not respond in time."]
+        _ = poll(20, interval: 0.5) { timedOut.exists || pollMatch(button(label)) != nil }
+        if timedOut.exists { savedServer() }
+        expectPage(label)
+    }
+
+    @MainActor
     func testUpgraded() {
         continueAfterFailure = false
         app.launch()
@@ -86,7 +94,7 @@ final class UpgradeTests: LauncherTestCase {
         }
         let route = hasScenes && isIPad ? "two" : "one"
         let pageLabel = "Restored \(route)"
-        expectPage(pageLabel)
+        expectRestoredPage(pageLabel)
         checkScreen(route)
         hittable(button(pageLabel), pageLabel, timeout: 20).tap()
         XCTAssertTrue(row("Synthetic").firstMatch.waitForExistence(timeout: 20))
