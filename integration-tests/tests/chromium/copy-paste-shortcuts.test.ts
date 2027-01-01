@@ -20,11 +20,12 @@ async function openShortcutSettings(page: Page): Promise<Locator> {
   return settings;
 }
 
-async function assignShortcut(settings: Locator, command: string, chord: string): Promise<void> {
+async function assignShortcut(page: Page, settings: Locator, command: string, chord: string): Promise<void> {
   const group = settings.getByRole('group', { name: command, exact: true });
   const change = group.getByRole('button', { name: `Change shortcut for ${command}`, exact: true });
   await change.click();
-  await change.press(chord);
+  await browserExpect.poll(() => change.evaluate((element) => element === document.activeElement)).toBe(true);
+  await page.keyboard.press(chord);
   await browserExpect(group).toContainText('Custom');
 }
 
@@ -53,8 +54,8 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
       await browserExpect(settings.getByRole('group', { name: command, exact: true }))
         .toHaveText(new RegExp(`^\\s*${command}\\s*Unassigned\\s*Remove\\s*Reset\\s*$`));
     }
-    await assignShortcut(settings, 'Copy', 'Alt+C');
-    await assignShortcut(settings, 'Paste', 'Alt+V');
+    await assignShortcut(page, settings, 'Copy', 'Alt+C');
+    await assignShortcut(page, settings, 'Paste', 'Alt+V');
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
     await page.evaluate(() => {
       const scope = globalThis as PageScope;
@@ -94,7 +95,7 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
     expect(await clipboardEvents()).toEqual({ copy: 1, paste: 1 });
 
     const reopened = await openShortcutSettings(page);
-    await assignShortcut(reopened, 'Copy', 'Control+C');
+    await assignShortcut(page, reopened, 'Copy', 'Control+C');
     await reopened.getByRole('button', { name: 'Close', exact: true }).click();
     await page.evaluate(() => { (globalThis as PageScope).__garconSystemCopies = []; });
     expect(await selectMessage()).toBe(copied);

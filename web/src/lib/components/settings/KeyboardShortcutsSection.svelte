@@ -87,7 +87,8 @@
 		return CONFIGURABLE_SHORTCUTS.find((entry) => entry.id === id)?.label() ?? id;
 	}
 
-	function startRecording(id: GlobalShortcutId): void {
+	function startRecording(id: GlobalShortcutId, button: HTMLElement): void {
+		button.focus();
 		recordingId = id;
 		feedback = null;
 	}
@@ -202,7 +203,7 @@
 				size="sm"
 				class="h-auto min-h-8 max-w-full min-w-28 whitespace-normal font-mono"
 				disabled={unavailable !== null}
-				onclick={() => startRecording(entry.id)}
+				onclick={(event) => startRecording(entry.id, event.currentTarget)}
 				onkeydown={(event) => handleBindingKeydown(event, entry.id)}
 				onblur={() => stopRecording(entry.id)}
 				aria-label={m.settings_shortcut_change_aria({ command: entry.label() })}

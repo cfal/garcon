@@ -366,6 +366,21 @@ describe('KeyboardShortcutsSection', () => {
 		expect(storedShortcuts()).toEqual({});
 	});
 
+	it('focuses the recorder so that the next key press is recorded', async () => {
+		render(KeyboardShortcutsSectionTestHost);
+		const change = button(row('New chat'), 'Change shortcut for New chat');
+		expect(document.activeElement).not.toBe(change);
+
+		await fireEvent.click(change);
+
+		expect(document.activeElement).toBe(change);
+		await fireEvent.keyDown(document.activeElement!, { key: 'd', ctrlKey: true });
+		expect(storedShortcuts()).toEqual({
+			'new-chat': { key: 'd', ctrl: true },
+			'scroll-half-page-down': null,
+		});
+	});
+
 	it('does not offer Paste where the page cannot read the clipboard', () => {
 		stubPlatform('Linux x86_64');
 		stubClipboard();
