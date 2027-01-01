@@ -13,6 +13,7 @@ final class GarconWindow: UIWindow {
     override func sendEvent(_ event: UIEvent) {
         if let controller = rootViewController as? SceneController {
             if let presses = event as? UIPressesEvent {
+                controller.interactiveSession?.notePasteKeyPresses(presses.allPresses)
                 if consume(presses.allPresses, controller) { return }
             } else if event.type == .touches && consumeTouches(event, controller) {
                 return

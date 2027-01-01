@@ -91,6 +91,30 @@ test('iOS keyboard bridge deduplicates activation transitions and validates inpu
   expect(() => keyboard.setSteerShortcutActive('yes')).toThrow('Expected keyboard shortcut state');
 });
 
+test('iOS keyboard paste posts one message per call and carries no arguments or reply', () => {
+  const { window, destinations, messages, windowMessages, policies } = fixture({ platform: 'ios' });
+  const { keyboard } = window.__GARCON_NATIVE__;
+  expect(keyboard.paste()).toBeUndefined();
+  expect(keyboard.paste()).toBeUndefined();
+  expect(messages).toEqual(['environment', 'paste', 'paste']);
+  expect(Object.isFrozen(keyboard)).toBe(true);
+  expect(destinations).toEqual([]);
+  expect(windowMessages).toEqual([]);
+  expect(policies).toEqual([]);
+  for (const platform of ['desktop', 'android']) {
+    expect(fixture({ platform }).window.__GARCON_NATIVE__.keyboard).toBeUndefined();
+  }
+});
+
+test('iOS keyboard paste survives an app that has no keyboard handler', () => {
+  const { window, messages } = fixture({ platform: 'ios' });
+  delete window.webkit.messageHandlers.garconKeyboard;
+  expect(() => window.__GARCON_NATIVE__.keyboard.paste()).not.toThrow();
+  delete window.webkit;
+  expect(() => window.__GARCON_NATIVE__.keyboard.paste()).not.toThrow();
+  expect(messages).toEqual(['environment']);
+});
+
 test('navigation sentinels match desktop, Swift, Kotlin and bridge destinations', async () => {
   const swiftMessages = await Bun.file(new URL('../ios/Garcon/Session/BridgeMessage.swift', import.meta.url)).text();
   const swiftNavigation = await Bun.file(new URL('../ios/Garcon/Policy/NavigationPolicy.swift', import.meta.url)).text();

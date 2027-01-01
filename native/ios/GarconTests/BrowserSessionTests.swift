@@ -138,10 +138,11 @@ final class SessionFixture {
 
     private let clock = Clock()
 
-    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(120)) throws {
+    init(_ server: LoopbackServer, path: String = "", timeout: Duration = .seconds(120),
+         paste: @escaping @MainActor (WKWebView) -> Void = { $0.paste(nil) }) throws {
         let deployment = try Deployment.parse(server.base)
         let time = clock
-        session = try BrowserSession(deployment: deployment, timeout: timeout, clock: { time.time })
+        session = try BrowserSession(deployment: deployment, timeout: timeout, clock: { time.time }, paste: paste)
         let window = try keyWindow()
         session.webView.frame = window.bounds
         window.addSubview(session.webView)
@@ -163,6 +164,10 @@ final class SessionFixture {
     func terminate(at time: TimeInterval) {
         clock.time = time
         session.webViewWebContentProcessDidTerminate(session.webView)
+    }
+
+    func advanceClock(by seconds: TimeInterval) {
+        clock.time += seconds
     }
 
     func waitForDocument(_ count: Int = 1, file: StaticString = #filePath, line: UInt = #line) async throws {

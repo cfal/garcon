@@ -31,12 +31,14 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var deadline: Task<Void, Never>?
     private let timeout: Duration
     private let clock: () -> TimeInterval
+    private let paste: @MainActor (WKWebView) -> Void
     private let bridge: BridgeScript
     private var installedHardware: Bool
     private let keyboard = KeyboardMonitor()
     private var environment: KeyboardMonitor.Environment?
     private var observation: NSKeyValueObservation?
     private var popup: String?
+    private var pasteArmedAt: TimeInterval?
 
     var isLoading: Bool { load != nil }
     var canInteract: Bool { isLive && !isRetired && !isLoading && lastCommitted != nil && currentURL != nil }
@@ -59,10 +61,12 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     init(deployment: Deployment, timeout: Duration = .seconds(10),
-         clock: @escaping () -> TimeInterval = { MonotonicClock.seconds() }) throws {
+         clock: @escaping () -> TimeInterval = { MonotonicClock.seconds() },
+         paste: @escaping @MainActor (WKWebView) -> Void = { $0.paste(nil) }) throws {
         self.deployment = deployment
         self.timeout = timeout
         self.clock = clock
+        self.paste = paste
         let script = try BridgeScript()
         let hardware = KeyboardMonitor.hardware
         bridge = script
@@ -117,6 +121,7 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func resetInput() {
+        pasteArmedAt = nil
         webView.pointer.clearSuppression()
         (webView.window as? GarconWindow)?.resetInput()
     }
@@ -237,6 +242,8 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         case ("garconKeyboard", "on"), ("garconKeyboard", "off"):
             desiredSteer = payload == "on"
             onEvent?(self, .inputChanged)
+        case ("garconKeyboard", "paste"):
+            requestPaste()
         case ("garconAppearance", _):
             if let color = NavigationPolicy.parseBackgroundColor(payload) { applyBackground(color) }
         case ("garconPointerPolicy", _):
@@ -270,6 +277,32 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func steer() {
         guard steerActive else { return }
         dispatch("garcon-native-key", ["action": "steer-or-submit"])
+    }
+
+    static func pasteKey(_ code: UIKeyboardHIDUsage, modifiers: UIKeyModifierFlags) -> Bool {
+        let functionKey = (UIKeyboardHIDUsage.keyboardF1.rawValue...UIKeyboardHIDUsage.keyboardF12.rawValue)
+            .contains(code.rawValue)
+        let modifierKey = (UIKeyboardHIDUsage.keyboardLeftControl.rawValue...UIKeyboardHIDUsage.keyboardRightGUI.rawValue)
+            .contains(code.rawValue)
+        let chord = !modifiers.intersection([.control, .command, .alternate]).isEmpty
+        return functionKey || (chord && !modifierKey)
+    }
+
+    func notePasteKeyPresses(_ presses: Set<UIPress>) {
+        for press in presses where press.phase == .began {
+            if let key = press.key { notePasteKey(key.keyCode, modifiers: key.modifierFlags) }
+        }
+    }
+
+    func notePasteKey(_ code: UIKeyboardHIDUsage, modifiers: UIKeyModifierFlags) {
+        guard Self.pasteKey(code, modifiers: modifiers) else { return }
+        pasteArmedAt = clock()
+    }
+
+    func requestPaste() {
+        guard canInteract, let armedAt = pasteArmedAt, clock() - armedAt <= 1 else { return }
+        pasteArmedAt = nil
+        paste(webView)
     }
 
     func secondary(at point: CGPoint, flags: UIKeyModifierFlags) -> Bool {

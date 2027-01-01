@@ -1,0 +1,100 @@
+import UIKit
+import WebKit
+import XCTest
+@testable import Garcon
+
+private final class PasteProbe {
+    var pasted: [WKWebView] = []
+}
+
+final class PasteGateTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        try await TestSupport.warmUpWebKit()
+    }
+
+    @MainActor
+    private func liveSession() async throws -> (SessionFixture, PasteProbe) {
+        let server = try await loopbackServer()
+        let probe = PasteProbe()
+        let fixture = try SessionFixture(server, paste: { probe.pasted.append($0) })
+        addTeardownBlock { await MainActor.run { fixture.session.retire() } }
+        try await fixture.waitForDocument()
+        XCTAssertTrue(fixture.session.canInteract)
+        return (fixture, probe)
+    }
+
+    @MainActor
+    func testOnlyControlCommandOrOptionChordsAndFunctionKeysArmPaste() {
+        for flags: UIKeyModifierFlags in [[], .shift] {
+            XCTAssertFalse(BrowserSession.pasteKey(.keyboardV, modifiers: flags))
+        }
+        for flags: UIKeyModifierFlags in [.control, .alternate, .command, [.control, .shift]] {
+            XCTAssertTrue(BrowserSession.pasteKey(.keyboardV, modifiers: flags))
+        }
+        XCTAssertTrue(BrowserSession.pasteKey(.keyboardF1, modifiers: []))
+        XCTAssertTrue(BrowserSession.pasteKey(.keyboardF12, modifiers: [.shift]))
+        XCTAssertFalse(BrowserSession.pasteKey(.keyboardA, modifiers: []))
+        for code in [UIKeyboardHIDUsage.keyboardLeftControl, .keyboardLeftAlt, .keyboardLeftGUI,
+                     .keyboardRightControl, .keyboardRightAlt, .keyboardRightGUI] {
+            XCTAssertFalse(BrowserSession.pasteKey(code, modifiers: [.control, .alternate, .command]))
+        }
+    }
+
+    @MainActor
+    func testBridgePasteNeedsAQualifyingPressAndRunsOncePerPress() async throws {
+        let (fixture, probe) = try await liveSession()
+        let session = fixture.session
+        let request = "window.__GARCON_NATIVE__.keyboard.paste(); true"
+
+        session.requestPaste()
+        session.notePasteKey(.keyboardA, modifiers: [])
+        session.notePasteKey(.keyboardLeftAlt, modifiers: [.alternate])
+        session.requestPaste()
+        XCTAssertTrue(probe.pasted.isEmpty)
+
+        session.notePasteKey(.keyboardV, modifiers: [.alternate])
+        fixture.advanceClock(by: 0.9)
+        _ = try await session.webView.evaluateJavaScript(request)
+        try await eventually("First native paste") { probe.pasted.count == 1 }
+        XCTAssertTrue(probe.pasted.first === session.webView)
+        _ = try await session.webView.evaluateJavaScript(request)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(probe.pasted.count, 1)
+
+        session.notePasteKey(.keyboardF4, modifiers: [])
+        session.requestPaste()
+        XCTAssertEqual(probe.pasted.count, 2)
+    }
+
+    @MainActor
+    func testBridgePasteIsIgnoredOneSecondAfterThePress() async throws {
+        let (fixture, probe) = try await liveSession()
+        let session = fixture.session
+
+        session.notePasteKey(.keyboardV, modifiers: [.control])
+        fixture.advanceClock(by: 1.1)
+        session.requestPaste()
+        XCTAssertTrue(probe.pasted.isEmpty)
+
+        session.notePasteKey(.keyboardV, modifiers: [.control])
+        session.requestPaste()
+        XCTAssertEqual(probe.pasted.count, 1)
+    }
+
+    @MainActor
+    func testBridgePasteIsIgnoredWhileThePageIsNotLive() async throws {
+        let (fixture, probe) = try await liveSession()
+        let session = fixture.session
+
+        session.notePasteKey(.keyboardV, modifiers: [.control])
+        session.setLive(false)
+        session.notePasteKey(.keyboardV, modifiers: [.control])
+        session.requestPaste()
+        XCTAssertTrue(probe.pasted.isEmpty)
+
+        session.setLive(true)
+        session.requestPaste()
+        XCTAssertTrue(probe.pasted.isEmpty)
+    }
+}
