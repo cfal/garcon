@@ -1,8 +1,5 @@
 import { flushSync, tick } from 'svelte';
-import type {
-	SnippetInsertionHandler,
-	SnippetInsertionResult,
-} from '$lib/chat/composer/snippet-insertion.js';
+import type { SnippetInsertionHandler } from '$lib/chat/composer/snippet-insertion.js';
 import { searchPaletteItems, type PaletteItem } from '$lib/snippets/selectable-snippet.js';
 import { promptTemplate } from '$lib/snippets/local-snippet-expansion.js';
 import { expandTemplate, TemplateExpansionTooLongError } from '$shared/template-tokens';
@@ -11,15 +8,13 @@ import * as m from '$lib/paraglide/messages.js';
 
 interface ComposerSnippetPaletteStateOptions {
 	get items(): readonly PaletteItem[];
-	get interactionKey(): string;
 	readonly words?: string;
 	onOpenChange(open: boolean): void;
 	onInsert: SnippetInsertionHandler;
 	onAttach(item: PaletteItem): void;
 	onCancelled?: () => void;
 	onReturnFocus(): void;
-	onOpenLibrary(): void;
-	onEditItem(item: PaletteItem): void;
+	onOpenLibrary(id?: string): void;
 	onThisChat?: (() => void) | undefined;
 }
 
@@ -61,10 +56,6 @@ export class ComposerSnippetPaletteState {
 
 	get highlightedItem(): PaletteItem | null {
 		return this.#highlightedItem;
-	}
-
-	get argumentsDialogOpen(): boolean {
-		return this.argumentsItem !== null;
 	}
 
 	get argumentsPreview(): string {
@@ -145,11 +136,11 @@ export class ComposerSnippetPaletteState {
 		}
 		if (snippetTemplateUsesArguments(item.preamble.content)) {
 			this.argumentsItem = item;
-			this.argumentsDraft = words || item.defaultArguments;
+			this.argumentsDraft = words || (item.preamble.defaultArguments ?? '');
 			return;
 		}
 		this.#closeSuppressed();
-		queueMicrotask(() => void this.#settleInsertion(item, words));
+		queueMicrotask(() => void this.#options.onInsert(item, words));
 	}
 
 	closeArguments(): void {
@@ -158,10 +149,24 @@ export class ComposerSnippetPaletteState {
 		this.argumentsDraft = '';
 	}
 
-	submitArguments(argumentsText: string): void {
+	async submitArguments(argumentsText: string): Promise<void> {
 		const item = this.argumentsItem;
 		if (!item || this.argumentsSubmitting) return;
-		void this.#submitArgumentsFor(item, argumentsText);
+		const attempt = Symbol();
+		this.#submission = attempt;
+		try {
+			const result = await this.#options.onInsert(item, argumentsText);
+			if (attempt !== this.#submission) return;
+			if (result === 'failed') {
+				const fresh = this.#options.items.find((entry) => entry.key === item.key);
+				if (fresh) this.argumentsItem = fresh;
+				return;
+			}
+			this.closeArguments();
+			this.#closeSuppressed();
+		} finally {
+			if (attempt === this.#submission) this.#submission = undefined;
+		}
 	}
 
 	handlePaletteCloseAutoFocus(event: Event): void {
@@ -174,20 +179,9 @@ export class ComposerSnippetPaletteState {
 		queueMicrotask(() => this.#options.onCancelled?.());
 	}
 
-	editHighlighted(): void {
-		const item = this.highlightedItem;
-		if (!item) return;
-		this.editItem(item);
-	}
-
-	editItem(item: PaletteItem): void {
+	openLibrary(id?: string): void {
 		this.#closeSuppressed();
-		queueMicrotask(() => this.#options.onEditItem(item));
-	}
-
-	openLibrary(): void {
-		this.#closeSuppressed();
-		queueMicrotask(() => this.#options.onOpenLibrary());
+		queueMicrotask(() => this.#options.onOpenLibrary(id));
 	}
 
 	openThisChat(): void {
@@ -210,33 +204,5 @@ export class ComposerSnippetPaletteState {
 		void tick().then(() => {
 			document.getElementById(optionId)?.scrollIntoView({ block: 'nearest' });
 		});
-	}
-
-	async #settleInsertion(
-		item: PaletteItem,
-		argumentsText: string,
-	): Promise<SnippetInsertionResult> {
-		return this.#options.onInsert(item, argumentsText);
-	}
-
-	async #submitArgumentsFor(item: PaletteItem, argumentsText: string): Promise<void> {
-		const attempt = Symbol();
-		this.#submission = attempt;
-		const interactionAtInsert = this.#options.interactionKey;
-		try {
-			const result = await this.#options.onInsert(item, argumentsText);
-			if (attempt !== this.#submission || this.#options.interactionKey !== interactionAtInsert) {
-				return;
-			}
-			if (result === 'failed') {
-				const fresh = this.#options.items.find((entry) => entry.key === item.key);
-				if (fresh) this.argumentsItem = fresh;
-				return;
-			}
-			this.closeArguments();
-			this.#closeSuppressed();
-		} finally {
-			if (attempt === this.#submission) this.#submission = undefined;
-		}
 	}
 }

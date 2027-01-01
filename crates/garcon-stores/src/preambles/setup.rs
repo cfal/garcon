@@ -1,4 +1,3 @@
-use garcon_base::reference_retention::RetainReferences;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -10,10 +9,10 @@ use super::{Result, bundled, store::PreambleStore};
 pub async fn initialize_preamble_store(
     workspace_dir: impl AsRef<Path>,
     clock: &dyn Clock,
-    retain: Option<RetainReferences>,
 ) -> Result<Rc<PreambleStore>> {
     let store = PreambleStore::open(workspace_dir).await?;
-    for preamble in store.snapshot().preambles {
+    let snapshot = store.snapshot();
+    for preamble in snapshot.preambles {
         if let Some(error) = preamble.definition.script_error() {
             create_logger("preambles").warn(&format!(
                 "The script of preamble \"{}\" is unavailable. {error}",
@@ -21,12 +20,12 @@ pub async fn initialize_preamble_store(
             ));
         }
     }
-    if store.read_only_reason().is_some() {
+    if snapshot.read_only_reason.is_some() {
         return Ok(store);
     }
     let bundles = bundled::definitions();
     let now = clock.now_ms();
-    let deferred = match store.install_bundled(bundles, now, retain).await {
+    let deferred = match store.install_bundled(bundles, now).await {
         Ok(result) => result,
         Err(error) => {
             create_logger("preambles")

@@ -75,16 +75,12 @@ pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
         let store = store.clone();
         async move {
             let catalog = store.snapshot();
-            let Some((key, name)) = request.query_pairs().next() else {
-                if let Some(reason) = store.read_only_reason() {
-                    let mut value = json!(catalog);
-                    value["readOnlyReason"] = reason.into();
-                    return Ok(json_response(StatusCode::OK, &value)?);
-                }
-                return Ok(json_response(StatusCode::OK, &catalog)?);
-            };
-            let value = match (key.as_ref(), name.as_ref()) {
-                ("view", resource @ ("scripts" | "prompts")) => {
+            let query = request.query_pairs().next();
+            let value = match query
+                .as_ref()
+                .map(|(key, name)| (key.as_ref(), name.as_ref()))
+            {
+                Some(("view", resource @ ("scripts" | "prompts"))) => {
                     let mut items = catalog
                         .preambles
                         .iter()
@@ -97,7 +93,7 @@ pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
                         .collect::<Vec<_>>();
                     json!({"revision":catalog.revision,(resource):rows})
                 }
-                ("id", name) => {
+                Some(("id", name)) => {
                     let Some(entry) = find_reference(&catalog.preambles, name) else {
                         return route_failure(PreambleDomainError::unknown_reference(name).into())
                             .into_response();
@@ -131,38 +127,6 @@ pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
             [(Method::POST, preview)].into(),
         ),
     ])
-}
-
-pub fn create_preamble_expansion_routes(
-    service: &Rc<PreambleService>,
-    get_chat: impl Fn(&str) -> Option<(String, garcon_js::OptionalNullable<String>)> + 'static,
-) -> RouteMap<Route> {
-    let service = service.clone();
-    let get_chat = Rc::new(get_chat);
-    let expand = Route::shared(
-        RouteMetadata {
-            no_store: true,
-            ..Default::default()
-        },
-        move |mut request, context| {
-            let service = service.clone();
-            let get_chat = get_chat.clone();
-            async move {
-                let input = request.read_json_body().await?;
-                match service
-                    .expand(input, context.forwarded_cli_origin(), get_chat.as_ref())
-                    .await
-                {
-                    Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
-                    Err(error) => route_failure(error.into()).into_response(),
-                }
-            }
-        },
-    );
-    RouteMap::from([(
-        "/api/v1/preambles/expand".into(),
-        [(Method::POST, expand)].into(),
-    )])
 }
 
 const PREVIEW_BODY_MAX_BYTES: usize = 6 * MAX_LIBRARY_BYTES + 1024;
@@ -298,8 +262,37 @@ fn mutation_route<T: serde::de::DeserializeOwned + 'static>(
     .workspace_mutation()
 }
 
-pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
+pub fn create_preamble_mutation_routes(
+    preambles: &Rc<PreambleService>,
+    get_chat: impl Fn(&str) -> Option<(String, garcon_js::OptionalNullable<String>)> + 'static,
+) -> RouteMap<Route> {
+    let service = preambles.clone();
+    let get_chat = Rc::new(get_chat);
+    let expand = Route::shared(
+        RouteMetadata {
+            no_store: true,
+            ..Default::default()
+        },
+        move |mut request, context| {
+            let service = service.clone();
+            let get_chat = get_chat.clone();
+            async move {
+                let input = request.read_json_body().await?;
+                match service
+                    .expand(input, context.forwarded_cli_origin(), get_chat.as_ref())
+                    .await
+                {
+                    Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
+                    Err(error) => route_failure(error.into()).into_response(),
+                }
+            }
+        },
+    );
     RouteMap::from([
+        (
+            "/api/v1/preambles/expand".into(),
+            [(Method::POST, expand)].into(),
+        ),
         (
             "/api/v1/preambles/data".into(),
             [
@@ -361,7 +354,7 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                             service
                                 .update(
                                     body.expected_revision.get(),
-                                    &Value::String(body.id.into_string()),
+                                    body.id,
                                     body.preamble.as_value(),
                                 )
                                 .await
@@ -374,12 +367,7 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                         preambles,
                         StatusCode::OK,
                         async |service, body: RemovePreambleBody| {
-                            service
-                                .remove(
-                                    body.expected_revision.get(),
-                                    &Value::String(body.id.into_string()),
-                                )
-                                .await
+                            service.remove(body.expected_revision.get(), body.id).await
                         },
                     ),
                 ),
@@ -411,10 +399,7 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                     StatusCode::OK,
                     async |service, body: ReorderPreamblesBody| {
                         service
-                            .reorder(
-                                body.expected_revision.get(),
-                                &serde_json::to_value(body.ordered_preamble_ids)?,
-                            )
+                            .reorder(body.expected_revision.get(), body.ordered_preamble_ids)
                             .await
                     },
                 ),

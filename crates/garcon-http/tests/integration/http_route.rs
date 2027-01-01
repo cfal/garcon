@@ -1310,7 +1310,6 @@ async fn native_routes_cover_the_original_inventory() {
         .run_until(initialize_preamble_store(
             directory,
             &garcon_js::SystemClock,
-            None,
         ))
         .await
         .unwrap();

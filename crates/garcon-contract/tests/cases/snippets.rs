@@ -1,9 +1,8 @@
 use garcon_cases::{CaseError, text, unknown};
 use garcon_contract::snippets::*;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::{bun::bun_fixtures, helpers::recorded_cases};
+use crate::helpers::recorded_cases;
 
 #[test]
 fn snippets_cases_match() {
@@ -26,34 +25,8 @@ fn snippets_cases_match() {
                 "snippetTemplateUsesArguments" => {
                     Ok(json!(snippet_template_uses_arguments(string_arg(0)?)))
                 }
-                "snippetTemplateUsesChatId" => {
-                    Ok(json!(snippet_template_uses_chat_id(string_arg(0)?)))
-                }
-                "snippetTemplateUsesProjectPath" => {
-                    Ok(json!(snippet_template_uses_project_path(string_arg(0)?)))
-                }
                 _ => Err(CaseError::unhandled(function)),
             }
         },
     );
-}
-
-#[test]
-fn snippet_tokens_match_bun() {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Fixtures {
-        tokens: Vec<(String, Value)>,
-    }
-
-    let output = bun_fixtures("snippet-fixtures.ts");
-    let fixtures: Fixtures = garcon_js::json::from_str(&output).unwrap();
-    assert_eq!(fixtures.tokens.len(), 6);
-    for (template, expected) in fixtures.tokens {
-        assert_eq!(
-            json!(match_snippet_template_tokens(&template).collect::<Vec<_>>()),
-            expected,
-            "{template}"
-        );
-    }
 }

@@ -21,7 +21,7 @@ export interface ChatPreambleSelectionTarget {
 	readonly transcriptViewId: string;
 }
 
-export type ChatPreambleSelectionEditorStatus =
+type ChatPreambleSelectionEditorStatus =
 	| 'idle'
 	| 'loading'
 	| 'ready'
@@ -29,12 +29,12 @@ export type ChatPreambleSelectionEditorStatus =
 	| 'refresh-required'
 	| 'error';
 
-export interface ChatPreambleSelectionSavePartialWarning {
+interface ChatPreambleSelectionSavePartialWarning {
 	readonly committed: true | 'unknown';
 	readonly message: string;
 }
 
-export interface ChatPreambleSelectionConflict {
+interface ChatPreambleSelectionConflict {
 	readonly revision: number;
 }
 
@@ -45,7 +45,7 @@ interface PendingSave {
 	readonly orderedPreambleIds: readonly PreambleId[];
 }
 
-export interface ChatPreambleSelectionControllerDeps {
+interface ChatPreambleSelectionControllerDeps {
 	readonly hub: ChatPreambleSelectionInvalidationHub;
 	readonly newRequestId?: () => string;
 	readonly load?: typeof getChatPreambleSelection;

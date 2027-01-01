@@ -503,12 +503,9 @@ impl PreambleStore {
         })
     }
 
-    pub fn read_only_reason(&self) -> Option<String> {
-        self.catalog.with_state(|file| file.read_only.clone())
-    }
-
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
+            read_only_reason: file.read_only.clone(),
             restorable_preambles: super::bundled::restorable(
                 &file.preambles,
                 &file.retired_preamble_ids,
@@ -530,7 +527,7 @@ impl PreambleStore {
 
     pub(super) fn entry(&self, id: &str) -> Option<Preamble> {
         self.catalog
-            .with_state(|file| file.preambles.iter().find(|entry| entry.id == id).cloned())
+            .with_state(|file| find_reference(&file.preambles, id).cloned())
     }
 
     pub fn lifetime_id_count(&self) -> usize {
@@ -541,7 +538,6 @@ impl PreambleStore {
         self: &Rc<Self>,
         definitions: &[BundledPreambleDefinition],
         installed_at_ms: i64,
-        retain: Option<RetainReferences>,
     ) -> Result<usize> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
@@ -577,7 +573,7 @@ impl PreambleStore {
         });
         normalized.truncate(install);
         if install > 0 || upgrades {
-            self.mutate(revision, retain, move |file| {
+            self.mutate(revision, None, move |file| {
                 for entry in &mut file.preambles {
                     if super::bundled::needs_builtin_upgrade(entry) {
                         super::bundled::mark_built_in(entry);

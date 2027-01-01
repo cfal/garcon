@@ -306,7 +306,7 @@
 				<ComposerSnippetPalette
 					open={composer.palette.isOpen}
 					onOpenChange={(nextOpen) => {
-						if (nextOpen) return composer.palette.reopen();
+						if (nextOpen) return;
 						composer.palette.hide();
 						composer.expansion.cancelRequest();
 					}}
@@ -322,13 +322,9 @@
 						composer.expansion.insertFromPalette(composer.palette, item, argumentsText)}
 					onCancelled={() => composer.cancelPaletteInsertion()}
 					onReturnFocus={() => composer.focus()}
-					onOpenLibrary={() => {
+					onOpenLibrary={(id) => {
 						composer.palette.dismiss();
-						appShell.openPreambles(() => composer.focus());
-					}}
-					onEditItem={(item) => {
-						composer.palette.dismiss();
-						appShell.openPreambles(() => composer.focus(), item.id);
+						appShell.openPreambles(() => composer.focus(), id);
 					}}
 				/>
 			</div>

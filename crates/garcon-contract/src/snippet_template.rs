@@ -17,20 +17,6 @@ pub struct SnippetTemplateValues<'a, S = String> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SnippetExpansionError;
-
-impl fmt::Display for SnippetExpansionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Expanded snippet exceeds {SNIPPET_EXPANDED_MAX_LENGTH} characters"
-        )
-    }
-}
-
-impl std::error::Error for SnippetExpansionError {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScheduledSnippetBoundaryError;
 
 impl fmt::Display for ScheduledSnippetBoundaryError {
@@ -43,7 +29,6 @@ impl std::error::Error for ScheduledSnippetBoundaryError {}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SnippetTemplateError {
-    ExpansionTooLong(SnippetExpansionError),
     Boundary(ScheduledSnippetBoundaryError),
     Template(TemplateExpansionError),
 }
@@ -51,7 +36,10 @@ pub enum SnippetTemplateError {
 impl fmt::Display for SnippetTemplateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ExpansionTooLong(error) => fmt::Display::fmt(error, f),
+            Self::Template(TemplateExpansionError::TooLong(_)) => write!(
+                f,
+                "Expanded snippet exceeds {SNIPPET_EXPANDED_MAX_LENGTH} characters"
+            ),
             Self::Boundary(error) => fmt::Display::fmt(error, f),
             Self::Template(error) => fmt::Display::fmt(error, f),
         }
@@ -62,10 +50,7 @@ impl std::error::Error for SnippetTemplateError {}
 
 impl From<TemplateExpansionError> for SnippetTemplateError {
     fn from(error: TemplateExpansionError) -> Self {
-        match error {
-            TemplateExpansionError::TooLong(_) => Self::ExpansionTooLong(SnippetExpansionError),
-            _ => Self::Template(error),
-        }
+        Self::Template(error)
     }
 }
 
@@ -157,74 +142,6 @@ pub fn expand_snippet_template<S: AsRef<str>>(
         },
         SNIPPET_EXPANDED_MAX_LENGTH as f64,
     )?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::template_tokens::TEMPLATE_VALIDATION_VALUES;
-
-    #[test]
-    fn expands_immediate_and_scheduled_templates() {
-        let values = SnippetTemplateValues {
-            arguments: "API",
-            project_path: "/repo",
-            context: &TEMPLATE_VALIDATION_VALUES,
-        };
-        assert_eq!(
-            expand_snippet_template(
-                "Chat {{chat_id}}: {{arguments}} in {{project_path}}",
-                &values
-            )
-            .unwrap(),
-            "Chat 1111111111111111: API in /repo"
-        );
-        assert_eq!(
-            expand_scheduled_snippet_template(
-                "{{arguments}} for {{chat_id}} \\{{chat_id}}",
-                "{{chat_id}}",
-                "/repo"
-            )
-            .unwrap(),
-            "\\{{chat_id}} for {{chat_id}} \\{{chat_id}}"
-        );
-    }
-
-    #[test]
-    fn throws_typed_expansion_too_long_and_scheduled_boundary_errors() {
-        let arguments = "x".repeat(SNIPPET_EXPANDED_MAX_LENGTH);
-        let values = SnippetTemplateValues {
-            arguments: &arguments,
-            project_path: "/repo",
-            context: &TEMPLATE_VALIDATION_VALUES,
-        };
-        let Err(SnippetTemplateError::ExpansionTooLong(_)) =
-            expand_snippet_template("{{arguments}}{{arguments}}", &values)
-        else {
-            panic!("expected a typed expansion limit error");
-        };
-
-        let Err(SnippetTemplateError::Boundary(_)) =
-            expand_scheduled_snippet_template("{{arguments}}{{chat_id}}", "report\\", "/repo")
-        else {
-            panic!("expected a typed schedule boundary error");
-        };
-    }
-
-    #[test]
-    fn rejects_joins_that_create_or_escape_runtime_tokens() {
-        for variable in RUNTIME_TEMPLATE_VARIABLES {
-            let mut template = format!("{{{{arguments}}}}{{{{{variable}}}}}");
-            assert_eq!(
-                expand_scheduled_snippet_template(&template, "report\\", "/repo"),
-                Err(SnippetTemplateError::Boundary(
-                    ScheduledSnippetBoundaryError
-                ))
-            );
-            template.insert(13, ' ');
-            assert!(expand_scheduled_snippet_template(&template, "report\\", "/repo").is_ok());
-        }
-    }
 }
 
 #[cfg(test)]

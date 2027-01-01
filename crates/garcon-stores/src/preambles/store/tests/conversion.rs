@@ -111,7 +111,7 @@ async fn conversion_refuses_conflicting_files() {
         fs::write(&conflict, "different").await.unwrap();
         let store = PreambleStore::open(root.path()).await.unwrap();
         assert_eq!(store.snapshot().preambles, entries());
-        assert!(store.read_only_reason().unwrap().contains(name));
+        assert!(store.snapshot().read_only_reason.unwrap().contains(name));
         assert_eq!(fs::read(path).await.unwrap(), bytes);
         assert_eq!(fs::read(conflict).await.unwrap(), b"different");
     }

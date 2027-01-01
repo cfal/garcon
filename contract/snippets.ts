@@ -2,10 +2,8 @@ import {
   RUNTIME_TEMPLATE_VARIABLES,
   type RuntimeTemplateVariable,
   matchTemplateTokens,
-  type TemplateTokenMatch,
 } from "./template-tokens.js";
 
-export const SNIPPET_TEMPLATE_MAX_LENGTH = 32_000;
 export const SNIPPET_ARGUMENTS_MAX_LENGTH = 32_000;
 export const SNIPPET_EXPANDED_MAX_LENGTH = 64_000;
 const SNIPPET_SHORT_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -18,17 +16,9 @@ export const SNIPPET_TEMPLATE_VARIABLES: readonly SnippetTemplateVariable[] = [
   ...RUNTIME_TEMPLATE_VARIABLES,
 ];
 
-type SnippetTemplateTokenMatch = TemplateTokenMatch<SnippetTemplateVariable>;
-
-export function* matchSnippetTemplateTokens(
-  template: string,
-): Generator<SnippetTemplateTokenMatch> {
-  yield* matchTemplateTokens(template, SNIPPET_TEMPLATE_VARIABLES);
-}
-
 function snippetTemplateTokenSignature(template: string): string[] {
   return Array.from(
-    matchSnippetTemplateTokens(template),
+    matchTemplateTokens(template, SNIPPET_TEMPLATE_VARIABLES),
     (match) => `${match.escaped ? "escaped" : "active"}:${match.variable}`,
   );
 }
@@ -45,26 +35,11 @@ export function hasSameSnippetTemplateTokenSignature(
   );
 }
 
-function snippetTemplateUsesVariable(
-  template: string,
-  variable: SnippetTemplateVariable,
-): boolean {
-  for (const match of matchSnippetTemplateTokens(template)) {
-    if (!match.escaped && match.variable === variable) return true;
+export function snippetTemplateUsesArguments(template: string): boolean {
+  for (const match of matchTemplateTokens(template, SNIPPET_TEMPLATE_VARIABLES)) {
+    if (!match.escaped && match.variable === "arguments") return true;
   }
   return false;
-}
-
-export function snippetTemplateUsesArguments(template: string): boolean {
-  return snippetTemplateUsesVariable(template, "arguments");
-}
-
-export function snippetTemplateUsesProjectPath(template: string): boolean {
-  return snippetTemplateUsesVariable(template, "project_path");
-}
-
-export function snippetTemplateUsesChatId(template: string): boolean {
-  return snippetTemplateUsesVariable(template, "chat_id");
 }
 
 export type ScheduledSnippetExpansionContext = {

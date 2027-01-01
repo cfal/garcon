@@ -38,18 +38,9 @@ describe('PreamblesStore', () => {
 		expect(store.snapshot?.preambles[0]?.content).toBe('Content a');
 	});
 
-	it('keeps unavailable script source in the editor only', async () => {
+	it.each(['scriptErrors', 'textErrors'])('masks script source listed in %s', async (errors) => {
 		const script = { ...preamble('a'), content: '', script: 'source' };
-		const catalog = { revision: 1, preambles: [script], scriptErrors: { a: 'Combined limit' } };
-		const store = new PreamblesStore({ get: vi.fn().mockResolvedValue(catalog) });
-		await store.ensureLoaded();
-		expect(store.preambles[0]?.script).toBe('');
-		expect(store.snapshot?.preambles[0]?.script).toBe('source');
-	});
-
-	it('masks script source with composition errors', async () => {
-		const script = { ...preamble('a'), content: '', script: 'source' };
-		const catalog = { revision: 1, preambles: [script], textErrors: { a: 'Combined limit' } };
+		const catalog = { revision: 1, preambles: [script], [errors]: { a: 'Combined limit' } };
 		const store = new PreamblesStore({ get: vi.fn().mockResolvedValue(catalog) });
 		await store.ensureLoaded();
 		expect(store.preambles[0]?.script).toBe('');
@@ -136,10 +127,13 @@ describe('PreamblesStore', () => {
 		expect(store.preambles.map((entry) => entry.id)).toEqual(['a', 'b']);
 	});
 
-	it('performs a post-conflict read after joining an in-flight refresh', async () => {
+	it.each(['succeeds', 'fails'])('refreshes after conflict if a joined read %s', async (result) => {
 		const conflict = new ApiError(409, 'revision conflict', 'PREAMBLE_REVISION_CONFLICT');
-		const resolvers: Array<(value: PreamblesSnapshot) => void> = [];
-		const get = vi.fn(() => new Promise<PreamblesSnapshot>((resolve) => resolvers.push(resolve)));
+		const first = Promise.withResolvers<PreamblesSnapshot>();
+		const get = vi
+			.fn()
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValueOnce(snapshot(4, ['a', 'b']));
 		const update = vi.fn().mockRejectedValue(conflict);
 		const store = new PreamblesStore({ get, update });
 		store.applySnapshot(snapshot(3, ['a']));
@@ -148,38 +142,14 @@ describe('PreamblesStore', () => {
 		const updating = store.update('a', editedDefinition);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		expect(update).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 3 }));
-		resolvers[0]!(snapshot(3, ['a']));
-		await refreshing;
-		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-		resolvers[1]!(snapshot(4, ['a', 'b']));
-
-		await expect(updating).rejects.toBe(conflict);
-		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b']));
-	});
-
-	it('performs a post-conflict read after a joined refresh fails', async () => {
-		const conflict = new ApiError(409, 'revision conflict', 'PREAMBLE_REVISION_CONFLICT');
-		let rejectRefresh!: (error: Error) => void;
-		const refreshFailure = new Error('refresh unavailable');
-		const get = vi
-			.fn()
-			.mockImplementationOnce(
-				() =>
-					new Promise<PreamblesSnapshot>((_resolve, reject) => {
-						rejectRefresh = reject;
-					}),
-			)
-			.mockResolvedValueOnce(snapshot(4, ['a', 'b']));
-		const update = vi.fn().mockRejectedValue(conflict);
-		const store = new PreamblesStore({ get, update });
-		store.applySnapshot(snapshot(3, ['a']));
-		const refreshing = store.refresh().catch((error) => error);
-
-		const updating = store.update('a', editedDefinition);
-		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
-		rejectRefresh(refreshFailure);
-
-		expect(await refreshing).toBe(refreshFailure);
+		if (result === 'fails') {
+			const failure = new Error('refresh unavailable');
+			first.reject(failure);
+			await expect(refreshing).rejects.toBe(failure);
+		} else {
+			first.resolve(snapshot(3, ['a']));
+			await expect(refreshing).resolves.toEqual(snapshot(3, ['a']));
+		}
 		await expect(updating).rejects.toBe(conflict);
 		expect(get).toHaveBeenCalledTimes(2);
 		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b']));
@@ -210,22 +180,6 @@ describe('PreamblesStore', () => {
 		await expect(updating).rejects.toBe(conflict);
 		expect(get).toHaveBeenCalledTimes(2);
 		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b']));
-	});
-
-	it('refreshes again when invalidated during an in-flight load', async () => {
-		const resolvers: Array<(value: PreamblesSnapshot) => void> = [];
-		const get = vi.fn(() => new Promise<PreamblesSnapshot>((resolve) => resolvers.push(resolve)));
-		const store = new PreamblesStore({ get });
-		store.applySnapshot(snapshot(1, ['a']));
-
-		const first = store.refreshIfLoaded();
-		const second = store.refreshIfLoaded();
-		resolvers[0]!(snapshot(2, ['a']));
-		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-		resolvers[1]!(snapshot(3, ['a', 'b']));
-		await Promise.all([first, second]);
-
-		expect(store.snapshot).toEqual(snapshot(3, ['a', 'b']));
 	});
 
 	it('ignores a stale overtaken refresh and preserves newer state when an overtaken refresh fails', async () => {
@@ -363,16 +317,20 @@ describe('PreamblesStore', () => {
 		expect(store.snapshot).toEqual(snapshot(5, ['a', 'b', 'c', 'd']));
 	});
 
-	it('shares concurrent reads and runs a queued invalidation afterwards', async () => {
+	it.each(['load', 'refresh'])('runs a queued invalidation after a shared %s', async (phase) => {
 		const first = Promise.withResolvers<number>();
 		const read = vi.fn<ReadRevision>().mockReturnValueOnce(first.promise).mockResolvedValue(2);
 		const store = make(read);
-		const loads = Promise.all([store.ensureLoaded(), store.ensureLoaded()]);
+		if (phase === 'refresh') store.applySnapshot(snapshot(0, []));
+		const pending = phase === 'refresh'
+			? store.refreshIfLoaded()
+			: Promise.all([store.ensureLoaded(), store.ensureLoaded()]);
 		const queued = store.refreshIfLoaded();
-		expect(store.status).toBe('loading');
+		if (phase === 'load') expect(store.status).toBe('loading');
 		expect(read).toHaveBeenCalledOnce();
 		first.resolve(1);
-		expect((await loads).map((value) => value.revision)).toEqual([1, 1]);
+		const loads = await pending;
+		if (loads) expect(loads.map((value) => value.revision)).toEqual([1, 1]);
 		await queued;
 		expect(read).toHaveBeenCalledTimes(2);
 		expect(store.snapshot?.revision).toBe(2);
@@ -414,6 +372,7 @@ describe('PreamblesStore', () => {
 		const failure = new ApiError(status, 'failed', code);
 		const read = vi.fn<ReadRevision>().mockResolvedValueOnce(1).mockResolvedValue(2);
 		const store = make(read, vi.fn<FailedRemove>().mockRejectedValue(failure));
+		await store.ensureLoaded();
 		await expect(store.remove('a', 1)).rejects.toBe(failure);
 		expect(read).toHaveBeenCalledTimes(reads);
 		expect(store.snapshot?.revision).toBe(reads);

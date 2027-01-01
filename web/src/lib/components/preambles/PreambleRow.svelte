@@ -10,7 +10,12 @@
 	import { PREAMBLE_FILE_CONTEXT_SEPARATOR, type Preamble } from '$shared/preambles';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import * as m from '$lib/paraglide/messages.js';
-	import { isManualOnly, isScriptPreamble, scriptDescription } from '$lib/preambles/preamble-filter.js';
+	import {
+		firstContentLine,
+		isManualOnly,
+		isScriptPreamble,
+		scriptDescription,
+	} from '$lib/preambles/preamble-filter.js';
 	import { downloadPreamble } from './preamble-kind.js';
 	import PreambleKindIcon from './PreambleKindIcon.svelte';
 	interface Props {
@@ -50,7 +55,7 @@
 
 	const scope = $derived(
 		preamble.scope.type === 'global'
-			? m.preambles_global_badge()
+			? m.preambles_scope_global()
 			: preamble.scope.rules.map((rule) => rule.projectPath).join(', '),
 	);
 	const shortScope = $derived.by(() => {
@@ -65,9 +70,7 @@
 	const warning = $derived(error ?? (reserved ? m.preambles_content_reserved_separator() : null));
 	const script = $derived(isScriptPreamble(preamble));
 	const first = $derived(
-		script
-			? scriptDescription(preamble.script ?? '')
-			: preamble.content.trimStart().split('\n', 1)[0],
+		script ? scriptDescription(preamble.script ?? '') : firstContentLine(preamble.content),
 	);
 	const phoneDetails = $derived(
 		[

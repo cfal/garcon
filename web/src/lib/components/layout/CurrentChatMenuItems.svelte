@@ -157,7 +157,7 @@
 	{#if onConfigurePreambles}
 		<menu.Item onSelect={onConfigurePreambles}>
 			<ListPlus />
-			{m.sidebar_chats_configure_preambles()}
+			{m.preamble_selection_dialog_title()}
 		</menu.Item>
 	{/if}
 	{#if canFork}

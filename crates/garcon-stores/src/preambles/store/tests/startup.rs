@@ -159,7 +159,7 @@ async fn shipped_install_replaces_only_abandoned_writes() {
             fs::create_dir_all(&dir).await.unwrap();
             fs::write(dir.join(name), "Foreign").await.unwrap();
         }
-        let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
+        let store = initialize_preamble_store(root.path(), &ManualClock::new(0))
             .await
             .unwrap();
         assert_eq!(store.snapshot().preambles.len(), bundles.len() - 2);

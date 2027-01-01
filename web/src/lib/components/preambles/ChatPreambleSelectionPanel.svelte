@@ -11,6 +11,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import {
 		firstContentLine,
+		hasInsertableContent,
 		isScriptPreamble,
 		scriptDescription,
 	} from '$lib/preambles/preamble-filter.js';
@@ -38,87 +39,56 @@
 	const componentId = $props.id();
 	let query = $state('');
 	$effect(() => {
-		void catalog.ensureLoaded().catch(() => undefined);
+		void catalog.loadInBackground();
 	});
 
-	const hasQuery = $derived(query.trim().length > 0);
 	const normalizedQuery = $derived(query.trim().toLowerCase());
 
-	const catalogMeta = $derived(
+	const entries = $derived(
 		new Map(
 			catalog.preambles.map((preamble) => {
 				const script = isScriptPreamble(preamble);
 				const preview = script
 					? scriptDescription(preamble.script ?? '')
 					: firstContentLine(preamble.content);
-				const searchParts = [
+				const reserved = preamble.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR);
+				const searchText = [
 					preamble.title,
-					preamble.snippetShortName ?? '',
-					script ? preview : preamble.content,
-				];
-				if (script && preamble.content) searchParts.push(preamble.content);
-				return [
-					preamble.id,
-					{
-						script,
-						preview,
-						searchText: searchParts.filter(Boolean).join('\n').toLowerCase(),
-					},
-				];
+					preamble.snippetShortName,
+					script && preview,
+					preamble.content,
+				]
+					.filter(Boolean)
+					.join('\n')
+					.toLowerCase();
+				return [preamble.id, { preamble, script, preview, reserved, searchText }];
 			}),
 		),
 	);
-
-	function matchesQuery(preamble: Preamble): boolean {
-		if (!normalizedQuery) return true;
-		return catalogMeta.get(preamble.id)?.searchText.includes(normalizedQuery) ?? false;
-	}
-
-	const entryById = $derived(new Map(catalog.preambles.map((entry) => [entry.id, entry])));
-	const selectedCatalogIds = $derived(new Set(draftIds.map((id) => preambleCatalogId(id))));
-	const selectedEntries = $derived.by(() => {
-		const list: Array<{ preamble: Preamble; selection: PreambleId; selectedIndex: number }> = [];
-		draftIds.forEach((id, selectedIndex) => {
-			const preamble = entryById.get(preambleCatalogId(id));
-			if (preamble && matchesQuery(preamble)) {
-				list.push({ preamble, selection: id, selectedIndex });
-			}
-		});
-		return list;
-	});
-	const addEntries = $derived(
-		catalog.preambles
-			.filter((preamble) => !selectedCatalogIds.has(preamble.id) && matchesQuery(preamble))
-			.sort((left, right) => Number(left.builtIn === true) - Number(right.builtIn === true)),
-	);
+	type Entry = NonNullable<ReturnType<(typeof entries)['get']>>;
 
 	const draftRows = $derived(
 		projectDraftSelection({
 			draftIds,
 			savedProjection: projection,
 			catalog: { preambles: catalog.preambles, revision: catalog.snapshot?.revision ?? 0 },
-		}),
+		}).map((row, index) => ({ ...row, index, entry: entries.get(preambleCatalogId(row.id)) })),
 	);
-	const draftRowsById = $derived(new Map(draftRows.map((row) => [row.id, row])));
-	const catalogIds = $derived(new Set(catalog.preambles.map((preamble) => preamble.id)));
-	const missingRows = $derived(
-		draftRows.filter(
-			(row) =>
-				!catalogIds.has(preambleCatalogId(row.id)) &&
-				(!normalizedQuery || (row.title ?? row.id).toLowerCase().includes(normalizedQuery)),
+	type Row = (typeof draftRows)[number];
+	const shownRows = $derived(
+		draftRows.filter(({ id, title, entry }) =>
+			(entry?.searchText ?? (title ?? id).toLowerCase()).includes(normalizedQuery),
 		),
 	);
+	const missingRows = $derived(shownRows.filter((row) => !row.entry));
+	const addEntries = $derived.by(() => {
+		const selected = new Set(draftRows.map((row) => row.entry));
+		return [...entries.values()]
+			.filter((entry) => !selected.has(entry) && entry.searchText.includes(normalizedQuery))
+			.sort((a, b) => Number(!!a.preamble.builtIn) - Number(!!b.preamble.builtIn));
+	});
 	const selectionLimitReached = $derived(draftIds.length >= PREAMBLE_MAX_COUNT);
 	const selectionLimitDescriptionId = `${componentId}-preamble-selection-limit`;
-
-	function toggleSelection(id: PreambleId, checked: boolean): void {
-		if (checked) onAdd(id);
-		else onRemove(id);
-	}
-
-	function hasSeparator(preamble: Preamble): boolean {
-		return preamble.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR);
-	}
 
 	function placeLabel(preamble: Preamble): string {
 		if (preamble.scope.type === 'global' || preamble.scope.rules.length === 0) {
@@ -129,59 +99,65 @@
 		return extra > 0 ? `${first} +${extra}` : first;
 	}
 
-	function sublineFor(preamble: Preamble, selected: boolean): string {
+	function sublineFor({ preamble, preview, reserved }: Entry, selected: boolean): string {
 		if (selected && preamble.script) return '';
-		if (selected && preamble.enabled && !hasSeparator(preamble)) {
+		if (selected && preamble.enabled && !reserved) {
 			return m.prompts_automatic_place({ place: placeLabel(preamble) });
 		}
-		return catalogMeta.get(preamble.id)?.preview ?? '';
-	}
-
-	function switchDisabled(preamble: Preamble, selected: boolean): boolean {
-		if (disabled) return true;
-		if (selected) return false;
-		if (hasSeparator(preamble) || selectionLimitReached) return true;
-		return !preamble.content && !preamble.script;
-	}
-
-	function reasonDescriptionId(preambleId: PreambleId): string {
-		return `${componentId}-preamble-selection-reason-${preambleId}`;
-	}
-
-	function selectionDescriptionId(
-		preamble: Preamble,
-		selected: boolean,
-		missing: boolean,
-	): string | undefined {
-		if (hasSeparator(preamble) || missing) return reasonDescriptionId(preamble.id);
-		if (!selected && selectionLimitReached) return selectionLimitDescriptionId;
-		return undefined;
+		return preview;
 	}
 </script>
 
-{#snippet renderRow(
-	preamble: Preamble,
-	selection: PreambleId,
-	selected: boolean,
-	selectedIndex: number,
-)}
-	{@const missing = selected && draftRowsById.get(selection)?.missing === true}
-	{@const subline = sublineFor(preamble, selected)}
-	<svelte:boundary>
+{#snippet moveButtons({ id, index }: Row)}
+	{#if draftIds.length > 1 && !normalizedQuery}
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			data-slot="chat-preamble-selection-move-up"
+			aria-label={m.sidebar_move_up()}
+			disabled={disabled || index === 0}
+			onclick={() => onMove(id, 'up')}
+		>
+			<ArrowUp class="h-3.5 w-3.5" />
+		</Button>
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			data-slot="chat-preamble-selection-move-down"
+			aria-label={m.sidebar_move_down()}
+			disabled={disabled || index === draftIds.length - 1}
+			onclick={() => onMove(id, 'down')}
+		>
+			<ArrowDown class="h-3.5 w-3.5" />
+		</Button>
+	{/if}
+{/snippet}
+
+{#snippet failed()}
+	<div class="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
+		{m.preamble_selection_row_unavailable()}
+	</div>
+{/snippet}
+
+{#snippet renderRow(entry: Entry, row?: Row)}
+	{@const { preamble, reserved } = entry}
+	{@const subline = sublineFor(entry, !!row)}
+	{@const reasonId = `${componentId}-preamble-selection-reason-${preamble.id}`}
+	<svelte:boundary {failed}>
 		<div
 			data-slot="chat-preamble-selection-row"
 			class="flex min-w-0 items-center gap-2.5 rounded-md border border-border bg-card px-3 py-2.5 text-sm"
 		>
 			<PreambleKindIcon
 				id={preamble.id}
-				script={catalogMeta.get(preamble.id)?.script ?? isScriptPreamble(preamble)}
+				script={entry.script}
 				class="size-4 shrink-0 self-start mt-0.5 text-muted-foreground"
 			/>
 			<div class="min-w-0 flex-1">
 				<span
 					class="block break-words font-medium"
 					data-slot="chat-preamble-selection-row-title"
-					title={missing ? m.preamble_selection_status_missing() : undefined}
+					title={row?.missing ? m.preamble_selection_status_missing() : undefined}
 				>
 					{preamble.title}
 				</span>
@@ -190,71 +166,54 @@
 						{subline}
 					</span>
 				{/if}
-				{#if selected && preamble.script}
+				{#if row && preamble.script}
 					<div class="mt-1">
-						<ScriptGroupPicker script={preamble.script} {selection} {disabled} onSelect={onAdd} />
+						<ScriptGroupPicker
+							script={preamble.script}
+							selection={row.id}
+							{disabled}
+							onSelect={onAdd}
+						/>
 					</div>
 				{/if}
-				{#if missing}
-					<span id={reasonDescriptionId(preamble.id)} class="block text-xs text-muted-foreground"
-						>{m.preamble_selection_status_missing()}</span
-					>
-				{/if}
-				{#if hasSeparator(preamble)}
-					<span
-						id={reasonDescriptionId(preamble.id)}
-						class="block text-xs text-muted-foreground"
-						data-slot="chat-preamble-selection-reserved-note"
-					>
-						{m.preambles_content_reserved_separator()}
-					</span>
+				{#if row?.missing || reserved}
+					<div id={reasonId} class="text-xs text-muted-foreground">
+						{#if row?.missing}{m.preamble_selection_status_missing()}{/if}
+						{#if reserved}
+							<span class="block" data-slot="chat-preamble-selection-reserved-note">
+								{m.preambles_content_reserved_separator()}
+							</span>
+						{/if}
+					</div>
 				{/if}
 			</div>
 			<span class="flex shrink-0 items-center gap-1">
-				{#if selected && draftIds.length > 1 && !hasQuery}
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						data-slot="chat-preamble-selection-move-up"
-						aria-label={m.prompts_move_up()}
-						disabled={disabled || selectedIndex === 0}
-						onclick={() => onMove(selection, 'up')}
-					>
-						<ArrowUp class="h-3.5 w-3.5" />
-					</Button>
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						data-slot="chat-preamble-selection-move-down"
-						aria-label={m.prompts_move_down()}
-						disabled={disabled || selectedIndex === draftIds.length - 1}
-						onclick={() => onMove(selection, 'down')}
-					>
-						<ArrowDown class="h-3.5 w-3.5" />
-					</Button>
-				{/if}
+				{#if row}{@render moveButtons(row)}{/if}
 				<Switch
 					data-slot="chat-preamble-selection-checkbox"
-					checked={selected}
-					disabled={switchDisabled(preamble, selected)}
-					aria-label={selected
+					checked={!!row}
+					disabled={disabled ||
+						(!row && (reserved || selectionLimitReached || !hasInsertableContent(preamble)))}
+					aria-label={row
 						? m.preamble_selection_remove({ title: preamble.title })
 						: m.preamble_selection_add_candidate({ title: preamble.title })}
-					aria-describedby={selectionDescriptionId(preamble, selected, missing)}
-					onCheckedChange={(checked) => toggleSelection(selection, checked)}
+					aria-describedby={row?.missing || reserved
+						? reasonId
+						: !row && selectionLimitReached
+							? selectionLimitDescriptionId
+							: undefined}
+					onCheckedChange={() => (row ? onRemove(row.id) : onAdd(preamble.id))}
 				/>
 			</span>
 		</div>
-		{#snippet failed()}
-			<div class="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
-				{m.preamble_selection_row_unavailable()}
-			</div>
-		{/snippet}
 	</svelte:boundary>
 {/snippet}
 
 <div class="flex min-w-0 flex-col gap-3" data-slot="chat-preamble-selection-rows">
-	<div class="sticky -top-4 z-10 -mt-4 bg-(color:--dialog-surface) pt-4 pb-1" data-slot="chat-preamble-selection-search">
+	<div
+		class="sticky -top-4 z-10 -mt-4 bg-(color:--dialog-surface) pt-4 pb-1"
+		data-slot="chat-preamble-selection-search"
+	>
 		<input
 			type="search"
 			bind:value={query}
@@ -277,7 +236,7 @@
 				<Button
 					variant="outline"
 					size="sm"
-					onclick={() => void catalog.refresh().catch(() => undefined)}
+					onclick={() => void catalog.refreshInBackground()}
 				>
 					<RefreshCw class="h-3.5 w-3.5" />
 					{m.preambles_retry()}
@@ -293,7 +252,7 @@
 			</p>
 		{/if}
 	{:else}
-		{#if draftIds.length === 0 && !hasQuery}
+		{#if draftIds.length === 0 && !normalizedQuery}
 			<p class="text-sm text-muted-foreground" data-slot="chat-preamble-selection-empty">
 				{m.prompts_nothing_yet()}
 			</p>
@@ -310,8 +269,8 @@
 		{/if}
 
 		<div class="flex min-w-0 flex-col gap-2" data-slot="chat-preamble-selection-selected-rows">
-			{#each selectedEntries as entry (preambleCatalogId(entry.selection))}
-				{@render renderRow(entry.preamble, entry.selection, true, entry.selectedIndex)}
+			{#each shownRows as row (preambleCatalogId(row.id))}
+				{#if row.entry}{@render renderRow(row.entry, row)}{/if}
 			{/each}
 		</div>
 
@@ -320,11 +279,11 @@
 				class="pt-2 text-xs font-semibold text-muted-foreground"
 				data-slot="chat-preamble-selection-add-heading"
 			>
-				{m.prompts_add_heading()}
+				{m.prompts_add_button()}
 			</h3>
 			<div class="flex min-w-0 flex-col gap-2" data-slot="chat-preamble-selection-catalog-rows">
-				{#each addEntries as preamble (preamble.id)}
-					{@render renderRow(preamble, preamble.id, false, -1)}
+				{#each addEntries as entry (entry.preamble.id)}
+					{@render renderRow(entry)}
 				{/each}
 			</div>
 		{/if}
@@ -334,55 +293,26 @@
 					{m.preamble_selection_retained_missing()}
 				</p>
 				{#each missingRows as row (row.id)}
-					<svelte:boundary>
-						{@const selectedIndex = draftIds.indexOf(row.id)}
+					<svelte:boundary {failed}>
 						<div
 							class="flex min-w-0 items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm"
 							data-slot="chat-preamble-selection-missing-row"
 						>
-							<div class="min-w-0 flex-1">
-								<span
-									class="block break-words text-muted-foreground"
-									data-slot="chat-preamble-selection-row-title"
-								>
-									{row.title ?? m.preamble_selection_status_missing()}
-								</span>
-							</div>
-							{#if draftIds.length > 1 && !hasQuery}
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									aria-label={m.prompts_move_up()}
-									disabled={disabled || selectedIndex === 0}
-									onclick={() => onMove(row.id, 'up')}
-								>
-									<ArrowUp class="h-3.5 w-3.5" />
-								</Button>
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									aria-label={m.prompts_move_down()}
-									disabled={disabled || selectedIndex === draftIds.length - 1}
-									onclick={() => onMove(row.id, 'down')}
-								>
-									<ArrowDown class="h-3.5 w-3.5" />
-								</Button>
-							{/if}
+							<span
+								class="min-w-0 flex-1 break-words text-muted-foreground"
+								data-slot="chat-preamble-selection-row-title"
+							>
+								{row.title ?? m.preamble_selection_status_missing()}
+							</span>
+							{@render moveButtons(row)}
 							<Switch
 								data-slot="chat-preamble-selection-checkbox"
 								checked
 								{disabled}
 								aria-label={m.preamble_selection_remove({ title: row.title ?? row.id })}
-								onCheckedChange={(checked) => {
-									if (!checked) onRemove(row.id);
-								}}
+								onCheckedChange={() => onRemove(row.id)}
 							/>
 						</div>
-						{#snippet failed()}
-							<div class="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
-								{m.preamble_selection_row_unavailable()}
-							</div>
-						{/snippet}
 					</svelte:boundary>
 				{/each}
 			</div>

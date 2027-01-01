@@ -218,7 +218,7 @@
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowPreambles}>
 					<Scissors class="h-3.5 w-3.5" />
-					{m.sidebar_actions_preambles()}
+					{m.preambles_title()}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowWorkflows}>
 					<Workflow class="h-3.5 w-3.5" />

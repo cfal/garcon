@@ -50,8 +50,7 @@ impl PreambleService {
         }
         let entry = self
             .store
-            .resolve_reference(name)
-            .and_then(|id| self.store.entry(&id))
+            .entry(name)
             .ok_or_else(|| PreambleDomainError::unknown_reference(name))?;
         let prompt = &entry.definition;
         if entry.is_script() {

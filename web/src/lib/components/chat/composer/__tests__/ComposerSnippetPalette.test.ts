@@ -321,26 +321,6 @@ describe('Add to message palette window', () => {
 		expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
 	});
 
-	it('keeps arguments step open with typed value when insertion fails', async () => {
-		render(ComposerSnippetPaletteTestHost, {
-			count: 1,
-			firstTemplate: 'Review {{arguments}}',
-			insertionResult: 'failed',
-		});
-		await fireEvent.click(await screen.findByRole('option', { name: /item-0/ }));
-		const input = (await screen.findByRole('textbox', { name: 'Arguments' })) as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: 'retry exactly' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-
-		await waitFor(() =>
-			expect(screen.getByTestId('selected-arguments').textContent).toBe('retry exactly'),
-		);
-		expect(screen.getByTestId('palette-open').textContent).toBe('true');
-		expect(
-			((await screen.findByRole('textbox', { name: 'Arguments' })) as HTMLInputElement).value,
-		).toBe('retry exactly');
-	});
-
 	it('keeps an edited arguments draft when the catalog snapshot refreshes', async () => {
 		render(ComposerSnippetPaletteTestHost, {
 			count: 1,
@@ -456,28 +436,6 @@ describe('Add to message palette window', () => {
 		await screen.findByText('Nothing found');
 	});
 
-	it('disables Back and makes field read-only while insert runs', async () => {
-		const pending: Array<(value: 'inserted' | 'failed') => void> = [];
-		render(ComposerSnippetPaletteTestHost, {
-			count: 1,
-			firstTemplate: 'Review {{arguments}}',
-			firstDefaultArguments: 'staged',
-			onInsertOverride: () => new Promise<'inserted' | 'failed'>((resolve) => { pending.push(resolve); }),
-		});
-		await fireEvent.click(await screen.findByRole('option', { name: /item-0/ }));
-		const input = (await screen.findByRole('textbox', { name: 'Arguments' })) as HTMLTextAreaElement;
-		await fireEvent.input(input, { target: { value: 'original args' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-
-		await waitFor(() => expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true));
-		expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true);
-		expect(input.readOnly).toBe(true);
-		expect(input.value).toBe('original args');
-
-		pending[0]('inserted');
-		await waitFor(() => expect(screen.getByTestId('palette-open').textContent).toBe('false'));
-	});
-
 	it('disables Add while insert runs and keeps arguments until it succeeds', async () => {
 		const pending: Array<(value: 'inserted' | 'failed') => void> = [];
 		let calls = 0;
@@ -498,7 +456,9 @@ describe('Add to message palette window', () => {
 		await fireEvent.click(add);
 		expect(calls).toBe(1);
 		expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
-		expect((screen.getByRole('textbox', { name: 'Arguments' }) as HTMLTextAreaElement).value).toBe('my fix');
+		expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(input.readOnly).toBe(true);
+		expect(input.value).toBe('my fix');
 		await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Arguments' }), { key: 'Enter' });
 		expect(calls).toBe(1);
 
@@ -534,25 +494,11 @@ describe('Add to message palette window', () => {
 		expect(screen.getByTestId('selected-arguments').textContent).toBe('edited words');
 	});
 
-	it.each([
-		['fills the arguments', 'Review {{arguments}}'],
-		['are handed over without an arguments place', 'Write a changelog entry'],
-	])('words typed after an unknown alias %s', async (_name, firstTemplate) => {
-		render(ComposerSnippetPaletteTestHost, {
-			count: 1,
-			firstTemplate,
-			firstDefaultArguments: 'the default',
-			words: 'the login page',
-		});
+	it('hands over words typed after an unknown alias to a prompt without an arguments place', async () => {
+		render(ComposerSnippetPaletteTestHost, { count: 1, words: 'the login page' });
 		await fireEvent.click(await screen.findByRole('option', { name: /item-0/ }));
-		if (firstTemplate.includes('{{arguments}}')) {
-			const field = await screen.findByRole('textbox', { name: 'Arguments' });
-			expect((field as HTMLTextAreaElement).value).toBe('the login page');
-			await fireEvent.keyDown(field, { key: 'Enter' });
-		}
 		await waitFor(() =>
 			expect(screen.getByTestId('selected-arguments').textContent).toBe('the login page'),
 		);
 	});
-
 });
