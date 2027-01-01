@@ -93,7 +93,14 @@ final class UpgradeTests: LauncherTestCase {
     private func checkScreen(_ route: String) {
         let label = "Check screen \(route)"
         hittable(app.buttons.matching(NSPredicate(format: "label == %@", label)), label).tap()
-        XCTAssertTrue(app.staticTexts["Screen checked \(route)"].waitForExistence(timeout: 120))
+        let done = app.staticTexts["Screen checked \(route)"]
+        let failure = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Screen check failed:"))
+        _ = poll(120) { done.exists || pollMatch(failure, fallback: .singleMatch) != nil }
+        if let cause = pollMatch(failure, fallback: .singleMatch) {
+            XCTFail(cause.label)
+        } else {
+            XCTAssertTrue(done.exists)
+        }
     }
 
     @MainActor
