@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	assignGlobalShortcut,
+	type GlobalShortcutBinding,
 	type GlobalShortcutOverrides,
 } from '$lib/workspace/global-shortcuts.js';
 import type { ClipboardShortcutPorts } from '$lib/workspace/clipboard-shortcuts.js';
@@ -46,9 +47,20 @@ describe('copy and paste shortcuts', () => {
 		return execCommand;
 	}
 
+	function stubPlatform(platform: string): void {
+		override(window.navigator, 'platform', platform);
+	}
+
+	function assignedShortcuts(
+		copy: GlobalShortcutBinding,
+		paste: GlobalShortcutBinding,
+	): GlobalShortcutOverrides {
+		const assignedCopy = assignGlobalShortcut({}, 'copy', copy);
+		return assignGlobalShortcut(assignedCopy.overrides, 'paste', paste).overrides;
+	}
+
 	function clipboardShortcuts(): GlobalShortcutOverrides {
-		const copy = assignGlobalShortcut({}, 'copy', { key: 'c', alt: true });
-		return assignGlobalShortcut(copy.overrides, 'paste', { key: 'v', alt: true }).overrides;
+		return assignedShortcuts({ key: 'c', alt: true }, { key: 'v', alt: true });
 	}
 
 	function clipboardPorts(ports: Partial<ClipboardShortcutPorts> = {}): ClipboardShortcutPorts {
@@ -70,8 +82,31 @@ describe('copy and paste shortcuts', () => {
 		});
 	}
 
+	function chordWith(key: 'c' | 'v', modifier: 'ctrl' | 'meta'): KeyboardEvent {
+		return new KeyboardEvent('keydown', {
+			key,
+			ctrlKey: modifier === 'ctrl',
+			metaKey: modifier === 'meta',
+			bubbles: true,
+			cancelable: true,
+		});
+	}
+
 	function chatInput(): HTMLTextAreaElement {
 		return screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Chat input' });
+	}
+
+	function selectedChatInput(): {
+		input: HTMLTextAreaElement;
+		localKeydown: ReturnType<typeof vi.fn>;
+	} {
+		const input = chatInput();
+		const localKeydown = vi.fn();
+		input.addEventListener('keydown', localKeydown);
+		input.focus();
+		input.value = 'selected text';
+		input.setSelectionRange(0, 8);
+		return { input, localKeydown };
 	}
 
 	async function mountTerminal(): Promise<TerminalRuntime> {
@@ -131,6 +166,162 @@ describe('copy and paste shortcuts', () => {
 		expect(localKeydown).toHaveBeenCalledOnce();
 		expect(execCommand).not.toHaveBeenCalled();
 		expect(readClipboardText).not.toHaveBeenCalled();
+	});
+
+	it.each(['MacIntel', 'iPad'])(
+		'leaves Command+C and Command+V to the system on %s when they are assigned',
+		async (platform) => {
+			stubPlatform(platform);
+			const execCommand = stubExecCommand();
+			const readClipboardText = vi.fn(async () => 'pasted text');
+			render(KeyboardShortcutsHost, {
+				appShell: createMockAppShell(),
+				navigation: createMockNavigation(),
+				focusOwner: 'chat',
+				globalShortcuts: assignedShortcuts({ key: 'c', meta: true }, { key: 'v', meta: true }),
+				clipboard: clipboardPorts({ readClipboardText }),
+			});
+			const { input, localKeydown } = selectedChatInput();
+
+			const copy = chordWith('c', 'meta');
+			const paste = chordWith('v', 'meta');
+			input.dispatchEvent(copy);
+			input.dispatchEvent(paste);
+			await Promise.resolve();
+
+			expect(copy.defaultPrevented).toBe(false);
+			expect(paste.defaultPrevented).toBe(false);
+			expect(localKeydown).toHaveBeenCalledTimes(2);
+			expect(execCommand).not.toHaveBeenCalled();
+			expect(readClipboardText).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(['MacIntel', 'iPad'])(
+		'takes Ctrl+C and Ctrl+V as custom shortcuts on %s',
+		async (platform) => {
+			stubPlatform(platform);
+			const execCommand = stubExecCommand();
+			const readClipboardText = vi.fn(async () => 'pasted text');
+			render(KeyboardShortcutsHost, {
+				appShell: createMockAppShell(),
+				navigation: createMockNavigation(),
+				focusOwner: 'chat',
+				globalShortcuts: assignedShortcuts({ key: 'c', ctrl: true }, { key: 'v', ctrl: true }),
+				clipboard: clipboardPorts({ readClipboardText }),
+			});
+			const { input, localKeydown } = selectedChatInput();
+
+			const copy = chordWith('c', 'ctrl');
+			const paste = chordWith('v', 'ctrl');
+			input.dispatchEvent(copy);
+			input.dispatchEvent(paste);
+			await vi.waitFor(() => expect(execCommand).toHaveBeenCalledOnce());
+
+			expect(execCommand.mock.calls).toEqual([['copy'], ['insertText', false, 'pasted text']]);
+			expect(copy.defaultPrevented).toBe(true);
+			expect(paste.defaultPrevented).toBe(true);
+			expect(readClipboardText).toHaveBeenCalledOnce();
+			expect(localKeydown).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(['Linux x86_64', 'Win32'])(
+		'leaves Ctrl+C and Ctrl+V to the system on %s when they are assigned',
+		async (platform) => {
+			stubPlatform(platform);
+			const execCommand = stubExecCommand();
+			const readClipboardText = vi.fn(async () => 'pasted text');
+			render(KeyboardShortcutsHost, {
+				appShell: createMockAppShell(),
+				navigation: createMockNavigation(),
+				focusOwner: 'chat',
+				globalShortcuts: assignedShortcuts({ key: 'c', ctrl: true }, { key: 'v', ctrl: true }),
+				clipboard: clipboardPorts({ readClipboardText }),
+			});
+			const { input, localKeydown } = selectedChatInput();
+
+			const copy = chordWith('c', 'ctrl');
+			const paste = chordWith('v', 'ctrl');
+			input.dispatchEvent(copy);
+			input.dispatchEvent(paste);
+			await Promise.resolve();
+
+			expect(copy.defaultPrevented).toBe(false);
+			expect(paste.defaultPrevented).toBe(false);
+			expect(localKeydown).toHaveBeenCalledTimes(2);
+			expect(execCommand).not.toHaveBeenCalled();
+			expect(readClipboardText).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(['Linux x86_64', 'Win32'])(
+		'takes Command+C and Command+V as custom shortcuts on %s',
+		async (platform) => {
+			stubPlatform(platform);
+			const execCommand = stubExecCommand();
+			const readClipboardText = vi.fn(async () => 'pasted text');
+			render(KeyboardShortcutsHost, {
+				appShell: createMockAppShell(),
+				navigation: createMockNavigation(),
+				focusOwner: 'chat',
+				globalShortcuts: assignedShortcuts({ key: 'c', meta: true }, { key: 'v', meta: true }),
+				clipboard: clipboardPorts({ readClipboardText }),
+			});
+			const { input, localKeydown } = selectedChatInput();
+
+			const copy = chordWith('c', 'meta');
+			const paste = chordWith('v', 'meta');
+			input.dispatchEvent(copy);
+			input.dispatchEvent(paste);
+			await vi.waitFor(() => expect(execCommand).toHaveBeenCalledOnce());
+
+			expect(execCommand.mock.calls).toEqual([['copy'], ['insertText', false, 'pasted text']]);
+			expect(readClipboardText).toHaveBeenCalledOnce();
+			expect(localKeydown).not.toHaveBeenCalled();
+		},
+	);
+
+	it('leaves Ctrl+V to the browser in a terminal when Paste is assigned to it', async () => {
+		stubPlatform('Linux x86_64');
+		const readClipboardText = vi.fn(async () => 'pasted text');
+		render(KeyboardShortcutsHost, {
+			appShell: createMockAppShell(),
+			navigation: createMockNavigation(),
+			focusOwner: 'terminal',
+			globalShortcuts: assignedShortcuts({ key: 'c', alt: true }, { key: 'v', ctrl: true }),
+			clipboard: clipboardPorts({ readClipboardText }),
+		});
+		const runtime = await mountTerminal();
+
+		const press = chordWith('v', 'ctrl');
+		runtime.terminal.textarea!.dispatchEvent(press);
+		await Promise.resolve();
+
+		expect(press.defaultPrevented).toBe(false);
+		expect(readClipboardText).not.toHaveBeenCalled();
+	});
+
+	it('asks the iPad app to paste into the terminal on Ctrl+V from a PC keyboard', async () => {
+		stubPlatform('iPad');
+		const readClipboardText = vi.fn(async () => 'pasted text');
+		const requestNativePaste = vi.fn(() => true);
+		render(KeyboardShortcutsHost, {
+			appShell: createMockAppShell(),
+			navigation: createMockNavigation(),
+			focusOwner: 'terminal',
+			globalShortcuts: assignedShortcuts({ key: 'c', alt: true }, { key: 'v', ctrl: true }),
+			clipboard: clipboardPorts({ readClipboardText, requestNativePaste }),
+		});
+		const runtime = await mountTerminal();
+
+		const press = chordWith('v', 'ctrl');
+		runtime.terminal.textarea!.dispatchEvent(press);
+		await Promise.resolve();
+
+		expect(requestNativePaste).toHaveBeenCalledOnce();
+		expect(readClipboardText).not.toHaveBeenCalled();
+		expect(press.defaultPrevented).toBe(true);
 	});
 
 	it('copies the selection of a focused text field once and consumes the chord', () => {

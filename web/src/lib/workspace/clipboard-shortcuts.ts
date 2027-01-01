@@ -1,6 +1,6 @@
 import * as m from '$lib/paraglide/messages.js';
 import { copyToClipboard } from '$lib/utils/clipboard.js';
-import type { GlobalShortcutId } from './global-shortcuts.js';
+import { isMacKeyboard, type GlobalShortcutId } from './global-shortcuts.js';
 
 type ClipboardShortcutId = Extract<GlobalShortcutId, 'copy' | 'paste'>;
 
@@ -21,6 +21,13 @@ function isRemotePageInput(event: KeyboardEvent): boolean {
 	return (
 		event.target instanceof Element && event.target.closest(REMOTE_PAGE_INPUT_SELECTOR) !== null
 	);
+}
+
+function isSystemClipboardKey(event: KeyboardEvent, key: 'c' | 'v'): boolean {
+	const primary = isMacKeyboard()
+		? event.metaKey && !event.ctrlKey
+		: event.ctrlKey && !event.metaKey;
+	return primary && !event.altKey && !event.shiftKey && event.key.toLowerCase() === key;
 }
 
 function focusedPasteTarget(): HTMLElement | null {
@@ -62,6 +69,7 @@ export class ClipboardShortcutHandler {
 		if (isRemotePageInput(event)) return false;
 		const isCopy = this.deps.matches('copy', event);
 		if (!isCopy && !this.deps.matches('paste', event)) return false;
+		if (isSystemClipboardKey(event, isCopy ? 'c' : 'v')) return false;
 		if (isKeyOwnedLocally()) return false;
 		const performed = event.repeat || (isCopy ? this.#copy() : this.#paste());
 		if (!performed) return false;
