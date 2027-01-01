@@ -77,7 +77,7 @@ class ChooserTest {
         app.opened()
         assertEquals(1, app.server.requestCount)
         app.openChooser()
-        app.eventually("retry cleared") { !app.exists("retry") }
+        app.eventually("retry cleared") { app.exists("add_server") && !app.exists("retry") }
     }
 
     @Test fun submittingNewServerClearsRetry() = changeFailedTarget(false)
@@ -121,7 +121,7 @@ class ChooserTest {
         app.clickTag("back")
         app.eventually("chooser closed") { app.ui { !choosing } }
         app.openChooser()
-        app.eventually("notice cleared") { !app.exists("snackbar") }
+        app.eventually("notice cleared") { app.exists("row:" + app.base) && !app.exists("snackbar") }
     }
 
     @Test fun malformedSavedAddressShowsNotice() {

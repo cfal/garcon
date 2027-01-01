@@ -110,6 +110,7 @@ class GarconRule : ExternalResource() {
             device.swipe(device.displayWidth / 2, device.displayHeight * 70 / 100,
                 device.displayWidth / 2, device.displayHeight * 35 / 100, 40)
             if (found) {
+                SystemClock.sleep(1_000)
                 stableBounds(row)
                 return
             }
