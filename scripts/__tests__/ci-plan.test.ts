@@ -196,6 +196,12 @@ test('local changes include staged, unstaged and untracked files and exclude ign
   expect(json(cwd, '--full').scope).toBe('full');
 }));
 
+test('a staged addition with no unstaged diff is planned', () => repository(cwd => {
+  write(cwd, 'web/staged.ts');
+  git(cwd, 'add', 'web/staged.ts');
+  expect(json(cwd).files.map(file => file.path)).toEqual(['web/staged.ts']);
+}));
+
 test('an unstaged reversal to the merge base keeps the committed change', () => repository(cwd => {
   write(cwd, 'web/old.ts', 'committed');
   git(cwd, 'commit', '-qam', 'edit');
@@ -287,6 +293,7 @@ test('missing history and wrong SHA publish nothing, non-PR and override select 
   git(cwd, 'merge', '-q', '--no-ff', 'topic', '-m', 'merge');
   expect(cli(cwd, ['--github'], { CI_PLAN_FULL: 'true' }).status).toBe(0);
   expect(readFileSync(join(cwd, 'output'), 'utf8')).toBe(githubOutput(plan('package.json')).repeat(2));
+  expect(readFileSync(join(cwd, 'summary'), 'utf8')).toContain('CI also runs two-account IPC, case ledger and storage fence accounting, and long renders.');
 }));
 
 test('local changes start at the common ancestor of diverging branches', () => repository(cwd => {
@@ -442,11 +449,14 @@ test('affected commands cover selected checks, share the web build and leave hos
     if (['live_providers', 'macos_smoke', 'windows_smoke', 'darwin_dist'].includes(id)) {
       expect(work.skipped.some(detail => detail.startsWith(id + ':'))).toBe(true);
     } else {
-      for (const command of result.checks[id].command.split(' && ')) expect(commands).toContain(command);
+      const planned = commands.join(' && ').split(' && ');
+      for (const command of result.checks[id].command.split(' && ')) expect(planned).toContain(command);
     }
   }
   expect(commands.filter(line => line === 'cargo build --locked --release -p garcon-cli --example ipc-restart-probe')).toHaveLength(1);
   expect(commands).toContain('cargo build --locked --profile ci-test --workspace --bins --example workspace-shutdown-process --example ipc-restart-probe');
+  expect(commands[commands.findIndex(line => line.includes('--example workspace-shutdown-process')) + 1]).toBe(
+    'GARCON_TEST_RUST_EXECUTOR_BINARY="$PWD/target/ci-test/garcon-executor" cargo test --locked --profile ci-test --test integration -- --include-ignored remote_client_interop');
   expect(commands).toContain('bun scripts/test-workspace-writes-shutdown.ts target/ci-test');
   expect(work.skipped.join(' ')).toContain('two-account IPC');
   expect(commands.filter(line => line === 'bun run build')).toHaveLength(1);
@@ -557,16 +567,35 @@ test('fast commands select the checks for each changed area', () => repository(c
 
 test.skipIf(process.platform === 'win32')('affected CLI passes each backend to its child process', () => repository(cwd => {
   for (const tool of ['bun', 'cargo']) {
-    writeFileSync(join(cwd, '.git', tool), '#!/bin/sh\nprintf "%s|%s|%s\\n" "$GARCON_TEST_EXECUTION_BACKEND" "$GARCON_TEST_RUST_CLI_PROBE" "$*" >> trace\n', { mode: 0o755 });
+    writeFileSync(join(cwd, '.git', tool), `#!/bin/sh
+case "$1" in
+  scripts/install-antigravity-cli.ts) echo "$PWD/.git/bun"; exit 0 ;;
+  scripts/install-fx-cli.ts) echo "$PWD/.git/cargo"; exit "$INSTALL_STATUS" ;;
+esac
+case "$*" in
+  *test:integration:server) test "$ANTIGRAVITY_BIN:$FX_BIN" = "$PWD/.git/bun:$PWD/.git/cargo" || exit 19 ;;
+  *remote_client_interop) test "$GARCON_TEST_RUST_EXECUTOR_BINARY" = "$PWD/target/ci-test/garcon-executor" || exit 20 ;;
+esac
+printf "%s|%s|%s\\n" "$GARCON_TEST_EXECUTION_BACKEND" "$GARCON_TEST_RUST_CLI_PROBE" "$*" >> trace
+`, { mode: 0o755 });
   }
   write(cwd, 'integration-tests/tests/server/a.test.ts');
-  const result = cli(cwd, ['--affected'], {
+  const env = {
     PATH: join(cwd, '.git') + ':' + process.env.PATH, GARCON_TEST_EXECUTION_BACKEND: '', GARCON_TEST_RUST_CLI_PROBE: '',
-  });
+    ANTIGRAVITY_BIN: '', FX_BIN: '', GARCON_TEST_RUST_EXECUTOR_BINARY: '', INSTALL_STATUS: '0',
+  };
+  const result = cli(cwd, ['--affected'], env);
   expect(result.status, result.stderr).toBe(0);
   const trace = readFileSync(join(cwd, 'trace'), 'utf8').trim().split('\n');
   const lanes = ['local', 'remote-controller-dials', 'remote-executor-dials'];
   expect(trace.filter(line => line.endsWith('test:integration:server'))).toEqual(
     lanes.map(lane => `${lane}|${cwd}/target/release/examples/ipc-restart-probe|run test:integration:server`));
   expect(trace.filter(line => line.endsWith('opencode-scripted-permission-limit.test.ts')).map(line => line.split('|')[0])).toEqual(lanes);
+  const printed = result.stdout.split('\n').filter(line => line.startsWith('$ ')).map(line => line.slice(2));
+  write(cwd, 'trace', '');
+  execFileSync('sh', ['-ec', printed.join('\n')], { cwd, env: { ...process.env, ...env } });
+  expect(readFileSync(join(cwd, 'trace'), 'utf8').trim().split('\n')).toEqual(trace);
+  write(cwd, 'trace', '');
+  expect(cli(cwd, ['--affected'], { ...env, INSTALL_STATUS: '23' }).status).toBe(23);
+  expect(readFileSync(join(cwd, 'trace'), 'utf8')).not.toContain('test:integration:server');
 }));

@@ -179,6 +179,13 @@ export const WEB_BUILD = 'bun run build';
 const backends = ['local', 'remote-controller-dials', 'remote-executor-dials'];
 export const BUILD_PROBE = 'cargo build --locked --release -p garcon-cli --example ipc-restart-probe';
 export const PROBE_ENV = 'GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe"';
+export const WORKER_ENV = 'GARCON_TEST_RUST_EXECUTOR_BINARY="$PWD/target/ci-test/garcon-executor"';
+export const SERVER_TOOLS = [
+  { name: 'ANTIGRAVITY_BIN', script: 'scripts/install-antigravity-cli.ts' },
+  { name: 'FX_BIN', script: 'scripts/install-fx-cli.ts' },
+].map(({ name, script }) => ({
+  name, script, setup: `${name}="$(bun ${script})" && test -x "$${name}" && export ${name}`,
+}));
 export const PARITY_EXTRA = 'CI also runs two-account IPC, case ledger and storage fence accounting, and long renders.';
 
 export const CHECK_COMMANDS: Record<CheckId, string[]> = {
@@ -193,7 +200,7 @@ export const CHECK_COMMANDS: Record<CheckId, string[]> = {
   chromium: [WEB_BUILD, 'bun run test:integration:chromium'],
   webkit: [WEB_BUILD, 'bun run test:integration:webkit'],
   acceptance: [WEB_BUILD, 'bun run acceptance --record'],
-  server_matrix: [BUILD_PROBE, ...backends.map(
+  server_matrix: [BUILD_PROBE, ...SERVER_TOOLS.map(tool => tool.setup), ...backends.map(
     backend => `${PROBE_ENV} GARCON_TEST_EXECUTION_BACKEND=${backend} bun run test:integration:server`,
   )],
   search_scale: ['bun run test:search-gate'],
@@ -201,6 +208,7 @@ export const CHECK_COMMANDS: Record<CheckId, string[]> = {
   rust_tests: [
     'bun run rust:test',
     'cargo build --locked --profile ci-test --workspace --bins --example workspace-shutdown-process --example ipc-restart-probe',
+    `${WORKER_ENV} cargo test --locked --profile ci-test --test integration -- --include-ignored remote_client_interop`,
     'bun scripts/test-workspace-writes-shutdown.ts target/ci-test',
     'cargo build --locked --workspace --release',
     'cargo test --locked --release -p garcon-agent-codex --lib --test cases code_mode_command_parser',

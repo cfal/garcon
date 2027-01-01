@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { baselineScenarioId, selectScenarios } from '../integration-tests/acceptance/catalog.ts';
 import {
   ADDING_RULES, BUILD_PROBE, CHECK_COMMANDS, CHECK_IDS, CI_ONLY, CLASSES, FAST, INTEGRATION_CHECKS,
-  MACOS_CONTENT, PARITY_EXTRA, PATH_RULES, PROBE_ENV, REVIEW_GATES, SCENARIO_LIMIT, SERVER_CHECKS, WEB_BUILD,
+  MACOS_CONTENT, PARITY_EXTRA, PATH_RULES, PROBE_ENV, REVIEW_GATES, SCENARIO_LIMIT, SERVER_CHECKS, SERVER_TOOLS, WEB_BUILD, WORKER_ENV,
   type ChangeClass, type CheckId, type PathRule,
 } from './ci-policy.ts';
 
@@ -327,17 +327,29 @@ export function fastCommands(root: string, plan: CiPlan): Work {
 
 function execute(root: string, work: Work): number {
   for (const reason of work.skipped) console.log(`Skip ${reason}`);
+  const tools: Record<string, string> = {};
   for (const [index, step] of work.steps.entries()) {
-    console.log('$', step.map(arg => Bun.$.escape(arg)).join(' '));
+    const tool = SERVER_TOOLS.find(entry => entry.setup === step.join(' '));
+    if (tool) {
+      console.log('$', tool.setup);
+      const install = spawnSync('bun', [tool.script], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+      if (install.error) throw install.error;
+      if (install.status !== 0) return install.status ?? 1;
+      const binary = install.stdout.trim();
+      accessSync(binary, constants.X_OK);
+      tools[tool.name] = binary;
+      continue;
+    }
     const args = [...step];
-    const env = { ...process.env };
-    if (args[0] === PROBE_ENV) {
-      args.shift();
-      env.GARCON_TEST_RUST_CLI_PROBE = join(root, 'target/release/examples/ipc-restart-probe');
+    const env = { ...process.env, ...tools };
+    const prefixes: string[] = [];
+    while (args[0] === PROBE_ENV || args[0] === WORKER_ENV || args[0].startsWith('GARCON_TEST_EXECUTION_BACKEND=')) {
+      const assignment = args.shift()!;
+      const [name, value] = assignment.split('=');
+      env[name] = value.replace(/^"\$PWD\/(.*)"$/, (_, path) => join(root, path));
+      prefixes.push(assignment);
     }
-    if (args[0].startsWith('GARCON_TEST_EXECUTION_BACKEND=')) {
-      env.GARCON_TEST_EXECUTION_BACKEND = args.shift()!.split('=')[1];
-    }
+    console.log('$', [...prefixes, ...args.map(arg => Bun.$.escape(arg))].join(' '));
     const result = spawnSync(args[0], args.slice(1), { cwd: root, env, stdio: 'inherit' });
     if (result.error) throw result.error;
     if (result.status !== 0) {

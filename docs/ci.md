@@ -1,6 +1,6 @@
 # Checking a change
 
-Run these commands from the repository root after installing dependencies with `bun run setup` and `bun run setup:integration`. For website changes, also run `bun install --cwd docs/website --frozen-lockfile`.
+Run these commands from the repository root after installing dependencies with `bun run setup` and `bun run setup:integration`. For the Lightpanda lane, set `LIGHTPANDA_BIN` to the Lightpanda executable. For website changes, also run `bun install --cwd docs/website --frozen-lockfile`.
 
 - `bun run ci:plan` explains the selected checks, omissions, scenarios and reproduction commands. Use `--json` for machine-readable output.
 - `bun run ci:fast` checks the touched areas and stops at the first failure. It limits direct web linting to 100 files, Rust checks to two changed crates and focused tests to six files. It prints omissions. Workspace manifests can require a wider check.
