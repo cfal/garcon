@@ -65,7 +65,8 @@
     "lint": "bun run --cwd web lint",
     "check": "bun run lint && bun run typecheck",
     "typecheck:server": "bun run --cwd parity typecheck && tsc -p scripts/tsconfig.json",
-    "typecheck": "bun run typecheck:server && bun run --cwd web check && bun run --cwd integration-tests typecheck"
+    "typecheck": "bun run typecheck:server && bun run --cwd web check && bun run --cwd integration-tests typecheck",
+    "ci:report": "bun scripts/ci-report.ts"
   },
   "keywords": [
     "claude code",
