@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, statSync, sy
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { buildPlan, githubOutput } from '../ci-plan.ts';
-import { CHECK_IDS } from '../ci-policy.ts';
+import { CHECK_COMMANDS, CHECK_IDS } from '../ci-policy.ts';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
 
 const root = resolve(import.meta.dir, '../..');
@@ -909,6 +909,12 @@ test.each([['web-tests', 'web'], ['rust-lint', 'rust_lint']])('%s plans before a
   for (const step of work) expect(step.if).toBe("steps.plan.outputs." + key + " != 'false'");
 });
 
+test.each([['web-tests', 'web'], ['rust-lint', 'rust_lint']])('%s runs every planned command once', (file, key) => {
+  const commands = readWorkflow(file).jobs[file].steps.flatMap(step => (step.run ?? '').split('\n').map(line =>
+    step['working-directory'] ? line.replace(/^bun run (?:--bun )?/, `bun run --cwd ${step['working-directory']} `) : line));
+  for (const command of CHECK_COMMANDS[key]) expect(commands.filter(line => line === command), command).toHaveLength(1);
+});
+
 test.each([
   ['success', 'true', false, true],
   ['success', 'false', false, false],
@@ -1026,6 +1032,7 @@ test('every job in a pull request workflow has a coverage decision', () => {
         continue;
       }
       if (always[name]?.includes(id) && requiredNames.has(job.name ?? id)) expect(job.if, label).toBeUndefined();
+      if (label !== 'integration-tests.yml/acceptance-comment') expect(job['continue-on-error'], label).toBeUndefined();
       for (const step of job.steps ?? []) {
         const recordsNativeClip = name === 'native-app' && /(recording|recording tools|screen capture|native clips)$/.test(step.name ?? '');
         if (!recordsNativeClip) expect(step['continue-on-error'], `${label}/${step.name}`).toBeUndefined();
@@ -1062,6 +1069,7 @@ test('UI acceptance only needs the plan and both builds and uploads six direct l
     expect(step['continue-on-error']).toBeUndefined();
   }
   const setup = acceptance.steps.slice(0, acceptance.steps.indexOf(acceptanceStep('record')));
+  expect(setup.filter(step => step.run === 'bun integration-tests/acceptance/check-clips.ts')).toHaveLength(1);
   expect(setup.find(step => step.uses?.startsWith('actions/checkout@')).with)
     .toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
   expect(setup.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => step.with))
