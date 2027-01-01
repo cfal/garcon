@@ -46,6 +46,7 @@
     "test:integration": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test",
     "test:integration:server": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:server",
     "test:integration:e2e": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:e2e",
+    "acceptance": "bun scripts/acceptance-run.ts",
     "test:integration:chromium": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:chromium",
     "test:integration:webkit": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:webkit",
     "test:bombadil": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:bombadil",

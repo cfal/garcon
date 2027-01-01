@@ -29,7 +29,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'chat-send',
     title: 'Send a chat message',
     expectation:
-      'Sending with the button and with Enter each commits exactly one turn: the message appears once and its reply renders below it.',
+      'Send by button, then press Enter for the next message. Each gets one reply.',
     viewport: DESKTOP,
     paths: [
       'web/src/lib/components/chat/composer/**',
@@ -53,7 +53,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'queue-edit',
     title: 'Edit the message queue',
     expectation:
-      'While a reply is still running, a queued message can be edited and another removed; the queue settles and the remaining message is delivered once.',
+      'Edit one queued message and remove another. Only the edited message should be delivered.',
     viewport: DESKTOP,
     paths: [
       'web/src/lib/components/chat/queue/**',
@@ -73,7 +73,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'steer-and-stop',
     title: 'Steer and stop a running turn',
     expectation:
-      'Steering reaches the running turn and Stop ends it: the chat returns to idle and the transcript keeps every committed row.',
+      'Steer the active turn. Stop should return the chat to idle and keep both messages.',
     viewport: DESKTOP,
     paths: [
       'web/src/lib/chat/composer/composer-shortcuts.ts',
@@ -116,7 +116,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'reconnect',
     title: 'Reconnect and reload',
     expectation:
-      'After a lost connection recovers, the rows missed while offline appear once, and a reload shows the same transcript without lost or duplicated rows.',
+      'Recover a reply missed during connection loss. Reload should show each message once.',
     viewport: DESKTOP,
     paths: [
       'web/src/routes/+layout.svelte',
@@ -130,9 +130,9 @@ export const scenarios: readonly AcceptanceScenario[] = [
   },
   {
     id: 'mobile-sidebar',
-    title: 'Open the sidebar on a phone',
+    title: 'Phone viewport',
     expectation:
-      'On a phone viewport the sidebar drawer opens, the chat list scrolls, and picking a chat opens it.',
+      'Scroll to the last chat in the drawer and open it.',
     viewport: PHONE,
     paths: [
       'web/src/lib/components/layout/app-shell-mobile-drawer.ts',
