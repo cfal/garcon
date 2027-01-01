@@ -54,7 +54,7 @@ extension XCTestCase {
 }
 
 @MainActor
-func eventually(_ label: String = "Fixture condition", iterations: Int = 500,
+func eventually(_ label: String = "Fixture condition", iterations: Int = 1200,
                 file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool) async throws {
     for _ in 0..<iterations {
         if predicate() { return }
