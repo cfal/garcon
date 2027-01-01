@@ -148,7 +148,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::StartChildChat => (
             "('Review the example changes', preambles=['11111111-1111-4111-8111-111111111111:member'])",
-            "Start a direct child and keep its chat_id and turn_id for watch_child_turns or get_child_turn. Select installed preambles in order by UUID or UUID:group, once per file. Omit preambles for an empty selection.",
+            "Start a direct child and keep its chat_id and turn_id for watch_child_turns or get_child_turn. Select prompts and scripts in order by alias or UUID, once per entry. Append :group for a named group. Omit preambles for an empty selection.",
         ),
         Call::ResumeChat => (
             "('1700000000000001', 'Continue')",
@@ -228,7 +228,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::ListPreambles => (
             "(limit=50)",
-            "List preambles selectable for a chat on this executor in {items, total, next_offset?}. Pass an item id, or id:group for a non-default group, in start_chat preambles. is_default marks automatic inclusion. Pass next_offset as offset while present.",
+            "List prompts and scripts in {items, total, next_offset?}. Pass an alias or id, optionally followed by :group, in start_chat preambles. kind is prompt or script. is_default marks automatic use. Pass next_offset as offset while present.",
         ),
         Call::RenameChat => ("('Example review')", "Rename this chat."),
         Call::ArchiveChat => ("('1700000000000001')", "Archive a verified chat."),

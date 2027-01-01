@@ -168,7 +168,7 @@ describe('SlashCommandMenu', () => {
 		expect(onSelect).toHaveBeenCalledWith('move');
 	});
 
-	it('lists /snippet and its /s alias without advertising a plural command', () => {
+	it('lists only /s and no longer lists /snippet or plural commands', () => {
 		const { unmount } = render(SlashCommandMenuTestHost, {
 			...baseProps,
 			isVisible: true,
@@ -177,8 +177,7 @@ describe('SlashCommandMenu', () => {
 			onClose: vi.fn(),
 		});
 
-		expect(screen.getByText('/snippet')).toBeTruthy();
-		expect(screen.getByText('Expand a saved snippet into the composer for review')).toBeTruthy();
+		expect(screen.queryByText('/snippet')).toBeNull();
 		unmount();
 
 		render(SlashCommandMenuTestHost, {
@@ -189,7 +188,8 @@ describe('SlashCommandMenu', () => {
 			onClose: vi.fn(),
 		});
 		expect(screen.getByText('/s')).toBeTruthy();
-		expect(screen.getByText('Short alias for /snippet')).toBeTruthy();
+		expect(screen.getByText('Insert a prompt or attach a script by alias')).toBeTruthy();
+		expect(screen.queryByText('/snippet')).toBeNull();
 		expect(screen.queryByText('/snippets')).toBeNull();
 	});
 
@@ -315,21 +315,21 @@ describe('SlashCommandMenu', () => {
 		expect(screen.queryByText('Agent command')).toBeNull();
 	});
 
-	it('deduplicates an agent-discovered snippet command behind the built-in', async () => {
+	it('deduplicates an agent-discovered s command behind the built-in', async () => {
 		mockedGetSlashCommands.mockResolvedValue([
-			{ name: 'snippet', source: 'command', description: 'Agent command' },
+			{ name: 's', source: 'command', description: 'Agent command' },
 		]);
 		render(SlashCommandMenuTestHost, {
 			...baseProps,
 			projectPath: '/repo',
 			isVisible: true,
-			query: 'snippet',
+			query: 's',
 			onSelect: vi.fn(),
 			onClose: vi.fn(),
 		});
 
-		expect(await screen.findByText('/snippet')).toBeTruthy();
-		expect(screen.getAllByText('/snippet')).toHaveLength(1);
+		expect(await screen.findByText('/s')).toBeTruthy();
+		expect(screen.getAllByText('/s')).toHaveLength(1);
 		expect(screen.queryByText('Agent command')).toBeNull();
 	});
 

@@ -8,7 +8,6 @@ use crate::{
     chat_canvas::store::CanvasError,
     preambles::{errors::PreambleDomainError, store::PreambleCatalogCommittedUnknownError},
     scheduled_prompts::store::ScheduledPromptDomainError,
-    snippets::{errors::SnippetDomainError, store::SnippetCatalogCommittedUnknownError},
 };
 
 pub fn store_diagnostic<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn DiagnosticError> {
@@ -26,15 +25,13 @@ pub fn store_diagnostic<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn 
         PreambleCatalogCommittedUnknownError,
         PreambleDomainError,
         ScheduledPromptDomainError,
-        SnippetCatalogCommittedUnknownError,
-        SnippetDomainError,
     );
     None
 }
 
 #[cfg(test)]
 mod tests {
-    use garcon_contract::{preambles::PreambleErrorCode, snippets::SnippetErrorCode};
+    use garcon_contract::preambles::PreambleErrorCode;
 
     use super::*;
     use crate::api_providers::endpoint_resolver::ModelSelectionErrorCode;
@@ -99,20 +96,6 @@ mod tests {
                 )),
                 "ScheduledPromptDomainError",
                 Some("SCHEDULED_PROMPT_NOT_FOUND"),
-            ),
-            (
-                erased(SnippetCatalogCommittedUnknownError(cause())),
-                "SnippetCatalogCommittedUnknownError",
-                None,
-            ),
-            (
-                erased(SnippetDomainError::new(
-                    SnippetErrorCode::VALIDATION_FAILED,
-                    "Invalid",
-                    400,
-                )),
-                "SnippetDomainError",
-                Some("SNIPPET_VALIDATION_FAILED"),
             ),
         ];
         for (error, name, code) in &cases {

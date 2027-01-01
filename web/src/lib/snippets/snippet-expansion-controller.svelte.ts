@@ -1,6 +1,6 @@
-import { expandSnippet } from '$lib/api/snippets.js';
+import { expandPreamble } from '$lib/api/preamble-expansion.js';
 import { ApiError } from '$lib/api/client.js';
-import type { ExpandSnippetRequest, ExpandSnippetResponse } from '$shared/snippets';
+import type { ExpandPreambleRequest, ExpandPreambleResponse } from '$shared/preambles';
 
 export function snippetErrorDetail(error: unknown): string {
 	if (error instanceof ApiError) return error.details || error.message;
@@ -8,16 +8,15 @@ export function snippetErrorDetail(error: unknown): string {
 }
 
 export type SnippetExpansionResult =
-	| { kind: 'expanded'; response: ExpandSnippetResponse }
-	| { kind: 'cancelled' };
+	{ kind: 'expanded'; response: ExpandPreambleResponse } | { kind: 'cancelled' };
 
 export interface SnippetExpansionControllerDeps {
-	expand?: typeof expandSnippet;
+	expand?: typeof expandPreamble;
 }
 
 export class SnippetExpansionController {
 	pending = $state(false);
-	pendingShortName = $state<string | null>(null);
+	pendingId = $state<string | null>(null);
 	#generation = 0;
 	#abortController: AbortController | null = null;
 
@@ -29,15 +28,15 @@ export class SnippetExpansionController {
 		return () => generation === this.#generation;
 	}
 
-	async run(request: ExpandSnippetRequest): Promise<SnippetExpansionResult> {
+	async run(request: ExpandPreambleRequest): Promise<SnippetExpansionResult> {
 		if (this.pending) return { kind: 'cancelled' };
 		const generation = ++this.#generation;
 		const controller = new AbortController();
 		this.#abortController = controller;
 		this.pending = true;
-		this.pendingShortName = request.shortName;
+		this.pendingId = request.id;
 		try {
-			const expand = this.deps.expand ?? expandSnippet;
+			const expand = this.deps.expand ?? expandPreamble;
 			const response = await expand(request, { signal: controller.signal });
 			if (controller.signal.aborted || generation !== this.#generation) {
 				return { kind: 'cancelled' };
@@ -51,7 +50,7 @@ export class SnippetExpansionController {
 		} finally {
 			if (generation === this.#generation) {
 				this.pending = false;
-				this.pendingShortName = null;
+				this.pendingId = null;
 				this.#abortController = null;
 			}
 		}
@@ -62,6 +61,6 @@ export class SnippetExpansionController {
 		this.#abortController?.abort();
 		this.#abortController = null;
 		this.pending = false;
-		this.pendingShortName = null;
+		this.pendingId = null;
 	}
 }

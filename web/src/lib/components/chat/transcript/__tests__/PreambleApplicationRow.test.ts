@@ -17,7 +17,7 @@ describe('PreambleNoticeRow', () => {
 			},
 		});
 
-		expect(screen.getByText('Preambles applied')).toBeTruthy();
+		expect(screen.getByText('Sent to the agent')).toBeTruthy();
 		expect(screen.getByText('Repository conventions')).toBeTruthy();
 		expect(screen.getByText('Security constraints')).toBeTruthy();
 		expect(container.textContent).not.toContain('private body');

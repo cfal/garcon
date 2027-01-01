@@ -344,7 +344,7 @@ impl PreambleStore {
     ) -> Result<PreambleDataResponse> {
         let permit = self.persistence().enter()?;
         let store = self.clone();
-        self.data_writes
+        self.writes
             .run(async move {
                 let _permit = permit;
                 store

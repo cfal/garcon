@@ -51,7 +51,7 @@ garcon-cli --runtime controller stop <chat-id>
 
 | タスク | コマンド |
 | --- | --- |
-| カタログ | `list agents`、`list models`、`list providers`、前置き指示の検索 |
+| カタログ | `list agents`、`list models`、`list providers`、プロンプトとスクリプトの検索 |
 | 実行 | `start`、`start-async`、`resume`、`resume-async`、`fork`、`fork-async`、`wait`、`status`、`stop` |
 | コンテキスト | `chats`、`search`、`read`、`export`、`handoff`、`lookup-native-session` |
 | 整理 | CLI ヘルプに記載されている名前変更、タグ付け、アーカイブ、メタデータの操作 |

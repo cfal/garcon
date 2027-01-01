@@ -1,12 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
-	import {
-		getAppShell,
-		getLocalSettings,
-		getPreambles,
-		getSnippets,
-		getThemeRuntime,
-	} from '$lib/context';
+	import { getAppShell, getLocalSettings, getPreambles, getThemeRuntime } from '$lib/context';
 	import ComposerSnippetPalette from '$lib/components/chat/composer/ComposerSnippetPalette.svelte';
 	import EditorSettingsMenu from '$lib/components/files/EditorSettingsMenu.svelte';
 	import TemplateVariableMenu from '$lib/components/prompt-editor/TemplateVariableMenu.svelte';
@@ -43,17 +37,13 @@
 	const appShell = getAppShell();
 	const settings = getLocalSettings();
 	const theme = getThemeRuntime();
-	const snippetCatalog = getSnippets();
 	const preambleCatalog = getPreambles();
 	const helpId = $props.id();
 	const snippetTrigger = $derived(
 		form.executionPolicy === 'conversation' ? settings.snippetTrigger : '',
 	);
-	const interactionKey = $derived(
-		`${JSON.stringify(form.snippetContext)}\u0000${form.snippetContextKey}`,
-	);
+	const interactionKey = $derived(form.snippetContextKey);
 	const snippets = new ScheduledPromptSnippets({
-		snippets: snippetCatalog,
 		preambles: preambleCatalog,
 		get prompt() {
 			return form.prompt;
@@ -70,8 +60,6 @@
 			form.buffer.readOnly = pending;
 			view.editor?.reconfigure();
 		},
-		onSourceChanged: (source) =>
-			void (source === 'snippet' ? snippetCatalog : preambleCatalog).refreshIfLoaded(),
 	});
 	const host = new CompositeRendererProvider();
 	const view = new WorkflowSourceView(
@@ -131,6 +119,8 @@
 			{#if snippets.expansion.pending}<span role="status">{m.snippets_expanding()}</span>{/if}
 			<button
 				class="flex h-8 items-center gap-1.5 rounded px-2 hover:bg-muted hover:text-foreground disabled:opacity-50"
+				aria-label={m.scheduled_prompts_insert_snippet()}
+				title={m.scheduled_prompts_insert_snippet()}
 				disabled={!textbox || snippets.expansion.pending}
 				onclick={() => {
 					const { from, to } = view.editor?.selection ?? { from: 0, to: 0 };
@@ -164,21 +154,32 @@
 			? m.scheduled_prompts_new_chat_id_help({ token: '{{chat_id}}' })
 			: m.scheduled_prompts_existing_chat_id_help({ token: '{{chat_id}}' })}
 	</p>
-	{#if snippets.error}<p role="alert" class="px-5 pb-3 text-xs text-destructive">
+	{#if snippets.error && !snippets.palette.isOpen}<p role="alert" class="px-5 pb-3 text-xs text-destructive">
 			{snippets.error}
 		</p>{/if}
 </section>
 
 <ComposerSnippetPalette
 	open={snippets.palette.isOpen}
-	triggerPrefix={snippetTrigger}
-	onOpenChange={(open) => (open ? snippets.palette.openFromMenu() : snippets.palette.hide())}
+	onOpenChange={(open) => {
+		if (open) return snippets.palette.reopen();
+		snippets.palette.hide();
+		if (snippets.expansion.pending) snippets.cancelExpansion();
+	}}
 	initialQuery={snippets.palette.initialQuery}
 	{interactionKey}
 	insertionError={snippets.error}
 	contextHint={form.snippetContext ? null : m.snippets_palette_context_hint()}
-	onInsert={(snippet, argumentsText) => snippets.insert(snippet, argumentsText)}
+	onlyPrompts={true}
+	onInsert={(item, argumentsText) => snippets.insert(item, argumentsText)}
 	onCancelled={() => snippets.palette.dismiss()}
 	onReturnFocus={returnFocus}
-	onEditSnippets={() => appShell.openSnippetsOverScheduledPrompts(returnFocus)}
+	onOpenLibrary={() => {
+		snippets.palette.dismiss();
+		appShell.openPreamblesOverScheduledPrompts(returnFocus);
+	}}
+	onEditItem={(item) => {
+		snippets.palette.dismiss();
+		appShell.openPreamblesOverScheduledPrompts(returnFocus, item.id);
+	}}
 />

@@ -183,8 +183,8 @@ export class ScheduledPromptFormState {
 		const chat = this.sessions.byId[this.existingChatId ?? ''];
 		const source =
 			this.targetType === 'new-chat'
-				? [this.startup.pathContextKey, this.startup.agentId]
-				: [chat?.executorId, chat?.projectPath, chat?.agentId];
+				? [this.startup.pathContextKey, this.startup.nonblankPath, this.startup.agentId]
+				: [this.existingChatId, chat?.executorId, chat?.projectPath, chat?.agentId];
 		return JSON.stringify([...source, this.executionPolicy]);
 	}
 

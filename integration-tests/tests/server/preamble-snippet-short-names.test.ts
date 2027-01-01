@@ -2,14 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
+  ExpandPreambleResponse,
   PreamblesMutationResponse,
   PreamblesSnapshot,
 } from '../../../contract/preambles.js';
-import type {
-  ExpandSnippetResponse,
-  SnippetsMutationResponse,
-  SnippetsSnapshot,
-} from '../../../contract/snippets.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -40,11 +36,11 @@ describe('preamble snippet short names', () => {
       if (!preamble) throw new Error('Named preamble was not persisted');
       const chatId = fixture.newChatId();
 
-      const expanded = await fixture.client.post<ExpandSnippetResponse>(
-        '/api/v1/snippets/expand',
+      const expanded = await fixture.client.post<ExpandPreambleResponse>(
+        '/api/v1/preambles/expand',
         {
-          shortName: 'manual_context',
-          arguments: { type: 'value', value: 'ignored' },
+          id: 'manual_context',
+          arguments: { type: 'value', value: 'files' },
           context: {
             type: 'new-chat', executorId: fixture.client.executorId,
             chatId,
@@ -54,38 +50,19 @@ describe('preamble snippet short names', () => {
       );
       expect(expanded).toEqual({
         success: true,
-        source: 'preamble',
         sourceId: preamble.id,
         sourceUpdatedAt: preamble.updatedAt,
-        shortName: 'manual_context',
         contextExecutorId: fixture.client.executorId,
         contextProjectPath: unmatchedProject,
-        expandedText: `Chat ${chatId} / {{arguments}} / {{project_path}} / {{chat_id}}`,
+        expandedText: `Chat ${chatId} / files / ${unmatchedProject} / {{chat_id}}`,
       });
 
-      const snippets = await fixture.client.get<SnippetsSnapshot>('/api/v1/snippets');
-      expect(await rejectionOf(fixture.client.post('/api/v1/snippets', {
-        expectedRevision: snippets.revision,
-        snippet: {
-          shortName: 'manual_context',
-          template: 'Conflicting snippet',
-          defaultArguments: '',
-        },
-      }))).toMatchObject({
-        status: 409,
-        body: { errorCode: 'SNIPPET_NAME_CONFLICT' },
-      });
-
-      const saved = await fixture.client.post<SnippetsMutationResponse>('/api/v1/snippets', {
-        expectedRevision: snippets.revision,
-        snippet: { shortName: 'saved', template: 'Saved snippet', defaultArguments: '' },
-      });
       expect(await rejectionOf(fixture.client.post('/api/v1/preambles', {
         expectedRevision: created.snapshot.revision,
         preamble: {
           enabled: true,
           title: 'Conflicting preamble',
-          snippetShortName: 'saved',
+          snippetShortName: 'manual_context',
           content: 'Conflicting preamble',
           scope: { type: 'global' },
         },
@@ -93,17 +70,15 @@ describe('preamble snippet short names', () => {
         status: 409,
         body: { errorCode: 'PREAMBLE_SNIPPET_NAME_CONFLICT' },
       });
-      expect(saved.snapshot.snippets).toHaveLength(1);
 
       await fixture.restartGarcon();
-      expect(await fixture.client.post<ExpandSnippetResponse>('/api/v1/snippets/expand', {
-        shortName: 'manual_context',
+      expect(await fixture.client.post<ExpandPreambleResponse>('/api/v1/preambles/expand', {
+        id: 'manual_context',
         arguments: { type: 'default' },
         context: { type: 'new-chat', executorId: fixture.client.executorId, chatId, projectPath: unmatchedProject },
       })).toMatchObject({
-        source: 'preamble',
         sourceId: preamble.id,
-        expandedText: `Chat ${chatId} / {{arguments}} / {{project_path}} / {{chat_id}}`,
+        expandedText: `Chat ${chatId} /  / ${unmatchedProject} / {{chat_id}}`,
       });
     });
   });
@@ -113,7 +88,7 @@ describe('preamble snippet short names', () => {
       const snapshot = () => fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
       const amp = async () => {
         const current = await snapshot();
-        const entry = current.preambles.find((entry) => entry.title === 'Script: garcon-amp');
+        const entry = current.preambles.find((entry) => entry.title === 'garcon-amp');
         if (!entry) throw new Error('Missing built-in Amp script');
         return { current, entry };
       };
@@ -135,7 +110,7 @@ describe('preamble snippet short names', () => {
         });
       };
       expect((await amp()).entry.snippetShortName).toBe('amp');
-      expect((await snapshot()).preambles.find((entry) => entry.title === 'Script: all calls')?.snippetShortName).toBeUndefined();
+      expect((await snapshot()).preambles.find((entry) => entry.title === 'All calls')?.snippetShortName).toBeUndefined();
 
       await saveAmp('custom');
       await fixture.restartGarcon();
@@ -146,26 +121,26 @@ describe('preamble snippet short names', () => {
       await saveAmp('amp');
       expect((await amp()).entry.snippetShortName).toBe('amp');
 
-      const snippets = await fixture.client.get<SnippetsSnapshot>('/api/v1/snippets');
-      const createAmp = () => fixture.client.post<SnippetsMutationResponse>('/api/v1/snippets', {
-        expectedRevision: snippets.revision,
-        snippet: { shortName: 'amp', template: 'User-owned Amp name', defaultArguments: '' },
+      const own = { enabled: false, title: 'My prompt', content: 'User-owned Amp name', scope: { type: 'global' } };
+      const createAmp = async () => fixture.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: (await snapshot()).revision,
+        preamble: { ...own, snippetShortName: 'amp' },
       });
       expect(await rejectionOf(createAmp())).toMatchObject({
         status: 409,
-        body: { errorCode: 'SNIPPET_NAME_CONFLICT', error: expect.stringContaining('Script: garcon-amp') },
+        body: { errorCode: 'PREAMBLE_SNIPPET_NAME_CONFLICT' },
       });
       await saveAmp(undefined);
       const taken = await createAmp();
       expect((await amp()).entry.snippetShortName).toBeUndefined();
       await fixture.restartGarcon();
       expect((await amp()).entry.snippetShortName).toBeUndefined();
-      const owned = taken.snapshot.snippets.find((entry) => entry.shortName === 'amp');
+      const owned = taken.snapshot.preambles.find((entry) => entry.snippetShortName === 'amp');
       if (!owned) throw new Error('Missing user snippet that took the shipped name');
-      await fixture.client.put<SnippetsMutationResponse>('/api/v1/snippets', {
+      await fixture.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
         expectedRevision: taken.snapshot.revision,
         id: owned.id,
-        snippet: { shortName: 'other', template: owned.template, defaultArguments: owned.defaultArguments },
+        preamble: { ...own, snippetShortName: 'other' },
       });
       await fixture.restartGarcon();
       expect((await amp()).entry.snippetShortName).toBeUndefined();

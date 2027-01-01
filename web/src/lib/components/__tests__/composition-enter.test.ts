@@ -60,7 +60,7 @@ describe('Enter while composing text', () => {
 		const form = new PreambleFormState();
 		const add = vi.spyOn(form, 'addTag');
 		render(PreambleAutomaticFilters, { form, agents: [], knownTags: [], allowDirectChats: false });
-		await expectEnterWaits(screen.getByLabelText('Add a preamble tag filter'), () => add.mock.calls.length > 0);
+		await expectEnterWaits(screen.getByLabelText('Add a tag filter'), () => add.mock.calls.length > 0);
 	});
 
 	it('does not submit a Git comment', async () => {

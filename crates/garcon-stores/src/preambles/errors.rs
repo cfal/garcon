@@ -21,6 +21,14 @@ pub struct PreambleDomainError {
 }
 
 impl PreambleDomainError {
+    pub fn unknown_reference(name: &str) -> Self {
+        Self::new(
+            PreambleErrorCode::NOT_FOUND,
+            format!("No prompt or script is called {name:?}."),
+            404,
+        )
+    }
+
     pub fn new(code: PreambleErrorCode, message: impl Into<String>, status: u16) -> Self {
         Self {
             code,
@@ -55,6 +63,14 @@ pub(super) fn assert_catalog_composition(preambles: &[Preamble]) -> Result<()> {
         return Ok(());
     };
     let (code, message, status, path) = match violation {
+        Violation::InvalidExpansion => {
+            return Err(PreambleDomainError::new(
+                PreambleErrorCode::COMBINED_LIMIT_EXCEEDED,
+                "The prompt cannot be expanded with these default arguments",
+                422,
+            )
+            .into());
+        }
         Violation::FileContextSeparator { project_path } => (
             PreambleErrorCode::VALIDATION_FAILED,
             "contain a reserved separator",

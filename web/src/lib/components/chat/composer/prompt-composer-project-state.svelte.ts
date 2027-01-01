@@ -1,6 +1,6 @@
 import { untrack } from 'svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
-import type { ExpandSnippetResponse, SnippetExpansionContext } from '$shared/snippets';
+import type { ExpandPreambleResponse, PreambleExpansionContext } from '$shared/preambles';
 import type { ProjectTarget } from '$shared/project-resolution';
 import type {
 	ProjectResolutionLease,
@@ -18,7 +18,7 @@ interface PromptComposerProjectStateDeps {
 
 export interface PromptComposerSnippetContext {
 	executorId: string;
-	context: SnippetExpansionContext;
+	context: PreambleExpansionContext;
 	chatId: string;
 	projectPath: string;
 }
@@ -118,12 +118,17 @@ export class PromptComposerProjectState {
 		this.#retryLease = null;
 	}
 
-	matchesSnippetContext(operation: PromptComposerSnippetContext, response: Pick<ExpandSnippetResponse, 'contextExecutorId' | 'contextProjectPath'>): boolean {
-		return this.deps.selectedChat?.id === operation.chatId
-			&& this.target?.projectPath === operation.projectPath
-			&& (this.target?.executorId ?? 'local') === operation.executorId
-			&& response.contextExecutorId === operation.executorId
-			&& response.contextProjectPath === operation.projectPath;
+	matchesSnippetContext(
+		operation: PromptComposerSnippetContext,
+		response: Pick<ExpandPreambleResponse, 'contextExecutorId' | 'contextProjectPath'>,
+	): boolean {
+		return (
+			this.deps.selectedChat?.id === operation.chatId &&
+			this.target?.projectPath === operation.projectPath &&
+			(this.target?.executorId ?? 'local') === operation.executorId &&
+			response.contextExecutorId === operation.executorId &&
+			response.contextProjectPath === operation.projectPath
+		);
 	}
 
 	snippetContext(): PromptComposerSnippetContext {

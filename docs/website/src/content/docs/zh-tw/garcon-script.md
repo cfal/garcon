@@ -8,7 +8,7 @@ Garcon Script 讓執行中的助理從聊天內呼叫 Garcon 函式。來源執�
 ## 試做唯讀請求 {#try-a-read-only-request}
 
 1. 開啟**設定 > 伺服器 > 執行器**，選擇執行該聊天的執行器旁邊的**權限**。本機預設使用**特權**規則。除了「關閉」以外的任何預設組合都允許 `chat_id()`。
-2. 在該執行器上開啟一個已儲存的聊天。若想要針對此聊天的專屬指引，請透過**更多操作 > 設定前置指令**選擇選用的 `Script: all calls` 前置指令。它會列出目前規則允許的函式。其他隨附的 `Script:` 前置指令則為 Captain、代理程式、任務、訊息、排程、工單、Amp、Manager 和工作流程提供各自的專門指引。
+2. 在該執行器上開啟一個已儲存的聊天。若想要針對此聊天的專屬指引，請透過**更多操作 > 此聊天的提示詞和腳本**選擇 `All calls`。它會列出目前規則允許的函式。其他內建腳本則為 Captain、代理程式、任務、訊息、排程、工單、Amp、Manager 和工作流程提供各自的專門指引。
 3. 確認執行器已就緒。
 4. 請助理使用 Garcon Script 回傳它自己的聊天 ID。它的回覆應包含像這樣的單一區塊：
 
@@ -55,7 +55,7 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 ## 與範圍內的任何聊天互動 {#work-with-any-chat-in-scope}
 
-`start_chat(prompt, **options)` 會建立一個獨立的聊天。啟動、繼續和停止任何聊天都需要 `run_chats` 權限，即使是直接子聊天也一樣。獨立聊天沒有上層聊天、啟動記錄或 `ref`。省略 `preambles` 會為其專案、代理程式和標籤套用預設值；傳入 `[]` 則表示不使用前置指令。子聊天預設不會取得任何前置指令。
+`start_chat(prompt, **options)` 會建立一個獨立的聊天。啟動、繼續和停止任何聊天都需要 `run_chats` 權限，即使是直接子聊天也一樣。獨立聊天沒有上層聊天、啟動記錄或 `ref`。省略 `preambles` 會為其專案、代理程式和標籤套用預設值；傳入 `[]` 則表示不使用提示詞和腳本。子聊天預設不會取得任何提示詞和腳本。
 
 `resume_chat(chat_id, prompt, **options)` 在現有聊天中開始另一個輪次。它會拒絕對呼叫者自身聊天操作。切換代理程式時，省略的權限模式和推理強度設定在支援的情況下會沿用；對於每個不支援的設定，則會套用新代理程式的預設值。解析後的權限模式不能超過呼叫者的權限模式，即使是繼承而來或預設選擇的也一樣。這兩個繼續呼叫都會回傳 `{chat_id, turn_id, delivery}`，其中 Delivery 為 `started` 或 `steered`。兩個呼叫都接受 `agent_id`、`provider_id`、`endpoint_id`、`model`、`reasoning_effort` 和 `permission_mode`。省略的設定會保持原本的作用。搭配 `allow_steer=True` 且不帶設定時，可以用來引導執行中的輪次。接收方會看到寄件者的聊天 ID。
 
@@ -75,7 +75,7 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 請使用具有有限次數迴圈和直接函式呼叫的同步 Python。開頭的 `chat_id` 可以用位置引數傳入；其他選用引數請用關鍵字傳入。不支援匯入模組、`await` 或任意的系統存取。當 Script 開啟時，助理可以在要求另一個子聊天之前，先用 `return list_child_chats()` 檢查現有的工作。
 
-若要建立可重複使用的函式和特定角色的指令，請[匯入 Python 前置指令](/zh-tw/preambles/#shipped-preambles)。函式簽章與限制請參閱[函式參考文件](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md)。
+若要建立可重複使用的函式和特定角色的指令，請[匯入 Python 腳本](/zh-tw/prompts-and-scripts/)。函式簽章與限制請參閱[函式參考文件](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md)。
 
 ## 回應另一個聊天 {#respond-to-another-chat}
 

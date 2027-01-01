@@ -67,6 +67,12 @@
 	preambles.applySnapshot(untrack(() => snapshot));
 	untrack(() => onStore?.(preambles));
 	const appShell = createAppShellStore();
+	import { setTransientLayers, setNotifications } from '$lib/context';
+	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
+	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
+	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
+	setTransientLayers(new TransientLayerRegistry(new WorkspaceInteractionGate()));
+	setNotifications(createNotificationsStore());
 	setAppShell(appShell);
 	appShell.showPreambles = true;
 	const sessions = new ChatSessionsStore();

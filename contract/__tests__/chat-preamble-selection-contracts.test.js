@@ -99,23 +99,21 @@ describe('chat preamble selection contracts', () => {
     const projection = {
       catalogRevision: 2,
       eligiblePreambles: [{ id: ID_A, title: 'Repository conventions' }],
-      unavailable: [{ id: ID_B, reason: 'out-of-scope' }],
+      unavailable: [{ id: ID_B, reason: 'missing' }],
     };
+    const target = {
+      success: true,
+      chatId: '1783725900000200',
+      transcriptViewId: VIEW,
+      canonicalProjectPath: '/repo',
+      selection: { revision: 1, orderedPreambleIds: [ID_A, ID_B] },
+      projection,
+    };
+    expect(parseChatPreambleSelectionTargetResponse(target)).toEqual(target);
     expect(parseChatPreambleSelectionTargetResponse({
-      success: true,
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      canonicalProjectPath: '/repo',
-      selection: { revision: 1, orderedPreambleIds: [ID_A, ID_B] },
-      projection,
-    })).toEqual({
-      success: true,
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      canonicalProjectPath: '/repo',
-      selection: { revision: 1, orderedPreambleIds: [ID_A, ID_B] },
-      projection,
-    });
+      ...target,
+      projection: { ...projection, unavailable: [{ id: ID_B, reason: 'out-of-scope' }] },
+    })).toBeNull();
     expect(parseChatPreambleSelectionTargetResponse({
       success: true,
       chatId: '1783725900000200',
@@ -168,7 +166,7 @@ describe('chat preamble selection contracts', () => {
     const partitioned = {
       catalogRevision: 2,
       eligiblePreambles: [{ id: ID_A, title: 'Repository conventions' }],
-      unavailable: [{ id: ID_B, reason: 'out-of-scope' }],
+      unavailable: [{ id: ID_B, reason: 'missing' }],
     };
     expect(parseUpdateChatPreambleSelectionResponse({
       success: true,

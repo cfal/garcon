@@ -1,8 +1,5 @@
+import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { describe, expect, test } from "bun:test";
-import type {
-  SnippetsMutationResponse,
-  SnippetsSnapshot,
-} from "../../../contract/snippets.js";
 import { withE2eFixture } from "../../support/e2e-fixture.js";
 import { SpaDriver } from "../../support/spa-driver.js";
 
@@ -12,22 +9,7 @@ const NEW_CHAT_COMPOSER =
 describe("Lightpanda new-chat snippet expansion", () => {
   test("uses one chat ID through expansion, navigation, and server creation", async () => {
     await withE2eFixture("snippet-new-chat-id", async (fixture) => {
-      const snapshot =
-        await fixture.integration.client.get<SnippetsSnapshot>(
-          "/api/v1/snippets",
-        );
-      await fixture.integration.client.post<SnippetsMutationResponse>(
-        "/api/v1/snippets",
-        {
-          expectedRevision: snapshot.revision,
-          snippet: {
-            shortName: "handoff",
-            template: "Continue chat {{chat_id}}",
-            defaultArguments: "",
-          },
-        },
-      );
-
+      await addLibraryPrompt(fixture.integration.client, "handoff", "Continue chat {{chat_id}}");
       const app = new SpaDriver(fixture.page, fixture.integration);
       await app.open();
       await fixture.waitForSpaWebSocket();

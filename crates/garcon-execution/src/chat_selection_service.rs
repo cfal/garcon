@@ -36,7 +36,7 @@ use garcon_ledger::{
 };
 use garcon_stores::preambles::{
     selection::{
-        assert_preamble_selection_composition, project_preamble_selection,
+        assert_preamble_selection_composition, fill_prompt_variables, project_preamble_selection,
         resolve_preamble_selection, validate_selection_update,
     },
     store::PreambleStore,
@@ -170,12 +170,7 @@ impl ChatPreambleSelectionService {
         let view = self.view(&key, Some(signal)).await?;
         let session = self.require_chat(chat_id)?;
         let selection = session.preamble_selection;
-        let projection = project_preamble_selection(
-            &selection,
-            &self.deps.preambles.snapshot(),
-            &session.project_path,
-            session.executor_id.as_deref(),
-        );
+        let projection = project_preamble_selection(&selection, &self.deps.preambles.snapshot());
         Ok(ChatPreambleSelectionTargetResponse {
             success: true,
             chat_id: chat_id.to_string(),
@@ -321,7 +316,6 @@ impl ChatPreambleSelectionService {
                 return Err(identity_conflict().into());
             }
             return Ok(Some(outcome(
-                &session,
                 &self.deps.preambles.snapshot(),
                 Duplicate,
                 detail.selection_revision,
@@ -340,7 +334,6 @@ impl ChatPreambleSelectionService {
         }
         if session.preamble_selection.ordered_preamble_ids == input.ordered_preamble_ids {
             return Ok(Some(outcome(
-                &session,
                 &self.deps.preambles.snapshot(),
                 Unchanged,
                 input.expected_revision,
@@ -357,15 +350,8 @@ impl ChatPreambleSelectionService {
             &selection,
             &session.preamble_selection.ordered_preamble_ids,
             &catalog,
-            &session.project_path,
-            session.executor_id.as_deref(),
         )?;
-        let resolved = resolve_preamble_selection(
-            &selection,
-            &catalog,
-            &session.project_path,
-            session.executor_id.as_deref(),
-        );
+        let mut resolved = resolve_preamble_selection(&selection, &catalog);
         if let Some(start) = addition_start
             && resolved
                 .unavailable
@@ -374,12 +360,13 @@ impl ChatPreambleSelectionService {
         {
             return Err(DomainError::new(
                 ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
-                "Requested preamble is missing or out of scope",
+                "Requested prompt or script is missing",
                 422,
                 false,
             )
             .into());
         }
+        fill_prompt_variables(&mut resolved.eligible, &session.project_path)?;
         assert_preamble_selection_composition(chat_id, &resolved.eligible)?;
         let boundary = self.next_boundary(chat_id, &session, selection.revision)?;
         let patch = ChatRegistryPatch {
@@ -447,7 +434,6 @@ impl ChatPreambleSelectionService {
         };
         Ok(addition_start.is_none().then(|| {
             outcome(
-                &session,
                 &catalog,
                 if notice.inserted { Updated } else { Duplicate },
                 mutation_revision,
@@ -505,19 +491,13 @@ impl ChatPreambleSelectionService {
 }
 
 fn outcome(
-    session: &ChatRegistryEntry,
     catalog: &PreamblesSnapshot,
     status: PreambleSelectionUpdateStatus,
     mutation_revision: u64,
     notice_ordinal: Option<u64>,
     selection: ChatPreambleSelection,
 ) -> ChatPreambleSelectionUpdateOutcome {
-    let projection = project_preamble_selection(
-        &selection,
-        catalog,
-        &session.project_path,
-        session.executor_id.as_deref(),
-    );
+    let projection = project_preamble_selection(&selection, catalog);
     ChatPreambleSelectionUpdateOutcome {
         status,
         mutation_revision,

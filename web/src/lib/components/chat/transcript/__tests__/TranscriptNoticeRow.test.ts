@@ -194,7 +194,7 @@ describe('TranscriptNoticeRow', () => {
 			}),
 		});
 
-		expect(screen.getByText('Preambles updated')).toBeTruthy();
+		expect(screen.getByText('Prompts & scripts updated')).toBeTruthy();
 		expect(
 			[...container.querySelectorAll('[data-slot="preamble-selection-changed-title"]')].map(
 				(element) => element.textContent,
@@ -211,7 +211,7 @@ describe('TranscriptNoticeRow', () => {
 			}),
 		});
 
-		expect(screen.getByText('None applicable')).toBeTruthy();
+		expect(screen.getByText('None')).toBeTruthy();
 	});
 
 	it('[TLV5-CHAT-ID-DISCOVERY.07-WEB-UNIT-01] renders chat ID discovery failures as error event cards', () => {

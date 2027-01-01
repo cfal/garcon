@@ -4,32 +4,23 @@ import type { SnippetInsertionResult } from '$lib/chat/composer/snippet-insertio
 import type { SnippetPaletteTriggerState } from '$lib/chat/composer/snippet-palette-trigger-state.svelte.js';
 import { applySnippetTriggerReplacement } from '$lib/chat/composer/snippet-trigger.js';
 import {
-	findLoadedSelectableSnippetByShortName,
-	hasLoadedShortNameConflict,
-	staleSelectionRefreshSources,
-	tryExpandSelectableSnippetLocally,
-	type LocalSnippetExpansionResult,
+	isPromptSelectionStale,
+	tryExpandSelectablePromptLocally,
 	type PreambleCatalogLookup,
-	type SnippetCatalogLookup,
 } from '$lib/snippets/local-snippet-expansion.js';
 import {
-	type SelectableScript,
-	type SelectableSnippet,
+	paletteItemForPreamble,
+	type PaletteItem,
 } from '$lib/snippets/selectable-snippet.js';
+import { hasInsertableContent, isScriptPreamble } from '$lib/preambles/preamble-filter.js';
 import {
 	SnippetExpansionController,
 	snippetErrorDetail,
 } from '$lib/snippets/snippet-expansion-controller.svelte.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
-import {
-	SNIPPET_ERROR_CODES,
-	SNIPPET_SHORT_NAME_PATTERN,
-	snippetTemplateUsesArguments,
-	type ExpandSnippetResponse,
-	type SnippetArgumentsInput,
-	type SnippetExpansionContext,
-} from '$shared/snippets';
+import type { ExpandPreambleResponse, PreambleExpansionContext } from '$shared/preambles';
+import { isSnippetShortName, type SnippetArgumentsInput } from '$shared/snippets';
 
 interface RefreshableCatalog {
 	loadInBackground(): Promise<void>;
@@ -38,20 +29,17 @@ interface RefreshableCatalog {
 
 export type SnippetCommand = Extract<SnippetCommandParseResult, { kind: 'valid' }>;
 
-export interface ScriptCommandContext {
+interface InvocationTarget {
 	readonly palette: SnippetPaletteTriggerState;
-	readonly prepare?: (current: () => boolean) => Promise<boolean>;
-	readonly scripts: () => readonly SelectableScript[];
-	readonly add: (script: SelectableScript) => void;
+	readonly attachScript?: (script: PaletteItem) => void;
 }
 
 interface ComposerSnippetServerContext<Prepared> {
-	readonly requestContext: SnippetExpansionContext;
+	readonly requestContext: PreambleExpansionContext;
 	readonly prepared: Prepared;
 }
 
 export interface ComposerSnippetControllerOptions<Prepared> {
-	readonly snippets: SnippetCatalogLookup & RefreshableCatalog;
 	readonly preambles: PreambleCatalogLookup & RefreshableCatalog;
 	readonly notifications: Pick<NotificationsStore, 'error'>;
 	readonly getExecutionKey: () => string;
@@ -64,7 +52,7 @@ export interface ComposerSnippetControllerOptions<Prepared> {
 	readonly buildServerContext: () => ComposerSnippetServerContext<Prepared>;
 	readonly matchesServerContext: (
 		prepared: Prepared,
-		response: Pick<ExpandSnippetResponse, 'contextExecutorId' | 'contextProjectPath'>,
+		response: Pick<ExpandPreambleResponse, 'contextExecutorId' | 'contextProjectPath'>,
 	) => boolean;
 	readonly beforeExpand?: () => void;
 	readonly onMissingProjectPath?: () => void;
@@ -72,17 +60,20 @@ export interface ComposerSnippetControllerOptions<Prepared> {
 	readonly onSettled: () => Promise<void> | void;
 }
 
-type SnippetInvocation =
+type PromptInvocation =
 	| {
 			readonly kind: 'palette';
-			readonly snippet: SelectableSnippet;
+			readonly id: string;
+			readonly item: PaletteItem;
 			readonly argumentsInput: SnippetArgumentsInput;
 			readonly range: { start: number; end: number };
 	  }
 	| {
 			readonly kind: 'slash';
-			readonly shortName: string;
+			readonly id: string;
+			readonly item: PaletteItem | null;
 			readonly argumentsInput: SnippetArgumentsInput;
+			readonly onNotFound: () => void;
 	  };
 
 export class ComposerSnippetController<Prepared> {
@@ -98,36 +89,26 @@ export class ComposerSnippetController<Prepared> {
 		this.#expansion.cancel();
 	}
 
+	cancelRequest(): void {
+		if (this.#expansion.pendingId) this.cancel();
+	}
+
 	async insertFromPalette(
-		palette: Pick<SnippetPaletteTriggerState, 'trigger' | 'complete' | 'dismiss'>,
-		snippet: SelectableSnippet,
+		palette: Pick<SnippetPaletteTriggerState, 'trigger'>,
+		item: PaletteItem,
 		argumentsText: string,
 	): Promise<SnippetInsertionResult> {
+		if (item.source !== 'prompt') return 'failed';
 		const selection = this.options.getSelection();
-		if (this.options.isTransformPending() || !selection) {
-			palette.dismiss();
-			return 'cancelled';
-		}
+		if (this.options.isTransformPending() || !selection) return 'failed';
 		const range = palette.trigger ?? { start: selection.start, end: selection.end };
-		const result = await this.#execute({
+		return this.#executePrompt({
 			kind: 'palette',
-			snippet,
+			id: item.id,
+			item,
 			argumentsInput: { type: 'value', value: argumentsText },
 			range,
 		});
-		if (result === 'inserted') palette.complete();
-		else if (
-			result !== 'failed' ||
-			snippet.source !== 'snippet' ||
-			!snippetTemplateUsesArguments(snippet.body)
-		) {
-			palette.dismiss();
-		}
-		return result;
-	}
-
-	cancelRequest(): void {
-		if (this.#expansion.pendingShortName) this.cancel();
 	}
 
 	removeTrigger(palette: Pick<SnippetPaletteTriggerState, 'trigger' | 'complete'>): boolean {
@@ -135,111 +116,116 @@ export class ComposerSnippetController<Prepared> {
 		const { text, caret } = applySnippetTriggerReplacement(
 			this.options.getText(),
 			palette.trigger,
-			'',
+			palette.trigger.words ?? '',
 		);
 		palette.complete();
 		void this.options.onExpanded(text, caret);
 		return true;
 	}
 
-	async expandInvocation(command: SnippetCommand, scripts?: ScriptCommandContext): Promise<void> {
-		if (!this.options.isConversationInput() || this.options.isTransformPending()) return;
-		const shortName = command.shortName.toLowerCase();
-		const openSearch = scripts && (() => this.#openSnippetSearch(scripts.palette, shortName));
-		if (!SNIPPET_SHORT_NAME_PATTERN.test(shortName)) {
-			if (openSearch) openSearch();
-			else this.options.notifications.error(m.snippets_command_name_invalid());
+	async expandInvocation(command: SnippetCommand, target: InvocationTarget): Promise<void> {
+		if (
+			!this.options.isConversationInput() ||
+			this.options.isTransformPending() ||
+			this.#expansion.pending
+		)
+			return;
+		const sourceText = this.options.getText();
+		const current = this.#expansion.beginLookup();
+		try {
+			await this.options.preambles.loadInBackground();
+			if (!current()) return;
+		} finally {
+			if (current()) this.#expansion.cancel();
+		}
+		if (this.options.getText() !== sourceText || !this.options.isConversationInput()) return;
+
+		const alias = command.shortName.toLowerCase();
+		const words = command.arguments.type === 'value' ? command.arguments.value : '';
+		const openSearch = () => {
+			target.palette.reset();
+			target.palette.updateDetectedTrigger(
+				{ start: 0, end: sourceText.length, query: command.shortName, words },
+				sourceText,
+			);
+		};
+		if (!isSnippetShortName(alias)) {
+			openSearch();
 			return;
 		}
-		if (scripts) {
-			const { preambles, getText } = this.options;
-			const text = getText();
-			const current = this.#expansion.beginLookup();
-			const stale = () => !current() || getText() !== text;
-			try {
-				await preambles.loadInBackground();
-				if (stale()) return;
-				const named = preambles.preambles.find((item) => item.script && item.snippetShortName === shortName);
-				if (named) {
-					if ((scripts.prepare && !(await scripts.prepare(current))) || stale()) return;
-					if (hasLoadedShortNameConflict(shortName, this.options)) {
-						await this.#cancelStaleSelection(['snippet', 'preamble']);
-						return;
-					}
-					const script = scripts
-						.scripts()
-						.find((item) => item.id === named.id && item.shortName === shortName);
-					if (script) {
-						scripts.add(script);
-						const remaining = command.arguments.type === 'value' ? command.arguments.value : '';
-						void this.options.onExpanded(remaining, remaining.length);
-					} else {
-						openSearch?.();
-					}
-					return;
-				}
-			} finally {
-				if (current()) this.cancel();
-			}
+		const entry = this.options.preambles.preambles.find((item) => item.snippetShortName === alias);
+		if (entry && !hasInsertableContent(entry)) {
+			const detail =
+				this.options.preambles.textErrors?.[entry.id] ??
+				this.options.preambles.scriptErrors?.[entry.id] ??
+				m.preamble_selection_status_missing();
+			await this.#notifyAndSettle(detail);
+			return;
 		}
-		await this.#execute(
-			{ kind: 'slash', shortName, argumentsInput: command.arguments },
-			openSearch,
-		);
+		if (entry && isScriptPreamble(entry)) {
+			if (!target.attachScript) {
+				openSearch();
+				return;
+			}
+			target.attachScript(paletteItemForPreamble(entry));
+			const remaining = command.arguments.type === 'value' ? command.arguments.value : '';
+			await this.options.onExpanded(remaining, remaining.length);
+			return;
+		}
+		await this.#executePrompt({
+			kind: 'slash',
+			id: entry ? entry.id : alias,
+			item: entry ? paletteItemForPreamble(entry) : null,
+			argumentsInput: command.arguments,
+			onNotFound: openSearch,
+		});
 	}
 
-	#openSnippetSearch(palette: SnippetPaletteTriggerState, shortName: string): void {
-		const text = this.options.getText();
-		const end = /^\/\S+\s+\S+/.exec(text)?.[0].length ?? text.length;
-		palette.reset();
-		palette.updateDetectedTrigger({ start: 0, end, query: shortName }, text);
-	}
-
-	async #execute(invocation: SnippetInvocation, onNotFound?: () => void): Promise<SnippetInsertionResult> {
+	async #executePrompt(invocation: PromptInvocation): Promise<SnippetInsertionResult> {
 		const sourceExecutionKey = this.options.getExecutionKey();
 		const sourceText = this.options.getText();
 		this.options.beforeExpand?.();
 		try {
-			if (!this.options.hasProjectPath() && this.options.onMissingProjectPath) {
-				this.options.onMissingProjectPath();
-				if (invocation.kind === 'palette') await this.options.onSettled();
-				return 'cancelled';
+			if (
+				invocation.kind === 'palette' &&
+				isPromptSelectionStale(invocation.item, this.options.preambles)
+			) {
+				return await this.#staleSelection();
 			}
-			if (invocation.kind === 'palette') {
-				const staleSources = staleSelectionRefreshSources(invocation.snippet, this.options);
-				if (staleSources) return await this.#cancelStaleSelection(staleSources);
+			if (invocation.item) {
+				const local = tryExpandSelectablePromptLocally(invocation.item, invocation.argumentsInput, {
+					kind: 'immediate',
+					getChatId: () => this.options.getLocalChatId(),
+				});
+				if (local?.kind === 'expanded') {
+					await this.#applyExpanded(invocation, sourceText, local.expandedText);
+					return 'inserted';
+				}
+				if (local?.kind === 'error') {
+					await this.#notifyAndSettle(local.message);
+					return 'failed';
+				}
 			}
-			const local = this.#resolveLocalExpansion(invocation);
-			if (local?.kind === 'expanded') {
-				await this.#applyExpanded(invocation, sourceText, local.expandedText);
-				return 'inserted';
-			}
-			if (local?.kind === 'error') {
-				await this.#notifyAndSettle(m.snippets_expand_error({ detail: local.message }));
+			if (!this.options.hasProjectPath()) {
+				if (invocation.kind === 'slash' && !invocation.item) invocation.onNotFound();
+				else this.options.onMissingProjectPath?.();
+				await this.options.onSettled();
 				return 'failed';
 			}
-			if (
-				invocation.kind === 'slash' &&
-				hasLoadedShortNameConflict(invocation.shortName, this.options)
-			) {
-				this.#refreshSources(['snippet', 'preamble']);
-			}
 			const { requestContext, prepared } = this.options.buildServerContext();
-			const shortName =
-				invocation.kind === 'palette' ? invocation.snippet.shortName : invocation.shortName;
 			const result = await this.#expansion.run({
-				shortName,
+				id: invocation.id,
 				arguments: invocation.argumentsInput,
 				context: requestContext,
 			});
-			if (result.kind !== 'expanded') return 'cancelled';
-			if (invocation.kind === 'palette') {
-				const staleSources = staleSelectionRefreshSources(
-					invocation.snippet,
-					this.options,
-					result.response,
-				);
-				if (staleSources) return await this.#cancelStaleSelection(staleSources);
+			if (result.kind === 'cancelled') return 'cancelled';
+			if (
+				invocation.item &&
+				(this.options.preambles.hasLoaded
+					? isPromptSelectionStale(invocation.item, this.options.preambles, result.response)
+					: result.response.sourceId !== invocation.item.id)
+			) {
+				return await this.#staleSelection();
 			}
 			if (
 				(invocation.kind === 'slash' && !this.options.isConversationInput()) ||
@@ -247,40 +233,25 @@ export class ComposerSnippetController<Prepared> {
 				!this.options.matchesServerContext(prepared, result.response) ||
 				this.options.getText() !== sourceText
 			) {
-				return 'cancelled';
+				return 'failed';
 			}
 			await this.#applyExpanded(invocation, sourceText, result.response.expandedText);
 			return 'inserted';
 		} catch (error) {
 			if (error instanceof ApiError && error.status === 404) {
-				this.#refreshSources(['snippet', 'preamble']);
-				if (onNotFound && error.errorCode === SNIPPET_ERROR_CODES.notFound) {
-					onNotFound();
-					return 'cancelled';
+				void this.options.preambles.refreshIfLoaded();
+				if (invocation.kind === 'slash') {
+					invocation.onNotFound();
+					return 'failed';
 				}
 			}
-			await this.#notifyAndSettle(
-				m.snippets_expand_error({ detail: snippetErrorDetail(error) }),
-			);
+			await this.#notifyAndSettle(m.prompts_expand_error({ detail: snippetErrorDetail(error) }));
 			return 'failed';
 		}
 	}
 
-	#resolveLocalExpansion(invocation: SnippetInvocation): LocalSnippetExpansionResult | null {
-		if (!this.options.hasProjectPath()) return null;
-		const localItem =
-			invocation.kind === 'palette'
-				? invocation.snippet
-				: findLoadedSelectableSnippetByShortName(invocation.shortName, this.options);
-		if (!localItem) return null;
-		return tryExpandSelectableSnippetLocally(localItem, invocation.argumentsInput, {
-			kind: 'immediate',
-			getChatId: () => this.options.getLocalChatId(),
-		});
-	}
-
 	#applyExpanded(
-		invocation: SnippetInvocation,
+		invocation: PromptInvocation,
 		sourceText: string,
 		expandedText: string,
 	): Promise<void> | void {
@@ -295,23 +266,16 @@ export class ComposerSnippetController<Prepared> {
 		return this.options.onExpanded(expandedText, expandedText.length);
 	}
 
-	#refreshSources(sources: readonly SelectableSnippet['source'][]): void {
-		for (const source of sources) {
-			const catalog = source === 'snippet' ? this.options.snippets : this.options.preambles;
-			void catalog.refreshIfLoaded();
-		}
-	}
-
 	async #notifyAndSettle(message: string): Promise<void> {
 		this.options.notifications.error(message);
 		await this.options.onSettled();
 	}
 
-	async #cancelStaleSelection(
-		sources: readonly SelectableSnippet['source'][],
-	): Promise<'cancelled'> {
-		this.#refreshSources(sources);
-		await this.#notifyAndSettle(m.snippets_changed_before_expansion());
-		return 'cancelled';
+	async #staleSelection(): Promise<'failed'> {
+		await Promise.all([
+			this.options.preambles.refreshIfLoaded(),
+			this.#notifyAndSettle(m.prompts_changed_before_insert()),
+		]);
+		return 'failed';
 	}
 }

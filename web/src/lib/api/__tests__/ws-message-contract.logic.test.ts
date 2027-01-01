@@ -21,7 +21,6 @@ import {
 	ChatExecutionControlUpdatedMessage,
 	ScheduledPromptsInvalidatedMessage,
 	SettingsChangedMessage,
-	SnippetsInvalidatedMessage,
 	WsFaultMessage,
 	WsPongMessage,
 	parseServerWsMessage,
@@ -788,12 +787,7 @@ describe('parseServerWsMessage', () => {
 		).toBeNull();
 	});
 
-	it('parses only known snippet invalidation reasons', () => {
-		for (const reason of ['created', 'updated', 'removed']) {
-			expect(parseServerWsMessage({ type: 'snippets-invalidated', reason })).toBeInstanceOf(
-				SnippetsInvalidatedMessage,
-			);
-		}
+	it('rejects malformed existing stream messages', () => {
 		expect(
 			parseServerWsMessage({
 				type: 'agent-run-finished',
@@ -801,12 +795,6 @@ describe('parseServerWsMessage', () => {
 				outcome: 'failed',
 			}),
 		).toBeNull();
-		expect(parseServerWsMessage({ type: 'snippets-invalidated', reason: 'reordered' })).toBeNull();
-		expect(parseServerWsMessage({ type: 'snippets-invalidated', reason: 'renamed' })).toBeNull();
-		expect(parseServerWsMessage({ type: 'snippets-invalidated' })).toBeNull();
-	});
-
-	it('rejects malformed existing stream messages', () => {
 		expect(parseServerWsMessage({ type: 'agent-run-finished' })).toBeNull();
 		expect(parseServerWsMessage({ type: 'agent-run-failed', chatId: 'c-1' })).toBeNull();
 		expect(

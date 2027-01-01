@@ -30,7 +30,7 @@
 	const label = $derived(
 		folded.some(({ id }) => id === 'expand' || id === 'refine')
 			? m.chat_composer_more_actions()
-			: m.snippets_add_to_prompt(),
+			: (folded.find((action) => action.id === 'snippet')?.label ?? m.chat_composer_more_actions()),
 	);
 	const button =
 		'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';

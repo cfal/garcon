@@ -1,56 +1,58 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client.js';
-import { expandSnippet } from '$lib/api/snippets.js';
+import { expandPreamble } from '$lib/api/preamble-expansion.js';
+import * as m from '$lib/paraglide/messages.js';
 import {
 	ComposerSnippetController,
 	type ComposerSnippetControllerOptions,
-	type ScriptCommandContext,
 } from '$lib/chat/composer/composer-snippet-controller.js';
-import type { SnippetPaletteTriggerState } from '$lib/chat/composer/snippet-palette-trigger-state.svelte.js';
-import {
-	preambleToSelectable,
-	snippetToSelectable,
-	type SelectableScript,
-} from '$lib/snippets/selectable-snippet.js';
+import { SnippetPaletteTriggerState } from '$lib/chat/composer/snippet-palette-trigger-state.svelte.js';
+import { paletteItemForPreamble, type PaletteItem } from '$lib/snippets/selectable-snippet.js';
+import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
 import type { Preamble } from '$shared/preambles';
-import { SNIPPET_ERROR_CODES, type ExpandSnippetResponse, type Snippet } from '$shared/snippets';
+import { PREAMBLE_ERROR_CODES } from '$shared/preambles';
 
-vi.mock('$lib/api/snippets.js', () => ({ expandSnippet: vi.fn() }));
-const mockExpandSnippet = vi.mocked(expandSnippet);
+vi.mock('$lib/api/preamble-expansion.js', () => ({ expandPreamble: vi.fn() }));
+const mockExpandPreamble = vi.mocked(expandPreamble);
 
-const snippet: Snippet = {
-	id: 'snippet-1',
-	shortName: 'review',
-	template: 'Review {{arguments}} for {{chat_id}}',
+const promptPreamble: Preamble = {
+	id: '00000000-0000-4000-8000-0000000000a1',
+	enabled: false,
+	title: 'Review a change',
+	snippetShortName: 'review',
+	content: 'Review {{arguments}} on {{chat_id}}',
 	defaultArguments: 'open PRs',
+	scope: { type: 'global' },
+	agentIds: [],
+	tagFilter: { mode: 'any', tags: [] },
 	createdAt: '2026-01-01T00:00:00.000Z',
 	updatedAt: '2026-01-01T00:00:00.000Z',
 };
 
-const pathSnippet: Snippet = {
-	...snippet,
-	id: 'snippet-path',
-	shortName: 'path_review',
-	template: 'Review {{arguments}} in {{project_path}}',
+const plainPrompt: Preamble = {
+	...promptPreamble,
+	id: '00000000-0000-4000-8000-0000000000a2',
+	title: 'Plain rules',
+	snippetShortName: 'plain',
+	content: 'Follow house rules',
+	defaultArguments: undefined,
 };
 
-const pathSnippetResponse: ExpandSnippetResponse = {
-	success: true,
-	source: 'snippet',
-	sourceId: pathSnippet.id,
-	sourceUpdatedAt: pathSnippet.updatedAt,
-	shortName: pathSnippet.shortName,
-	contextExecutorId: 'local',
-	contextProjectPath: '/repo',
-	expandedText: 'Review docs in /repo',
+const pathPrompt: Preamble = {
+	...promptPreamble,
+	id: '00000000-0000-4000-8000-0000000000a3',
+	title: 'Path review',
+	snippetShortName: 'path_review',
+	content: 'Review {{arguments}} in {{project_path}}',
 };
 
-const preamble: Preamble = {
-	id: '00000000-0000-4000-8000-000000000001',
+const scriptPreamble: Preamble = {
+	id: '00000000-0000-4000-8000-0000000000b1',
 	enabled: false,
-	title: 'Manual context',
-	snippetShortName: 'ctx',
-	content: 'Context {{chat_id}}',
+	title: 'Script: garcon-amp',
+	snippetShortName: 'amp',
+	content: '',
+	script: 'preamble(name="Amp")\ndescription="Delegate research"\n',
 	scope: { type: 'global' },
 	agentIds: [],
 	tagFilter: { mode: 'any', tags: [] },
@@ -59,28 +61,25 @@ const preamble: Preamble = {
 };
 
 function setup(overrides: Partial<ComposerSnippetControllerOptions<string>> = {}) {
-	let text = 'Before ;;review after';
+	let text = 'Before ;;x after';
 	let executionKey = 'local\u0000claude';
 	const notifyError = vi.fn();
 	const onExpanded = vi.fn();
 	const onSettled = vi.fn();
 	const beforeExpand = vi.fn();
-	const refreshSnippets = vi.fn(async () => {});
+	const onMissingProjectPath = vi.fn();
 	const refreshPreambles = vi.fn(async () => {});
+	let catalog = [promptPreamble, plainPrompt, pathPrompt, scriptPreamble];
 	const buildServerContext = vi.fn(() => ({
 		requestContext: { type: 'chat' as const, chatId: 'chat-1' },
 		prepared: '/repo',
 	}));
 	const controller = new ComposerSnippetController<string>({
-		snippets: {
-			hasLoaded: true,
-			snippets: [snippet, pathSnippet],
-			loadInBackground: async () => {},
-			refreshIfLoaded: refreshSnippets,
-		},
 		preambles: {
 			hasLoaded: true,
-			preambles: [preamble],
+			get preambles() {
+				return catalog;
+			},
 			loadInBackground: async () => {},
 			refreshIfLoaded: refreshPreambles,
 		},
@@ -89,7 +88,7 @@ function setup(overrides: Partial<ComposerSnippetControllerOptions<string>> = {}
 		isConversationInput: () => true,
 		isTransformPending: () => false,
 		getText: () => text,
-		getSelection: () => ({ start: 0, end: 0 }),
+		getSelection: () => ({ start: 7, end: 10 }),
 		hasProjectPath: () => true,
 		getLocalChatId: () => 'chat-1',
 		buildServerContext,
@@ -98,619 +97,451 @@ function setup(overrides: Partial<ComposerSnippetControllerOptions<string>> = {}
 			response.contextExecutorId === 'local' &&
 			response.contextProjectPath === '/repo',
 		beforeExpand,
+		onMissingProjectPath,
 		onExpanded,
 		onSettled,
 		...overrides,
 	});
-	const palette: Pick<SnippetPaletteTriggerState, 'trigger' | 'complete' | 'dismiss'> = {
-		trigger: { start: 7, end: 15, query: 'review' },
-		complete: vi.fn(),
-		dismiss: vi.fn(),
+	const palette = new SnippetPaletteTriggerState();
+	const setTrigger = (trigger: { start: number; end: number; query: string; words?: string } | null) => {
+		palette.reset();
+		if (trigger) palette.updateDetectedTrigger(trigger, text);
 	};
+	const setText = (next: string) => {
+		text = next;
+	};
+	const setCatalog = (next: Preamble[]) => {
+		catalog = next;
+	};
+	const scriptsAttach = (add = vi.fn()) => ({
+		target: {
+			palette,
+			attachScript: (script: PaletteItem) => add(script),
+		},
+		add,
+	});
 	return {
 		controller,
 		palette,
+		setTrigger,
+		setText,
+		setCatalog,
+		scriptsAttach,
 		notifyError,
 		onExpanded,
 		onSettled,
 		beforeExpand,
-		refreshSnippets,
+		onMissingProjectPath,
 		refreshPreambles,
 		buildServerContext,
-		setText: (next: string) => {
-			text = next;
-		},
 		setExecutionKey: (next: string) => {
 			executionKey = next;
 		},
 	};
 }
 
+function cmd(input: string) {
+	const parsed = parseSnippetCommand(input);
+	if (parsed.kind !== 'valid') throw new Error('Expected valid /s command');
+	return parsed;
+}
+
 beforeEach(() => {
-	mockExpandSnippet.mockReset();
+	mockExpandPreamble.mockReset();
 });
 
-describe('ComposerSnippetController', () => {
-	it('expands eligible palette snippets locally without calling expandSnippet', async () => {
+describe('ComposerSnippetController palette prompt insertion', () => {
+	it('inserts a prompt without {{arguments}} locally and replaces the trigger range', async () => {
 		const env = setup();
+		env.setTrigger({ start: 7, end: 10, query: 'x' });
 		const result = await env.controller.insertFromPalette(
 			env.palette,
-			snippetToSelectable(snippet),
+			paletteItemForPreamble(plainPrompt),
+			'',
+		);
+		expect(result).toBe('inserted');
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Before Follow house rules after',
+			7 + 'Follow house rules'.length,
+		);
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
+	});
+
+	it('passes typed arguments to local prompt expansion', async () => {
+		const env = setup();
+		env.setTrigger({ start: 7, end: 10, query: 'x' });
+		const result = await env.controller.insertFromPalette(
+			env.palette,
+			paletteItemForPreamble(promptPreamble),
+			'login page',
+		);
+		expect(result).toBe('inserted');
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Before Review login page on chat-1 after',
+			7 + 'Review login page on chat-1'.length,
+		);
+	});
+
+	it('appends words after a blank line when prompt has no {{arguments}}', async () => {
+		const env = setup();
+		env.setTrigger({ start: 7, end: 10, query: 'x' });
+		await env.controller.insertFromPalette(
+			env.palette,
+			paletteItemForPreamble(plainPrompt),
+			'in src/',
+		);
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Before Follow house rules\n\nin src/ after',
+			7 + 'Follow house rules\n\nin src/'.length,
+		);
+	});
+
+	it('expands a Shell literal palette prompt without conversation input', async () => {
+		const env = setup({ isConversationInput: () => false });
+		env.setTrigger({ start: 7, end: 10, query: 'x' });
+		const result = await env.controller.insertFromPalette(
+			env.palette,
+			paletteItemForPreamble(plainPrompt),
+			'',
+		);
+		expect(result).toBe('inserted');
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Before Follow house rules after',
+			7 + 'Follow house rules'.length,
+		);
+	});
+
+	it('uses expandPreamble fallback for project_path and checks response context', async () => {
+		const env = setup();
+		mockExpandPreamble.mockResolvedValueOnce({
+			success: true,
+			sourceId: pathPrompt.id,
+			sourceUpdatedAt: pathPrompt.updatedAt,
+			contextExecutorId: 'local',
+			contextProjectPath: '/repo',
+			expandedText: 'Review API in /repo',
+		});
+		env.setTrigger({ start: 7, end: 10, query: 'x' });
+		const result = await env.controller.insertFromPalette(
+			env.palette,
+			paletteItemForPreamble(pathPrompt),
 			'API',
 		);
-
 		expect(result).toBe('inserted');
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
-		expect(env.buildServerContext).not.toHaveBeenCalled();
-		expect(env.onExpanded).toHaveBeenCalledWith(
-			'Before Review API for chat-1 after',
-			'Before Review API for chat-1'.length,
+		expect(mockExpandPreamble).toHaveBeenCalledWith(
+			{
+				id: pathPrompt.id,
+				arguments: { type: 'value', value: 'API' },
+				context: { type: 'chat', chatId: 'chat-1' },
+			},
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
 		);
-		expect(env.palette.complete).toHaveBeenCalledTimes(1);
-		expect(env.palette.dismiss).not.toHaveBeenCalled();
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Before Review API in /repo after',
+			7 + 'Review API in /repo'.length,
+		);
 	});
 
-	it.each(['review.name', 'bad!name'])('refuses the invalid short name %s', async (shortName) => {
+	it('rejects a stale prompt before expanding and refreshes the catalog', async () => {
 		const env = setup();
-		await env.controller.expandInvocation({
-			kind: 'valid',
-			shortName,
-			arguments: { type: 'default' },
-		});
-		expect(env.notifyError).toHaveBeenCalledOnce();
+		const item = paletteItemForPreamble(plainPrompt);
+		env.setCatalog([{ ...plainPrompt, updatedAt: '2026-01-02T00:00:00.000Z' }]);
+		const result = await env.controller.insertFromPalette(env.palette, item, '');
+		expect(result).toBe('failed');
+		expect(env.refreshPreambles).toHaveBeenCalledOnce();
+		expect(env.notifyError).toHaveBeenCalledWith(m.prompts_changed_before_insert());
 		expect(env.onExpanded).not.toHaveBeenCalled();
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
 	});
 
-	it('expands loaded slash invocations locally and preserves omitted vs empty arguments', async () => {
+	it('shows missing project path when server fallback needs it and path is absent', async () => {
+		const env = setup({ hasProjectPath: () => false });
+		env.setTrigger(null);
+		const result = await env.controller.insertFromPalette(
+			env.palette,
+			paletteItemForPreamble(pathPrompt),
+			'API',
+		);
+		expect(result).toBe('failed');
+		expect(env.onMissingProjectPath).toHaveBeenCalledOnce();
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
+		expect(env.onExpanded).not.toHaveBeenCalled();
+	});
+});
+
+describe('ComposerSnippetController /s invocation', () => {
+	it('attaches a script by alias in any case and keeps only trailing words in the draft', async () => {
+		const env = setup();
+		env.setText('/s AMP check the retry logic');
+		const { target, add } = env.scriptsAttach();
+		await env.controller.expandInvocation(cmd('/s AMP check the retry logic'), target);
+		expect(add).toHaveBeenCalledOnce();
+		expect(add.mock.calls[0][0].id).toBe(scriptPreamble.id);
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'check the retry logic',
+			'check the retry logic'.length,
+		);
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
+	});
+
+	it('clears the /s command from draft when a script has no trailing words', async () => {
+		const env = setup();
+		env.setText('/s amp');
+		const { target, add } = env.scriptsAttach();
+		await env.controller.expandInvocation(cmd('/s amp'), target);
+		expect(add).toHaveBeenCalledOnce();
+		expect(env.onExpanded).toHaveBeenCalledWith('', 0);
+	});
+
+	it('opens the insert window with typed search for a script alias when scripts cannot attach here', async () => {
+		const env = setup();
+		env.setText('/s amp extra words');
+		await env.controller.expandInvocation(cmd('/s amp extra words'), {
+			palette: env.palette,
+		});
+		expect(env.palette.isOpen).toBe(true);
+		expect(env.palette.initialQuery).toBe('amp');
+		expect(env.palette.trigger?.start).toBe(0);
+		expect(env.palette.trigger?.end).toBe('/s amp extra words'.length);
+		expect(env.palette.trigger?.words).toBe('extra words');
+		expect(env.onExpanded).not.toHaveBeenCalled();
+	});
+
+	it('expands a prompt alias with trailing words locally into the whole draft', async () => {
+		const env = setup();
+		env.setText('/s REVIEW login page');
+		await env.controller.expandInvocation(cmd('/s REVIEW login page'), {
+			palette: env.palette,
+		});
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Review login page on chat-1',
+			'Review login page on chat-1'.length,
+		);
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
+	});
+
+	it('expands a prompt alias with saved default arguments when no words follow', async () => {
 		const env = setup();
 		env.setText('/s review');
-		await env.controller.expandInvocation({
-			kind: 'valid',
-			shortName: 'review',
-			arguments: { type: 'default' },
+		await env.controller.expandInvocation(cmd('/s review'), {
+			palette: env.palette,
 		});
-		expect(env.onExpanded).toHaveBeenLastCalledWith(
-			'Review open PRs for chat-1',
-			'Review open PRs for chat-1'.length,
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Review open PRs on chat-1',
+			'Review open PRs on chat-1'.length,
 		);
-
-		env.setText('/s review ');
-		await env.controller.expandInvocation({
-			kind: 'valid',
-			shortName: 'review',
-			arguments: { type: 'value', value: '' },
-		});
-		expect(env.onExpanded).toHaveBeenLastCalledWith(
-			'Review  for chat-1',
-			'Review  for chat-1'.length,
-		);
-
-		env.setText('/s ctx');
-		await env.controller.expandInvocation({
-			kind: 'valid',
-			shortName: 'ctx',
-			arguments: { type: 'default' },
-		});
-		expect(env.onExpanded).toHaveBeenLastCalledWith('Context chat-1', 'Context chat-1'.length);
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
 	});
 
-	it('falls back to server expansion for project_path snippets and unknown slash names', async () => {
+	it('appends words after blank line on a prompt alias without {{arguments}}', async () => {
 		const env = setup();
-		mockExpandSnippet.mockResolvedValueOnce(pathSnippetResponse);
+		env.setText('/s plain only tests');
+		await env.controller.expandInvocation(cmd('/s plain only tests'), {
+			palette: env.palette,
+		});
+		const expected = 'Follow house rules\n\nonly tests';
+		expect(env.onExpanded).toHaveBeenCalledWith(expected, expected.length);
+	});
 
-		const paletteResult = await env.controller.insertFromPalette(
+	it('opens insert window with search and token range when server reports unknown alias', async () => {
+		const env = setup();
+		env.setText('/s reviw please check');
+		mockExpandPreamble.mockRejectedValueOnce(
+			new ApiError(404, 'No prompt or script is called "reviw".', PREAMBLE_ERROR_CODES.notFound),
+		);
+		await env.controller.expandInvocation(cmd('/s reviw please check'), {
+			palette: env.palette,
+		});
+		expect(mockExpandPreamble).toHaveBeenCalledOnce();
+		expect(mockExpandPreamble.mock.calls[0][0].id).toBe('reviw');
+		expect(env.palette.isOpen).toBe(true);
+		expect(env.palette.initialQuery).toBe('reviw');
+		expect(env.palette.trigger?.end).toBe('/s reviw please check'.length);
+		expect(env.palette.trigger?.words).toBe('please check');
+		expect(env.notifyError).not.toHaveBeenCalled();
+		expect(env.onExpanded).not.toHaveBeenCalled();
+
+		const result = await env.controller.insertFromPalette(
 			env.palette,
-			snippetToSelectable(pathSnippet),
-			'docs',
+			paletteItemForPreamble(plainPrompt),
+			env.palette.trigger?.words ?? '',
 		);
-		expect(paletteResult).toBe('inserted');
-		expect(mockExpandSnippet).toHaveBeenCalledTimes(1);
-		expect(env.onExpanded).toHaveBeenLastCalledWith(
-			'Before Review docs in /repo after',
-			'Before Review docs in /repo'.length,
-		);
+		expect(result).toBe('inserted');
+		const expected = 'Follow house rules\n\nplease check';
+		expect(env.onExpanded).toHaveBeenCalledWith(expected, expected.length);
+	});
 
-		env.setText('/s unknown_on_client');
-		mockExpandSnippet.mockResolvedValueOnce({
+	it('opens insert window immediately for non-alias tokens and does not call expand', async () => {
+		const env = setup();
+		env.setText('/s Script: Garcon-Amp');
+		await env.controller.expandInvocation(cmd('/s Script: Garcon-Amp'), {
+			palette: env.palette,
+		});
+		expect(env.palette.isOpen).toBe(true);
+		expect(env.palette.initialQuery).toBe('Script:');
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
+	});
+
+	it('notifies on non-404 server failures without opening the window', async () => {
+		const env = setup();
+		env.setText('/s path_review extra');
+		mockExpandPreamble.mockRejectedValueOnce(new Error('connection lost'));
+		await env.controller.expandInvocation(cmd('/s path_review extra'), {
+			palette: env.palette,
+		});
+		expect(env.notifyError).toHaveBeenCalledOnce();
+		expect(String(env.notifyError.mock.calls[0][0])).toContain('connection lost');
+		expect(env.palette.isOpen).toBe(false);
+	});
+
+	it('ignores slash invocations for literal Shell input', async () => {
+		const env = setup({ isConversationInput: () => false });
+		env.setText('/s plain extra');
+		await env.controller.expandInvocation(cmd('/s plain extra'), {
+			palette: env.palette,
+		});
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
+		expect(env.onExpanded).not.toHaveBeenCalled();
+		expect(env.palette.isOpen).toBe(false);
+	});
+
+	it('drops a delayed server response when text or execution target changed', async () => {
+		const env = setup();
+		env.setText('/s path_review api');
+		let release!: (value: Awaited<ReturnType<typeof expandPreamble>>) => void;
+		mockExpandPreamble.mockReturnValueOnce(
+			new Promise((done) => {
+				release = done;
+			}),
+		);
+		const running = env.controller.expandInvocation(cmd('/s path_review api'), {
+			palette: env.palette,
+		});
+		await vi.waitFor(() => expect(mockExpandPreamble).toHaveBeenCalledOnce());
+		env.setExecutionKey('other-executor');
+		release({
 			success: true,
-			source: 'snippet',
-			sourceId: 'server-only',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'unknown_on_client',
+			sourceId: pathPrompt.id,
+			sourceUpdatedAt: pathPrompt.updatedAt,
 			contextExecutorId: 'local',
 			contextProjectPath: '/repo',
-			expandedText: 'Expanded from server',
+			expandedText: 'Review api in /repo',
 		});
-		await env.controller.expandInvocation({
-			kind: 'valid',
-			shortName: 'unknown_on_client',
-			arguments: { type: 'default' },
-		});
-		expect(mockExpandSnippet).toHaveBeenCalledTimes(2);
-		expect(env.onExpanded).toHaveBeenLastCalledWith(
-			'Expanded from server',
-			'Expanded from server'.length,
-		);
+		await running;
+		expect(env.onExpanded).not.toHaveBeenCalled();
 	});
+});
 
-	it('refreshes both affected catalogs when a palette server fallback returns another source', async () => {
-		const datePreamble = { ...preamble, content: 'Today {{current_date}}' };
-		const refreshPreambles = vi.fn(async () => {});
+describe('ComposerSnippetController insert guards', () => {
+	it('returns right after lookup when Escape cancelled it even if draft is unchanged', async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		const loadInBackground = vi.fn(() => gate);
+		const basePreambles = [promptPreamble, plainPrompt, pathPrompt, scriptPreamble];
 		const env = setup({
 			preambles: {
 				hasLoaded: true,
-				preambles: [datePreamble],
-				loadInBackground: async () => {},
-				refreshIfLoaded: refreshPreambles,
-			},
-		});
-		const selectablePreamble = preambleToSelectable(datePreamble)!;
-		mockExpandSnippet.mockResolvedValueOnce({
-			success: true,
-			source: 'snippet',
-			sourceId: 'moved-to-snippet',
-			sourceUpdatedAt: '2026-01-02T00:00:00.000Z',
-			shortName: selectablePreamble.shortName,
-			contextExecutorId: 'local',
-			contextProjectPath: '/repo',
-			expandedText: 'should not apply',
-		});
-
-		const result = await env.controller.insertFromPalette(env.palette, selectablePreamble, '');
-		expect(result).toBe('cancelled');
-		expect(refreshPreambles).toHaveBeenCalledTimes(1);
-		expect(env.refreshSnippets).toHaveBeenCalledTimes(1);
-		expect(env.notifyError).toHaveBeenCalled();
-		expect(env.onExpanded).not.toHaveBeenCalled();
-		expect(env.palette.dismiss).toHaveBeenCalledTimes(1);
-	});
-
-	it('keeps arguments dialog open on local validation failure and refreshes on 404', async () => {
-		const env = setup();
-		const failResult = await env.controller.insertFromPalette(
-			env.palette,
-			snippetToSelectable(snippet),
-			'x'.repeat(32_001),
-		);
-		expect(failResult).toBe('failed');
-		expect(env.palette.dismiss).not.toHaveBeenCalled();
-		expect(env.palette.complete).not.toHaveBeenCalled();
-		expect(env.notifyError).toHaveBeenCalledTimes(1);
-
-		mockExpandSnippet.mockRejectedValueOnce(new ApiError(404, 'Not found'));
-		await env.controller.expandInvocation({
-			kind: 'valid',
-			shortName: 'missing',
-			arguments: { type: 'default' },
-		});
-		expect(env.refreshSnippets).toHaveBeenCalledTimes(1);
-		expect(env.refreshPreambles).toHaveBeenCalledTimes(1);
-	});
-
-	it.each(['text', 'executionKey'] as const)(
-		'discards stale server fallback results when %s changes in flight',
-		async (change) => {
-			const env = setup();
-			let resolve!: (value: ExpandSnippetResponse) => void;
-			mockExpandSnippet.mockReturnValueOnce(new Promise((done) => (resolve = done)));
-
-			const running = env.controller.insertFromPalette(
-				env.palette,
-				snippetToSelectable(pathSnippet),
-				'docs',
-			);
-			if (change === 'text') env.setText('Edited in flight');
-			else env.setExecutionKey('remote\u0000codex');
-			resolve({ ...pathSnippetResponse, expandedText: 'stale expansion' });
-
-			expect(await running).toBe('cancelled');
-			expect(env.onExpanded).not.toHaveBeenCalled();
-		},
-	);
-
-	it('cancels a server fallback palette insertion if the loaded catalog changes or deletes the snippet in flight', async () => {
-		for (const mutation of ['updated', 'deleted'] as const) {
-			let loadedSnippets: Snippet[] = [snippet, pathSnippet];
-			const env = setup({
-				snippets: {
-					hasLoaded: true,
-					get snippets() {
-						return loadedSnippets;
-					},
-					loadInBackground: async () => {},
-					refreshIfLoaded: vi.fn(async () => {}),
-				},
-			});
-			let resolve!: (value: ExpandSnippetResponse) => void;
-			mockExpandSnippet.mockReturnValueOnce(new Promise((done) => (resolve = done)));
-
-			const running = env.controller.insertFromPalette(
-				env.palette,
-				snippetToSelectable(pathSnippet),
-				'docs',
-			);
-			loadedSnippets =
-				mutation === 'updated'
-					? [snippet, { ...pathSnippet, updatedAt: '2026-01-03T00:00:00.000Z' }]
-					: [snippet];
-			resolve({ ...pathSnippetResponse, expandedText: 'stale expansion' });
-
-			expect(await running).toBe('cancelled');
-			expect(env.onExpanded).not.toHaveBeenCalled();
-			expect(env.notifyError).toHaveBeenCalledWith('That snippet changed. Select it again.');
-			expect(env.palette.dismiss).toHaveBeenCalledTimes(1);
-		}
-	});
-
-	it('handles missing project path with optional callback', async () => {
-		const onMissingProjectPath = vi.fn();
-		const env = setup({ hasProjectPath: () => false, onMissingProjectPath });
-
-		expect(
-			await env.controller.insertFromPalette(
-				env.palette,
-				snippetToSelectable(snippet),
-				'API',
-			),
-		).toBe('cancelled');
-		expect(onMissingProjectPath).toHaveBeenCalledTimes(1);
-		expect(env.onSettled).toHaveBeenCalledTimes(1);
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
-	});
-
-	it('dismisses the palette when insertion cancels early before execution', async () => {
-		const pendingEnv = setup({ isTransformPending: () => true });
-		expect(
-			await pendingEnv.controller.insertFromPalette(
-				pendingEnv.palette,
-				snippetToSelectable(snippet),
-				'API',
-			),
-		).toBe('cancelled');
-		expect(pendingEnv.palette.dismiss).toHaveBeenCalledTimes(1);
-		expect(pendingEnv.palette.complete).not.toHaveBeenCalled();
-		expect(pendingEnv.beforeExpand).not.toHaveBeenCalled();
-		expect(pendingEnv.onExpanded).not.toHaveBeenCalled();
-
-		const detachedEnv = setup({ getSelection: () => null });
-		expect(
-			await detachedEnv.controller.insertFromPalette(
-				detachedEnv.palette,
-				snippetToSelectable(snippet),
-				'API',
-			),
-		).toBe('cancelled');
-		expect(detachedEnv.palette.dismiss).toHaveBeenCalledTimes(1);
-		expect(detachedEnv.beforeExpand).not.toHaveBeenCalled();
-	});
-
-	it('cancels palette insertion without expanding when the loaded catalog changed or removed the item', async () => {
-		let loadedSnippets: Snippet[] = [snippet];
-		const env = setup({
-			snippets: {
-				hasLoaded: true,
-				get snippets() {
-					return loadedSnippets;
-				},
-				loadInBackground: async () => {},
+				preambles: basePreambles,
+				loadInBackground,
 				refreshIfLoaded: vi.fn(async () => {}),
 			},
 		});
-		const selected = snippetToSelectable(snippet);
-		loadedSnippets = [{ ...snippet, template: 'Changed {{arguments}}', updatedAt: '2026-01-02T00:00:00.000Z' }];
-
-		expect(await env.controller.insertFromPalette(env.palette, selected, 'API')).toBe('cancelled');
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
-		expect(env.onExpanded).not.toHaveBeenCalled();
-		expect(env.notifyError).toHaveBeenCalledWith('That snippet changed. Select it again.');
-		expect(env.palette.dismiss).toHaveBeenCalledTimes(1);
-
-		loadedSnippets = [];
-		expect(await env.controller.insertFromPalette(env.palette, selected, 'API')).toBe('cancelled');
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
-		expect(env.onExpanded).not.toHaveBeenCalled();
-	});
-
-	it('cancels held palette insertion without expanding when the owning catalog becomes invalidated', async () => {
-		let snippetsLoaded = true;
-		const env = setup({
-			snippets: {
-				get hasLoaded() {
-					return snippetsLoaded;
-				},
-				get snippets() {
-					return snippetsLoaded ? [snippet] : [];
-				},
-				loadInBackground: async () => {},
-				refreshIfLoaded: vi.fn(async () => {}),
-			},
-		});
-		const selected = snippetToSelectable(snippet);
-		snippetsLoaded = false;
-
-		expect(await env.controller.insertFromPalette(env.palette, selected, 'API')).toBe('cancelled');
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
-		expect(env.onExpanded).not.toHaveBeenCalled();
-		expect(env.notifyError).toHaveBeenCalledWith('That snippet changed. Select it again.');
-		expect(env.palette.dismiss).toHaveBeenCalledTimes(1);
-	});
-
-	it('falls back to server and refreshes both catalogs when a short name appears in both client caches', async () => {
-		const duplicatePreamble: Preamble = {
-			...preamble,
-			id: '00000000-0000-4000-8000-000000000099',
-			snippetShortName: snippet.shortName,
-			content: 'Reassigned {{chat_id}}',
-		};
-		const preamblesRefresh = vi.fn(async () => {});
-		const env = setup({
-			preambles: {
-				hasLoaded: true,
-				preambles: [preamble, duplicatePreamble],
-				loadInBackground: async () => {},
-				refreshIfLoaded: preamblesRefresh,
-			},
-		});
-
-		env.setText(`/s ${snippet.shortName}`);
-		mockExpandSnippet.mockResolvedValueOnce({
-			success: true,
-			source: 'preamble',
-			sourceId: duplicatePreamble.id,
-			sourceUpdatedAt: duplicatePreamble.updatedAt,
-			shortName: snippet.shortName,
-			contextExecutorId: 'local',
-			contextProjectPath: '/repo',
-			expandedText: 'Reassigned chat-1',
-		});
-		await env.controller.expandInvocation({
-			kind: 'valid',
-			shortName: snippet.shortName,
-			arguments: { type: 'default' },
-		});
-		expect(mockExpandSnippet).toHaveBeenCalledTimes(1);
-		expect(env.refreshSnippets).toHaveBeenCalledTimes(1);
-		expect(preamblesRefresh).toHaveBeenCalledTimes(1);
-		expect(env.onExpanded).toHaveBeenLastCalledWith('Reassigned chat-1', 'Reassigned chat-1'.length);
-
-		for (const selected of [
-			snippetToSelectable(snippet),
-			preambleToSelectable(duplicatePreamble)!,
-		]) {
-			const callsBefore = mockExpandSnippet.mock.calls.length;
-			const snippetRefreshesBefore = env.refreshSnippets.mock.calls.length;
-			const preambleRefreshesBefore = preamblesRefresh.mock.calls.length;
-			expect(await env.controller.insertFromPalette(env.palette, selected, '')).toBe('cancelled');
-			expect(mockExpandSnippet).toHaveBeenCalledTimes(callsBefore);
-			expect(env.refreshSnippets).toHaveBeenCalledTimes(snippetRefreshesBefore + 1);
-			expect(preamblesRefresh).toHaveBeenCalledTimes(preambleRefreshesBefore + 1);
-		}
-	});
-
-	it('reconciles both catalogs before same-source mismatch if an ambiguous preamble arrives in flight', async () => {
-		let loadedPreambles: Preamble[] = [preamble];
-		const preamblesRefresh = vi.fn(async () => {});
-		const env = setup({
-			preambles: {
-				hasLoaded: true,
-				get preambles() {
-					return loadedPreambles;
-				},
-				loadInBackground: async () => {},
-				refreshIfLoaded: preamblesRefresh,
-			},
-		});
-		let resolve!: (value: ExpandSnippetResponse) => void;
-		mockExpandSnippet.mockReturnValueOnce(new Promise((done) => (resolve = done)));
-
-		const pending = env.controller.insertFromPalette(
-			env.palette,
-			snippetToSelectable(pathSnippet),
-			'docs',
-		);
-		loadedPreambles = [
-			preamble,
-			{
-				...preamble,
-				id: '00000000-0000-4000-8000-000000000088',
-				snippetShortName: pathSnippet.shortName,
-			},
-		];
-		resolve({
-			success: true,
-			source: 'snippet',
-			sourceId: pathSnippet.id,
-			sourceUpdatedAt: '2026-01-02T00:00:00.000Z',
-			shortName: pathSnippet.shortName,
-			contextExecutorId: 'local',
-			contextProjectPath: '/repo',
-			expandedText: 'newer same source',
-		});
-
-		expect(await pending).toBe('cancelled');
-		expect(env.onExpanded).not.toHaveBeenCalled();
-		expect(env.refreshSnippets).toHaveBeenCalledTimes(1);
-		expect(preamblesRefresh).toHaveBeenCalledTimes(1);
-	});
-
-	it('starts server fallback synchronously so same-turn cancel prevents insertion', async () => {
-		const env = setup();
-		const palettePending = Promise.withResolvers<ExpandSnippetResponse>();
-		mockExpandSnippet.mockReturnValueOnce(palettePending.promise);
-
-		const runningPalette = env.controller.insertFromPalette(
-			env.palette,
-			snippetToSelectable(pathSnippet),
-			'docs',
-		);
+		env.setText('/s review here');
+		const running = env.controller.expandInvocation(cmd('/s review here'), { palette: env.palette });
 		expect(env.controller.pending).toBe(true);
 		env.controller.cancel();
 		expect(env.controller.pending).toBe(false);
-		palettePending.resolve(pathSnippetResponse);
-
-		expect(await runningPalette).toBe('cancelled');
+		release();
+		await running;
 		expect(env.onExpanded).not.toHaveBeenCalled();
-
-		env.setText('/s path_review');
-		const slashPending = Promise.withResolvers<ExpandSnippetResponse>();
-		mockExpandSnippet.mockReturnValueOnce(slashPending.promise);
-		const runningSlash = env.controller.expandInvocation({
-			kind: 'valid',
-			shortName: pathSnippet.shortName,
-			arguments: { type: 'default' },
-		});
-		expect(env.controller.pending).toBe(true);
-		env.controller.cancel();
-		expect(env.controller.pending).toBe(false);
-		slashPending.resolve(pathSnippetResponse);
-
-		await runningSlash;
-		expect(env.onExpanded).not.toHaveBeenCalled();
+		expect(env.palette.isOpen).toBe(false);
+		expect(env.notifyError).not.toHaveBeenCalled();
 	});
 
-	it('lowercases /s once so REVIEW expands the snippet review', async () => {
-		const env = setup();
-		env.setText('/s REVIEW');
-		await env.controller.expandInvocation({ kind: 'valid', shortName: 'REVIEW', arguments: { type: 'default' } });
-		expect(env.onExpanded).toHaveBeenCalledWith('Review open PRs for chat-1', 'Review open PRs for chat-1'.length);
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
-	});
-
-	const scriptCtx = (
-		palette: unknown,
-		add: (script: SelectableScript) => void,
-		availableScripts: SelectableScript[] = [],
-	): ScriptCommandContext => ({
-		palette: palette as ScriptCommandContext['palette'],
-		scripts: () => availableScripts,
-		add,
-	});
-	const mockPalette = () => ({ reset: vi.fn(), updateDetectedTrigger: vi.fn(), complete: vi.fn(), dismiss: vi.fn() });
-
-	it('asks the server for a valid short name even when an old snippet list is loaded', async () => {
-		const env = setup();
-		mockExpandSnippet.mockResolvedValueOnce({
-			...pathSnippetResponse,
-			shortName: 'fresh_name',
-			expandedText: 'From server',
-		});
-		env.setText('/s FRESH_NAME');
-		const palette = mockPalette();
-		await env.controller.expandInvocation(
-			{ kind: 'valid', shortName: 'FRESH_NAME', arguments: { type: 'default' } },
-			scriptCtx(palette, vi.fn()),
-		);
-		expect(mockExpandSnippet).toHaveBeenCalledTimes(1);
-		expect(env.onExpanded).toHaveBeenCalledWith('From server', 'From server'.length);
-		expect(palette.updateDetectedTrigger).not.toHaveBeenCalled();
-	});
-
-	it.each([
-		['is not available here', []],
-		['lost it while the chat was being prepared', [{ source: 'script', key: `script:${preamble.id}`, id: preamble.id, shortName: 'Script: garcon-amp', title: 'Script: garcon-amp', body: '' }]],
-	] satisfies [string, SelectableScript[]][])('opens picker with search when the script with the short name %s', async (_case, available) => {
-		const namedScript: Preamble = {
-			...preamble,
-			title: 'Script: garcon-amp',
-			script: 'preamble(name="Amp")',
-			content: '',
-			snippetShortName: 'amp',
-		};
+	it('rejects a prompt alias with textErrors before expanding and keeps draft unchanged', async () => {
+		const broken = { ...plainPrompt, id: '00000000-0000-4000-8000-0000000000c1', snippetShortName: 'broken', content: '' };
+		const notifyError = vi.fn();
 		const env = setup({
 			preambles: {
 				hasLoaded: true,
-				preambles: [namedScript],
+				preambles: [broken],
+				textErrors: { [broken.id]: 'File not found' },
 				loadInBackground: async () => {},
 				refreshIfLoaded: vi.fn(async () => {}),
-			},
+			} as never,
+			notifications: { error: notifyError },
 		});
-		env.setText('/s amp');
-		const palette = mockPalette();
-		const add = vi.fn();
-		await env.controller.expandInvocation(
-			{ kind: 'valid', shortName: 'amp', arguments: { type: 'default' } },
-			scriptCtx(palette, add, available),
-		);
-		expect(add).not.toHaveBeenCalled();
-		expect(mockExpandSnippet).not.toHaveBeenCalled();
-		expect(palette.updateDetectedTrigger).toHaveBeenCalledWith(expect.objectContaining({ query: 'amp' }), '/s amp');
+		env.setText('/s broken hello');
+		await env.controller.expandInvocation(cmd('/s broken hello'), { palette: env.palette });
+		expect(notifyError).toHaveBeenCalledWith('File not found');
+		expect(env.onExpanded).not.toHaveBeenCalled();
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
+		expect(env.palette.isOpen).toBe(false);
 	});
 
-	it('opens picker only for SNIPPET_NOT_FOUND and shows other 404 errors as errors', async () => {
-		const envMissingChat = setup();
-		mockExpandSnippet.mockRejectedValueOnce(new ApiError(404, 'Missing chat', SNIPPET_ERROR_CODES.chatNotFound));
-		envMissingChat.setText('/s missing_chat_name');
-		const palette1 = mockPalette();
-		await envMissingChat.controller.expandInvocation(
-			{ kind: 'valid', shortName: 'missing_chat_name', arguments: { type: 'default' } },
-			scriptCtx(palette1, vi.fn()),
-		);
-		expect(envMissingChat.notifyError).toHaveBeenCalledOnce();
-		expect(palette1.updateDetectedTrigger).not.toHaveBeenCalled();
-
-		const envPlain404 = setup();
-		mockExpandSnippet.mockRejectedValueOnce(new ApiError(404, 'Plain 404'));
-		envPlain404.setText('/s plain_missing');
-		const palettePlain = mockPalette();
-		await envPlain404.controller.expandInvocation(
-			{ kind: 'valid', shortName: 'plain_missing', arguments: { type: 'default' } },
-			scriptCtx(palettePlain, vi.fn()),
-		);
-		expect(envPlain404.notifyError).toHaveBeenCalledOnce();
-		expect(palettePlain.updateDetectedTrigger).not.toHaveBeenCalled();
-
-		const envNotFound = setup();
-		mockExpandSnippet.mockRejectedValueOnce(new ApiError(404, 'Not found', SNIPPET_ERROR_CODES.notFound));
-		envNotFound.setText('/s MISSING_NAME');
-		const palette2 = mockPalette();
-		await envNotFound.controller.expandInvocation(
-			{ kind: 'valid', shortName: 'MISSING_NAME', arguments: { type: 'default' } },
-			scriptCtx(palette2, vi.fn()),
-		);
-		expect(envNotFound.notifyError).not.toHaveBeenCalled();
-		expect(palette2.updateDetectedTrigger).toHaveBeenCalledWith(
-			expect.objectContaining({ query: 'missing_name' }),
-			'/s MISSING_NAME',
-		);
-	});
-
-	it('does not add a script when snippet and script share a name in client lists and refreshes both', async () => {
-		const scriptAmp: Preamble = {
-			...preamble,
-			title: 'Script: garcon-amp',
-			script: 'preamble(name="Amp")',
-			content: '',
-			snippetShortName: 'amp',
-		};
-		const refreshPreambles = vi.fn(async () => {});
-		const refreshSnippets = vi.fn(async () => {});
+	it('rejects a script alias with scriptErrors without attaching or changing draft', async () => {
+		const brokenScript = { ...scriptPreamble, script: '' };
+		const notifyError = vi.fn();
+		const attachAdd = vi.fn();
 		const env = setup({
-			snippets: {
-				hasLoaded: true,
-				snippets: [{ ...snippet, shortName: 'amp' }],
-				loadInBackground: async () => {},
-				refreshIfLoaded: refreshSnippets,
-			},
 			preambles: {
 				hasLoaded: true,
-				preambles: [scriptAmp],
+				preambles: [brokenScript],
+				scriptErrors: { [brokenScript.id]: 'Script file unreadable' },
 				loadInBackground: async () => {},
-				refreshIfLoaded: refreshPreambles,
-			},
+				refreshIfLoaded: vi.fn(async () => {}),
+			} as never,
+			notifications: { error: notifyError },
 		});
-		env.setText('/s amp');
-		const palette = mockPalette();
-		const add = vi.fn();
-		const selectableScript: SelectableScript = { source: 'script', key: `script:${scriptAmp.id}`, id: scriptAmp.id, shortName: 'amp', title: scriptAmp.title, body: '' };
-		await env.controller.expandInvocation(
-			{ kind: 'valid', shortName: 'amp', arguments: { type: 'default' } },
-			scriptCtx(palette, add, [selectableScript]),
-		);
-		expect(add).not.toHaveBeenCalled();
-		expect(refreshSnippets).toHaveBeenCalledTimes(1);
-		expect(refreshPreambles).toHaveBeenCalledTimes(1);
+		env.setText('/s amp keep me');
+		const attach = env.scriptsAttach(attachAdd);
+		await env.controller.expandInvocation(cmd('/s amp keep me'), attach.target);
+		expect(notifyError).toHaveBeenCalledWith('Script file unreadable');
+		expect(attachAdd).not.toHaveBeenCalled();
+		expect(env.onExpanded).not.toHaveBeenCalled();
+		expect(mockExpandPreamble).not.toHaveBeenCalled();
 	});
 
+	it('inserts the prefilled words from the field when correcting /s alias to an arguments prompt', async () => {
+		const env = setup();
+		env.setText('/s reviw login');
+		env.setTrigger({ start: 0, end: '/s reviw login'.length, query: 'reviw', words: 'login' });
+		const result = await env.controller.insertFromPalette(
+			env.palette,
+			paletteItemForPreamble(promptPreamble),
+			env.palette.trigger?.words ?? '',
+		);
+		expect(result).toBe('inserted');
+		expect(env.onExpanded).toHaveBeenCalledWith('Review login on chat-1', 'Review login on chat-1'.length);
+	});
+
+	it('leaves trailing words in draft when removeTrigger runs for a script from /s recovery', () => {
+		const env = setup();
+		env.setText('/s reviw login');
+		env.setTrigger({ start: 0, end: '/s reviw login'.length, query: 'reviw', words: 'login' });
+		expect(env.controller.removeTrigger(env.palette)).toBe(true);
+		expect(env.onExpanded).toHaveBeenCalledWith('login', 'login'.length);
+	});
+
+	it('leaves the caret where ;; was when removing a script trigger mid-text', () => {
+		const env = setup();
+		env.setText('Look at ;;the retry');
+		env.setTrigger({ start: 8, end: 10, query: '' });
+		expect(env.controller.removeTrigger(env.palette)).toBe(true);
+		expect(env.onExpanded).toHaveBeenCalledWith('Look at the retry', 8);
+	});
+
+	it('inserts exactly the arguments text from the field on unknown-alias recovery', async () => {
+		const env = setup();
+		env.setText('/s reviw login');
+		env.setTrigger({ start: 0, end: '/s reviw login'.length, query: 'reviw', words: 'login' });
+		const result = await env.controller.insertFromPalette(
+			env.palette,
+			paletteItemForPreamble(promptPreamble),
+			'user edit in field',
+		);
+		expect(result).toBe('inserted');
+		expect(env.onExpanded).toHaveBeenCalledWith(
+			'Review user edit in field on chat-1',
+			'Review user edit in field on chat-1'.length,
+		);
+	});
 });

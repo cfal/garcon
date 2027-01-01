@@ -16,8 +16,8 @@ export async function newMarkdownPreamble(
   content: string,
 ): Promise<void> {
   await openPreambleMenu(fixture, '#new-preamble');
-  await app.waitForMenuItemEnabled('Markdown');
-  await app.clickMenuItem('Markdown');
+  await app.waitForMenuItemEnabled('Prompt');
+  await app.clickMenuItem('Prompt');
   await app.fill('#preamble-title', title);
   await pasteEditorText(fixture, '[role="dialog"] .cm-content', content);
   await app.waitForButtonEnabled('Save');
@@ -29,6 +29,10 @@ export async function openPreambleSettings(fixture: E2eFixture): Promise<void> {
       .find(element => element.textContent?.trim() === 'Settings');
     tab?.focus();
   });
+  await fixture.page.waitForSelector('#preamble-enabled');
+  await fixture.page.$eval('#preamble-enabled', element => {
+    if (element.getAttribute('aria-checked') !== 'true') (element as HTMLElement).click();
+  });
   await fixture.page.waitForSelector('input[name="preamble-scope"]');
 }
 
@@ -36,7 +40,7 @@ export async function savePreamble(app: SpaDriver): Promise<void> {
   await app.waitForButtonEnabled('Save');
   await app.clickButton('Save');
   await app.waitForText('Saved');
-  await app.clickButton('Back to preambles');
+  await app.clickButton('Back to prompts and scripts');
 }
 
 export async function pasteEditorText(fixture: E2eFixture, selector: string, content: string): Promise<void> {

@@ -32,10 +32,7 @@ mod workspace;
 
 const CHAT: &str = "1000000000000001";
 const PREAMBLE: &str = "11111111-1111-4111-8111-111111111111";
-const CATALOG_INVALIDATIONS: &[EventKey] = &[
-    EventKey::SnippetsInvalidated,
-    EventKey::PreamblesInvalidated,
-];
+const CATALOG_INVALIDATIONS: &[EventKey] = &[EventKey::PreamblesInvalidated];
 
 pub(super) async fn controller(root: &Path) -> Controller {
     let mut config = catalog_config(root);
@@ -242,7 +239,7 @@ pub(super) async fn read_json(path: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn broadcasts_each_snippet_and_preamble_catalog_mutation() {
+async fn broadcasts_each_preamble_catalog_mutation() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let workspace = root.path().join("workspace");
@@ -250,32 +247,6 @@ async fn broadcasts_each_snippet_and_preamble_catalog_mutation() {
         let address = client_addr(&controller);
         timeout(Duration::from_secs(10), async {
             let mut socket = subscription(address).await;
-            let mut snippet_id = Value::Null;
-            for (method, expected_reason, revision, payload) in [
-                ("POST", "created", 0, json!({"snippet": {"shortName":"catalog-test","template":"First","defaultArguments":""}})),
-                ("PUT", "updated", 1, json!({"snippet": {"shortName":"catalog-test","template":"Changed","defaultArguments":""}})),
-                ("DELETE", "removed", 2, json!({})),
-            ] {
-                let mut payload = payload;
-                payload["expectedRevision"] = json!(revision);
-                if method != "POST" {
-                    payload["id"] = snippet_id.clone();
-                }
-                let (status, reply) = request(address, method, "/api/v1/snippets", payload).await;
-                assert_eq!(status, if method == "POST" { 201 } else { 200 }, "{reply}");
-                if method == "POST" {
-                    snippet_id = reply["snapshot"]["snippets"][0]["id"].clone();
-                    assert!(snippet_id.is_string());
-                }
-                let ServerWsMessage::SnippetsInvalidated(notice) = next_event(&mut socket, CATALOG_INVALIDATIONS).await else {
-                    panic!("expected snippet invalidation after {method}");
-                };
-                assert_eq!(serde_json::to_value(notice.reason).unwrap(), expected_reason);
-                let disk = read_json(&workspace.join("snippets.json")).await;
-                assert_eq!(disk["revision"], revision + 1);
-                assert_eq!(disk["snippets"], reply["snapshot"]["snippets"]);
-            }
-
             let (status, current) = request(address, "GET", "/api/v1/preambles", Value::Null).await;
             assert_eq!(status, 200, "{current}");
             let mut revision = current["revision"].as_u64().unwrap();
@@ -314,7 +285,7 @@ async fn broadcasts_each_snippet_and_preamble_catalog_mutation() {
                 revision += 1;
                 let disk = read_json(&workspace.join("preambles.json")).await;
                 assert_eq!(disk["revision"], revision);
-                assert_eq!(disk["version"], 4);
+                assert_eq!(disk["version"], 5);
                 let store = garcon_stores::preambles::store::PreambleStore::open(&workspace).await.unwrap();
                 assert_eq!(serde_json::to_value(store.snapshot()).unwrap(),reply["snapshot"]);
             }

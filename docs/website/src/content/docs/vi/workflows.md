@@ -41,6 +41,8 @@ workflow(name="Review a release note", inputs={"topic": "text"}, run=run)
 
 Mỗi lời gọi được chờ là một bước. `wf.ask` chờ một người, và `wf.fork` bắt đầu một cuộc trò chuyện mới từ điểm kiểm tra của một câu trả lời trước đó.
 
+Dùng **Chèn đoạn mẫu Python** để thêm mã tại vị trí con trỏ. Bạn có thể hoàn tác thao tác chèn này chỉ trong một bước.
+
 1. Mở tab **Mô phỏng**. Trong **Phản hồi**, chọn **Phê duyệt ngay** và chọn **Mô phỏng**. Bên viết tạo bản nháp A. Bên đánh giá phê duyệt nó và quy trình trả về A.
 2. Trong cùng bản nháp, chọn **Yêu cầu sửa hai lần** và mô phỏng lại. Yêu cầu đầu tiên fork điểm kiểm tra của bản nháp A kèm phản hồi để tạo B. Yêu cầu thứ hai fork điểm kiểm tra của B để tạo C. Lần đánh giá thứ ba phê duyệt C.
 3. Chọn **Xem thay đổi đầu tiên** và mở rộng **So sánh đầu vào và kết quả**. Tìm lần đánh giá đầu tiên mà quyết định đã thay đổi. Trong một lần chạy thật, một người cung cấp quyết định đó và mọi phản hồi được yêu cầu.

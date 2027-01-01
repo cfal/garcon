@@ -145,7 +145,6 @@ event_keys! {
     ApiProvidersInvalidated,
     ExecutorsChanged,
     ScheduledPromptsInvalidated,
-    SnippetsInvalidated,
     PreamblesInvalidated,
     ChatPreamblesInvalidated,
     ChatScriptPermissionsInvalidated,

@@ -1068,3 +1068,25 @@ it('clears changes after one save when switching a literal prompt to a conversat
 	expect(form.hasChanges).toBe(false);
 	expect(submitted?.prompt).toBe('echo hello');
 });
+
+describe('snippetContextKey', () => {
+	it('includes existing chat ID, path and agent choices but not check state', () => {
+		const form = createForm(new Set(['123', '124']));
+		form.targetType = 'existing-chat';
+		form.existingChatId = '123';
+		const key123 = form.snippetContextKey;
+		form.existingChatId = '124';
+		expect(form.snippetContextKey).not.toBe(key123);
+
+		form.targetType = 'new-chat';
+		form.startup.projectPath = '/repo-a';
+		const keyA = form.snippetContextKey;
+		form.startup.projectPath = '/repo-b';
+		expect(form.snippetContextKey).not.toBe(keyA);
+
+		const before = form.snippetContextKey;
+		form.startup.validationStatus = 'checking';
+		form.startup.validationStatus = 'valid';
+		expect(form.snippetContextKey).toBe(before);
+	});
+});

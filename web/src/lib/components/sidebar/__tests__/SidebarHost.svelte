@@ -381,7 +381,6 @@
 	onManageTags={() => {}}
 	onShowScheduledPrompts={() => {}}
 	onShowPreambles={() => {}}
-	onShowSnippets={() => {}}
 	{onShowWorkflows}
 	onShowUsage={() => {}}
 	onShowSettings={() => {}}

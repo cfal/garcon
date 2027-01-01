@@ -1,10 +1,19 @@
 <script lang="ts">
+	import { ApiError } from '$lib/api/client.js';
+	import { DraftRefinementController } from '$lib/prompt-editor/draft-refinement-controller.js';
+	import { SNIPPET_TEMPLATE_VARIABLES, SNIPPET_TEMPLATE_MAX_LENGTH } from '$shared/snippets';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import Square from '@lucide/svelte/icons/square';
 	import Search from '@lucide/svelte/icons/search';
 	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 	import {
+		PREAMBLE_ERROR_CODES,
+		PREAMBLE_FILE_CONTEXT_SEPARATOR,
 		PREAMBLE_CONTENT_MAX_LENGTH,
 		PREAMBLE_CHAT_ID_TOKEN,
 		PREAMBLE_SCRIPT_MAX_BYTES,
+		type Preamble,
+		type PreambleDefinitionInput,
 	} from '$shared/preambles';
 	import { onMount, onDestroy, untrack, tick } from 'svelte';
 	import { Tabs } from 'bits-ui';
@@ -25,13 +34,15 @@
 	import { rendererThemeIdFor } from '$lib/theme/themes.js';
 	import {
 		getAppShell,
+		getTransientLayers,
+		getNotifications,
 		getExecutors,
 		getLocalSettings,
 		getModelCatalog,
+		getPreambles,
 		getSidebarSearch,
 		getThemeRuntime,
 	} from '$lib/context';
-	import type { Preamble, PreambleDefinitionInput } from '$shared/preambles';
 	import { canonicalLfText } from '$lib/workflows/source/workflow-source-offsets.js';
 	import EditorSettingsMenu from '$lib/components/files/EditorSettingsMenu.svelte';
 	import LibraryEditorHeader from '../shared/LibraryEditorHeader.svelte';
@@ -48,7 +59,8 @@
 	import Upload from '@lucide/svelte/icons/upload';
 	import * as m from '$lib/paraglide/messages.js';
 	import { PreambleFormState, ScriptCheck } from './preamble-form-state.svelte.js';
-	import { isManualOnly, snippetShortNameHelp } from './preamble-kind.js';
+	import { isManualOnly } from '$lib/preambles/preamble-filter.js';
+	import { downloadPreamble } from './preamble-kind.js';
 	import PreambleAutomaticFilters from './PreambleAutomaticFilters.svelte';
 	import PreambleStoragePanel from './PreambleStoragePanel.svelte';
 
@@ -60,6 +72,7 @@
 		data,
 		stale,
 		disabled,
+		readOnlyReason,
 		restorable,
 		onBack,
 		onSave,
@@ -73,20 +86,36 @@
 		data?: boolean;
 		stale: boolean;
 		disabled: boolean;
+		readOnlyReason?: string;
 		restorable: boolean;
 		onBack: () => void;
-		onSave: (definition: PreambleDefinitionInput) => Promise<Preamble | undefined>;
+		onSave: (
+			definition: PreambleDefinitionInput,
+			id: string | undefined,
+		) => Promise<Preamble | undefined>;
 		onRestore: () => void;
 		onOpenChat: (chatId: string) => void;
 	} = $props();
 
+	const readOnly = $derived(readOnlyReason !== undefined);
 	const appShell = getAppShell();
 	const settings = getLocalSettings();
 	const executors = getExecutors();
 	const catalog = getModelCatalog();
 	const search = getSidebarSearch();
 	const theme = getThemeRuntime();
-	const form = untrack(() => new PreambleFormState(preamble, python));
+	const library = getPreambles();
+	const form = untrack(
+		() =>
+			new PreambleFormState(
+				preamble,
+				python,
+				(name) =>
+					library.snapshot?.preambles.some(
+						(entry) => entry.id !== preamble?.id && entry.snippetShortName === name,
+					) ?? false,
+			),
+	);
 	const { buffer, isScript } = form;
 	let storage = $state<ReturnType<typeof PreambleStoragePanel>>();
 	let textbox = $state<HTMLElement | null>(null);
@@ -99,6 +128,10 @@
 		return () => host.detach();
 	});
 	buffer.onChange(() => (form.error = null));
+	$effect(() => {
+		void form.settingsKey;
+		form.error = null;
+	});
 	const view = new WorkflowSourceView(buffer, {
 		loadEditorRuntime: () => import('$lib/workflows/source/workflow-editor-runtime.js'),
 		editorSettings: () => ({
@@ -108,7 +141,35 @@
 		onSave: () => void save(),
 		text: isScript ? undefined : {},
 	});
-	onDestroy(() => view.dispose());
+	const refinement = new DraftRefinementController({
+		notifications: getNotifications(),
+		transientLayers: getTransientLayers(),
+		layer: 'snippet-template-refinement',
+		target: 'snippet-template',
+		maxLength: Math.min(SNIPPET_TEMPLATE_MAX_LENGTH, PREAMBLE_CONTENT_MAX_LENGTH),
+		get startBlocked() {
+			return isScript || form.readingFile || form.saving || !textbox || disabled;
+		},
+		get text() {
+			return buffer.content;
+		},
+		read: () => buffer.bufferVersion,
+		isCurrent: () => true,
+		changed: (version, draft) => version !== buffer.bufferVersion || draft !== buffer.content,
+		write: (_, text) => buffer.replaceContent(canonicalLfText(text)),
+		focus: () => {
+			if (tab === 'source') view.editor?.focus();
+			return null;
+		},
+	});
+	$effect(() => {
+		buffer.readOnly = readOnly || refinement.pending;
+		view.editor?.reconfigure();
+	});
+	onDestroy(() => {
+		refinement.destroy();
+		view.dispose();
+	});
 
 	const helpId = $props.id();
 	const source = $derived(buffer.content);
@@ -126,13 +187,16 @@
 		'min-w-0 h-11 border-b-2 border-transparent px-1 text-xs font-medium text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:text-foreground sm:px-2 sm:text-sm';
 	const sourceChanged = $derived(preamble && (form.title !== preamble.title || buffer.dirty));
 	const shortNameHelp = $derived(
-		snippetShortNameHelp({
-			name: form.snippetShortName,
-			script: isScript,
-			trigger: settings.snippetTrigger,
-		}),
+		form.snippetShortName
+			? m.preambles_snippet_short_name_help({
+					name: form.snippetShortName,
+					trigger: settings.snippetTrigger,
+				})
+			: m.preambles_alias_empty({ trigger: settings.snippetTrigger }),
 	);
-	const blocked = $derived(disabled || stale || !form.canSave || !form.hasChanges);
+	const blocked = $derived(
+		disabled || stale || refinement.pending || !form.canSave || !form.hasChanges,
+	);
 	async function readFile(selected: File) {
 		form.error = null;
 		tab = 'source';
@@ -143,7 +207,7 @@
 		form.readingFile = true;
 		try {
 			buffer.replaceContent(canonicalLfText(await selected.text()));
-			if (isScript && !form.title.trim()) form.title = selected.name.replace(/\.py$/iu, '');
+			if (!form.title.trim()) form.title = selected.name.replace(/\.(py|md|txt)$/iu, '');
 		} catch {
 			form.error = m.preambles_file_error();
 		} finally {
@@ -155,33 +219,37 @@
 		await tick();
 		view.editor?.run('find');
 	}
+	function saveOnEnter(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey)) return;
+		event.preventDefault();
+		void save();
+	}
+
 	async function save(): Promise<void> {
-		if (blocked) return;
+		if (blocked || (form.enabled && !form.addTag())) return;
 		const definition = form.buildDefinition();
 		const text = buffer.content;
 		form.saving = true;
 		form.error = null;
 		try {
 			if (check && !(await check.run())) return;
-			const saved = await onSave(definition);
-			if (saved) form.reset(saved);
+			const saved = await onSave(definition, form.id);
+			if (saved) {
+				form.reset(saved);
+				if (isManualOnly(saved)) tab = 'source';
+			}
 			buffer.markBaseline(text);
 		} catch (error) {
-			form.error = m.preambles_save_error({
-				detail: error instanceof Error ? error.message : String(error),
-			});
+			form.error =
+				error instanceof ApiError && error.errorCode === PREAMBLE_ERROR_CODES.snippetNameConflict
+					? m.preambles_alias_taken({ name: form.snippetShortName })
+					: m.preambles_save_error({
+							detail: error instanceof Error ? error.message : String(error),
+						});
 		} finally {
 			form.saving = false;
 		}
-	}
-	function download(): void {
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(
-			new Blob([buffer.content], { type: isScript ? 'text/x-python' : 'text/markdown' }),
-		);
-		link.download = `${form.title.trim().replace(/[^a-z0-9_-]+/giu, '-') || 'preamble'}.${isScript ? 'py' : 'md'}`;
-		link.click();
-		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 	}
 	const agentOptions = $derived(
 		catalog.getAgentMetadataList().map(({ id, label }) => ({ id, label })),
@@ -216,16 +284,18 @@
 			icon: Upload,
 			label: importLabel,
 			run: () => input.click(),
-			disabled: form.readingFile || form.saving,
+			disabled: readOnly || form.readingFile || form.saving || refinement.pending,
 		},
 		{
 			icon: Download,
-			label: isScript ? m.preambles_script_export() : m.workflow_export(),
-			run: download,
+			label: m.preambles_script_export(),
+			run: () => downloadPreamble(form.title, buffer.content, isScript),
 		},
 	]);
 	const error = $derived(
-		form.error ??
+		(readOnlyReason !== undefined ? m.preambles_read_only({ reason: readOnlyReason }) : null) ??
+			form.error ??
+			(form.enabled ? form.tagError : null) ??
 			(stale ? m.preambles_edit_stale() : check?.problem) ??
 			(form.hasChanges ? form.problem : textError),
 	);
@@ -246,30 +316,32 @@
 		id="preamble-title"
 		aria-label={m.preambles_title_label()}
 		placeholder={m.preambles_title_label()}
-		disabled={form.saving}
+		disabled={readOnly || form.saving}
 		bind:value={form.title}
 	/>
 </LibraryEditorHeader>
 
 <Tabs.Root class="flex min-h-0 flex-1 flex-col" bind:value={tab}>
-	<div class="flex shrink-0 items-center justify-between gap-1 border-b px-2 sm:px-4">
+	<div
+		class="flex shrink-0 items-center justify-between gap-1 border-b px-2 sm:px-4"
+		{@attach refinement.pending && refinement.layerAttachment}
+	>
 		<Tabs.List class="flex min-w-0 items-center gap-1 sm:gap-3" aria-label={m.preambles_title()}>
-			<Tabs.Trigger value="source" class={TAB}>{m.workflow_editor_tab_editor()}</Tabs.Trigger>
-			<Tabs.Trigger value="settings" class={TAB}>{m.sidebar_actions_settings()}</Tabs.Trigger>
+			<Tabs.Trigger value="source" class={TAB}
+				>{isScript ? m.preambles_code() : m.preambles_text()}</Tabs.Trigger
+			>
+			{#if !isManualOnly(preamble)}
+				<Tabs.Trigger value="settings" class={TAB}>{m.sidebar_actions_settings()}</Tabs.Trigger>
+			{/if}
 			{#if isScript}
-				<Tabs.Trigger value="groups" class={TAB}
-					><span class="sm:hidden">{m.preambles_groups()}</span><span class="hidden sm:inline"
-						>{m.preambles_script_preview()}</span
-					></Tabs.Trigger
+				<Tabs.Trigger value="groups" class={TAB}>{m.preambles_groups()}</Tabs.Trigger>
+				<Tabs.Trigger value="data" disabled={!preamble} class={TAB}
+					>{m.preambles_data()}</Tabs.Trigger
 				>
-				{#if preamble}<Tabs.Trigger value="data" class={TAB}
-						><span class="sm:hidden">{m.preambles_data()}</span><span class="hidden sm:inline"
-							>{m.preamble_storage_open()}</span
-						></Tabs.Trigger
-					>{/if}
 			{/if}
 		</Tabs.List>
 		<input
+			disabled={readOnly}
 			aria-label={importLabel}
 			hidden
 			type="file"
@@ -283,7 +355,22 @@
 		/>
 		<div class="flex shrink-0 items-center gap-0 sm:gap-2 text-xs text-muted-foreground">
 			{#if !isScript && tab === 'source'}
-				<TemplateVariableMenu target={view.editor} disabled={form.readingFile || !textbox} />
+				<TemplateVariableMenu
+					variables={SNIPPET_TEMPLATE_VARIABLES}
+					target={view.editor}
+					disabled={readOnly || refinement.pending || form.readingFile || !textbox}
+				/>
+				<button
+					class="rounded-md p-2 hover:bg-accent disabled:opacity-50"
+					disabled={!refinement.pending && !refinement.canStart}
+					title={refinement.pending ? m.prompt_refinement_cancel() : m.prompt_refinement_refine()}
+					aria-label={refinement.pending
+						? m.prompt_refinement_cancel()
+						: m.prompt_refinement_refine()}
+					onclick={() => refinement.handleAction()}
+				>
+					{#if refinement.pending}<Square class="size-4" />{:else}<Sparkles class="size-4" />{/if}
+				</button>
 			{/if}
 
 			<div class="hidden items-center gap-3 sm:flex">
@@ -324,43 +411,39 @@
 			label={isScript ? m.preambles_script_python() : m.preambles_content_label()}
 		/>
 	</Tabs.Content>
-	<Tabs.Content
-		value="settings"
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-5"
-		data-slot="preambles-scroll-body"
-	>
-		<fieldset class="mx-auto max-w-2xl space-y-5" disabled={form.saving}>
-			<fieldset
+	{#if !isManualOnly(preamble)}
+		<Tabs.Content
+			value="settings"
+			class="min-h-0 flex-1 overflow-y-auto px-4 py-5"
+			data-slot="preambles-scroll-body"
+		>
+			<fieldset class="mx-auto max-w-3xl space-y-5" disabled={readOnly || form.saving}>
+			{#snippet automaticScope()}<fieldset
 				class="space-y-3"
 				aria-describedby={form.scopeGroupError ? 'preamble-scope-error' : undefined}
 			>
-				<legend class="text-sm font-medium text-foreground">{m.preambles_scope_label()}</legend>
-				<div class="grid gap-2 sm:grid-cols-2">
-					<label class="flex cursor-pointer gap-3 rounded-md border border-border p-3">
-						<input type="radio" name="preamble-scope" value="global" bind:group={form.scopeType} />
-						<span>
-							<span class="block text-sm font-medium">{m.preambles_scope_global()}</span>
-							<span class="block text-xs text-muted-foreground">
-								{m.preambles_scope_global_description()}
-							</span>
-						</span>
-					</label>
-					<label class="flex cursor-pointer gap-3 rounded-md border border-border p-3">
-						<input
-							type="radio"
-							name="preamble-scope"
-							value="project-paths"
-							bind:group={form.scopeType}
-						/>
-						<span>
-							<span class="block text-sm font-medium">{m.preambles_scope_projects()}</span>
-							<span class="block text-xs text-muted-foreground">
-								{m.preambles_scope_projects_description()}
-							</span>
-						</span>
-					</label>
+				<legend class="sr-only">{m.preambles_scope_label()}</legend>
+				<div class="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)] text-sm">
+					<span aria-hidden="true" class="font-medium">{m.preambles_scope_label()}</span>
+					<div class="flex flex-wrap gap-x-5 gap-y-2">
+						<label class="flex cursor-pointer items-center gap-2"
+							><input
+								type="radio"
+								name="preamble-scope"
+								value="global"
+								bind:group={form.scopeType}
+							/>{m.preambles_scope_global()}</label
+						>
+						<label class="flex cursor-pointer items-center gap-2"
+							><input
+								type="radio"
+								name="preamble-scope"
+								value="project-paths"
+								bind:group={form.scopeType}
+							/>{m.preambles_scope_projects()}</label
+						>
+					</div>
 				</div>
-
 				{#if form.scopeType === 'project-paths'}
 					<div class="space-y-3">
 						{#each form.pathRules as rule (rule.key)}
@@ -370,7 +453,9 @@
 								executorId === 'local'
 									? appShell.projectBasePath
 									: (executors.get(executorId)?.projectBasePath ?? '')}
-							<div class="relative space-y-2 rounded-md border border-border p-3">
+							<div
+								class="relative grid gap-2 rounded-md border p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+							>
 								<ExecutorSelector
 									{executors}
 									{executorId}
@@ -381,7 +466,7 @@
 										closePathPicker();
 									}}
 								/>
-								<div class="flex min-w-0 gap-2">
+								<div class="flex min-w-0 gap-2 sm:col-span-2 sm:row-start-1">
 									<input
 										type="text"
 										bind:value={rule.projectPath}
@@ -415,11 +500,14 @@
 										<Trash2 class="h-4 w-4" />
 									</Button>
 								</div>
-								<label class="flex items-center gap-2 text-sm">
+								<label class="flex items-center gap-2 text-sm sm:row-start-2 sm:col-start-1">
 									<input type="checkbox" bind:checked={rule.includeNested} />
 									{m.preambles_apply_nested()}
 								</label>
-								<p id={`preamble-path-error-${rule.key}`} class="min-h-4 text-xs text-destructive">
+								<p
+									id={`preamble-path-error-${rule.key}`}
+									class="text-xs text-destructive empty:hidden sm:col-span-2"
+								>
 									{pathError ?? ''}
 								</p>
 								{#if pickerKey === rule.key && executors.filesAvailable(executorId)}
@@ -442,33 +530,21 @@
 							<Plus class="mr-2 h-4 w-4" />
 							{m.preambles_add_path()}
 						</Button>
-						<p id="preamble-scope-error" class="min-h-4 text-xs text-destructive">
+						<p
+							id="preamble-scope-error"
+							class="text-xs text-destructive empty:hidden sm:col-span-2"
+						>
 							{form.scopeGroupError ?? ''}
 						</p>
 					</div>
 				{/if}
-			</fieldset>
+			</fieldset>{/snippet}
 
-			{#if !isManualOnly(preamble)}
-				<div class="flex items-center justify-between gap-3 border-t pt-4">
-					<label class="text-sm font-medium" for="preamble-enabled"
-						>{m.preambles_default_include_label()}</label
-					>
-					<Switch id="preamble-enabled" bind:checked={form.enabled} />
-				</div>
-				{#if form.enabled}
-					<PreambleAutomaticFilters
-						agents={agentOptions}
-						{form}
-						knownTags={search.allKnownTags}
-						allowDirectChats={settings.allowDirectChats}
-					/>
-				{/if}{/if}
-			{#if !isManualOnly(preamble)}
+			<div class="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+				<label for="preamble-snippet-short-name" class="text-sm font-medium text-foreground">
+					{m.preambles_snippet_short_name_label()}
+				</label>
 				<div class="space-y-1.5">
-					<label for="preamble-snippet-short-name" class="text-sm font-medium text-foreground">
-						{m.preambles_snippet_short_name_label()}
-					</label>
 					<input
 						id="preamble-snippet-short-name"
 						type="text"
@@ -482,13 +558,55 @@
 					<p id="preamble-snippet-short-name-help" class="text-xs text-muted-foreground">
 						{shortNameHelp}
 					</p>
-					<p id="preamble-snippet-short-name-error" class="min-h-4 text-xs text-destructive">
+					<p id="preamble-snippet-short-name-error" class="empty:hidden text-xs text-destructive">
 						{form.snippetShortNameError ?? ''}
 					</p>
 				</div>
+			</div>
+
+			{#if form.usesArguments}
+				<label
+					class="grid gap-2 text-sm font-medium sm:grid-cols-[10rem_minmax(0,1fr)]"
+					for="preamble-default-arguments"
+				>
+					{m.snippets_default_arguments_label()}
+					<textarea
+						id="preamble-default-arguments"
+						class="w-full rounded-md border bg-background px-3 py-2 text-base font-normal sm:pointer-fine:text-sm"
+						rows="2"
+						bind:value={form.defaultArguments}
+						onkeydown={saveOnEnter}
+						placeholder={m.snippets_default_arguments_placeholder()}></textarea>
+				</label>
 			{/if}
-		</fieldset></Tabs.Content
-	>
+				<div class="flex items-center justify-between gap-3 border-t pt-4">
+					<label class="text-sm font-medium" for="preamble-enabled"
+						>{m.preambles_default_include_label()}</label
+					>
+					<Switch
+						id="preamble-enabled"
+						disabled={!form.enabled && source.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)}
+						bind:checked={form.enabled}
+					/>
+				</div>
+				{#if source.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)}
+					<p class="text-xs text-destructive">{m.preambles_content_reserved_separator()}</p>
+				{/if}
+
+				{#if form.enabled}
+					<p class="-mt-3 text-xs text-muted-foreground">{m.preambles_auto_note()}</p>
+					{@render automaticScope()}
+
+					<PreambleAutomaticFilters
+						agents={agentOptions}
+						{form}
+						knownTags={search.allKnownTags}
+						allowDirectChats={settings.allowDirectChats}
+					/>
+				{/if}
+			</fieldset>
+		</Tabs.Content>
+	{/if}
 	{#if isScript}
 		<Tabs.Content value="groups" class="min-h-0 flex-1 overflow-y-auto px-5 py-5">
 			{#if preview}<section class="mx-auto max-w-3xl">
@@ -509,6 +627,7 @@
 			<Tabs.Content value="data" class="min-h-0 flex-1">
 				{#if tab === 'data' || storage}<PreambleStoragePanel
 						bind:this={storage}
+						{readOnly}
 						{preamble}
 						{onOpenChat}
 					/>{/if}
@@ -517,7 +636,7 @@
 	{/if}
 </Tabs.Root>
 <footer
-	class="flex max-h-[25%] shrink-0 flex-wrap items-center gap-x-4 gap-y-1 overflow-auto border-t px-4 py-2 text-xs text-muted-foreground"
+	class="hidden max-h-[25%] shrink-0 flex-wrap items-center gap-x-4 gap-y-1 overflow-auto border-t px-4 py-2 text-xs text-muted-foreground has-[span]:flex"
 >
 	{#if error}<span role="alert" class="flex min-w-0 gap-2 break-words text-destructive"
 			><CircleAlert class="size-4 shrink-0" />{error}</span
@@ -529,7 +648,7 @@
 			><CircleCheck class="size-4 text-status-success-foreground" />{m.preambles_valid()}</span
 		>
 	{/if}
-	{#if !isScript}<span id={helpId} class:sr-only={!!error}
+	{#if !isScript && tab === 'source'}<span id={helpId} class:sr-only={!!error}
 			>{m.preambles_content_chat_id_help({ token: PREAMBLE_CHAT_ID_TOKEN })}</span
 		>{/if}
 	{#if preamble?.builtIn}<span class="sm:ms-auto"

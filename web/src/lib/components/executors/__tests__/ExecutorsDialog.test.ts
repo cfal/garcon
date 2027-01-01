@@ -216,7 +216,7 @@ describe('ExecutorsDialog', () => {
 		const scriptSection = script.closest('section')!;
 		expect(
 			screen.getByText(
-				'Ask requires someone to answer. Deny blocks the operation. Allow skips approval for preamble changes only when the agent runs tools in Bypass Permissions.',
+				'Ask requires someone to answer. Deny blocks the operation. Allow skips approval for prompt and script changes only when the agent runs tools in Bypass Permissions.',
 			),
 		).toBeTruthy();
 		expect(screen.queryByLabelText('Get chat ID')).toBeNull();
@@ -274,7 +274,14 @@ describe('ExecutorsDialog', () => {
 		const cli = within(cliPreset.closest('section')!);
 		expect(
 			script.getAllByRole('heading', { level: 5 }).map((heading) => heading.textContent),
-		).toEqual(['Child chats', 'Any chat', 'This chat', 'Preambles', 'Workflows', 'Tickets']);
+		).toEqual([
+			'Child chats',
+			'Any chat',
+			'This chat',
+			'Prompts & scripts',
+			'Workflows',
+			'Tickets',
+		]);
 		await fireEvent.change(cliPreset, { target: { value: 'admin' } });
 		expect(cli.getAllByText('Out of scope')).toHaveLength(2);
 		expect(cli.queryByLabelText('Read schedules')).toBeNull();

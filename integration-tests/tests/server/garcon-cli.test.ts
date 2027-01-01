@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseChatListResponse } from '../../../contract/chat-list.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
-import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { PreamblesSnapshot, PreamblesMutationResponse } from '../../../contract/preambles.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import {
   assistantContents,
@@ -18,6 +18,7 @@ import {
   withCliFixture,
   cliConnectionArguments,
   spawnCli,
+  setExecutorCliPolicy,
   cliRuntime,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
@@ -699,6 +700,76 @@ describe('garcon-cli', () => {
     }, { namedWorkspace: WORKSPACE });
   });
 
+  test('lists script metadata, shows source only on request and refuses expansion', async () => {
+    await withCliFixture('garcon-cli-scripts', async (fixture) => {
+      const scripts = await runCli(controlArguments(fixture, ['list', 'scripts', '--json']));
+      const amp = JSON.parse(scripts.stdout).scripts.find((item: { alias: string }) => item.alias === 'amp');
+      expect(amp).toMatchObject({ title: 'garcon-amp' });
+      expect(amp.groups).toContain('oracle');
+      const table = await runCli(controlArguments(fixture, ['list', 'scripts']));
+      const rows = table.stdout.trim().split('\n').map(line => line.replace(/ +/g, ' '));
+      expect(rows[0]).toBe('ALIAS AUTOMATIC GROUPS TITLE ABOUT');
+      expect(rows.find(line => line.startsWith('amp '))).toContain(
+        'amp - finder librarian oracle reporter garcon-amp Oracle, Finder, Librarian, and Reporter',
+      );
+      expect(amp).not.toHaveProperty('script');
+      expect(await runCli(controlArguments(fixture, ['show', 'amp', '--expand']))).toMatchObject({ exitCode: 2, stdout: '' });
+      const source = await runCli(controlArguments(fixture, ['show', amp.id]));
+      expect(source.stdout).toContain('preamble(');
+    });
+  });
+
+  test('expands a prompt with the saved arguments and checks the required context', async () => {
+    await withCliFixture('garcon-cli-prompt-context', async (fixture) => {
+      const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      const { snapshot } = await fixture.client.post<{ snapshot: PreamblesSnapshot }>('/api/v1/preambles', {
+        expectedRevision: catalog.revision,
+        preamble: {
+          enabled: true,
+          title: 'House rules',
+          snippetShortName: 'rules',
+          content: 'Lead with the result and keep it short.',
+          scope: { type: 'global' },
+        },
+      });
+      await fixture.client.post('/api/v1/preambles', {
+        expectedRevision: snapshot.revision,
+        preamble: {
+          enabled: false,
+          title: 'Review a change',
+          snippetShortName: 'review',
+          content: 'Review {{arguments}} in {{project_path}}.',
+          defaultArguments: 'the tests',
+          scope: { type: 'global' },
+        },
+      });
+      const prompts = await runCli(controlArguments(fixture, ['list', 'prompts']));
+      expect(prompts.stdout.trim().split('\n').map(line => line.replace(/ +/g, ' '))).toEqual([
+        'ALIAS AUTOMATIC TITLE ABOUT',
+        expect.stringMatching(/^[- ]+$/),
+        'rules all projects House rules Lead with the result and keep it short.',
+        'review - Review a change Review {{arguments}} in {{project_path}}.',
+      ]);
+      const show = (...options: string[]) => runCli(controlArguments(fixture, ['show', 'review', ...options]));
+      expect(await show()).toMatchObject({ exitCode: 0, stdout: 'Review {{arguments}} in {{project_path}}.' });
+      expect(await show('--expand')).toMatchObject({ exitCode: 2, stdout: '' });
+      const project = fixture.executionDirs.project;
+      const args = startArguments(fixture, 'Check the login flow');
+      args.splice(-1, 0, '--preamble', 'rules', '--preamble', 'amp:oracle');
+      const started = await runCli(args);
+      const chatId = started.stdout.match(/^chat id: (\d{16})$/m)?.[1];
+      if (!chatId) throw new Error(started.stderr || 'Missing chat ID');
+      const status = await runCli(controlArguments(fixture, ['status', chatId]));
+      expect(status.stdout).toContain('prompts & scripts: rules, amp:oracle');
+      const json = await runCli(controlArguments(fixture, ['status', chatId, '--json']));
+      expect(JSON.parse(json.stdout)).toMatchObject({ promptsAndScripts: ['rules', 'amp:oracle'] });
+      expect(await show('--chat', chatId, '--arguments', 'the login page')).toMatchObject({
+        exitCode: 0, stdout: `Review the login page in ${project}.`,
+      });
+      expect(await show('--cwd', project)).toMatchObject({ exitCode: 0, stdout: `Review the tests in ${project}.` });
+    });
+  });
+
   test('suppresses preambles explicitly and does not inherit a parent automation tag or selection', async () => {
     await withCliFixture('garcon-cli-preamble-controls', async (fixture) => {
       const initialCatalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
@@ -722,6 +793,7 @@ describe('garcon-cli', () => {
             enabled: true,
             title: 'Puck only',
             content: 'SYNTHETIC_PUCK_ONLY',
+            snippetShortName: 'puck',
             scope: { type: 'global' },
             tagFilter: { mode: 'all', tags: ['puck'] },
           },
@@ -730,15 +802,33 @@ describe('garcon-cli', () => {
       const puckId = catalog.preambles.find((entry) => entry.title === 'Puck only')?.id;
       if (!puckId) throw new Error('Puck preamble was not created.');
 
-      const listed = await runCli(controlArguments(fixture, ['list', 'preambles', '--json']));
+      const listed = await runCli(controlArguments(fixture, ['list', 'prompts', '--json']));
       expect(listed).toMatchObject({ exitCode: 0, stderr: '' });
-      expect(JSON.parse(listed.stdout)).toEqual(catalog);
+      const prompt = JSON.parse(listed.stdout).prompts.find((entry: { id: string }) => entry.id === puckId);
+      expect(prompt).toMatchObject({ alias: 'puck', title: 'Puck only' });
+      expect(prompt).not.toHaveProperty('content');
+      const shown = await runCli(controlArguments(fixture, ['show', 'PUCK', '--arguments', 'extra']));
+      expect(shown).toMatchObject({ exitCode: 0, stdout: 'SYNTHETIC_PUCK_ONLY\n\nextra' });
 
+      const missing = startArguments(fixture, 'never launched');
+      missing.splice(-1, 0, '--preamble', 'reviw');
+      const refused = await runCli(missing);
+      expect(refused).toMatchObject({ exitCode: 2, stdout: '' });
+      expect(refused.stderr).toContain('No prompt or script is called "reviw". Nothing was started.');
+      for (const references of [['puck', puckId], ['amp:reviewer']]) {
+        const impossible = startArguments(fixture, 'never launched');
+        impossible.splice(-1, 0, ...references.flatMap(reference => ['--preamble', reference]));
+        expect(await runCli(impossible)).toMatchObject({
+          exitCode: 2, stdout: '', stderr: expect.stringContaining('Nothing was started.'),
+        });
+      }
       const parentArgs = startArguments(fixture, 'puck-parent');
-      parentArgs.splice(-1, 0, '--tag', 'puck', '--preamble', puckId);
+      parentArgs.splice(-1, 0, '--tag', 'puck', '--preamble', 'PUCK');
       const parent = await runCli(parentArgs);
       const parentChatId = parent.stdout.match(/^chat id: (\d{16})$/m)?.[1];
       if (!parentChatId) throw new Error('Parent CLI start omitted the chat ID.');
+      const status = await runCli(controlArguments(fixture, ['status', parentChatId]));
+      expect(status.stdout).toContain('prompts & scripts: puck');
       expect(fixture.fakeProviders.openAi.requests().find(
         (request) => request.lastUserText.includes('puck-parent'),
       )?.lastUserText).toContain('SYNTHETIC_PUCK_ONLY');
@@ -768,6 +858,19 @@ describe('garcon-cli', () => {
         (request) => request.lastUserText.includes('no-preamble-start'),
       );
       expect(suppressedRequest?.lastUserText).not.toContain('<garcon-preambles');
+
+      if (cliRuntime(fixture) === 'executor') {
+        const { client } = fixture;
+        await setExecutorCliPolicy(client, client.executorId, {
+          mode: 'custom', scope: 'this-executor',
+          rules: { chat_metadata: 'allow', transcripts: 'allow' },
+        });
+        const limited = await runCli(controlArguments(fixture, ['status', parentChatId]));
+        expect(limited.stdout).toContain(`prompts & scripts: ${puckId}`);
+        const denied = await runCli(controlArguments(fixture, ['list', 'prompts']));
+        expect(denied.stdout).toBe('');
+        expect(denied.stderr).toContain('All executors with shared search');
+      }
     }, { namedWorkspace: WORKSPACE });
   });
 
@@ -1013,6 +1116,9 @@ describe('garcon-cli', () => {
         (chat) => chat.id === handle.chatId,
       );
       expect(chatBeforeStatus).toBeDefined();
+      expect(await runCli(controlArguments(fixture, ['status', handle.chatId]))).toMatchObject({
+        exitCode: 0, stdout: expect.stringContaining('prompts & scripts: none'),
+      });
 
       const runningStatus = await runCli(controlArguments(fixture, [
         'status', handle.chatId, '--json',
@@ -1224,8 +1330,7 @@ describe('garcon-cli', () => {
           [chatId]: { agentId: agent.agentId, model: agent.provider.model, [field]: '' },
         });
         const status = await runCli(controlArguments(fixture, ['status', chatId, '--messages', '0']));
-        expect(status.exitCode).toBe(0);
-        expect(status.stderr).toBe('');
+        expect(status).toMatchObject({ exitCode: 0, stderr: '' });
         expect(status.stdout).toContain(`model: ${agent.provider.model}`);
         expect(status.stdout).not.toMatch(/^(provider|endpoint):/m);
         const list = parseChatListResponse(await fixture.client.listChats());
@@ -1643,3 +1748,39 @@ function messageText(content: unknown): string {
       : []
   )).join('');
 }
+
+test('retrying a CLI start by alias or upper-case UUID returns the original turn', async () => {
+  await withCliFixture('cli-alias-retry', async fixture => {
+    const { client, directAgents, executionDirs } = fixture;
+    const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+    const amp = catalog.preambles.find(entry => entry.snippetShortName === 'amp');
+    if (!amp) throw new Error('Missing amp script');
+    for (const reference of ['AmP', amp.id.toUpperCase()]) {
+      const chatId = fixture.newChatId();
+      const request = {
+        ...client.directStartRequest({
+          chatId, content: 'Alias replay', agent: directAgents.openAi,
+          projectPath: executionDirs.project, orderedPreambleIds: [`${reference}:oracle`],
+        }),
+        origin: 'cli' as const,
+      };
+      const first = await client.startChat(request);
+      await client.waitForTurnTerminal(chatId, first.turnId);
+      expect(await client.startChat(request)).toMatchObject({ status: 'duplicate', turnId: first.turnId });
+    }
+  });
+});
+
+test('show preserves blank lines at the end of piped text', async () => {
+  await withCliFixture('cli-alias-newlines', async fixture => {
+    const { client } = fixture;
+    const { revision } = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+    const content = 'One\n\nTwo\n\n\n';
+    const { snapshot } = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+      expectedRevision: revision,
+      preamble: { title: 'Lines', content, enabled: false, scope: { type: 'global' }, snippetShortName: 'lines' },
+    });
+    expect(snapshot.preambles.find(entry => entry.snippetShortName === 'lines')?.content).toBe(content);
+    expect(await runCli(controlArguments(fixture, ['show', 'lines']))).toMatchObject({ exitCode: 0, stdout: content });
+  });
+});

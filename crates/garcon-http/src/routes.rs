@@ -45,7 +45,6 @@ pub mod scheduled_prompts;
 pub mod script_permissions;
 pub mod session_name;
 pub mod shares;
-pub mod snippets;
 pub mod r#static;
 pub mod telegram;
 pub mod terminals;

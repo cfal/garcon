@@ -11,7 +11,6 @@ pub async fn initialize_preamble_store(
     workspace_dir: impl AsRef<Path>,
     clock: &dyn Clock,
     retain: Option<RetainReferences>,
-    snippet_names: std::collections::HashSet<String>,
 ) -> Result<Rc<PreambleStore>> {
     let store = PreambleStore::open(workspace_dir).await?;
     for preamble in store.snapshot().preambles {
@@ -27,10 +26,7 @@ pub async fn initialize_preamble_store(
     }
     let bundles = bundled::definitions();
     let now = clock.now_ms();
-    let deferred = match store
-        .install_bundled(bundles, now, retain, snippet_names)
-        .await
-    {
+    let deferred = match store.install_bundled(bundles, now, retain).await {
         Ok(result) => result,
         Err(error) => {
             create_logger("preambles")

@@ -63,13 +63,11 @@ try {
     files: false, git: false, gh: false, terminals: false, directoryCreation: false, browser: false, scriptEvaluation: false,
   });
 
-  for (const name of ['snippets', 'preambles']) {
-    const response = await get(`/api/v1/${name}`);
-    assert.equal(response.status, 200);
-    const snapshot = await response.json();
-    assert.ok(Array.isArray(snapshot[name]));
-    assert.ok(Number.isSafeInteger(snapshot.revision));
-  }
+  const catalog = await get('/api/v1/preambles');
+  assert.equal(catalog.status, 200);
+  const snapshot = await catalog.json();
+  assert.ok(Array.isArray(snapshot.preambles));
+  assert.ok(Number.isSafeInteger(snapshot.revision));
 
   for (const executor of ['', '&executorId=local']) {
     const response = await get(`/api/v1/projects/resolve?projectPath=${encodeURIComponent(root)}${executor}`);

@@ -11,7 +11,7 @@ Chọn tác nhân và mô hình chính xác từ danh mục của trình thực 
 
 Dùng nhắc tệp bằng `@` để cung cấp ngữ cảnh dự án. Việc phân giải tệp dùng máy tính đã chọn, không phải hệ thống tệp của trình duyệt. Đính kèm hình ảnh khi đường truyền đã chọn hỗ trợ. Hãy xem lại ngữ cảnh sau khi mở rộng trước khi gửi thông tin bí mật hoặc tệp lớn cho nhà cung cấp.
 
-Chỉ dẫn mở đầu cung cấp chỉ dẫn dùng lại được; đoạn mẫu chèn văn bản có thể chỉnh sửa. Không nên dùng cái nào để che giấu tác vụ thực sự. Xem [chỉ dẫn mở đầu](/vi/preambles/) và [đoạn mẫu](/vi/snippets/).
+Prompt và script cung cấp chỉ dẫn dùng lại và văn bản có thể chỉnh sửa. Không nên dùng cái nào để che giấu tác vụ thực sự. Xem [prompt và script](/vi/prompts-and-scripts/).
 
 ## Theo dõi một lượt {#follow-a-turn}
 

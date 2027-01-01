@@ -2,8 +2,8 @@
 
 Build: `native`
 
-Passed: 13543/13543 cases
-Mismatching: 0/13543 cases
+Passed: 13157/13157 cases
+Mismatching: 0/13157 cases
 Disk snapshots matched: 132/132 scenarios
 
 ## Scenarios
@@ -24,7 +24,7 @@ Disk snapshots matched: 132/132 scenarios
 | api-providers-management | 4/4 | 0 |
 | api-providers-seeded | 373/373 | 0 |
 | api-providers | 460/460 | 0 |
-| api-session | 197/197 | 0 |
+| api-session | 179/179 | 0 |
 | auth-count-limit | 72/72 | 0 |
 | auth-credentials | 29/29 | 0 |
 | auth-disabled-provisioned | 49/49 | 0 |
@@ -76,7 +76,7 @@ Disk snapshots matched: 132/132 scenarios
 | executors-connection | 6/6 | 0 |
 | executors-seeded | 272/272 | 0 |
 | executors | 601/601 | 0 |
-| exhausted-revisions | 244/244 | 0 |
+| exhausted-revisions | 206/206 | 0 |
 | folders-seeded | 83/83 | 0 |
 | folders | 114/114 | 0 |
 | fork-handoff | 14/14 | 0 |
@@ -120,10 +120,10 @@ Disk snapshots matched: 132/132 scenarios
 | shell-reload-frozen-prefix | 16/16 | 0 |
 | shell-run-surrogate-retries | 17/17 | 0 |
 | shell-scheduled-surrogates | 4/4 | 0 |
-| snippets-count-limit | 50/50 | 0 |
-| snippets-seeded | 216/216 | 0 |
+| snippets-count-limit | 25/25 | 0 |
+| snippets-seeded | 115/115 | 0 |
 | snippets-size-limits | 31/31 | 0 |
-| snippets | 664/664 | 0 |
+| snippets | 460/460 | 0 |
 | static-assets-base-path | 78/78 | 0 |
 | static-assets-duplicate-encoding | 3/3 | 0 |
 | static-assets | 368/368 | 0 |

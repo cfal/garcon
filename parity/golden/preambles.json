@@ -6,8 +6,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122594,
-          "sha256": "bbf7db2d502f960c77d73ce2a9f7cf087821cfbda0f9f2ffd80e9c7a3062078c"
+          "length": 122561,
+          "sha256": "1126c35515718d9e6726d4fc2cf25051bbe533a9155abf068e1bda6043545107"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -549,7 +549,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Combined matching preambles contain a reserved separator at the global scope",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2056,8 +2056,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 105881,
-          "sha256": "378457473bc9f0b1599a3b7ce8e7369f8e1f989f584a5bcf6e142807e69f53a0"
+          "length": 105983,
+          "sha256": "570a4f71d100bc03b5378ecfec439c9640d494ba1067d7b44043613877d0e587"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2078,8 +2078,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101463,
-          "sha256": "77e3bc307224529ac09544db0c587ced8d52bd54060917cfe54e9cdf74d2c758"
+          "length": 101476,
+          "sha256": "ba41208009587020d528531832acccd423db17b842d4968ff9d1c7b750640435"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2101,7 +2101,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The preamble \"With snippet name\" already uses the alias taken",
+            "error": "The alias taken is already in use",
             "errorCode": "PREAMBLE_SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -2126,8 +2126,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101475,
-          "sha256": "c236d53d6cde6bee8924a83dd33b11a2f36b5bec6211e230f835ce6bd91faa3b"
+          "length": 101488,
+          "sha256": "44c60a9c8afd677052544b995bd8afdb2e11ea25bcf20d641b60aec147393337"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2200,8 +2200,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101447,
-          "sha256": "4720908c991062ad3bc59466136ee8b31ba9d41ad7e849c873f00ab6da25e3dd"
+          "length": 101460,
+          "sha256": "772fbdd4f390e1a970abcaf1c7f541c20a67d117c2f7de277fba56dd321386c2"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2378,8 +2378,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97282,
-          "sha256": "e80d5eaf88c0dcb7c77b0c7eaeddb8d8e336635882892f1754e36e5a113e1f04"
+          "length": 97295,
+          "sha256": "8eacefd84106d05b4e95ce856ed07ad85e2220a4ca8a717a5c0dd3f5099a925f"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2426,8 +2426,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97254,
-          "sha256": "a7fc541fa65c073f601ee5fa92fabb8aa532a6040cf991032511e427b97a8a7e"
+          "length": 97267,
+          "sha256": "c58be3dd8f70994ef67afce1c8cd0a0c56596b41567aea1a3d736a6155db7d29"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2682,8 +2682,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97282,
-          "sha256": "29854088bd38953f966e470846373c62bfcf94201931f9f38470c6175c7ea565"
+          "length": 97295,
+          "sha256": "cbb0d122a288144812f254794c8743a7a23e73a022b1c7061c397586fa5ececa"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2704,8 +2704,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97254,
-          "sha256": "ee5b0d928e22816d7ae6da3b166dabdeb7881087a318eeccc94f872a94e69967"
+          "length": 97267,
+          "sha256": "ee3cad56c65f6d514ebfacb2af88a8b1117066b84bf138058206cac63c7bb5ba"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2726,8 +2726,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97562,
-          "sha256": "7b2100290fdbaa6c6e88f510f92027c55f765b0e48b1b780ff772c3f6aec477c"
+          "length": 97575,
+          "sha256": "b2147124ad2be911825058c92cfad832a55021f93a2764bbdceefb810fb6be70"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2801,7 +2801,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The preamble \"Custom global\" already uses the alias custom",
+            "error": "The alias custom is already in use",
             "errorCode": "PREAMBLE_SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -2853,7 +2853,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The preamble \"Still with snippet name\" already uses the alias taken",
+            "error": "The alias taken is already in use",
             "errorCode": "PREAMBLE_SNIPPET_NAME_CONFLICT",
             "retryable": false,
             "success": false
@@ -2930,8 +2930,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97866,
-          "sha256": "07afbd6b18c2731f69438b05302c7e4de27da2ebfa68e9e3ae6bdaff02e15853"
+          "length": 97879,
+          "sha256": "63734889bb1f8a2f8f90fe9fe50a6ae151e763630a9b4c15aca5f4aa66d03aea"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2978,8 +2978,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98237,
-          "sha256": "8b28b3899f4e1efb29dce3877bee4dcbb02ee73492e4ebcb4b723a1af75d667e"
+          "length": 98250,
+          "sha256": "85ebc900c79e48e5b60211c9d6e5e20d0f49d2490887eb08ecf5b08e2695460e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3000,8 +3000,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3116,7 +3116,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98938",
+          "content-length": "98951",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3153,8 +3153,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3215,8 +3215,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -12027,7 +12027,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98938",
+          "content-length": "98951",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -12064,8 +12064,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -12126,8 +12126,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -13034,7 +13034,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98938",
+          "content-length": "98951",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -13071,8 +13071,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -13133,8 +13133,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -14249,7 +14249,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98938",
+          "content-length": "98951",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14286,8 +14286,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -14348,8 +14348,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15568,7 +15568,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98938",
+          "content-length": "98951",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -15605,8 +15605,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15667,8 +15667,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98209,
-          "sha256": "cce4a8ffb93536d7f058bc20b4bf0b5366823720671c9c819c5b42b3ece6b3fd"
+          "length": 98222,
+          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15962,7 +15962,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-amp",
+                  "title": "garcon-amp",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15980,7 +15980,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-manager",
+                  "title": "garcon-manager",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -15998,7 +15998,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-workflow",
+                  "title": "garcon-workflow",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -16016,7 +16016,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-schedule",
+                  "title": "garcon-schedule",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -16034,7 +16034,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-message",
+                  "title": "garcon-message",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -16052,7 +16052,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: garcon-task",
+                  "title": "garcon-task",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -16104,7 +16104,7 @@
                     "mode": "any",
                     "tags": []
                   },
-                  "title": "Script: all calls",
+                  "title": "All calls",
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -16186,7 +16186,7 @@
                 "b8d27419-1996-4e4a-a339-598a0c5aae78"
               ],
               "revision": 9,
-              "version": 4
+              "version": 5
             }
           },
           "workspace/preambles/cd0161e4-f5ab-4f2e-ab25-1db7347d742b/content.txt": {

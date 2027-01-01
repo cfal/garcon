@@ -1,4 +1,4 @@
-import { renderPreambleContent, type Preamble } from '$shared/preambles';
+import type { Preamble, ExpandPreambleResponse } from '$shared/preambles';
 import {
 	expandScheduledSnippetTemplate,
 	expandSnippetTemplate,
@@ -7,22 +7,14 @@ import {
 } from '$shared/snippet-template';
 import {
 	SNIPPET_ARGUMENTS_MAX_LENGTH,
+	SNIPPET_EXPANDED_MAX_LENGTH,
 	SNIPPET_TEMPLATE_VARIABLES,
-	SNIPPET_VALIDATION_ERROR_MESSAGE,
+	snippetTemplateUsesArguments,
 } from '$shared/snippets';
-import {
-	matchTemplateTokens,
-	RUNTIME_TEMPLATE_VARIABLES,
-	TEMPLATE_VALIDATION_VALUES,
-	TemplateExpansionTooLongError,
-} from '$shared/template-tokens';
-import {
-	mismatchedSnippetSources,
-	preambleToSelectable,
-	snippetToSelectable,
-	type SelectableSnippet,
-} from '$lib/snippets/selectable-snippet.js';
-import type { ExpandSnippetResponse, Snippet, SnippetArgumentsInput } from '$shared/snippets';
+import { matchTemplateTokens, TemplateExpansionTooLongError } from '$shared/template-tokens';
+import { type PaletteItem } from '$lib/snippets/selectable-snippet.js';
+import type { SnippetArgumentsInput } from '$shared/snippets';
+import * as m from '$lib/paraglide/messages.js';
 
 export type LocalSnippetExpansionMode =
 	| { readonly kind: 'immediate'; getChatId(): string }
@@ -33,19 +25,34 @@ export type LocalSnippetExpansionResult =
 	| { readonly kind: 'error'; readonly message: string }
 	| { readonly kind: 'fallback' };
 
-export interface SnippetCatalogLookup {
-	readonly hasLoaded: boolean;
-	readonly snippets: readonly Snippet[];
-}
-
 export interface PreambleCatalogLookup {
 	readonly hasLoaded: boolean;
 	readonly preambles: readonly Preamble[];
+	readonly textErrors?: Readonly<Record<string, string>>;
+	readonly scriptErrors?: Readonly<Record<string, string>>;
 }
 
-export interface SnippetCatalogLookups {
-	readonly snippets?: SnippetCatalogLookup | null;
-	readonly preambles?: PreambleCatalogLookup | null;
+function sameTimestamp(left: string, right: string): boolean {
+	const a = Date.parse(left);
+	const b = Date.parse(right);
+	if (!Number.isNaN(a) && !Number.isNaN(b)) return a === b;
+	return left === right;
+}
+
+export function isPromptSelectionStale(
+	item: PaletteItem,
+	catalog: PreambleCatalogLookup,
+	response?: Pick<ExpandPreambleResponse, 'sourceId' | 'sourceUpdatedAt'>,
+): boolean {
+	if (
+		response &&
+		(response.sourceId !== item.id || !sameTimestamp(response.sourceUpdatedAt, item.updatedAt))
+	) {
+		return true;
+	}
+	if (!catalog.hasLoaded) return true;
+	const current = catalog.preambles.find((entry) => entry.id === item.id);
+	return !current || current.updatedAt !== item.updatedAt;
 }
 
 function collectActiveVariables<Variable extends string>(
@@ -59,159 +66,61 @@ function collectActiveVariables<Variable extends string>(
 	return active;
 }
 
-export function hasLoadedShortNameConflict(
-	shortName: string,
-	options: SnippetCatalogLookups,
-): boolean {
-	const hasSnippet = Boolean(
-		options.snippets?.hasLoaded &&
-			options.snippets.snippets.some((entry) => entry.shortName === shortName),
-	);
-	const hasPreamble = Boolean(
-		options.preambles?.hasLoaded &&
-			options.preambles.preambles.some((entry) => entry.snippetShortName === shortName),
-	);
-	return hasSnippet && hasPreamble;
+export function promptTemplate(content: string, words: string): string {
+	return words.trim() && !snippetTemplateUsesArguments(content)
+		? `${content}\n\n{{arguments}}`
+		: content;
 }
 
-export function findLoadedSelectableSnippetByShortName(
-	shortName: string,
-	options: SnippetCatalogLookups,
-): SelectableSnippet | null {
-	const snippet = options.snippets?.hasLoaded
-		? options.snippets.snippets.find((entry) => entry.shortName === shortName)
-		: undefined;
-	const preamble = options.preambles?.hasLoaded
-		? options.preambles.preambles.find((entry) => entry.snippetShortName === shortName)
-		: undefined;
-	if (snippet && preamble) return null;
-	if (snippet) return snippetToSelectable(snippet);
-	if (preamble) return preambleToSelectable(preamble);
-	return null;
-}
-
-export function isSelectedSnippetStaleInLoadedCatalog(
-	selected: SelectableSnippet,
-	options: SnippetCatalogLookups,
-): boolean {
-	const owningCatalog = selected.source === 'snippet' ? options.snippets : options.preambles;
-	if (!owningCatalog) return false;
-	if (!owningCatalog.hasLoaded) return true;
-	const current = findLoadedSelectableSnippetByShortName(selected.shortName, options);
-	if (!current || current.source !== selected.source) return true;
-	if (
-		current.id !== selected.id ||
-		current.updatedAt !== selected.updatedAt ||
-		current.body !== selected.body
-	) {
-		return true;
-	}
-	return (
-		selected.source === 'snippet' &&
-		current.source === 'snippet' &&
-		current.snippet.defaultArguments !== selected.snippet.defaultArguments
-	);
-}
-
-export function staleSelectionRefreshSources(
-	selected: SelectableSnippet,
-	catalogs: SnippetCatalogLookups,
-	response?: Pick<ExpandSnippetResponse, 'source' | 'sourceId' | 'sourceUpdatedAt'>,
-): readonly SelectableSnippet['source'][] | null {
-	if (hasLoadedShortNameConflict(selected.shortName, catalogs)) return ['snippet', 'preamble'];
-	if (response) {
-		const mismatched = mismatchedSnippetSources(selected, response);
-		if (mismatched.length > 0) return mismatched;
-	}
-	return isSelectedSnippetStaleInLoadedCatalog(selected, catalogs) ? [] : null;
-}
-
-export function tryExpandSelectableSnippetLocally(
-	item: SelectableSnippet,
+export function tryExpandSelectablePromptLocally(
+	item: PaletteItem,
 	argumentsInput: SnippetArgumentsInput,
 	mode: LocalSnippetExpansionMode,
 ): LocalSnippetExpansionResult {
+	if (item.source !== 'prompt') return { kind: 'fallback' };
 	if (
 		argumentsInput.type === 'value' &&
 		argumentsInput.value.length > SNIPPET_ARGUMENTS_MAX_LENGTH
 	) {
-		return {
-			kind: 'error',
-			message: SNIPPET_VALIDATION_ERROR_MESSAGE,
-		};
+		return { kind: 'error', message: m.prompts_arguments_too_long() };
 	}
-	if (item.source === 'preamble') {
-		return expandPreambleLocally(item.preamble, mode);
-	}
-	return expandSnippetLocally(item.snippet, argumentsInput, mode);
-}
-
-function expandPreambleLocally(
-	preamble: Preamble,
-	mode: LocalSnippetExpansionMode,
-): LocalSnippetExpansionResult {
-	if (mode.kind === 'scheduled') {
-		return { kind: 'expanded', expandedText: preamble.content };
-	}
-	const active = collectActiveVariables(preamble.content, RUNTIME_TEMPLATE_VARIABLES);
-	if (active.has('current_date') || active.has('current_date_local')) {
-		return { kind: 'fallback' };
-	}
-	const chatId = active.has('chat_id') ? mode.getChatId() : '';
-	try {
-		return {
-			kind: 'expanded',
-			expandedText: renderPreambleContent(preamble.content, {
-				...TEMPLATE_VALIDATION_VALUES,
-				chat_id: chatId,
-			}),
-		};
-	} catch (error) {
-		if (error instanceof TemplateExpansionTooLongError) {
-			return { kind: 'error', message: error.message };
-		}
-		throw error;
-	}
-}
-
-function expandSnippetLocally(
-	snippet: Snippet,
-	argumentsInput: SnippetArgumentsInput,
-	mode: LocalSnippetExpansionMode,
-): LocalSnippetExpansionResult {
-	const template = snippet.template;
+	const template = promptTemplate(
+		item.preamble.content,
+		argumentsInput.type === 'value' ? argumentsInput.value : '',
+	);
 	const active = collectActiveVariables(template, SNIPPET_TEMPLATE_VARIABLES);
-	if (active.has('project_path')) {
-		return { kind: 'fallback' };
-	}
+	if (active.has('project_path')) return { kind: 'fallback' };
 	if (
 		mode.kind === 'immediate' &&
 		(active.has('current_date') || active.has('current_date_local'))
 	) {
 		return { kind: 'fallback' };
 	}
-	const values = {
-		arguments: argumentsInput.type === 'default' ? snippet.defaultArguments : argumentsInput.value,
-		projectPath: '',
-	};
+	const argumentValue =
+		argumentsInput.type === 'default' ? item.defaultArguments : argumentsInput.value;
 	try {
-		if (mode.kind === 'scheduled') {
-			return {
-				kind: 'expanded',
-				expandedText: expandScheduledSnippetTemplate(template, values),
-			};
+		const expandedText =
+			mode.kind === 'scheduled'
+				? expandScheduledSnippetTemplate(template, { arguments: argumentValue, projectPath: '' })
+				: expandSnippetTemplate(template, {
+						arguments: argumentValue,
+						projectPath: '',
+						context: {
+							chat_id: active.has('chat_id') ? mode.getChatId() : '',
+							current_date: '',
+							current_date_local: '',
+						},
+					});
+		if (expandedText.length > SNIPPET_EXPANDED_MAX_LENGTH) {
+			return { kind: 'error', message: m.prompts_expanded_too_long() };
 		}
-		const chatId = active.has('chat_id') ? mode.getChatId() : '';
-		return {
-			kind: 'expanded',
-			expandedText: expandSnippetTemplate(template, {
-				...values,
-				context: { ...TEMPLATE_VALIDATION_VALUES, chat_id: chatId },
-			}),
-		};
+		return { kind: 'expanded', expandedText };
 	} catch (error) {
-		if (error instanceof SnippetExpansionError || error instanceof ScheduledSnippetBoundaryError) {
-			return { kind: 'error', message: error.message };
+		if (error instanceof SnippetExpansionError || error instanceof TemplateExpansionTooLongError) {
+			return { kind: 'error', message: m.prompts_expanded_too_long() };
+		}
+		if (error instanceof ScheduledSnippetBoundaryError) {
+			return { kind: 'error', message: m.prompts_template_boundary() };
 		}
 		throw error;
 	}

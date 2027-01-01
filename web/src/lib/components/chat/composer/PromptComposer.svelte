@@ -26,8 +26,6 @@
 		getExecutors,
 		getAgentState,
 		getNotifications,
-		getPreambles,
-		getSnippets,
 		getTransientLayers,
 		getWorkspaceShortcuts,
 		getProjectResolution,
@@ -42,7 +40,6 @@
 		resolveComposerKeydownAction,
 		type ComposerEnterAction,
 	} from '$lib/chat/composer/composer-shortcuts.js';
-	import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse.js';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
 	import { PromptComposerUiState } from './prompt-composer-state.svelte';
@@ -62,15 +59,12 @@
 		applySlashCommand,
 		findSlashCommandTrigger,
 		chatCommandTarget,
-		parseSnippetCommand,
 	} from '$lib/chat/composer/slash-commands.js';
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
 	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '$shared/attachments';
 	import { activeComposerModel } from './active-composer-model.svelte';
 	import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
-	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
-	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 	import ResendCandidateChips from './ResendCandidateChips.svelte';
 	import PendingAgentSwitchNotice from './PendingAgentSwitchNotice.svelte';
 	import { PromptComposerAttachmentController } from './prompt-composer-attachment-controller.js';
@@ -154,8 +148,6 @@
 		}
 	});
 	const notifications = getNotifications();
-	const preambles = getPreambles();
-	const snippets = getSnippets();
 	const transientLayers = getTransientLayers();
 	const workspaceShortcuts = getWorkspaceShortcuts();
 	const projectResolution = getProjectResolution();
@@ -210,47 +202,6 @@
 		void recallIdentity;
 		promptRecall.reset();
 	});
-	const snippetExpansion = new ComposerSnippetController({
-		snippets,
-		preambles,
-		notifications,
-		getExecutionKey: () => executionKey,
-		isConversationInput: () => conversationInput,
-		isTransformPending: (): boolean => promptTransformPending,
-		getText: () => composerState.inputText,
-		getSelection: () =>
-			textarea ? { start: textarea.selectionStart, end: textarea.selectionEnd } : null,
-		hasProjectPath: () => Boolean(projectState.target?.projectPath.trim()),
-		getLocalChatId: () => sessions.selectedChat?.id ?? '',
-		buildServerContext: () => {
-			const operation = projectState.snippetContext();
-			return { requestContext: operation.context, prepared: operation };
-		},
-		matchesServerContext: (prepared, response) =>
-			projectState.matchesSnippetContext(prepared, response),
-		beforeExpand: () => {
-			ui.closeSlashMenu();
-			ui.closeFileMenu();
-			composerState.isDragActive = false;
-		},
-		onExpanded: async (text, caret) => {
-			updateDraft(text);
-			ui.closeSlashMenu();
-			await settleComposerAfterSnippet(caret);
-		},
-		onSettled: () => settleComposerAfterSnippet(),
-	});
-	const snippetExpansionLayer = transientLayerAttachment({
-		registry: transientLayers,
-		id: allocateTransientLayerId('snippet-expansion'),
-		kind: 'prompt-transform',
-		modality: 'nonmodal',
-		onEscape: () => {
-			snippetExpansion.cancel();
-			return true;
-		},
-		restoreFocus: returnComposerFocus,
-	});
 
 	let textarea: HTMLTextAreaElement | undefined = $state();
 	let expandedEditor: { open: () => boolean } | undefined = $state();
@@ -266,9 +217,7 @@
 		userInteractionGeneration: () => workspaceShortcuts.userInteractionGeneration,
 		drawerFocusBlocked: () => appShell.sidebarOpen || transientLayers.makesMainInert,
 	});
-	const snippetContextHint = $derived(
-		sessions.selectedChat?.projectPath.trim() ? null : m.snippets_palette_context_hint(),
-	);
+
 	const projectState = new PromptComposerProjectState({
 		get selectedChat() {
 			return sessions.selectedChat;
@@ -284,8 +233,27 @@
 			};
 		},
 	});
+	const chips = new ComposerPreambles({
+		get transcriptViewId() {
+			return transcriptViewId;
+		},
+		get scriptPermission() {
+			return scriptPermission;
+		},
+		get conversationInput() {
+			return conversationInput;
+		},
+		ui,
+		projectState,
+		getExecutionKey: () => executionKey,
+		isTransformPending: (): boolean => promptTransformPending,
+		getTextarea: () => textarea,
+		isActive: () => !destroyed && isVisible,
+		updateDraft,
+		returnFocus: returnComposerFocus,
+	});
+	const snippetExpansion = chips.expansion;
 	const selectedProjectTarget = $derived(projectState.target);
-	const snippetInteractionKey = $derived(projectState.snippetInteractionKey);
 	const selectedProjectResolution = $derived(projectState.snapshot);
 	const submissionProject = $derived((selectedProjectTarget?.executorId ?? 'local') === submissionExecutorId ? selectedProjectTarget : null);
 	const noticeSnapshot = $derived(projectState.noticeSnapshot);
@@ -331,7 +299,9 @@
 			return isDisabled || directAdmissionPending || snippetExpansion.pending || ui.formattedPastePending;
 		},
 	});
-	const promptTransformPending = $derived(snippetExpansion.pending || promptRefinement.pending || ui.formattedPastePending);
+	const promptTransformPending: boolean = $derived(
+		snippetExpansion.pending || promptRefinement.pending || ui.formattedPastePending,
+	);
 	$effect(() => {
 		executionKey;
 		return () => {
@@ -353,7 +323,6 @@
 		onAttachmentInput: () => snippetExpansion.cancel(),
 	});
 	ui.previousChatId = sessions.selectedChatId;
-	let previousSnippetProjectPath = sessions.selectedChat?.projectPath ?? null;
 
 	$effect(() => {
 		const request = composerState.draftAppendRequest;
@@ -374,13 +343,6 @@
 		canFormat;
 		localSettings.composerInputMode;
 		if (restored && markdownInput) untrack(() => markdown.restore());
-	});
-
-	$effect(() => {
-		const projectPath = sessions.selectedChat?.projectPath ?? null;
-		if (projectPath === previousSnippetProjectPath) return;
-		previousSnippetProjectPath = projectPath;
-		snippetExpansion.cancel();
 	});
 
 	$effect(() => focusDelivery.acceptShellRequest(appShell.composerFocusRequest));
@@ -504,16 +466,6 @@
 		}
 	}
 
-	async function settleComposerAfterSnippet(caret?: number): Promise<void> {
-		await tick();
-		if (destroyed || !isVisible) return;
-		if (caret !== undefined) textarea?.setSelectionRange(caret, caret);
-	}
-
-	function editSnippets(): void {
-		appShell.openSnippets(() => appShell.requestComposerFocus());
-	}
-
 	function handleCompletionKeyDown(event: KeyboardEvent): boolean {
 		if (!fileMenuVisible && !slashMenuVisible) return false;
 		const menu = fileMenuVisible ? fileMentionMenu : slashCommandMenu;
@@ -566,16 +518,7 @@
 		source?: 'native' | 'dom',
 	) {
 		if (!canSubmit || (source && nativeInteraction.consumePair(source))) return;
-		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
-		if (command.kind === 'invalid') {
-			notifications.error(m.snippets_command_name_required());
-			return;
-		}
-		if (command.kind === 'valid') {
-			returnComposerFocus();
-			void snippetExpansion.expandInvocation(command, chips.scriptTarget);
-			return;
-		}
+		if (chips.handleCommand()) return;
 		if (formattedDraft) void markdown.edit();
 		if (action === 'steer-preferred') onSteerPreferredSubmit();
 		else onsubmit();
@@ -619,12 +562,7 @@
 	const chatAgent = $derived(chatCatalog.getAgent(capabilityAgentId));
 	const isDisabled = $derived(directAdmissionPending && sessions.selectedChat?.status === 'draft');
 	const currentSelectionMissing = $derived(sessions.selectedChat === null);
-	const chips = new ComposerPreambles({
-		get transcriptViewId() { return transcriptViewId; },
-		get scriptPermission() { return scriptPermission; },
-		get conversationInput() { return conversationInput; },
-		palette: ui.snippetPalette, snippetExpansion,
-	});
+
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
@@ -766,7 +704,7 @@
 			attachmentController.handlePaste(event);
 		}}
 		{@attach attachProcessingPulse}
-		{@attach snippetExpansion.pending && snippetExpansionLayer}
+		{@attach snippetExpansion.pending && chips.layer}
 		{@attach promptRefinement.pending &&
 			!ui.composerEditorOpen &&
 			isPresented &&
@@ -786,29 +724,7 @@
 				onClose={() => ui.closeFileMenu()}
 			/>
 		{/if}
-		<ComposerSnippetPalette
-			open={ui.snippetPalette.isOpen}
-			triggerPrefix={conversationInput ? localSettings.snippetTrigger : ''}
-			onOpenChange={(nextOpen) => {
-				if (!nextOpen) ui.snippetPalette.hide();
-			}}
-			initialQuery={ui.snippetPalette.initialQuery}
-			interactionKey={snippetInteractionKey}
-			contextHint={snippetContextHint}
-			onInsert={(snippet, argumentsText) =>
-				snippetExpansion.insertFromPalette(ui.snippetPalette, snippet, argumentsText)}
-			onCancelled={() => {
-				const caret = ui.snippetPalette.trigger?.end;
-				ui.snippetPalette.dismiss();
-				void settleComposerAfterSnippet(caret);
-			}}
-			onReturnFocus={returnComposerFocus}
-			onEditSnippets={() => {
-				ui.snippetPalette.dismiss();
-				editSnippets();
-			}}
-			scripts={chips.paletteScripts}
-		/>
+		<ComposerSnippetPalette {...chips.paletteProps} />
 
 		<form
 			onsubmit={(e) => {
@@ -883,6 +799,7 @@
 					onSelect: () => attachmentController.pick(),
 				}}
 				onOpenSnippetPalette={() => void markdown.openSnippets()}
+				snippetPaletteOnlyPrompts={!conversationInput}
 				onOpenExpandedEditor={() => expandedEditor?.open()}
 				onRefinePrompt={() => {
 					returnComposerFocus();

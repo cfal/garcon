@@ -46,7 +46,7 @@ Elige un **Preajuste** para rellenar todas las reglas. Editar una regla cambia a
 | Estándar | Conserva todos los permisos de Solo lectura, permite la colaboración habitual y pide permiso para los cambios seleccionados |
 | Privilegiado | Pide permiso antes de responder a las solicitudes de otros chats y permite las demás acciones |
 
-Cada regla es **Permitir**, **Preguntar** o **Denegar**. **Permitir** normalmente se ejecuta de inmediato. Cambiar los datos del preámbulo sigue requiriendo aprobación a menos que el agente ejecute sus propias herramientas en el modo Omitir permisos. Los chats de API directa siempre necesitan aprobación para estos cambios. **Preguntar** espera tu decisión en el chat. **Denegar** es definitivo.
+Cada regla es **Permitir**, **Preguntar** o **Denegar**. **Permitir** normalmente se ejecuta de inmediato. Cambiar los datos del script sigue requiriendo aprobación a menos que el agente ejecute sus propias herramientas en el modo Omitir permisos. Los chats de API directa siempre necesitan aprobación para estos cambios. **Preguntar** espera tu decisión en el chat. **Denegar** es definitivo.
 
 `run_chats` controla iniciar, reanudar y detener cualquier chat dentro del ámbito. Solo lectura lo deniega, Estándar pide permiso y Privilegiado lo permite. Las llamadas sobre chats hijos comprueban `run_child_chats` por separado. Observar o leer un turno con `watch_turns` o `get_turn` requiere `read_chats` incluso para un hijo directo.
 

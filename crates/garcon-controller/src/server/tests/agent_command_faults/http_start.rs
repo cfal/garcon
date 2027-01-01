@@ -513,6 +513,76 @@ async fn records_startup_recents_after_the_agent_session_starts() {
 }
 
 #[tokio::test]
+async fn a_start_by_alias_can_be_retried_after_the_alias_changes() {
+    with_chat(async |f| {
+        let catalog = async |method: &str, body: Value| {
+            let (status, _, reply) = http_runs::request_response_at(
+                &f.controller,
+                method,
+                "/fixture/api/v1/preambles",
+                &body.to_string(),
+            )
+            .await;
+            assert!((200..300).contains(&status), "{status} {reply}");
+            garcon_js::json::from_str::<Value>(&reply).unwrap()
+        };
+        let mut prompt = json!({"title":"Review","enabled":false,"snippetShortName":"review",
+            "content":"Check {{arguments}} in {{project_path}} \\{{arguments}}",
+            "defaultArguments":"the changes","scope":{"type":"global"}});
+        let store = f
+            .controller
+            .chats()
+            .execution
+            .start_commands
+            .preambles
+            .store
+            .clone();
+        catalog(
+            "POST",
+            json!({"expectedRevision":store.revision(),"preamble":prompt}),
+        )
+        .await;
+        let id = store.resolve_reference("review").unwrap();
+        let project = f._root.path().display().to_string();
+        f.provider.before_start.set(Some(Box::new(move |request| {
+            let expected = format!("Check the changes in {project} {{{{arguments}}}}");
+            assert!(request.prompt.contains(&expected), "{}", request.prompt);
+            Ok(())
+        })));
+        let mut input = f.start_input();
+        input["orderedPreambleIds"] = json!(["REVIEW"]);
+        let (status, _, body) = f.http("POST", "start", input.clone()).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(
+            f.controller
+                .chats()
+                .registry()
+                .get_chat(CHILD)
+                .unwrap()
+                .preamble_selection
+                .ordered_preamble_ids,
+            [id.as_str()]
+        );
+        for renamed in [false, true] {
+            if renamed {
+                prompt["snippetShortName"] = json!("other");
+                catalog(
+                    "PUT",
+                    json!({"expectedRevision":store.revision(),"id":id,"preamble":prompt}),
+                )
+                .await;
+            }
+            let (status, _, again) = f.http("POST", "start", input.clone()).await;
+            assert_eq!(status, 202, "renamed {renamed}: {again}");
+            assert_eq!(again["status"], "duplicate");
+            assert_eq!(again["turnId"], body["turnId"]);
+        }
+        assert_eq!(f.provider.start_count.get(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn publishes_session_creation_before_start_releases_its_reservation() {
     with_chat(async |f| {
         use super::transcript_publication::Browser;

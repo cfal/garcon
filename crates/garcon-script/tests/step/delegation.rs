@@ -146,7 +146,7 @@ fn malformed_delegation_requests_fail_before_dispatch() {
         "get_child_turn({'chat_id': '1700000000000001', 'turn_id': 't'}, limit_bytes=10001)",
         "get_child_turn({'chat_id': '1700000000000001', 'turn_id': 't'}, limit_bytes=0)",
         "get_child_turn({'chat_id': '1700000000000001', 'turn_id': 't'}, offset=-1)",
-        "start_child_chat(prompt='hello', preambles=['bad'])",
+        "start_child_chat(prompt='hello', preambles=['bad alias'])",
         "start_child_chat('hello', notify=True)",
         "resume_child_chat('1700000000000001', 'more', ref='follow-up')",
         "resume_child_chat('1700000000000001', 'more', notify=True)",

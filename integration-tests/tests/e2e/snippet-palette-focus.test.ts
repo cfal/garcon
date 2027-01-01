@@ -1,5 +1,5 @@
+import { addLibraryPrompt } from '../../support/library-prompt.js';
 import { describe, expect, test } from 'bun:test';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 import type { Page } from 'puppeteer-core';
@@ -20,16 +20,7 @@ async function clickReviewSnippet(page: Page): Promise<void> {
 describe('snippet palette focus', () => {
   test('reviews defaults in a short mobile viewport and preserves exact focus intent', async () => {
     await withE2eFixture('snippet-palette-focus', async (fixture) => {
-      const snapshot = await fixture.integration.client.get<SnippetsSnapshot>('/api/v1/snippets');
-      await fixture.integration.client.post<SnippetsMutationResponse>('/api/v1/snippets', {
-        expectedRevision: snapshot.revision,
-        snippet: {
-          shortName: 'review',
-          template: 'Review {{arguments}}',
-          defaultArguments: 'staged changes',
-        },
-      });
-
+      await addLibraryPrompt(fixture.integration.client, 'review', 'Review {{arguments}}', 'staged changes');
       await fixture.page.evaluateOnNewDocument(() => {
         const originalFetch = globalThis.fetch.bind(globalThis);
         const catalogReleased = new Promise<void>((resolve) => {
@@ -37,7 +28,7 @@ describe('snippet palette focus', () => {
         });
         const gatedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = input instanceof Request ? input.url : String(input);
-          if (new URL(url, location.href).pathname === '/api/v1/snippets') {
+          if (new URL(url, location.href).pathname === '/api/v1/preambles') {
             document.documentElement.dataset.snippetCatalogPending = 'true';
             await catalogReleased;
           }
@@ -89,7 +80,7 @@ describe('snippet palette focus', () => {
       );
       const paletteLayout = await fixture.page.evaluate(() => {
         const preview = document.querySelector<HTMLElement>(
-          '[role="region"][aria-label="Template preview"]',
+          '[role="region"][aria-label="Preview"]',
         );
         const list = document.querySelector<HTMLElement>('[role="listbox"]');
         return {
@@ -107,7 +98,7 @@ describe('snippet palette focus', () => {
       await fixture.page.waitForFunction(
         (expected) => {
           const dialog = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find(
-            (element) => element.textContent?.includes('Arguments for /snippet review'),
+            (element) => element.textContent?.includes('Arguments'),
           );
           const textarea = [...document.querySelectorAll<HTMLTextAreaElement>('textarea')].find(
             (element) => element.labels?.[0]?.textContent?.trim() === 'Arguments',
@@ -143,7 +134,7 @@ describe('snippet palette focus', () => {
       });
       await fixture.page.evaluate(() => {
         const dialog = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find(
-          (element) => element.textContent?.includes('Arguments for /snippet review'),
+          (element) => element.textContent?.includes('Arguments'),
         );
         if (!dialog) throw new Error('Missing snippet arguments dialog.');
         dialog.dispatchEvent(
@@ -159,7 +150,7 @@ describe('snippet palette focus', () => {
         (selector) => {
           const composer = document.querySelector<HTMLTextAreaElement>(selector);
           const argumentsOpen = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].some(
-            (dialog) => dialog.textContent?.includes('Arguments for /snippet review'),
+            (dialog) => dialog.textContent?.includes('Arguments'),
           );
           return (
             !argumentsOpen &&
@@ -217,11 +208,11 @@ describe('snippet palette focus', () => {
         { timeout: 20_000 },
       );
       await fixture.page.evaluate(() => {
-        const clear = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-          (button) => button.textContent?.trim() === 'Clear',
-        );
-        if (!clear) throw new Error('Missing Clear button.');
-        clear.click();
+        const field = document.querySelector<HTMLTextAreaElement>('textarea[id$="-arguments"]');
+        if (!field) throw new Error('Missing arguments field.');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, '');
+        field.setSelectionRange(0, 0);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
       });
       await fixture.page.waitForFunction(() => {
         const textarea = [...document.querySelectorAll<HTMLTextAreaElement>('textarea')].find(
@@ -236,9 +227,9 @@ describe('snippet palette focus', () => {
       });
       await fixture.page.evaluate(() => {
         const insert = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-          (button) => button.textContent?.trim() === 'Insert snippet',
+          (button) => button.textContent?.trim() === 'Add',
         );
-        if (!insert) throw new Error('Missing Insert snippet button.');
+        if (!insert) throw new Error('Missing Add button.');
         insert.click();
       });
       await fixture.page.waitForFunction(
@@ -277,9 +268,9 @@ describe('snippet palette focus', () => {
       });
       await fixture.page.evaluate(() => {
         const insert = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-          (button) => button.textContent?.trim() === 'Insert snippet',
+          (button) => button.textContent?.trim() === 'Add',
         );
-        if (!insert) throw new Error('Missing Insert snippet button.');
+        if (!insert) throw new Error('Missing Add button.');
         insert.click();
       });
       await fixture.page.waitForFunction(

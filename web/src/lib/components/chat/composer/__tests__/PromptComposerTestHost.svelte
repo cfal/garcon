@@ -23,7 +23,6 @@
 		setChatPreambleSelectionInvalidationHub,
 		setProjectResolution,
 		setRemoteSettings,
-		setSnippets,
 		setTransientLayers,
 		setWorkspaceShortcuts,
 		setChatDrafts,
@@ -47,7 +46,6 @@
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
-	import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 	import { createChatPreambleSelectionInvalidationHub } from '$lib/preambles/chat-selection-invalidation-hub.js';
 	import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
 	import type { PreamblesSnapshot } from '$shared/preambles';
@@ -507,29 +505,40 @@
 	} as never);
 	setNotifications(notifications);
 	setProjectResolution(projectResolution);
-	setSnippets(
-		createSnippetsStore({
-			get: async () => {
-				snippetLoadCount += 1;
-				return {
-					revision: 1,
-					snippets: [
-						{
-							id: 'snippet-review',
-							shortName: 'review',
-							template: snippetTemplate,
-							defaultArguments: snippetDefaultArguments,
-							createdAt: '2026-01-01T00:00:00.000Z',
-							updatedAt: '2026-01-01T00:00:00.000Z',
-						},
-					],
-				};
-			},
-		}),
-	);
-	const preambles = createPreamblesStore();
-	const snapshot = untrack(() => preambleSnapshot);
-	if (snapshot) preambles.applySnapshot(snapshot);
+	const reviewPrompt = {
+		id: '00000000-0000-4000-8000-0000000000a1',
+		enabled: false,
+		title: 'Review prompt',
+		snippetShortName: 'review',
+		content: untrack(() => snippetTemplate),
+		...(untrack(() => snippetDefaultArguments)
+			? { defaultArguments: untrack(() => snippetDefaultArguments) }
+			: {}),
+		scope: { type: 'global' } as const,
+		agentIds: [],
+		tagFilter: { mode: 'any' as const, tags: [] },
+		createdAt: '2026-01-01T00:00:00.000Z',
+		updatedAt: '2026-01-01T00:00:00.000Z',
+	};
+	let catalogSnapshot = untrack(() => preambleSnapshot);
+	const preambles =
+		catalogSnapshot === null
+			? createPreamblesStore()
+			: createPreamblesStore({
+					get: async () => {
+						snippetLoadCount += 1;
+						return {
+							revision: (catalogSnapshot?.revision ?? 1) + 1,
+							preambles: [reviewPrompt, ...(catalogSnapshot?.preambles ?? [])],
+						};
+					},
+				});
+	if (catalogSnapshot) {
+		preambles.applySnapshot({
+			revision: catalogSnapshot.revision || 1,
+			preambles: [reviewPrompt, ...catalogSnapshot.preambles],
+		});
+	}
 	setPreambles(preambles);
 	setChatPreambleSelectionInvalidationHub(createChatPreambleSelectionInvalidationHub());
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());

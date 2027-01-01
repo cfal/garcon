@@ -103,7 +103,6 @@ async function openControlsMenu(
 		onCreateChat: vi.fn(),
 		onShowScheduledPrompts: vi.fn(),
 		onShowPreambles: vi.fn(),
-		onShowSnippets: vi.fn(),
 		onShowWorkflows: vi.fn(),
 		onShowUsage: vi.fn(),
 		onShowSettings: vi.fn(),
@@ -127,7 +126,6 @@ describe('sidebar search interactions', () => {
 			onCreateChat: vi.fn(),
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
 			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
@@ -793,7 +791,7 @@ describe('sidebar search interactions', () => {
 
 	it('renders sidebar menu searches ahead of the row actions and inserts a separator', async () => {
 		const onShowScheduledPrompts = vi.fn();
-		const onShowSnippets = vi.fn();
+		const onShowPreambles = vi.fn();
 		const onShowUsage = vi.fn();
 		const trigger = await openControlsMenu({
 			sidebarMenuSearches: [
@@ -802,7 +800,7 @@ describe('sidebar search interactions', () => {
 			],
 			onApplySidebarMenuSearch: vi.fn(),
 			onShowScheduledPrompts,
-			onShowSnippets,
+			onShowPreambles,
 			onShowUsage,
 		});
 
@@ -831,8 +829,8 @@ describe('sidebar search interactions', () => {
 		expect(onShowScheduledPrompts).toHaveBeenCalledOnce();
 
 		await fireEvent.click(trigger);
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Snippets' }));
-		expect(onShowSnippets).toHaveBeenCalledOnce();
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Prompts & scripts' }));
+		expect(onShowPreambles).toHaveBeenCalledOnce();
 
 		await fireEvent.click(trigger);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Usage' }));
@@ -882,7 +880,6 @@ describe('sidebar search interactions', () => {
 			onApplySidebarMenuSearch: vi.fn(),
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
 			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
@@ -903,7 +900,6 @@ describe('sidebar search interactions', () => {
 			onApplySidebarMenuSearch: vi.fn(),
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
 			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
@@ -1021,7 +1017,6 @@ describe('sidebar search interactions', () => {
 			onClearActiveQuery: vi.fn(),
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
 			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),

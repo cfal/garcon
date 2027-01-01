@@ -6,7 +6,7 @@ use crate::{
     garcon_agent_request::is_agent_reference,
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
     garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
-    preambles::parse_preamble_selection_ids,
+    preambles::parse_preamble_references,
     ticket_commands::parse_markup_ticket_mutation_payload,
     ticket_validation::ticket_ref,
     workspace_reads::LIST_CHATS_MAX_LIMIT,
@@ -176,7 +176,7 @@ fn valid_start(start: &ScriptStartChat) -> bool {
             .as_deref()
             .is_none_or(|path| valid_text(path, 4096))
         && valid_text(&start.prompt, GARCON_START_PROMPT_MAX_BYTES)
-        && parse_preamble_selection_ids(
+        && parse_preamble_references(
             start
                 .preambles
                 .as_deref()

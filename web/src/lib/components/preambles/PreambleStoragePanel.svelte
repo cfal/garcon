@@ -21,11 +21,12 @@
 	const STORAGE_MAX_BYTES = 64 * 1024;
 
 	interface Props {
+		readOnly?: boolean;
 		preamble: Pick<Preamble, 'id' | 'title'>;
 		onOpenChat: (chatId: string) => void;
 	}
 
-	let { preamble, onOpenChat }: Props = $props();
+	let { preamble, onOpenChat, readOnly = false }: Props = $props();
 	const sessions = getChatSessions();
 	const clock = getMinuteClock();
 	const ws = getWs();
@@ -33,7 +34,8 @@
 	let content = $state<HTMLElement | null>(null);
 	let addButton = $state<HTMLButtonElement | null>(null);
 	let confirmDiscard = $state(false);
-	const locked = $derived(storage.busy || !ws.isConnected);
+	const busy = $derived(storage.busy || !ws.isConnected);
+	const locked = $derived(busy || readOnly);
 
 	onMount(() => void storage.load());
 	export const hasChanges = () => Boolean(storage.draft?.hasChanges);
@@ -122,7 +124,7 @@
 							variant="ghost"
 							size="icon-sm"
 							onclick={() => void storage.load()}
-							disabled={locked}
+							disabled={busy}
 							title={m.common_refresh()}
 							aria-label={m.common_refresh()}
 						>

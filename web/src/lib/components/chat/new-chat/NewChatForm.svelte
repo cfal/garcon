@@ -12,6 +12,8 @@
 	import ComposerAttachmentBadge from '../composer/ComposerAttachmentBadge.svelte';
 	import { chatViewSurfaceId } from '$lib/workspace/surface-types.js';
 	import ComposerSnippetPalette from '../composer/ComposerSnippetPalette.svelte';
+	import type { SnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
+	import AttachedPreambleChips from '../composer/AttachedPreambleChips.svelte';
 	import NewChatPreambleControls from '../../preambles/NewChatPreambleControls.svelte';
 	import ChatTagEditor from '../ChatTagEditor.svelte';
 	import ChatTagToggleButton from '../ChatTagToggleButton.svelte';
@@ -25,7 +27,6 @@
 		getChatSessions,
 		getNotifications,
 		getPreambles,
-		getSnippets,
 		getTransientLayers,
 		getWorkspaceLayout,
 		getOptionalWorkspaceShortcuts,
@@ -55,17 +56,17 @@
 	const remoteSettings = getRemoteSettings();
 	const sessions = getChatSessions();
 	const workspaceLayout = getWorkspaceLayout();
+	const appShell = getAppShell();
 	const controller = new NewChatFormController({
 		getWsLastConnectedAt: getOptionalWsLastConnectedAt(),
 		localSettings,
-		appShell: getAppShell(),
+		appShell,
 		modelCatalog: rootModelCatalog,
 		executors,
 		remoteSettings,
 		sessions,
 		notifications: getNotifications(),
 		preambles: getPreambles(),
-		snippets: getSnippets(),
 		transientLayers: getTransientLayers(),
 		workspaceShortcuts: getOptionalWorkspaceShortcuts(),
 		promptDrafts: getNewChatPromptDrafts(),
@@ -84,6 +85,21 @@
 		controller.dispose();
 	});
 	const { composer, form } = controller;
+	let preamblePickerOpen = $state(false);
+	let paletteReturn: { trigger: SnippetTrigger | null; caret?: number } = { trigger: null };
+
+	function openThisChatFromPalette(): void {
+		const trigger = composer.palette.trigger;
+		paletteReturn = { trigger, caret: trigger?.end ?? composer.textarea?.selectionStart };
+		composer.palette.dismiss();
+		preamblePickerOpen = true;
+	}
+
+	function handlePreamblePickerSettled(applied: boolean): void {
+		const { trigger, caret } = paletteReturn;
+		paletteReturn = { trigger: null };
+		void composer.finishPaletteSelection(applied, trigger, caret);
+	}
 	const toolbarSettings = $derived(
 		newChatToolbarSettings({
 			form,
@@ -190,8 +206,15 @@
 				{#if composer.conversationInput}
 					<NewChatPreambleControls
 						selection={form.preambles}
+						bind:pickerOpen={preamblePickerOpen}
+						onPickerSettled={handlePreamblePickerSettled}
 						onClear={() => form.preambles.setExplicit([])}
 					/>
+					{#if form.preambles.previewError}
+						<p class="mt-1 text-xs text-destructive" data-slot="new-chat-preambles-error">
+							{form.preambles.previewError}
+						</p>
+					{/if}
 				{/if}
 
 				{#if form.displayedError}
@@ -232,6 +255,13 @@
 					class="hidden"
 					onchange={(event) => controller.addPickedAttachments(event)}
 				/>
+				<AttachedPreambleChips
+					preambles={composer.attachedScripts}
+					onRemove={(id) => {
+						composer.detachScript(id);
+						composer.focus();
+					}}
+				/>
 				<ComposerInputSurface
 					bind:textarea={composer.textarea}
 					text={form.firstMessage}
@@ -258,6 +288,7 @@
 						onSelect: () => controller.pickAttachment(),
 					}}
 					onOpenSnippetPalette={() => void composer.markdown.openSnippets()}
+					snippetPaletteOnlyPrompts={!composer.conversationInput}
 					onOpenExpandedEditor={() => composer.openExpandedEditor()}
 					onRefinePrompt={() => composer.refinePrompt()}
 					canRefinePrompt={composer.refinement.canStart}
@@ -265,7 +296,7 @@
 					isPromptTransformPending={composer.transformPending}
 					promptTransformStatus={composer.transformStatus}
 					send={{
-						enabled: form.canSubmit,
+						enabled: controller.sendEnabled,
 						title: m.chat_new_chat_start_session(),
 						onSend: () => controller.submit(),
 					}}
@@ -274,19 +305,31 @@
 
 				<ComposerSnippetPalette
 					open={composer.palette.isOpen}
-					triggerPrefix={composer.snippetTrigger}
 					onOpenChange={(nextOpen) => {
-						if (!nextOpen) composer.palette.hide();
+						if (nextOpen) return composer.palette.reopen();
+						composer.palette.hide();
+						composer.expansion.cancelRequest();
 					}}
 					initialQuery={composer.palette.initialQuery}
+					words={composer.palette.trigger?.words}
 					interactionKey={composer.interactionKey}
 					contextHint={form.nonblankPath ? null : m.snippets_palette_context_hint()}
-					onInsert={(snippet, argumentsText) =>
-						composer.expansion.insertFromPalette(composer.palette, snippet, argumentsText)}
+					onlyPrompts={!composer.conversationInput}
+					thisChatCount={composer.selectionCount}
+					scriptAttach={composer.scriptAttach}
+					onThisChat={composer.conversationInput ? openThisChatFromPalette : undefined}
+					onInsert={(item, argumentsText) =>
+						composer.expansion.insertFromPalette(composer.palette, item, argumentsText)}
 					onCancelled={() => composer.cancelPaletteInsertion()}
 					onReturnFocus={() => composer.focus()}
-					onEditSnippets={() => composer.editSnippets()}
-					scripts={{ loading: form.preambles.previewLoading, items: composer.scripts, has: composer.hasPreamble, onAttach: composer.pickScript }}
+					onOpenLibrary={() => {
+						composer.palette.dismiss();
+						appShell.openPreambles(() => composer.focus());
+					}}
+					onEditItem={(item) => {
+						composer.palette.dismiss();
+						appShell.openPreambles(() => composer.focus(), item.id);
+					}}
 				/>
 			</div>
 

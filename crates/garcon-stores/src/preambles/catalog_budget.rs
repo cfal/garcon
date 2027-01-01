@@ -8,6 +8,7 @@ use garcon_contract::{
         PREAMBLE_COMBINED_MAX_LENGTH, PREAMBLE_FILE_CONTEXT_SEPARATOR, PREAMBLE_MAX_COUNT,
         Preamble, PreambleScope, render_preamble_content,
     },
+    snippets::snippet_template_uses_project_path,
     template_tokens::{TEMPLATE_VALIDATION_VALUES, TemplateExpansionError},
 };
 use garcon_js::utf16;
@@ -35,6 +36,7 @@ pub(super) enum Violation {
         project_path: Option<String>,
         code_unit_length: usize,
     },
+    InvalidExpansion,
     FileContextSeparator {
         project_path: Option<String>,
     },
@@ -44,9 +46,10 @@ pub(super) fn composition_violation(
     preambles: &[Preamble],
 ) -> Result<Option<Violation>, TemplateExpansionError> {
     let mut rendered = Vec::new();
+    let mut paths = 0;
     let mut candidates = Candidates::new();
     let mut global = 0;
-    for (index, preamble) in preambles.iter().enumerate() {
+    for preamble in preambles {
         let definition = &preamble.definition;
         if !definition.enabled
             || definition.unavailable()
@@ -54,16 +57,27 @@ pub(super) fn composition_violation(
         {
             continue;
         }
-        let bit: Mask = 1 << index;
+        let bit: Mask = 1 << rendered.len();
         let content = match &definition.script {
             Some(source) => match source.library() {
                 Ok(library) => super::scripts::guidance(&library.groups["default"]),
                 Err(_) => continue,
             },
-            None => definition.content.clone(),
+            None if super::bundled::is_script_marker(preamble) => definition.content.clone(),
+            None if snippet_template_uses_project_path(&definition.content) => {
+                paths |= bit;
+                String::new()
+            }
+            None => {
+                let Ok(text) = super::selection::fill_prompt(definition, "") else {
+                    return Ok(Some(Violation::InvalidExpansion));
+                };
+                text
+            }
         };
         rendered.push((
             bit,
+            definition,
             render_preamble_content(&content, &TEMPLATE_VALIDATION_VALUES)?,
         ));
         match &definition.scope {
@@ -97,14 +111,25 @@ pub(super) fn composition_violation(
             )
         }));
     for (path, mask) in scopes {
-        if mask == 0 || !checked.insert(mask) {
+        let project = if mask & paths == 0 { None } else { path };
+        if mask == 0 || !checked.insert((mask, project)) {
             continue;
         }
-        let contents: Vec<_> = rendered
-            .iter()
-            .filter(|(bit, _)| bit & mask != 0)
-            .map(|(_, content)| content.as_str())
-            .collect();
+        let mut contents = Vec::new();
+        for (bit, definition, content) in &mut rendered {
+            if mask & *bit == 0 {
+                continue;
+            }
+            if paths & *bit != 0 {
+                let Ok(text) =
+                    super::selection::fill_prompt(definition, project.unwrap_or_default())
+                else {
+                    return Ok(Some(Violation::InvalidExpansion));
+                };
+                *content = render_preamble_content(&text, &TEMPLATE_VALIDATION_VALUES)?;
+            }
+            contents.push(content.as_str());
+        }
         let prefix = render_preamble_prefix(&contents);
         let code_unit_length = utf16::len(&prefix);
         if prefix.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR) {

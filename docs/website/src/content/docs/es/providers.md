@@ -41,7 +41,7 @@ Los proxies personalizados usan CONNECT para los destinos HTTPS. Omite credencia
 
 El chat directo está desactivado por defecto. Activa **Configuración > Aplicación > Comportamiento > Permitir chats directos** para conversaciones solo de modelo a través de Anthropic Messages, OpenAI Responses o Chat Completions. Los chats directos conservan una vinculación con el proyecto y pueden recibir contexto proporcionado explícitamente, pero no tienen herramientas del sistema de archivos de agentes de programación.
 
-Las menciones, los preámbulos y los mensajes aún pueden enviar contenido del proyecto al modelo. Usa una integración de agente cuando la tarea necesite ejecutar herramientas.
+Las menciones de archivos, los prompts, los scripts y los mensajes aún pueden enviar contenido del proyecto al modelo. Usa una integración de agente cuando la tarea necesite ejecutar herramientas.
 
 ## Ventanas de contexto de Claude {#claude-context-windows}
 

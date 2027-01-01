@@ -37,7 +37,7 @@ Estas acciones se ejecutan en el controlador y pueden funcionar mientras el ejec
 
 **Empieza con un espacio para omitir las acciones del editor de mensajes.** En Notes, el espacio permanece en la nota. En Shell, el shell sigue interpretando la entrada como un comando. La entrada por CLI, la entrada inicial automática, la salida impresa y la recarga nunca activan estas acciones del editor de mensajes.
 
-El editor de mensajes no descubre comandos del proveedor ni skills en estos modos. Las menciones de archivos, los fragmentos y los preámbulos no se expanden automáticamente. Los archivos adjuntos están desactivados. Revisa los fragmentos insertados y el texto mejorado antes de ejecutarlos.
+El editor de mensajes no descubre comandos del proveedor ni skills en estos modos. Garcon conserva las menciones de archivos tal como las escribes y no añade prompts ni scripts automáticamente. Los archivos adjuntos están desactivados. Revisa los prompts insertados y el texto mejorado antes de ejecutarlos.
 
 ## Notes {#notes}
 

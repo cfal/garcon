@@ -39,7 +39,7 @@ description: "在空间允许的情况下最多排布 25 个桌面窗口，浏�
 
 ## 键盘与外观 {#keyboard-and-appearance}
 
-打开**设置 > 应用 > 快捷键**可以查看、修改或禁用快捷键绑定。命令面板默认快捷键是 Cmd/Ctrl+P。主题和移动端导航栏请用**外观**设置，文件打开位置和片段触发符请用**行为**设置。
+打开**设置 > 应用 > 快捷键**可以查看、修改或禁用快捷键绑定。命令面板默认快捷键是 Cmd/Ctrl+P。主题和移动端导航栏请用**外观**设置，文件打开位置和提示词触发符请用**行为**设置。
 
 需要了解具体任务操作时，请继续阅读[聊天控件](/zh-cn/chats/)、[Git 审查](/zh-cn/git/)或[工单](/zh-cn/tickets/)。
 
@@ -50,7 +50,7 @@ description: "在空间允许的情况下最多排布 25 个桌面窗口，浏�
 <p id="first-chat"><a href="/zh-cn/getting-started/#start-your-first-chat">开始第一个聊天</a>，指定明确的项目和模型。</p>
 <p id="control"><a href="/zh-cn/queues-and-steering/">控制活跃的轮次</a>：排队、引导、暂停与停止。</p>
 <p id="organize"><a href="/zh-cn/boards/">聊天看板</a>、<a href="/zh-cn/canvases/">画布</a>和<a href="/zh-cn/chat-map/">聊天地图</a>分别从不同角度组织工作。</p>
-<p id="context"><a href="/zh-cn/preambles/">前置指令</a>、<a href="/zh-cn/snippets/">片段</a>和<a href="/zh-cn/executors/handoffs/">分叉与交接</a>用于管理上下文。</p>
+<p id="context"><a href="/zh-cn/prompts-and-scripts/">提示词和脚本</a>和<a href="/zh-cn/executors/handoffs/">分叉与交接</a>用于管理上下文。</p>
 <p id="search"><a href="/zh-cn/search/">查找聊天</a>：使用筛选器和对话记录搜索。</p>
 <p id="review"><a href="/zh-cn/git/">审查 Git 更改</a>并<a href="/zh-cn/pull-requests/">浏览拉取请求</a>。</p>
 <p id="shortcuts"><a href="/zh-cn/keyboard-shortcuts/">键盘快捷键</a>可以按浏览器分别配置。</p>

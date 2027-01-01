@@ -849,11 +849,11 @@ fn richer_list_answers_project_to_python_shapes() {
             "id":"11111111-1111-4111-8111-111111111111","title":"Team","description":"Coordinate",
             "groups":["default","member"],
             "scope":{"type":"project-paths","rules":[{"project_path":"/work","include_nested":true}]},
-            "is_default":false
+            "kind":"script","alias":"team","is_default":false
         },
         {
             "id":"22222222-2222-4222-8222-222222222222","title":"Text note",
-            "scope":{"type":"global"},"is_default":true
+            "scope":{"type":"global"},"kind":"prompt","is_default":true
         }
     ]);
     remember(

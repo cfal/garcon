@@ -37,9 +37,11 @@
 {#each store.preambles as preamble (preamble.id)}
 	<PreambleRow
 		{preamble}
+		reorder={false}
 		canMoveUp={false}
 		canMoveDown={false}
-		disabled={false}
+		readOnly={false}
+		busy={false}
 		onEdit={noop}
 		onOpenStorage={noop}
 		onRemove={noop}

@@ -41,6 +41,8 @@ workflow(name="Review a release note", inputs={"topic": "text"}, run=run)
 
 Each awaited call is one step. `wf.ask` waits for a person, and `wf.fork` starts a new chat from the checkpoint of an earlier answer.
 
+Use **Insert Python snippet** to add code at the cursor. You can undo the insertion in one step.
+
 1. Open the **Simulate** tab. Under **Response**, choose **Approve immediately** and select **Simulate**. The writer produces draft A. The review approves it and the workflow returns A.
 2. In the same draft, choose **Request changes twice** and simulate again. The first request forks draft A's checkpoint with feedback to produce B. The second forks B's checkpoint to produce C. The third review approves C.
 3. Choose **Inspect first change** and expand **Compare inputs and result**. Look for the first review where the decision changed. In a live run a person supplies that decision and any requested feedback.

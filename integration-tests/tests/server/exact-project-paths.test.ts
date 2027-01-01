@@ -5,7 +5,7 @@ import { cliConfigDir, spawnFixtureCli, setExecutorCliPolicy } from '../../suppo
 import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../../contract/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
-import { normalizeExpandSnippetResponse, type ExpandSnippetResponse, type SnippetExpansionContext } from '../../../contract/snippets.js';
+import { normalizeExpandPreambleResponse, type ExpandPreambleResponse, type PreambleExpansionContext } from '../../../contract/preambles.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
@@ -39,13 +39,13 @@ test('exact project paths survive validation, prompt context, folder changes and
     expect(await preview(project)).toMatchObject({ canonicalProjectPath: project, orderedPreambleIds: expect.arrayContaining([scoped.id]) });
     expect((await preview(project.trimEnd())).orderedPreambleIds).not.toContain(scoped.id);
 
-    await client.post('/api/v1/snippets', {
-      expectedRevision: 0,
-      snippet: { shortName: 'exact_path', template: '{{project_path}}', defaultArguments: '' },
+    await client.post('/api/v1/preambles', {
+      expectedRevision: saved.snapshot.revision,
+      preamble: { enabled: false, scope: { type: 'global' }, title: 'Path', snippetShortName: 'exact_path', content: '{{project_path}}', defaultArguments: '' },
     });
     const chatId = fixture.newChatId();
-    const expand = async (context: SnippetExpansionContext) => normalizeExpandSnippetResponse(await client.post<ExpandSnippetResponse>('/api/v1/snippets/expand', {
-      shortName: 'exact_path', arguments: { type: 'default' }, context,
+    const expand = async (context: PreambleExpansionContext) => normalizeExpandPreambleResponse(await client.post<ExpandPreambleResponse>('/api/v1/preambles/expand', {
+      id: 'exact_path', arguments: { type: 'default' }, context,
     }));
     expect(await expand({ type: 'new-chat', chatId, executorId, projectPath: project }))
       .toMatchObject({ contextProjectPath: project, expandedText: project });

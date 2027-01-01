@@ -2,7 +2,7 @@ import { globalPreamble } from '$lib/components/preambles/__tests__/preamble-fix
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client';
 import { PreamblesStore } from '../preambles-store.svelte';
-import type { Preamble, PreamblesSnapshot } from '$shared/preambles';
+import { PREAMBLE_ERROR_CODES, type Preamble, type PreamblesSnapshot } from '$shared/preambles';
 
 function preamble(id: string): Preamble {
 	return globalPreamble(id, `Preamble ${id}`, `Content ${id}`);
@@ -10,6 +10,16 @@ function preamble(id: string): Preamble {
 
 function snapshot(revision: number, ids: string[]): PreamblesSnapshot {
 	return { revision, preambles: ids.map(preamble) };
+}
+
+type ReadRevision = () => Promise<number>;
+type FailedRemove = () => Promise<never>;
+
+function make(read: ReadRevision, remove?: FailedRemove) {
+	return new PreamblesStore({
+		get: async () => ({ revision: await read(), preambles: [] }),
+		remove,
+	});
 }
 
 const editedDefinition = {
@@ -54,6 +64,7 @@ describe('PreamblesStore', () => {
 
 		expect(store.invalidationVersion).toBe(1);
 		expect(get).not.toHaveBeenCalled();
+		expect(store.status).toBe('idle');
 	});
 
 	it('loads lazily and applies canonical mutation snapshots', async () => {
@@ -72,6 +83,22 @@ describe('PreamblesStore', () => {
 
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 0 }));
 		expect(store.snapshot).toEqual(snapshot(1, ['a']));
+	});
+
+	it('moves across manual entries without changing their positions', async () => {
+		const reorder = vi
+			.fn()
+			.mockResolvedValue({ success: true, snapshot: snapshot(3, ['b', 'x', 'a']) });
+		const store = new PreamblesStore({ reorder });
+		store.applySnapshot({
+			revision: 2,
+			preambles: [preamble('a'), { ...preamble('x'), enabled: false }, preamble('b')],
+		});
+		await store.move('b', 'up');
+		expect(reorder).toHaveBeenCalledWith({
+			expectedRevision: 2,
+			orderedPreambleIds: ['b', 'x', 'a'],
+		});
 	});
 
 	it('optimistically reorders and applies the server revision', async () => {
@@ -118,7 +145,7 @@ describe('PreamblesStore', () => {
 		store.applySnapshot(snapshot(3, ['a']));
 		const refreshing = store.refresh();
 
-		const updating = store.update('a', editedDefinition, 3);
+		const updating = store.update('a', editedDefinition);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		expect(update).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 3 }));
 		resolvers[0]!(snapshot(3, ['a']));
@@ -148,7 +175,7 @@ describe('PreamblesStore', () => {
 		store.applySnapshot(snapshot(3, ['a']));
 		const refreshing = store.refresh().catch((error) => error);
 
-		const updating = store.update('a', editedDefinition, 3);
+		const updating = store.update('a', editedDefinition);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		rejectRefresh(refreshFailure);
 
@@ -175,7 +202,7 @@ describe('PreamblesStore', () => {
 		store.applySnapshot(snapshot(3, ['a']));
 		const refreshing = store.refreshIfLoaded();
 
-		const updating = store.update('a', editedDefinition, 3);
+		const updating = store.update('a', editedDefinition);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		rejectRefresh(new Error('refresh unavailable'));
 
@@ -334,5 +361,63 @@ describe('PreamblesStore', () => {
 		reorder2.reject(networkError);
 		await expect(moving2).rejects.toBe(networkError);
 		expect(store.snapshot).toEqual(snapshot(5, ['a', 'b', 'c', 'd']));
+	});
+
+	it('shares concurrent reads and runs a queued invalidation afterwards', async () => {
+		const first = Promise.withResolvers<number>();
+		const read = vi.fn<ReadRevision>().mockReturnValueOnce(first.promise).mockResolvedValue(2);
+		const store = make(read);
+		const loads = Promise.all([store.ensureLoaded(), store.ensureLoaded()]);
+		const queued = store.refreshIfLoaded();
+		expect(store.status).toBe('loading');
+		expect(read).toHaveBeenCalledOnce();
+		first.resolve(1);
+		expect((await loads).map((value) => value.revision)).toEqual([1, 1]);
+		await queued;
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(store.snapshot?.revision).toBe(2);
+	});
+
+	it('rejects stale revisions and retains data on a failed refresh', async () => {
+		const read = vi.fn<ReadRevision>()
+			.mockResolvedValueOnce(3)
+			.mockResolvedValueOnce(2)
+			.mockRejectedValueOnce(new Error('offline'));
+		const store = make(read);
+		const original = await store.ensureLoaded();
+		await expect(store.refresh()).resolves.toEqual(original);
+		const refreshing = store.refreshInBackground();
+		expect(store.isRefreshing).toBe(true);
+		await refreshing;
+		expect(store.isRefreshing).toBe(false);
+		expect(store.snapshot).toEqual(original);
+		expect(store.error).toBe('offline');
+		expect(store.status).toBe('ready');
+	});
+
+	it('allows retry after an initial failure', async () => {
+		const read = vi.fn<ReadRevision>().mockRejectedValueOnce(null).mockResolvedValue(1);
+		const store = make(read);
+		await store.loadInBackground();
+		expect(store.status).toBe('error');
+		expect(store.error).toBe('Failed to load prompts and scripts');
+		await store.ensureLoaded();
+		expect(store.status).toBe('ready');
+		expect(store.error).toBeNull();
+	});
+
+	it.each([
+		[409, PREAMBLE_ERROR_CODES.revisionConflict, 2],
+		[404, PREAMBLE_ERROR_CODES.notFound, 2],
+		[409, PREAMBLE_ERROR_CODES.idCollision, 1],
+	] as const)('handles %s %s while preserving the original error', async (status, code, reads) => {
+		const failure = new ApiError(status, 'failed', code);
+		const read = vi.fn<ReadRevision>().mockResolvedValueOnce(1).mockResolvedValue(2);
+		const store = make(read, vi.fn<FailedRemove>().mockRejectedValue(failure));
+		await expect(store.remove('a', 1)).rejects.toBe(failure);
+		expect(read).toHaveBeenCalledTimes(reads);
+		expect(store.snapshot?.revision).toBe(reads);
+		expect(store.status).toBe('ready');
+		expect(store.invalidationVersion).toBe(reads - 1);
 	});
 });

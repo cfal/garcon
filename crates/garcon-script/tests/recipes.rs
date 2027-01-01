@@ -396,7 +396,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::ListPreambles(_) => workspace_answer(
             ScriptCallResult::ListPreambles,
-            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"is_default":true}],"total":1}),
+            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"kind":"prompt","is_default":true}],"total":1}),
         ),
         ScriptCall::ListSchedules(_) => workspace_answer(
             ScriptCallResult::ListSchedules,

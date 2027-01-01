@@ -33,7 +33,7 @@ test('the live composer follows tile width and local group order without changin
       const { borderTop, backgroundColor } = getComputedStyle(button);
       return { borderTop, backgroundColor };
     };
-    const promptSurface = await toolbar.getByRole('button', { name: 'Snippets', exact: true }).evaluate(buttonSurface);
+    const promptSurface = await toolbar.getByRole('button', { name: 'Add to message', exact: true }).evaluate(buttonSurface);
     expect(await executor.evaluate(buttonSurface)).toEqual(promptSurface);
     expect(await model.evaluate(buttonSurface)).toEqual(promptSurface);
 

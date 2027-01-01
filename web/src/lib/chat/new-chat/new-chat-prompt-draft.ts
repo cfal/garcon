@@ -1,4 +1,5 @@
 import { createRandomId } from '$lib/utils/random-id';
+import { storedPreambles, type NamedPreamble } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import { parseChatId, type ChatId } from '$shared/chat-id';
 import { createClientChatId } from '$shared/client-chat-id';
 import {
@@ -13,16 +14,18 @@ const SLOT_KEY = chatDraftStorageKey('new-chat');
 export interface NewChatPromptDraftContent {
 	readonly text: string;
 	readonly attachments: readonly File[];
+	readonly scripts?: readonly NamedPreamble[];
 	readonly prospectiveChatId?: ChatId;
 }
 
 function storedContent(slot: string | null): Omit<NewChatPromptDraftContent, 'attachments'> {
-	const content: { text: string; prospectiveChatId?: ChatId } = { text: '' };
+	const content: { text: string; scripts?: readonly NamedPreamble[]; prospectiveChatId?: ChatId } = { text: '' };
 	if (!slot) return content;
 	try {
 		const value: unknown = JSON.parse(slot);
 		if (value !== null && typeof value === 'object' && 'text' in value && typeof value.text === 'string') {
 			content.text = value.text;
+			if ('scripts' in value) content.scripts = storedPreambles(value.scripts);
 			if ('prospectiveChatId' in value) content.prospectiveChatId = parseChatId(value.prospectiveChatId);
 		}
 	} catch {
@@ -45,11 +48,20 @@ export class NewChatPromptDraftStore {
 		return { ...this.#content, attachments: this.#attachments };
 	}
 
-	write(text: string, attachments: readonly File[], prospectiveChatId?: ChatId): boolean {
+	write(
+		text: string,
+		attachments: readonly File[],
+		scripts: readonly NamedPreamble[] = [],
+		prospectiveChatId?: ChatId,
+	): boolean {
 		const previous = getLocalStorageItem(SLOT_KEY);
 		if (previous !== this.#knownSlot) return false;
-		const hasContent = Boolean(text.trim() || attachments.length);
-		const content = { text, ...(hasContent && prospectiveChatId ? { prospectiveChatId } : {}) };
+		const hasContent = Boolean(text.trim() || attachments.length || scripts.length);
+		const content = {
+			text,
+			...(scripts.length ? { scripts } : {}),
+			...(hasContent && prospectiveChatId ? { prospectiveChatId } : {}),
+		};
 		const next = hasContent
 			? JSON.stringify({ revision: createRandomId(), ...content })
 			: null;
@@ -81,7 +93,8 @@ export class NewChatPromptDraft {
 		const retained = this.#store.read();
 		if (prefill) {
 			this.#prospectiveChatId = prospectiveChatId;
-			this.#ownsSlot = !retained.text.trim() && retained.attachments.length === 0;
+			this.#ownsSlot =
+				!retained.text.trim() && retained.attachments.length === 0 && !retained.scripts?.length;
 			return null;
 		}
 		this.#ownsSlot = true;
@@ -93,9 +106,16 @@ export class NewChatPromptDraft {
 		return this.#prospectiveChatId ??= createClientChatId();
 	}
 
-	retain(text: string, attachments: readonly File[]): void {
-		if (!text.trim() && attachments.length === 0) this.#prospectiveChatId = undefined;
-		if (this.#ownsSlot) this.#ownsSlot = this.#store.write(text, attachments, this.#prospectiveChatId);
+	retain(
+		text: string,
+		attachments: readonly File[],
+		scripts: readonly NamedPreamble[] = [],
+	): void {
+		if (!text.trim() && attachments.length === 0 && scripts.length === 0)
+			this.#prospectiveChatId = undefined;
+		if (this.#ownsSlot) {
+			this.#ownsSlot = this.#store.write(text, attachments, scripts, this.#prospectiveChatId);
+		}
 	}
 
 	discardSubmitted(): void {

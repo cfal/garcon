@@ -1255,7 +1255,7 @@ async fn native_routes_cover_the_original_inventory() {
         service::ApiProviderService, store::ApiProviderStore,
     };
     use garcon_stores::executors::config_store::ExecutorConfigStore;
-    use garcon_stores::snippets::setup::initialize_snippet_and_preamble_stores;
+    use garcon_stores::preambles::setup::initialize_preamble_store;
     use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
     use garcon_stores::{
         chat_boards::setup::initialize_chat_board_service, chat_canvas::store::CanvasStore,
@@ -1306,8 +1306,8 @@ async fn native_routes_cover_the_original_inventory() {
         assignments,
         Rc::new(|id| id == "local"),
     ));
-    let catalogs = LocalSet::new()
-        .run_until(initialize_snippet_and_preamble_stores(
+    let preambles = LocalSet::new()
+        .run_until(initialize_preamble_store(
             directory,
             &garcon_js::SystemClock,
             None,
@@ -1349,12 +1349,11 @@ async fn native_routes_cover_the_original_inventory() {
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
         &routes::folders::create_folder_routes(&settings, Rc::new(garcon_js::SystemClock)),
-        &routes::preambles::create_preamble_routes(&catalogs.preambles),
+        &routes::preambles::create_preamble_routes(&preambles),
         &routes::saved_searches::create_saved_search_routes(
             &settings,
             Rc::new(garcon_js::SystemClock),
         ),
-        &routes::snippets::create_snippet_routes(&catalogs.snippets),
         &routes::tickets::create_ticket_routes(&tickets),
     ])
     .unwrap();
@@ -1528,13 +1527,10 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/preambles/data",
                 "PUT /api/v1/preambles/data",
                 "DELETE /api/v1/preambles/data",
+                "POST /api/v1/preambles/expand",
                 "PUT /api/v1/preambles/reorder",
                 "PUT /api/v1/chats/preambles",
                 "POST /api/v1/preambles/selection-preview",
-                "DELETE /api/v1/snippets",
-                "POST /api/v1/snippets",
-                "POST /api/v1/snippets/expand",
-                "PUT /api/v1/snippets",
                 "DELETE /api/v1/executors/:executorId",
                 "PATCH /api/v1/executors/:executorId",
                 "POST /api/v1/executors",

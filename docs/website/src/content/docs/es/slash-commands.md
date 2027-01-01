@@ -1,6 +1,6 @@
 ---
 title: "Referencia de comandos con barra"
-description: "Consulta los comandos con barra integrados de Garcon para contexto, bifurcaciones, programación, cambio de nombre, orden, etiquetas, redirección e inserción de fragmentos."
+description: "Consulta los comandos con barra integrados de Garcon para contexto, bifurcaciones, programación, cambio de nombre, orden, etiquetas, redirección e inserción de prompts."
 ---
 
 Los comandos con barra del editor de mensajes los gestiona Garcon o la integración seleccionada. Son distintos de los bloques de [Garcon Script](/es/garcon-script/) y de la CLI externa.
@@ -19,7 +19,7 @@ Los comandos con barra del editor de mensajes los gestiona Garcon o la integraci
 | `/tag add <tag>...` o `/tag rm <tag>...` | Añadir o quitar una o más etiquetas de chat separadas por espacios |
 | `/steer <guidance>` | Redirigir el turno activo donde se admita |
 | `/st <guidance>` | Alias de `/steer` |
-| `/snippet <alias> [arguments]` o `/s <alias> [arguments]` | Expandir un fragmento guardado por alias o añadir un script por su alias exacto |
+| `/s <alias> [arguments]` | Insertar un prompt por alias o añadir un script por su alias exacto |
 
 El menú tiene en cuenta las capacidades y el modo. También muestra los comandos de agente descubiertos y las skills. Un nombre integrado coincidente tiene prioridad sobre el descubrimiento; la presencia en el menú por sí sola no demuestra que cada entorno de ejecución admita su operación.
 

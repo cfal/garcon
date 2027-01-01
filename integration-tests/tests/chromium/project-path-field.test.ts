@@ -55,13 +55,13 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await browserExpect(input).not.toHaveAttribute('readonly');
       await browserExpect(page.getByRole('dialog').getByRole('button', { name: project, exact: true })).toBeVisible();
 
-      phase('preamble eligibility distinguishes the spaced project from its sibling');
+      phase('only the spaced project is automatic, and its sibling is available by hand');
       const assertExactPreambleScope = async () => {
         await page.locator('[data-slot="new-chat-preambles-configure"]').click();
         const selection = page.locator('[data-slot="new-chat-preamble-selection-dialog"]');
         await browserExpect(selection.getByRole('switch', { name: 'Remove Exact project', exact: true })).toBeEnabled();
-        await browserExpect(selection.getByRole('switch', { name: 'Add Sibling project', exact: true })).toBeDisabled();
-        await selection.locator('[data-slot="new-chat-preamble-cancel"]').click();
+        await browserExpect(selection.getByRole('switch', { name: 'Add Sibling project', exact: true })).toBeEnabled();
+        await selection.locator('[data-slot="dialog-close"]').click();
         await browserExpect(selection).toBeHidden();
       };
       await assertExactPreambleScope();

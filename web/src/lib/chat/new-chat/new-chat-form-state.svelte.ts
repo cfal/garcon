@@ -24,6 +24,7 @@ import {
 	firstSelectableExecutorRecent,
 	newChatExecutorPreferences,
 } from './new-chat-executor-preferences';
+import type { NamedPreamble } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import type { NewChatPromptDraft } from './new-chat-prompt-draft';
 import type { NewChatDialogSeed, NewChatProjectTarget, NewChatStartupSeed } from './new-chat-seed';
 import { resolveNewChatModelSelection } from './new-chat-model-selection';
@@ -99,6 +100,7 @@ export class NewChatFormState {
 	readonly scriptPermissions: NewChatScriptPermissionsState;
 
 	#firstMessage = $state('');
+	#scripts = $state.raw<readonly NamedPreamble[]>([]);
 	#contentRevision = 0;
 	error = $state<string | null>(null);
 	showBrowser = $state(false);
@@ -247,9 +249,18 @@ export class NewChatFormState {
 		this.#contentChanged();
 	}
 
+	get scripts(): readonly NamedPreamble[] {
+		return this.#scripts;
+	}
+
+	set scripts(value: readonly NamedPreamble[]) {
+		this.#scripts = value;
+		this.#contentChanged();
+	}
+
 	#contentChanged(): void {
 		this.#contentRevision += 1;
-		this.#options.promptDraft?.retain(this.#firstMessage, this.#images.images);
+		this.#options.promptDraft?.retain(this.#firstMessage, this.#images.images, this.#scripts);
 	}
 
 	get contentRevision(): number {
@@ -746,6 +757,7 @@ export class NewChatFormState {
 		this.#pathCompletion.reset();
 		const retained = this.#options.promptDraft?.seed(prefill, prospectiveChatId);
 		this.#firstMessage = retained?.text ?? prefill;
+		this.#scripts = retained?.scripts ?? [];
 		this.#images.images = [...(retained?.attachments ?? [])];
 		this.#images.syncUrls();
 		this.#contentRevision += 1;

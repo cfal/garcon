@@ -65,10 +65,6 @@ export const SLASH_COMMANDS: readonly SlashCommandEntry[] = [
 	{ command: '/steer <prompt>', description: m.settings_slash_command_steer },
 	{ command: '/st <prompt>', description: m.settings_slash_command_steer_short },
 	{
-		command: '/snippet <alias> [arguments]',
-		description: m.settings_slash_command_snippet,
-	},
-	{
 		command: '/s <alias> [arguments]',
 		description: m.settings_slash_command_snippet_short,
 	},
