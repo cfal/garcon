@@ -299,9 +299,14 @@ for suppressing failures or changing heartbeat settings.
 Failures retain `trace/trace.jsonl`, screenshots, bounded output, a versioned
 manifest and synthetic fixture diagnostics under `artifacts/bombadil/`. Successful
 runs print capture/action counts and remove artifacts. Never upload private
-bootstrap files, browser profiles or arbitrary fixture directories. The manual
-and nightly workflow retains failed artifacts for seven days, runs serially,
-and is deliberately not a required PR check; test failures still fail the job.
+bootstrap files, browser profiles or arbitrary fixture directories. `bun run
+test:bombadil` runs both contracts and product campaigns locally. In CI, the
+`Bombadil contracts` job runs runner and bootstrap contracts once and fails
+independently of the serial per-backend campaign jobs, which run
+`tests/bombadil/campaigns.test.ts` and verify native launches. The workflow
+retains failed artifacts (manifests, traces, screenshots and diagnostics) for
+seven days and is deliberately not a required PR check; test failures still fail
+the workflow.
 
 Replay is manual and best-effort, against an entirely new fixture. Select only
 the matching campaign and instrumentation mode:

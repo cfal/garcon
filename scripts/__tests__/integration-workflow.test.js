@@ -221,7 +221,6 @@ test('native launch receipt check rejects absent or mixed launches and requires 
 
 test('scheduled exploration and endurance build and verify the native stack', () => {
   for (const [file, job, command] of [
-    ['bombadil', 'explore', 'test:bombadil'],
     ['search-endurance', 'endurance', 'test:search-endurance'],
   ]) {
     const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, `.github/workflows/${file}.yml`), 'utf8'));
@@ -241,6 +240,36 @@ test('scheduled exploration and endurance build and verify the native stack', ()
     expect(run).toBeGreaterThan(build);
     expect(verify).toBeGreaterThan(run);
   }
+});
+
+test('Bombadil runner and bootstrap contracts run once apart from product campaigns', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/bombadil.yml'), 'utf8'));
+  const contracts = jobs.contracts;
+  const contractsRun = 'bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts';
+  expect(contracts.needs).toBeUndefined();
+  expect(contracts.strategy).toBeUndefined();
+  expect(contracts.env.GARCON_TEST_EXECUTION_BACKEND).toBeUndefined();
+  const contractSteps = contracts.steps.map(step => step.run);
+  expect(contractSteps.filter(run => run?.includes('tests/bombadil/'))).toEqual([contractsRun]);
+  expect(contractSteps.some(run => run?.includes('cargo build'))).toBe(false);
+  const contractUpload = contracts.steps.find(step => step.uses?.startsWith('actions/upload-artifact'));
+  expect(contractUpload.with['retention-days']).toBe(7);
+
+  const explore = jobs.explore;
+  expect(explore.needs).toBeUndefined();
+  const campaignRun = 'bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts';
+  const campaignSteps = explore.steps.filter(step => step.run?.includes('tests/bombadil/'));
+  expect(campaignSteps).toEqual([expect.objectContaining({
+    run: campaignRun,
+    'working-directory': 'integration-tests',
+  })]);
+  const steps = explore.steps.map(step => step.run);
+  const build = steps.indexOf('cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli');
+  expect(build).toBeGreaterThanOrEqual(0);
+  expect(steps.indexOf(campaignRun)).toBeGreaterThan(build);
+  expect(steps.indexOf('bash scripts/verify-native-test-launches.sh')).toBeGreaterThan(steps.indexOf(campaignRun));
+  const localScripts = JSON.parse(readFileSync(resolve(root, 'integration-tests/package.json'), 'utf8')).scripts;
+  expect(localScripts['test:bombadil']).toBe('bun test --max-concurrency=1 --timeout=180000 tests/bombadil');
 });
 
 test('Chromium matrix covers the entire inventory once with serial file isolation', () => {
@@ -392,7 +421,7 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   const bombadilRuns = bombadil.steps.map(step => step.run);
   expect(bombadilRuns).toContain('bash scripts/install-playwright-browser.sh chromium');
   expect(bombadilRuns.indexOf('bash scripts/install-playwright-browser.sh chromium'))
-    .toBeLessThan(bombadilRuns.indexOf('bun run test:bombadil'));
+    .toBeLessThan(bombadilRuns.indexOf('bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts'));
 
   const originalMirrors = [
     'https://azure.archive.ubuntu.com/ubuntu/',

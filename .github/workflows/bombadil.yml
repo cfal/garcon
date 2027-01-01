@@ -13,6 +13,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  contracts:
+    name: Bombadil contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BOMBADIL_NO_SANDBOX: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: integration-tests
+      - run: bash scripts/install-playwright-browser.sh chromium
+      - name: Run runner and bootstrap contracts
+        run: bun test --max-concurrency=1 --timeout=180000 tests/bombadil/runner-contract.test.ts tests/bombadil/bootstrap-contract.test.ts
+        working-directory: integration-tests
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() || cancelled() }}
+        with:
+          name: bombadil-contracts
+          path: integration-tests/artifacts/bombadil/
+          if-no-files-found: ignore
+          retention-days: 7
+
   explore:
     name: Bombadil / ${{ matrix.backend }}
     runs-on: ubuntu-latest
@@ -48,7 +74,9 @@ jobs:
         working-directory: web
       - run: bun run build
       - run: bun run --cwd integration-tests typecheck
-      - run: bun run test:bombadil
+      - name: Run Bombadil campaigns
+        run: bun test --max-concurrency=1 --timeout=180000 tests/bombadil/campaigns.test.ts
+        working-directory: integration-tests
       - name: Verify native test launches
         run: bash scripts/verify-native-test-launches.sh
       - uses: actions/upload-artifact@v4
