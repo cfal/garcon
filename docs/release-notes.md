@@ -14,8 +14,8 @@ Rename the definition and its uses in **Snippets**.
 
 ## Snippets
 
-The library is called **Snippets** again, with text snippets for reusable text
-and script snippets for Python code. On the first start, snippets are imported
+Snippets and preambles are now one library, **Snippets**. It holds text snippets for reusable text and script snippets for Python code.
+On the first start, snippets are imported
 with their alias as the title, their default arguments preserved, and automatic
 use switched off. `snippets.json` stays in place, and the previous
 `preambles.json` and `preambles/` folder are kept as backups before conversion.
@@ -27,9 +27,10 @@ changes made after conversion. If a backup or body file already contains
 different contents, Garcon keeps the old list read-only until you resolve the
 conflict and restart.
 
-Projects, agents and tags now control only automatic use. Picking a snippet by
-hand works in every chat. Entries that were previously skipped because of their
-project are removed once from the chats and scheduled prompts that had them.
+Projects, agents and tags now control only automatic use; those automatic
+filters do not limit picking a snippet by hand. Entries that were previously
+skipped because of their project are removed once from the chats and scheduled
+prompts that had them.
 Agents allowed to read the library can now see former snippets as well as
 earlier preamble entries.
 

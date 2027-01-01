@@ -66,7 +66,7 @@
 		onOpenAutoFocus={handleOpenAutoFocus}
 		data-workspace-surface-id={surfaceId}
 		data-prompt-editor-dialog
-		class="flex flex-col gap-0 overflow-hidden max-sm:border-0 p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.88),900px)] sm:max-h-[calc(var(--app-height,100dvh)-1rem)] sm:w-[min(calc(var(--app-width,100%)*0.94),1100px)] sm:max-w-none sm:rounded-lg"
+		class="flex flex-col gap-0 overflow-hidden p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.88),900px)] sm:max-h-[calc(var(--app-height,100dvh)-1rem)] sm:w-[min(calc(var(--app-width,100%)*0.94),1100px)] sm:max-w-none sm:rounded-lg"
 	>
 		<div class="flex h-12 shrink-0 items-center gap-3 border-b border-border px-3 sm:px-4">
 			<Dialog.Title class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">

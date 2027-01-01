@@ -78,7 +78,7 @@ pub async fn show(
             .result(&serde_json::to_string_pretty(&info).map_err(output_error)?)
             .map_err(output_error);
     }
-    Err(argument_error("This prompt changed during expansion. Try again.").into())
+    Err(argument_error("This snippet changed during expansion. Try again.").into())
 }
 
 fn output_error(error: impl std::fmt::Display) -> GarconClientError {

@@ -1,6 +1,8 @@
 use super::*;
+use crate::catalog_timestamp::CatalogTimestamp;
 use crate::preambles::catalog_budget::Violation;
 use garcon_contract::preambles::ScriptSource;
+use garcon_js::{Clock, SystemClock};
 
 struct Record {
     built_in: bool,
@@ -132,6 +134,7 @@ pub(in crate::preambles::store) async fn restore(
     }
     let mut changed = false;
     let mut discard = Vec::new();
+    let now_ms = SystemClock.now_ms();
     for (index, record) in records.iter_mut().enumerate() {
         let id = file.preambles[index].id.clone();
         if record.built_in {
@@ -152,11 +155,16 @@ pub(in crate::preambles::store) async fn restore(
         let result = resolve(path, &id, record, file.read_only.is_none())
             .await
             .and_then(|(loaded, pending)| {
-                if loaded.digest != record.digest {
+                let external_edit = loaded.digest != record.digest;
+                if external_edit {
                     changed = true;
                     record.digest = loaded.digest;
                 }
-                let entry = load_entry(&mut value["preambles"][index], record, loaded.text?)?;
+                let mut entry = load_entry(&mut value["preambles"][index], record, loaded.text?)?;
+                if external_edit {
+                    entry.updated_at =
+                        CatalogTimestamp::new(now_ms)?.monotonic_iso_after(&entry.updated_at)?;
+                }
                 if entry.definition.script_error().is_none() {
                     discard.extend(pending);
                 }

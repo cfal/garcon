@@ -39,7 +39,7 @@ impl GarconClient {
         let invalid = || {
             CliError::new(
                 CliErrorPhase::CatalogResolution,
-                "Invalid prompt expansion",
+                "Invalid snippet expansion",
                 CliExitCode::ConnectionFailure,
             )
         };

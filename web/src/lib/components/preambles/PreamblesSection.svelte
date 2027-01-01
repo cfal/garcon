@@ -65,7 +65,7 @@
 	const filters = $derived(
 		(
 			[
-				{ value: 'all', label: m.sidebar_select_all() },
+				{ value: 'all', label: m.preambles_all_filter() },
 				{ value: 'builtin', label: m.preambles_built_in_badge() },
 				{ value: 'prompt', label: m.preambles_text() },
 				{ value: 'script', label: m.preambles_scripts() },
@@ -365,16 +365,14 @@
 					</DropdownMenuContent></DropdownMenu
 				>
 			</Dialog.Header>
-			<div class="shrink-0">
-				<LibraryFilter
-					compact
-					bind:query
-					bind:filter
-					label={m.preambles_filter_label()}
-					placeholder={m.preambles_filter_placeholder()}
-					options={filters}
-				/>
-			</div>
+			<LibraryFilter
+				compact
+				bind:query
+				bind:filter
+				label={m.preambles_filter_label()}
+				placeholder={m.preambles_filter_placeholder()}
+				options={filters}
+			/>
 			{#if reason !== undefined}
 				<p class="max-h-[25%] overflow-auto px-4 py-2 text-sm break-words text-destructive" role="alert">
 					{m.preambles_read_only({ reason })}

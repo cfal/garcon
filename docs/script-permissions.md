@@ -277,7 +277,7 @@ including executor administration, have separate authority.
 
 | Action | Grants |
 | --- | --- |
-| Chat metadata | Chat lists and metadata. Both resume commands need it. |
+| Chat metadata and snippets | Chat lists and metadata and the snippet library. Both resume commands need it. |
 | Transcripts, search and exports | Transcript reads, transcript search and export |
 | Start and resume | Starting and resuming turns, including through `resume-async` |
 | Control running chats | Steering, Stop and reading turn receipts |

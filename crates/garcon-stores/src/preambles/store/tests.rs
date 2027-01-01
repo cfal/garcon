@@ -359,6 +359,7 @@ async fn restoring_a_script_drops_prompt_defaults() {
         update(&store, id, prompt, store.revision(), no_references())
             .await
             .unwrap();
+        let modified = store.entry(id).unwrap().updated_at;
         restore(&store, vec![id.clone()], store.revision())
             .await
             .unwrap();
@@ -367,6 +368,7 @@ async fn restoring_a_script_drops_prompt_defaults() {
             let mut wire = json!(snapshot);
             let row = &mut wire["preambles"][0];
             assert_eq!(row["id"], *id);
+            assert!(row["updatedAt"].as_str().unwrap() > modified.as_str());
             assert!(row.get("defaultArguments").is_none());
             assert_eq!(
                 row.as_object_mut().unwrap().remove("builtIn"),
@@ -1185,12 +1187,14 @@ preamble(name="Role", groups={
         let pinned = store.script_libraries(&selection).unwrap();
         assert_eq!(pinned.len(), 1);
         assert!(store.scripts_still_selected(&pinned));
+        let original = store.entry(LOCAL).unwrap().updated_at;
         edit.script = Some(source.replace("original", "edited").parse().unwrap());
         update(&store, LOCAL, edit.clone(), 1, retain())
             .await
             .unwrap();
         assert_eq!(store.revision(), 2);
         assert!(store.scripts_still_selected(&pinned));
+        assert!(store.entry(LOCAL).unwrap().updated_at > original);
         assert!(pinned[0].source.contains("original"));
         let refreshed = store.script_libraries(&selection).unwrap();
         assert!(refreshed[0].source.contains("edited"));

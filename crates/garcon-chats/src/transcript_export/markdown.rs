@@ -75,7 +75,12 @@ fn append_entry(output: &mut String, entry: Entry) {
         }
     }
     output.push_str("\n\n");
-    if let Some(text) = &entry.text {
+    let preamble_text = entry
+        .preambles
+        .as_ref()
+        .map(|preambles| text_safe(&preambles.titles()).into_owned());
+    let body = preamble_text.as_deref().or(entry.text.as_deref());
+    if let Some(text) = body {
         if entry.preambles.is_some() {
             let line = single_line(text);
             let line = line.trim_start();

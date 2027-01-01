@@ -9,7 +9,7 @@ use std::{
 use futures::poll;
 use rusqlite::{
     Connection, ffi,
-    hooks::{AuthAction, AuthContext, Authorization},
+    hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
 };
 use tokio::{task::LocalSet, time::timeout};
 
@@ -96,14 +96,25 @@ async fn external_wal_writer_fences_only_writes_without_waiting_or_retrying() {
                 let (_, a, view) = warm(&store, "a").await;
                 let (_, b, other) = warm(&store, "b").await;
                 let db = Connection::open(db_path(root.path(), "a")).unwrap();
+                assert_eq!(pragmas(&store, "a").0, 0);
+                let attempts = Arc::new(AtomicUsize::new(0));
+                let count = attempts.clone();
+                store
+                    .read("a", |entry| {
+                        entry.db.authorizer(Some(move |context: AuthContext<'_>| {
+                            if let AuthAction::Transaction {
+                                operation: TransactionOperation::Begin,
+                            } = context.action
+                            {
+                                count.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Authorization::Allow
+                        }))?;
+                        Ok(())
+                    })
+                    .unwrap();
                 db.execute_batch(begin).unwrap();
-                let start = Instant::now();
                 let error = store.append("a", &view, &[notice()]).unwrap_err();
-                assert!(
-                    start.elapsed() < Duration::from_millis(25),
-                    "warm writer waited: {:?}",
-                    start.elapsed()
-                );
                 assert!(matches!(
                     error.downcast_ref(),
                     Some(LedgerError::Fenced { .. })
@@ -126,6 +137,7 @@ async fn external_wal_writer_fences_only_writes_without_waiting_or_retrying() {
                     error.downcast_ref(),
                     Some(LedgerError::Fenced { .. })
                 ));
+                assert_eq!(attempts.load(Ordering::Relaxed), 1);
                 drop((db, a, b));
                 store.close_managed_for_shutdown().await.unwrap();
             }
@@ -150,14 +162,9 @@ async fn a_read_blocking_external_exclusive_lock_fences_both_directions() {
                 .unwrap();
             assert_eq!(mode, "delete");
             let external = Connection::open(db_path(root.path(), "a")).unwrap();
+            assert_eq!(pragmas(&store, "a").0, 0);
             external.execute_batch("BEGIN EXCLUSIVE").unwrap();
-            let start = Instant::now();
             let error = store.append("a", &view, &[notice()]).unwrap_err();
-            assert!(
-                start.elapsed() < Duration::from_millis(25),
-                "exclusive writer waited: {:?}",
-                start.elapsed()
-            );
             assert!(matches!(
                 error.downcast_ref(),
                 Some(LedgerError::Fenced { .. })
@@ -525,10 +532,9 @@ async fn an_off_loop_handle_never_takes_the_wal_write_lock_that_fences_warm_writ
             }
             assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
             let lock = ffi::SQLITE_SHM_LOCK | ffi::SQLITE_SHM_EXCLUSIVE;
+            assert_eq!(pragmas(&store, "a").0, 0);
             assert_eq!(wal_write_lock(stock_file, lock), ffi::SQLITE_OK);
-            let start = Instant::now();
             let error = store.append("a", &view, &[notice()]).unwrap_err();
-            assert!(start.elapsed() < Duration::from_millis(25));
             assert!(matches!(
                 error.downcast_ref(),
                 Some(LedgerError::Fenced { .. })

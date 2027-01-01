@@ -762,7 +762,7 @@ describe('garcon-cli', () => {
       const status = await runCli(controlArguments(fixture, ['status', chatId]));
       expect(status.stdout).toContain('snippets: rules, amp:oracle');
       const json = await runCli(controlArguments(fixture, ['status', chatId, '--json']));
-      expect(JSON.parse(json.stdout)).toMatchObject({ promptsAndScripts: ['rules', 'amp:oracle'] });
+      expect(JSON.parse(json.stdout)).toMatchObject({ snippets: ['rules', 'amp:oracle'] });
       expect(await show('--chat', chatId, '--arguments', 'the login page')).toMatchObject({
         exitCode: 0, stdout: `Review the login page in ${project}.`,
       });

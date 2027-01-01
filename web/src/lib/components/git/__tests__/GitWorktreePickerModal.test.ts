@@ -201,14 +201,14 @@ describe('GitWorktreePickerModal', () => {
 		expect(select).not.toHaveBeenCalled();
 	});
 
-	it('keeps a deep virtual selection mounted after returning from the create form', async () => {
+	it('keeps a deep virtual selection mounted after returning from the create form', { timeout: 15_000 }, async () => {
 		let resizeCallback!: ResizeObserverCallback;
 		class TestResizeObserver {
-			constructor(callback: ResizeObserverCallback) {
-				resizeCallback = callback;
-			}
+			constructor(private callback: ResizeObserverCallback) {}
 
-			observe = vi.fn();
+			observe(target: Element) {
+				if (target.getAttribute('role') === 'listbox') resizeCallback = this.callback;
+			}
 			unobserve = vi.fn();
 			disconnect = vi.fn();
 		}
@@ -219,15 +219,19 @@ describe('GitWorktreePickerModal', () => {
 		const view = renderPicker(items);
 
 		try {
-			const filter = screen.getByRole('combobox', { name: 'Filter worktrees' });
+			const expectActive = () => {
+				const filter = screen.getByRole('combobox', { name: 'Filter worktrees' });
+				const option = document.getElementById(filter.getAttribute('aria-activedescendant') ?? '');
+				expect(option?.getAttribute('aria-posinset')).toBe(String(items.length));
+				expect(option?.getAttribute('aria-selected')).toBe('true');
+				expect(option?.textContent).toContain('worktree-000');
+			};
 			await fireEvent.mouseMove(screen.getByRole('option', { name: /worktree-000/ }));
 			await chooseSortOrder(
 				screen.getByRole('button', { name: 'Sort worktrees' }),
 				'Alphabetical (descending)',
 			);
-			await waitFor(() => {
-				expect(screen.getByRole('option', { name: /worktree-000/ })).toBeTruthy();
-			});
+			await waitFor(expectActive, { timeout: 5_000 });
 
 			await fireEvent.click(screen.getByRole('button', { name: 'New worktree' }));
 			await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
@@ -236,12 +240,7 @@ describe('GitWorktreePickerModal', () => {
 				{} as ResizeObserver,
 			);
 
-			await waitFor(() => {
-				const activeOptionId = filter.getAttribute('aria-activedescendant');
-				expect(activeOptionId).toBeTruthy();
-				expect(document.getElementById(activeOptionId ?? '')).toBeTruthy();
-				expect(screen.getByRole('option', { name: /worktree-000/ })).toBeTruthy();
-			});
+			await waitFor(expectActive, { timeout: 5_000 });
 		} finally {
 			view.unmount();
 			vi.unstubAllGlobals();

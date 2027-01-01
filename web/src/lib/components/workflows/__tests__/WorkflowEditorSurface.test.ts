@@ -4,7 +4,7 @@ import * as modelApi from '$lib/api/model-catalog.js';
 import { nativeCatalogAgent } from '../../../../test/model-catalog';
 import { workflowSnippet } from '$lib/workflows/source/workflow-source-snippets.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
 import type { WorkflowSimulateRequest, WorkflowValidateRequest } from '$shared/workflow-types';
 import {
@@ -95,6 +95,10 @@ function workspace(
 	result.setOwner('owner');
 	return result;
 }
+
+beforeAll(async () => {
+	await import('$lib/workflows/source/workflow-editor-runtime.js');
+});
 
 describe('WorkflowEditorSurface', () => {
 	it('inserts editable Python at the caret and undoes it in one step', async () => {
