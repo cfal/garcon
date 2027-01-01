@@ -11,7 +11,7 @@ import { withTimeout } from './deferred.js';
 import { awaitFixtureSetup } from './fixture-setup.js';
 import { requireCurrentWebBuild } from './web-build-gate.js';
 import { captureBrowserErrors, consumeExpectedBrowserErrors, withExpectedConsoleErrors } from './browser-errors.js';
-import { serveLocalTerminalFonts, serveLocalTerminalFontsOnNewContexts } from './local-terminal-fonts.js';
+import { serveLocalTerminalFonts } from './local-terminal-fonts.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ARTIFACT_ROOT = join(REPO_ROOT, 'integration-tests', 'artifacts', 'chromium');
@@ -45,9 +45,7 @@ export interface ChromiumFixtureOptions extends IntegrationFixtureOptions {
 const fixturesOwningBrowsers = new WeakSet<ChromiumFixture>();
 
 export async function launchChromiumBrowser(classicScrollbars = false): Promise<Browser> {
-  const browser = await chromium.launch({ headless: true, ignoreDefaultArgs: classicScrollbars ? ['--hide-scrollbars'] : undefined });
-  serveLocalTerminalFontsOnNewContexts(browser);
-  return browser;
+  return chromium.launch({ headless: true, ignoreDefaultArgs: classicScrollbars ? ['--hide-scrollbars'] : undefined });
 }
 
 export async function closeChromiumBrowser(browser: Browser): Promise<void> {
@@ -84,7 +82,6 @@ export async function createChromiumFixture(
 
   try {
     browser = sharedBrowser ?? (await launchChromiumBrowser(classicScrollbars));
-    serveLocalTerminalFontsOnNewContexts(browser);
     context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       serviceWorkers,

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import type { Browser, BrowserContext } from 'playwright';
+import type { BrowserContext } from 'playwright';
 
 const MONASPACE_CDN_ORIGIN = 'https://cdn.jsdelivr.net';
 const MONASPACE_FONT_DIRECTORY =
@@ -11,8 +11,6 @@ const localFontByPathname = new Map<string, string>([
 ]);
 
 const fontBytes = new Map<string, Promise<Buffer>>();
-const servedContexts = new WeakSet<BrowserContext>();
-const servedBrowsers = new WeakSet<Browser>();
 
 function localFontBytes(file: string): Promise<Buffer> {
   let pending = fontBytes.get(file);
@@ -24,43 +22,20 @@ function localFontBytes(file: string): Promise<Buffer> {
 }
 
 export async function serveLocalTerminalFonts(context: BrowserContext): Promise<void> {
-  if (servedContexts.has(context)) return;
-  servedContexts.add(context);
-  try {
-    await context.route(
-      url => url.origin === MONASPACE_CDN_ORIGIN && localFontByPathname.has(url.pathname),
-      async route => {
-        const file = localFontByPathname.get(new URL(route.request().url()).pathname);
-        if (!file) {
-          await route.fallback();
-          return;
-        }
-        await route.fulfill({
-          status: 200,
-          contentType: 'font/woff2',
-          headers: { 'Access-Control-Allow-Origin': '*' },
-          body: await localFontBytes(file),
-        });
-      },
-    );
-  } catch (error) {
-    servedContexts.delete(context);
-    throw error;
-  }
-}
-
-export function serveLocalTerminalFontsOnNewContexts(browser: Browser): void {
-  if (servedBrowsers.has(browser)) return;
-  servedBrowsers.add(browser);
-  const newContext = browser.newContext.bind(browser);
-  browser.newContext = async options => {
-    const context = await newContext(options);
-    try {
-      await serveLocalTerminalFonts(context);
-    } catch (error) {
-      await context.close().catch(() => undefined);
-      throw error;
-    }
-    return context;
-  };
+  await context.route(
+    url => url.origin === MONASPACE_CDN_ORIGIN && localFontByPathname.has(url.pathname),
+    async route => {
+      const file = localFontByPathname.get(new URL(route.request().url()).pathname);
+      if (!file) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'font/woff2',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: await localFontBytes(file),
+      });
+    },
+  );
 }
