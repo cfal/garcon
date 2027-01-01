@@ -381,6 +381,19 @@ describe('KeyboardShortcutsSection', () => {
 		});
 	});
 
+	it('clears an old conflict notice when Copy or Paste is reset', async () => {
+		render(KeyboardShortcutsSectionTestHost);
+		await fireEvent.click(button(row('Copy'), 'Change shortcut for Copy'));
+		await fireEvent.keyDown(document.activeElement!, { key: 'n', ctrlKey: true });
+		expect(screen.getByRole('status').textContent).toContain('Ctrl+N was removed from New chat');
+
+		await fireEvent.click(button(row('Copy'), 'Reset'));
+
+		expect(screen.queryByRole('status')).toBeNull();
+		expect(rowText('Copy')).toBe('Copy Unassigned Remove Reset');
+		expect(storedShortcuts()).toEqual({ 'new-chat': null });
+	});
+
 	it('does not offer Paste where the page cannot read the clipboard', () => {
 		stubPlatform('Linux x86_64');
 		stubClipboard();

@@ -98,11 +98,11 @@
 	}
 
 	function reportAssignment(
-		binding: GlobalShortcutBinding,
+		binding: GlobalShortcutBinding | null,
 		unassignedIds: GlobalShortcutId[],
 	): void {
 		feedback =
-			unassignedIds.length > 0
+			binding && unassignedIds.length > 0
 				? m.settings_shortcut_conflict_reassigned({
 						shortcut: formatGlobalShortcut(binding, isMac).join('+'),
 						command: unassignedIds.map(shortcutLabel).join(', '),
@@ -138,8 +138,7 @@
 		const result = resetGlobalShortcut(ls.globalShortcuts, id);
 		ls.set('globalShortcuts', result.overrides);
 		recordingId = null;
-		const binding = getEffectiveGlobalShortcut(id, result.overrides);
-		if (binding) reportAssignment(binding, result.unassignedIds);
+		reportAssignment(getEffectiveGlobalShortcut(id, result.overrides), result.unassignedIds);
 	}
 </script>
 
