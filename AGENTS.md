@@ -484,7 +484,7 @@ After completion of a task, verify:
 
 ## Testing Standard
 
-See [CI guidance](docs/ci.md) for `bun run ci:plan`, `bun run ci:fast` and the required acceptance clip for UI-affecting changes.
+Run `bun run ci:fast` before pushing. After renaming UI text, roles or controls, also run the journeys that `bun run ci:plan` lists, because `bun run test` does not include them. See [CI guidance](docs/ci.md).
 
 ### Minimum
 
