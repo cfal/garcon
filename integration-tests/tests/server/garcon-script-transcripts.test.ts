@@ -5,7 +5,7 @@ import { parseGarconScriptResultContent } from '../../../contract/chat-types.js'
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { expect, test } from 'bun:test';
-import { directScriptRunner, setExecutorScriptRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { directScriptRunner, runAfterScript, setExecutorScriptRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 interface DocumentPage {
@@ -242,6 +242,15 @@ test('Python start_child_chat copies prior history and keeps child work out of t
     const parent = fixture.newChatId();
     const run = scriptRunner(fixture, parent);
     expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
+    const content = '<garcon-message name="Review">\nSynthetic imported reply\n</garcon-message>';
+    const received = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+    const delivery = await runAfterScript(client, client.directRunRequest({
+      chatId: parent, content, agent: fixture.directAgents.openAi,
+    }));
+    await received.received;
+    received.releaseText('Acknowledged');
+    await client.waitForTurnTerminal(parent, delivery.turnId);
+    await client.reloadChat(parent);
     expect(await run('return add_row(body="Synthetic display only")')).toMatchObject({ status: 'ok' });
     await setExecutorScriptRules(fixture, { fork_chat: 'deny' });
     expect(await run('return start_child_chat(prompt="Blocked copy", copy_history=True)')).toMatchObject(denied);
@@ -269,6 +278,16 @@ test('Python start_child_chat copies prior history and keeps child work out of t
     expect(copied).toContainEqual(childPrompt);
     expect(copied).not.toContainEqual(display);
     expect(copied).not.toContainEqual(later);
+    const receipt = expect.objectContaining({ type: 'transcript-notice', content: 'Synthetic imported reply' });
+    expect(source).toContainEqual(receipt);
+    expect(copied).toContainEqual(receipt);
+    expect(fixture.fakeProviders.openAi.requests().find(request => request.lastUserText.endsWith(prompt))?.lastUserText)
+      .toContain('Synthetic imported reply');
+    const switched = await client.handoffDirectChat({
+      chatId: parent, content: 'Continue after switch', agent: fixture.directAgents.anthropic,
+    });
+    await client.waitForTurnTerminal(parent, switched.turnId);
+    expect(fixture.fakeProviders.anthropic.requests().at(-1)?.lastUserText).toContain('Synthetic imported reply');
   }, { prepareControllerWorkspace });
 }, 60_000);
 

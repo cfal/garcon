@@ -5,7 +5,6 @@ import {
   GARCON_GET_CHAT_ID,
   GARCON_MESSAGE_BODY_MAX_BYTES,
   extractGarconCommands,
-  garconMessageContent,
   parseGarconMessage,
 } from '../garcon-commands.ts';
 
@@ -529,15 +528,26 @@ describe('Garcon edge commands', () => {
 });
 
 describe('Garcon received-message envelope', () => {
-  it('round-trips visible and hidden senders', () => {
-    const visible = garconMessageContent(FIRST, 'message\nbody');
-    expect(visible).toBe(
-      `<garcon-message from="${FIRST}">\nmessage\nbody\n</garcon-message>`,
-    );
-    expect(parseGarconMessage(visible)).toEqual({ fromChatId: FIRST, body: 'message\nbody' });
+  it('does not dispatch a quoted delivery or the command in its body', () => {
+    const content = `<garcon-message from="${FIRST}" name="Example">\n${send(SECOND, false)}\n</garcon-message>`;
+    expect(extractGarconCommands(new AssistantMessage(AT, content))).toBeNull();
+  });
 
-    const hidden = garconMessageContent(null, 'message');
-    expect(hidden).toBe('<garcon-message>\nmessage\n</garcon-message>');
+  it('decodes closing tags after parsing the envelope, even at the body limit', () => {
+    const body = '</garcon-message>'.repeat(3600).padEnd(60 * 1024, 'x');
+    const escaped = body.replaceAll('</garcon-message>', '&lt;/garcon-message>');
+    const content = `<garcon-message from="${FIRST}">\n${escaped}\n</garcon-message>`;
+    expect(parseGarconMessage(content)).toEqual({ fromChatId: FIRST, body });
+    expect(parseGarconMessage(content.replace('\n</garcon-message>', 'x\n</garcon-message>'))).toBeNull();
+  });
+
+  it('reads visible and hidden senders', () => {
+    const visible = `<garcon-message from="${FIRST}">\nmessage\nbody\n</garcon-message>`;
+    const spaced = `<garcon-message from="${FIRST}">\nQuote &lt;/garcon-message >\n</garcon-message>`;
+    expect(parseGarconMessage(spaced).body).toBe('Quote </garcon-message >');
+    expect(parseGarconMessage(visible + '\n' + visible)).toBeNull();
+    expect(parseGarconMessage(visible)).toEqual({ fromChatId: FIRST, body: 'message\nbody' });
+    const hidden = '<garcon-message>\nmessage\n</garcon-message>';
     expect(parseGarconMessage(hidden)).toEqual({ fromChatId: null, body: 'message' });
   });
 

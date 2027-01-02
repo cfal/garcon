@@ -59,6 +59,7 @@ pub(crate) type BuildAgentTicketCommands =
     Box<dyn FnOnce(AgentCommandContext) -> Rc<dyn AgentTicketCommands>>;
 
 pub struct AgentCommandCompositionOptions {
+    pub chat_name: crate::inter_agent_message_controller::ChatName,
     pub registry: Rc<ChatRegistry>,
     pub adoption: Rc<dyn InterAgentMessageAdoption>,
     pub control: Rc<dyn AgentCommandControl>,
@@ -201,6 +202,7 @@ impl AgentCommandComposition {
         self.inter_agent_messages
             .initialize(InterAgentMessageControllerOptions {
                 chat_exists: exists,
+                chat_name: options.chat_name,
                 adoption: options.adoption,
                 execution: options.message_execution,
                 notices: options.notices,

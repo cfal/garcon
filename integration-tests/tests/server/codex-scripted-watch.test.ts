@@ -258,13 +258,13 @@ test('resume_chat steers an unrelated running turn and preserves its bypass sett
       const receipt = await run(`return resume_chat("${chatId}", "New direction", allow_steer=True)`, async () => {
         const route = '/api/v1/chats/script-permissions';
         const approval = await waitForApproval(() => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
-        expect(approval.operation.details).toContain(`Message from chat ${caller}:\nNew direction`);
+        expect(approval.operation.details).toContain(`<garcon-message from="${caller}">\nNew direction\n</garcon-message>`);
         expect(approval.operation.details.join(' ')).toContain('codex (counts as bypassPermissions)');
         await fixture.client.post(`${route}/decision`, { chatId: caller, approvalId: approval.approvalId, decision: 'allow-once' });
       });
       expect(receipt).toMatchObject({ status: 'ok', value: { chat_id: chatId, turn_id: turn.turnId, delivery: 'steered' } });
       const request = await withTimeout(steered.requested, 15_000, () => 'Missing steered request');
-      expect(request.lastUserText).toContain(`Message from chat ${caller}:\nNew direction`);
+      expect(request.lastUserText).toContain(`<garcon-message from="${caller}">\nNew direction\n</garcon-message>`);
       steered.release();
       await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
       expect((await fixture.client.getChatSnapshot(chatId)).chat.permissionMode).toBe('bypassPermissions');

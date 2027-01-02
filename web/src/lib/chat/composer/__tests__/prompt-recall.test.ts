@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseChatId } from '$shared/chat-id';
 import { AssistantMessage, UserMessage } from '$shared/chat-types';
 import { PromptRecallController, recentRecallPrompts } from '../prompt-recall';
 
@@ -8,6 +9,18 @@ const prompts = [
 ];
 
 describe('prompt recall', () => {
+	it('recalls the body of a trusted reply without changing pasted text', () => {
+		const replyFrom = parseChatId('1787974832309199');
+		const text = '<garcon-message name="Private">\nHello\n</garcon-message>';
+		const prompts = recentRecallPrompts([
+			{ ordinal: 1, message: new UserMessage('', text) },
+			{ ordinal: 2, message: new UserMessage('', text, undefined, undefined, { origin: 'cli', replyFrom }) },
+		]);
+		const controller = new PromptRecallController();
+		expect(controller.navigate('ArrowUp', 'chat', '', prompts)).toBe('Hello');
+		expect(controller.navigate('ArrowUp', 'chat', 'Hello', prompts)).toBe(text);
+	});
+
 	it('takes at most 100 nonempty user prompts newest first', () => {
 		const entries = Array.from({ length: 110 }, (_, ordinal) => ({
 			ordinal,

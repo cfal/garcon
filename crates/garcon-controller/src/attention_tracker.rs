@@ -286,7 +286,7 @@ impl AttentionTracker {
                             state.last_assistant_message.shift_remove(chat_id);
                             state.last_user_message.insert(
                                 chat_id.clone(),
-                                truncate(&detail.message.content, INPUT_EXCERPT_LENGTH),
+                                truncate(&detail.message.display_content(), INPUT_EXCERPT_LENGTH),
                             );
                         }
                         LedgerRowData::ProviderRow {

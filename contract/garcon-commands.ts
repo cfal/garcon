@@ -1,6 +1,6 @@
 import { parseChatId, type ChatId } from './chat-id.js';
 import { AssistantMessage, type ChatMessage } from './chat-types.js';
-import { normalizeGarconCommandBody } from './garcon-command-text.js';
+import { isValidBody, normalizeGarconCommandBody } from './garcon-command-text.js';
 import { garconEnvelopeOpenerEnd, GarconEnvelopeScanner,
   type GarconEnvelopeCommand, type GarconEnvelopeSpan } from './garcon-command-envelope.js';
 import { parseGarconTicketCommand, type GarconTicketCommand } from './garcon-ticket-command.js';
@@ -9,18 +9,18 @@ import { parseGarconResumeAgent, type GarconResumeAgentCommand } from './garcon-
 import { parseGarconStopAgent, type GarconStopAgentCommand } from './garcon-stop-agent.js';
 import { parseGarconSchedule, type GarconScheduleCommand } from './garcon-schedule.js';
 
+export {
+  GARCON_MESSAGE_BODY_MAX_BYTES,
+  parseGarconMessage, type GarconReceivedMessage,
+} from './garcon-command-text.js';
+
 export const GARCON_GET_CHAT_ID = '<garcon-get-chat-id />';
 export const GARCON_SEND_MESSAGE_PREFIX = '<garcon-send-message';
 export const GARCON_SEND_MESSAGE_CLOSE = '</garcon-send-message>';
-export const GARCON_MESSAGE_OPEN = '<garcon-message>';
-export const GARCON_MESSAGE_CLOSE = '</garcon-message>';
 export const INTER_AGENT_MESSAGE_NOTICE_TITLE = 'Inter-agent message';
 export const MAX_GARCON_MESSAGE_RECIPIENTS = 16;
-export const GARCON_MESSAGE_BODY_MAX_BYTES = 60 * 1024;
 
 const SEND_MESSAGE_OPEN = /^<garcon-send-message to="([^"]*)" hide-sender="(true|false)">$/;
-const RECEIVED_MESSAGE_OPEN = /^<garcon-message from="([^"]*)">$/;
-const utf8Encoder = new TextEncoder();
 
 export type GarconEdgeCommand =
   | GarconStartAgentCommand
@@ -46,11 +46,6 @@ export interface GarconCommandTransform {
   readonly message: AssistantMessage | null;
   readonly commands: readonly GarconEdgeCommand[];
   readonly issues: readonly GarconCommandIssue[];
-}
-
-export interface GarconReceivedMessage {
-  readonly fromChatId: ChatId | null;
-  readonly body: string;
 }
 
 type ParsedEdge = { readonly kind: 'none' } | ParsedCommandEdge;
@@ -127,39 +122,6 @@ export function extractGarconCommands(
     commands: [...leading, ...trailing.reverse()],
     issues,
   };
-}
-
-export function garconMessageContent(fromChatId: ChatId | null, body: string): string {
-  const open = fromChatId === null
-    ? GARCON_MESSAGE_OPEN
-    : `<garcon-message from="${fromChatId}">`;
-  return `${open}\n${body}\n${GARCON_MESSAGE_CLOSE}`;
-}
-
-export function parseGarconMessage(content: string): GarconReceivedMessage | null {
-  const value = content.trim();
-  if (!value.endsWith(GARCON_MESSAGE_CLOSE)) return null;
-
-  const openerEnd = value.indexOf('>');
-  if (openerEnd < 0) return null;
-  const opener = value.slice(0, openerEnd + 1);
-  let fromChatId: ChatId | null;
-  if (opener === GARCON_MESSAGE_OPEN) {
-    fromChatId = null;
-  } else {
-    const match = RECEIVED_MESSAGE_OPEN.exec(opener);
-    if (!match) return null;
-    try {
-      fromChatId = parseChatId(match[1]);
-    } catch {
-      return null;
-    }
-  }
-
-  const rawBody = value.slice(openerEnd + 1, -GARCON_MESSAGE_CLOSE.length);
-  const body = normalizeGarconCommandBody(rawBody);
-  if (!isValidBody(body)) return null;
-  return { fromChatId, body };
 }
 
 function parseLeadingCommand(scanner: GarconEnvelopeScanner, start: number, end: number): ParsedEdge {
@@ -293,12 +255,6 @@ function parseRecipients(value: string): readonly ChatId[] | null {
     if (recipients.length > MAX_GARCON_MESSAGE_RECIPIENTS) return null;
   }
   return recipients.length > 0 ? recipients : null;
-}
-
-function isValidBody(value: string): boolean {
-  return value.trim().length > 0
-    && value.isWellFormed()
-    && utf8Encoder.encode(value).byteLength <= GARCON_MESSAGE_BODY_MAX_BYTES;
 }
 
 function trimStartIndex(content: string, start: number, end: number): number {

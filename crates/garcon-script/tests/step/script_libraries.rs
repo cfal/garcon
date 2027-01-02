@@ -178,7 +178,7 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
     );
     record(
         &mut script,
-        json!({"kind":"reply_parent","body":"ready"}),
+        json!({"kind":"reply_parent","body":"ready","hide_chat_id":true}),
         json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
     );
     assert_eq!(
@@ -204,7 +204,7 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
         &script,
         ScriptErrorCode::InvalidArgument,
         TEAM,
-        manager_line("return reply_parent(body)"),
+        manager_line("return reply_parent(body,"),
     );
 }
 
@@ -214,7 +214,7 @@ fn replayed_library_calls_do_not_own_later_failures() {
     let mut script = evaluate_with_data("report('ready')", library, json!({}), json!({}));
     record(
         &mut script,
-        json!({"kind":"reply_parent","body":"ready"}),
+        json!({"kind":"reply_parent","body":"ready","hide_chat_id":true}),
         json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
     );
     let invalid = ["str({})", "'bad' % 1", "reply_parent((1, 2))"];
@@ -234,7 +234,7 @@ fn replayed_library_calls_do_not_own_later_failures() {
     ));
     for expr in invalid {
         let source = format!(
-            "def report():\n    reply_parent('ready')\n    return {expr}\npreamble(name='Test', groups={{'default': {{'exports': [report]}}}})"
+            "def report():\n    reply_parent('ready', hide_chat_id=True)\n    return {expr}\npreamble(name='Test', groups={{'default': {{'exports': [report]}}}})"
         );
         script.change(|request| {
             request.source = "return report()".into();

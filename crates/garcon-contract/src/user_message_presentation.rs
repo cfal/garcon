@@ -1,3 +1,10 @@
+pub fn cli_presentation(
+    value: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    let fields = value.as_object()?;
+    (value["replyFrom"].is_null() || value["style"].is_string()).then_some(fields)
+}
+
 use garcon_js::array_index;
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -18,28 +25,52 @@ pub enum UserMessagePresentation {
     },
     Collapsed,
     ReplyFrom {
-        from_chat_id: Option<ChatId>,
+        from_chat_id: ChatId,
         presentation: Option<CliPresentation>,
         title: Option<String>,
         collapsed: bool,
     },
 }
 
+impl crate::chat_types::UserMessage {
+    fn reply_sender(&self) -> Option<&ChatId> {
+        match &self.presentation {
+            Some(UserMessagePresentation::ReplyFrom { from_chat_id, .. }) => Some(from_chat_id),
+            _ => None,
+        }
+    }
+
+    pub fn attributed_content(&self) -> std::borrow::Cow<'_, str> {
+        match self.reply_sender() {
+            Some(id) => format!("Message from chat {id}:\n{}", self.display_content()).into(),
+            None => self.content.as_str().into(),
+        }
+    }
+
+    pub fn display_content(&self) -> std::borrow::Cow<'_, str> {
+        match self.reply_sender() {
+            Some(id) => crate::garcon_commands::strip_reply_parent_prefix(&self.content, id),
+            None => self.content.as_str().into(),
+        }
+    }
+}
+
 impl UserMessagePresentation {
-    pub fn with_reply_from(self, from_chat_id: ChatId) -> Self {
-        match self {
-            Self::ReplyFrom {
+    pub fn from_chat(id: ChatId, style: Option<Self>) -> Self {
+        let (presentation, title, collapsed) = match style {
+            Some(Self::Styled {
                 presentation,
                 title,
                 collapsed,
-                ..
-            } => Self::ReplyFrom {
-                from_chat_id: Some(from_chat_id),
-                presentation,
-                title,
-                collapsed,
-            },
-            other => other,
+            }) => (Some(presentation), title, collapsed),
+            Some(Self::Collapsed) => (None, None, true),
+            _ => (None, None, false),
+        };
+        Self::ReplyFrom {
+            from_chat_id: id,
+            presentation,
+            title,
+            collapsed,
         }
     }
 }
@@ -74,7 +105,7 @@ impl Serialize for UserMessagePresentation {
                 presentation.as_ref(),
                 title.as_deref(),
                 *collapsed,
-                from_chat_id.as_ref(),
+                Some(from_chat_id),
             ),
         };
         WirePresentation {
@@ -169,7 +200,7 @@ fn parse(
         }
         if let Some(from_chat_id) = reply_from {
             return Ok(Some(UserMessagePresentation::ReplyFrom {
-                from_chat_id: Some(from_chat_id),
+                from_chat_id,
                 presentation: None,
                 title: None,
                 collapsed,
@@ -188,7 +219,7 @@ fn parse(
     let presentation = is_cli_presentation(&Value::Object(presentation)).ok_or(Error::Style)?;
     if let Some(from_chat_id) = reply_from {
         return Ok(Some(UserMessagePresentation::ReplyFrom {
-            from_chat_id: Some(from_chat_id),
+            from_chat_id,
             presentation: Some(presentation),
             title: title.map(str::to_owned),
             collapsed,
@@ -216,6 +247,10 @@ mod tests {
             (
                 "Collapsed body",
                 json!({"origin": "cli", "disclosure": "collapsed"}),
+            ),
+            (
+                "<garcon-message from=\"1787974832309199\" name=\"Audit &amp; notes\">\nBody\n</garcon-message>",
+                json!({"origin": "cli", "replyFrom": "1787974832309199"}),
             ),
             (
                 "Reply from child chat 1787974832309199:\nBody",

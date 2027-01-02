@@ -12,11 +12,9 @@ use garcon_contract::{
     },
     chat_modes::PermissionMode,
     error_codes::ErrorCode,
+    garcon_commands::garcon_message_with_name,
     run_or_steer::RunOrSteerRoute,
-    script::{
-        ScriptChatTurn, ScriptFunction, ScriptReplyParent, ScriptReplyParentResult,
-        ScriptResumeChat,
-    },
+    script::{ScriptChatTurn, ScriptFunction, ScriptReplyParentResult, ScriptResumeChat},
     start_selection::{
         RequestedModelSelection, ResolvedModelSelection, StartSelectionError,
         StartSelectionErrorCode, resolve_model_selection,
@@ -481,6 +479,7 @@ impl Operations {
         to: &mut MessageTarget,
         caller_mode: PermissionMode,
         command: &str,
+        user_message_presentation: Option<UserMessagePresentation>,
     ) -> Result<AgentRunCommandRequest, StartSelectionError> {
         let settings = &input.settings;
         let agent = settings.agent_id.as_deref().unwrap_or(&to.agent_id);
@@ -647,54 +646,42 @@ impl Operations {
             tags_to_add: None,
             permission_fallback_policy: None,
             handoff,
-            user_message_presentation: input.style.presentation(),
+            user_message_presentation,
             question_reply: None,
             add_preamble_ids: None,
         })
     }
 
-    pub(super) async fn reply_parent(
+    pub(super) async fn deliver_message(
         &self,
         request: &ScriptHostRequest<'_>,
-        input: &ScriptReplyParent,
-    ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.deliver_message(
-            request,
-            &input.body,
-            input.user_message_presentation(),
-            None,
-            &mut None,
-        )
-        .await
-    }
-
-    pub(super) async fn resume_chat(
-        &self,
-        request: &ScriptHostRequest<'_>,
-        input: &ScriptResumeChat,
-        admission: &mut Option<AgentChildAdmissionOutcome>,
-    ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.deliver_message(
-            request,
-            &input.prompt,
-            input.style.presentation(),
-            Some(input),
-            admission,
-        )
-        .await
-    }
-
-    async fn deliver_message(
-        &self,
-        request: &ScriptHostRequest<'_>,
-        body: &str,
-        user_message_presentation: Option<UserMessagePresentation>,
-        resume: Option<&ScriptResumeChat>,
         admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let index = request.index;
         let function = function_name(&request.call);
         let fail = |code, message| error(index, function, code, message);
+        let (body, user_message_presentation, resume, hide_id, hide_name) = match &request.call {
+            ScriptCall::ReplyParent(input) => (
+                input.body.as_str(),
+                input.user_message_presentation(),
+                None,
+                input.hide_chat_id,
+                input.hide_name,
+            ),
+            ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => (
+                input.prompt.as_str(),
+                input.style.presentation(),
+                Some(input),
+                false,
+                false,
+            ),
+            _ => {
+                return Err(fail(
+                    "CHILD_COMMAND_REFUSED",
+                    "Expected a reply or resume call.",
+                ));
+            }
+        };
         let mode = match resume {
             Some(input) if input.allow_steer => DeliveryMode::ResumeOrSteer,
             Some(_) => DeliveryMode::Resume,
@@ -758,16 +745,26 @@ impl Operations {
             }
         };
         let sender = &source.chat_id;
-        let user_message_presentation = user_message_presentation
-            .map(|presentation| presentation.with_reply_from(sender.clone()));
-        let (chat, command, summary) = match resume {
+        let (command, user_message_presentation) = if request.invocation.origin.legacy {
+            (body.to_owned(), user_message_presentation)
+        } else {
+            let from = (!hide_id).then_some(sender);
+            let name = if hide_name {
+                None
+            } else {
+                self.scope.settings.chat_name(sender)
+            };
+            (
+                garcon_message_with_name(from, name, body),
+                Some(UserMessagePresentation::from_chat(
+                    sender.clone(),
+                    user_message_presentation,
+                )),
+            )
+        };
+        let (chat, summary) = match resume {
             Some(input) => (
                 input.chat_id.clone(),
-                if request.invocation.origin.legacy {
-                    body.to_owned()
-                } else {
-                    format!("Message from chat {sender}:\n{body}")
-                },
                 if matches!(request.call, ScriptCall::ResumeChat(_)) {
                     "Resume a chat"
                 } else if mode == DeliveryMode::Resume {
@@ -783,11 +780,7 @@ impl Operations {
                     .get_chat(sender)
                     .and_then(|entry| entry.parent_chat_id)
                     .ok_or_else(refuse)?;
-                (
-                    parent,
-                    format!("Reply from child chat {sender}:\n{body}"),
-                    "Reply to the parent chat",
-                )
+                (parent, "Reply to the parent chat")
             }
         };
         let any_chat = matches!(request.call, ScriptCall::ResumeChat(_));
@@ -849,7 +842,13 @@ impl Operations {
             let settings = &input.settings;
             let run = tokio::time::timeout_at(
                 request.budget.deadline(),
-                self.resume_run(input, &mut selected, from.permission_mode, &command),
+                self.resume_run(
+                    input,
+                    &mut selected,
+                    from.permission_mode,
+                    &command,
+                    user_message_presentation.clone(),
+                ),
             )
             .await
             .map_err(|_| refuse())?
@@ -878,6 +877,7 @@ impl Operations {
         provider.describe(&mut presentation);
         let exact_digest = digest(&(
             &request.call,
+            &command,
             &from,
             &to,
             &selected,
@@ -1169,6 +1169,7 @@ impl Operations {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_contract::script::ScriptReplyParent;
 
     #[tokio::test]
     async fn resume_selects_delivery_under_lock_and_cancels_while_waiting() {

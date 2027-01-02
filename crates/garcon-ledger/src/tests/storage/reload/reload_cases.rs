@@ -642,6 +642,8 @@ async fn preserves_receipts_across_repeated_reload_of_control_shaped_boundary_in
         for prompt in [
             "<garcon-chat-id>1787836573296800</garcon-chat-id>",
             "<garcon-message from=\"1787974832309199\">\nSynthetic message body\n</garcon-message>",
+            "<garcon-message from=\"1787974832309199\" name=\"QA &amp; review\">\nNamed sender\n</garcon-message>",
+            "<garcon-message name=\"QA\">\nHidden ID\n</garcon-message>",
         ] {
             let root = tempfile::tempdir().unwrap();
             let f = plain(root.path(), vec![]).await;

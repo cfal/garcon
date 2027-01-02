@@ -506,3 +506,42 @@ fn message_fields_match_the_stub() {
         }
     }
 }
+
+#[test]
+fn agent_input_examples_match_the_rendered_messages() {
+    use garcon_contract::{
+        chat_id::ChatId, garcon_commands::garcon_message_with_name,
+        garcon_schedule::garcon_schedule_action_content, preamble_prefix::render_preamble_prefix,
+    };
+
+    let id = ChatId::parse_str("1787974832309199").unwrap();
+    let name = || Some("audit: Forms & links".into());
+    let first = |preambles: &[&str]| {
+        format!(
+            "{}Review the sign-in page.",
+            render_preamble_prefix(preambles)
+        )
+    };
+    for input in [
+        first(&[]),
+        first(&["Check keyboard access."]),
+        garcon_message_with_name(Some(&id), name(), "Print </garcon-message> in the example."),
+        garcon_message_with_name(Some(&id), None, "Review complete."),
+        garcon_message_with_name(None, name(), "Review complete."),
+        garcon_message_with_name(None, None, "Review complete."),
+        garcon_schedule_action_content("Check A & B."),
+        garcon_schedule_action_content(""),
+    ] {
+        let example: String = input
+            .lines()
+            .map(|line| {
+                if line.is_empty() {
+                    "#\n".to_owned()
+                } else {
+                    format!("#     {line}\n")
+                }
+            })
+            .collect();
+        assert!(STUB.contains(&example), "Missing agent input:\n{example}");
+    }
+}

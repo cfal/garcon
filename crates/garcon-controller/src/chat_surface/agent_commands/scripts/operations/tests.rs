@@ -466,7 +466,7 @@ fn message_approval_fits_all_recipients_and_binds_hidden_target_details() {
         body: "界".repeat(GARCON_MESSAGE_BODY_MAX_BYTES / 3),
         hide_sender: false,
     };
-    let operation = message_operation(1, 0, &sender, &message, &targets).unwrap();
+    let operation = message_operation(1, 0, &sender, None, &message, &targets).unwrap();
     let presentation = &operation.presentation;
     assert_eq!(presentation.details.len(), targets.len() + 2);
     assert!(
@@ -485,7 +485,7 @@ fn message_approval_fits_all_recipients_and_binds_hidden_target_details() {
             .contains("preview truncated")
     );
     targets[0].project.push('x');
-    let changed = message_operation(1, 0, &sender, &message, &targets).unwrap();
+    let changed = message_operation(1, 0, &sender, None, &message, &targets).unwrap();
     assert_eq!(operation.presentation, changed.presentation);
     assert_ne!(operation.exact_digest, changed.exact_digest);
 }
@@ -541,7 +541,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     let signal = CancellationToken::new();
     let policy = broker.snapshot(&origin).unwrap();
     let operation =
-        message_operation(1, 0, &sender, &message, std::slice::from_ref(&target)).unwrap();
+        message_operation(1, 0, &sender, None, &message, std::slice::from_ref(&target)).unwrap();
     let mut pending = Box::pin(broker.authorize(&policy, operation.clone(), &signal));
     assert!(futures::poll!(&mut pending).is_pending());
     let approval = broker.views(&origin, &stamp).0.unwrap();
@@ -558,7 +558,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     origin.turn_id = "turn-2".into();
     let policy = broker.snapshot(&origin).unwrap();
     let next = |message: &ScriptSendMessage, target: &MessageTarget| {
-        message_operation(2, 1, &sender, message, std::slice::from_ref(target)).unwrap()
+        message_operation(2, 1, &sender, None, message, std::slice::from_ref(target)).unwrap()
     };
     assert!(
         broker
@@ -570,12 +570,22 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     changed_target.settings_revision += 1;
     let mut changed_presentation = message.clone();
     changed_presentation.hide_sender = true;
+    let renamed = message_operation(
+        2,
+        1,
+        &sender,
+        Some("Renamed"),
+        &message,
+        std::slice::from_ref(&target),
+    )
+    .unwrap();
     let original_target_changed = next(&message, &changed_target);
     let visibility_changed = next(&changed_presentation, &target);
     message.body.pop();
     message.body.push('y');
     assert_eq!(operation.presentation, next(&message, &target).presentation);
     for changed in [
+        renamed,
         original_target_changed,
         visibility_changed,
         next(&message, &target),

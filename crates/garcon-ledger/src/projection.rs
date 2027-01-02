@@ -4,7 +4,8 @@ use garcon_contract::{
     chat_types::ChatMessage,
     script_result::{ScriptOutcomeStored, ScriptRequestStored, ScriptUpdateStored},
     transcript_notice_details::{
-        is_carryover_migration_quarantine_notice_detail, is_preamble_application_notice_detail,
+        is_carryover_migration_quarantine_notice_detail,
+        is_inter_agent_message_received_notice_detail, is_preamble_application_notice_detail,
         is_publication_gap_notice_detail,
     },
 };
@@ -60,6 +61,22 @@ impl TranscriptLedgerStore {
             assert_current(entry, view_id)?;
             read_preview_edges(entry.database(), view_id, entry.next_ordinal - 1)
         })
+    }
+}
+
+fn received_chat_message(detail: &Value) -> bool {
+    detail.get("fromRunId").is_none() && is_inter_agent_message_received_notice_detail(detail)
+}
+
+pub(crate) fn message_for_carryover_row(chat_id: &str, row: &LedgerRow) -> Option<ChatMessage> {
+    match &row.data {
+        LedgerRowData::Notice {
+            detail: LedgerNoticeDetail::Other(detail),
+            ..
+        } if received_chat_message(detail.as_value()) => {
+            crate::presentation::ledger_row_to_message(chat_id, row)
+        }
+        _ => message_for_conversation_row(row),
     }
 }
 
@@ -337,6 +354,7 @@ impl FrozenConversationDrafts {
             } if is_carryover_migration_quarantine_notice_detail(detail.as_value())
                 || is_preamble_application_notice_detail(detail.as_value())
                 || is_publication_gap_notice_detail(detail.as_value())
+                || received_chat_message(detail.as_value())
                 || matches!(
                     detail.as_value()["type"].as_str(),
                     Some("script-request" | "script-outcome" | "script-update")

@@ -131,7 +131,8 @@ fn exports_show_progress_updates_as_marked_assistant_words_that_cannot_be_exclud
     }))
     .unwrap();
     let messages = [
-        json!({"type": "user-message", "content": "Synthetic prompt"}),
+        json!({"type": "user-message", "content": "<garcon-message name=\"Private\">\nSynthetic prompt\n</garcon-message>",
+            "presentation": {"origin":"cli", "replyFrom":"1787974832309199"}}),
         json!({"type": "assistant-progress", "content": "Synthetic progress note"}),
         json!({"type": "assistant-message", "content": "Synthetic answer"}),
         json!({"type": "thinking", "content": "Synthetic reasoning"}),
@@ -187,7 +188,7 @@ fn exports_show_progress_updates_as_marked_assistant_words_that_cannot_be_exclud
         concat!(
             "# Transcript export \u{2014} Synthetic title\n\n",
             "Chat `1785337200123456` \u{b7} Agent `codex`\n\n",
-            "## [1] User\n\nSynthetic prompt\n\n",
+            "## [1] User\n\nMessage from chat 1787974832309199:\nSynthetic prompt\n\n",
             "## [2] Assistant progress\n\nSynthetic progress note\n\n",
             "## [3] Assistant\n\nSynthetic answer\n",
         )
@@ -198,7 +199,7 @@ fn exports_show_progress_updates_as_marked_assistant_words_that_cannot_be_exclud
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<transcript-export version=\"1\">\n",
             "  <chat id=\"1785337200123456\" title=\"Synthetic title\" agent=\"codex\"/>\n",
             "  <entries>\n",
-            "    <user ordinal=\"1\">\n      <text>Synthetic prompt</text>\n    </user>\n",
+            "    <user ordinal=\"1\">\n      <text>Message from chat 1787974832309199:\nSynthetic prompt</text>\n    </user>\n",
             "    <assistant-progress ordinal=\"2\">\n      <text>Synthetic progress note</text>\n    </assistant-progress>\n",
             "    <assistant ordinal=\"3\">\n      <text>Synthetic answer</text>\n    </assistant>\n",
             "  </entries>\n</transcript-export>\n",

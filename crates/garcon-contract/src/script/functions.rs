@@ -230,7 +230,17 @@ impl ScriptFunction {
             Self::GetPreambleData => (&[], &["key", "default"]),
             Self::SetPreambleData => (&["key", "value"], &[]),
             Self::DeletePreambleData => (&["key"], &[]),
-            Self::ReplyParent => (&["body"], &["title", "collapsible", "type", "color"]),
+            Self::ReplyParent => (
+                &["body"],
+                &[
+                    "title",
+                    "collapsible",
+                    "type",
+                    "color",
+                    "hide_chat_id",
+                    "hide_name",
+                ],
+            ),
             Self::ArchiveChildChat
             | Self::StopChat
             | Self::StopChildChat

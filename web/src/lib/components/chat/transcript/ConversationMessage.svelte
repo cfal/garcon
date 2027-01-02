@@ -278,7 +278,7 @@
 		else localThinkingOpen = next;
 	}
 
-	import { stripReplyParentPrefix } from '$shared/user-message-presentation';
+	import { userMessageBody } from '$shared/user-message-presentation';
 </script>
 
 {#if !shouldHideThinking}
@@ -298,7 +298,7 @@
 				{onAppendToDraft}
 				{acquireTransientActivity}
 				onGenerateTitleFromMessage={activeChatContext?.chatId ? onGenerateTitleFromMessage : undefined}
-				messageMenuText={stripReplyParentPrefix(asUser.content, userMessagePresentation.replyFrom)}
+				messageMenuText={userMessageBody(asUser)}
 				triggerClass="user-message-context-target chat-message-context-target message-context-menu-trigger relative block w-full min-w-0 max-w-full"
 				presentationStyle={userMessagePresentation?.style}
 			>

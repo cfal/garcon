@@ -758,7 +758,7 @@ fn read_resend_candidates(
     .map(|row| match row.data {
         LedgerRowData::UserInput { detail } => Ok(ResendCandidate {
             ordinal: Number(row.ordinal as f64),
-            content: detail.message.content,
+            content: detail.message.display_content().into_owned(),
             attachment_names: detail
                 .attachments
                 .into_iter()

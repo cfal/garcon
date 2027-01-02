@@ -197,6 +197,25 @@ impl ShareRedaction {
     }
 
     pub(super) fn withhold(&mut self, mut message: Value) -> Value {
+        if message["type"] == "user-message"
+            && let Some(id) = message["presentation"]["replyFrom"]
+                .as_str()
+                .and_then(|value| garcon_contract::chat_id::ChatId::parse_str(value).ok())
+            && let Some(content) = message["content"].as_str()
+        {
+            let body = garcon_contract::garcon_commands::strip_reply_parent_prefix(content, &id);
+            message["content"] = Value::String(format!("Reply from child chat {id}:\n{body}"));
+        }
+        if message["type"] == "transcript-notice"
+            && message["detail"]["type"] == "inter-agent-message-received"
+            && message["detail"]["fromChatId"].is_null()
+            && message["detail"]["fromRunId"].is_null()
+            && message["title"]
+                .as_str()
+                .is_some_and(|title| title.starts_with("Message from "))
+        {
+            message["title"] = Value::String("Inter-agent message".into());
+        }
         self.questions.remember(&message);
         if let Some(object) = message.as_object_mut() {
             match kind(object) {

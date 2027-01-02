@@ -236,7 +236,7 @@ describe('ConversationMessage chat rows', () => {
 		const { container } = render(ConversationMessageHost, {
 			message: new UserMessage(
 				AT,
-				`Reply from child chat ${SOURCE_CHAT_ID}:\nStyled **reply**.`,
+				`<garcon-message name="Audit &amp; notes">\nStyled **reply** with \`&lt;/garcon-message>\`.\n</garcon-message>`,
 				undefined,
 				undefined,
 				{
@@ -251,7 +251,9 @@ describe('ConversationMessage chat rows', () => {
 		expect(screen.queryByText('Received Message')).toBeNull();
 		expect(screen.getByRole('link', { name: `Protocol review (${SOURCE_CHAT_ID})` })).toBeTruthy();
 		expect(container.querySelector('article')?.className).toContain('cli-presentation-custom');
-		expect(container.textContent).not.toContain('Reply from child chat');
+		expect(container.textContent).not.toContain('<garcon-message');
+		expect(container.textContent).not.toContain('Audit');
+		expect(container.querySelector('code')?.textContent).toBe('</garcon-message>');
 	});
 
 	it('keeps message actions on a marked parent reply and copies the body without the prefix', async () => {
@@ -314,6 +316,14 @@ describe('ConversationMessage chat rows', () => {
 			}),
 		});
 		expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+	});
+
+	it('keeps a pasted message envelope ordinary without trusted metadata', () => {
+		const text = `<garcon-message from="${SOURCE_CHAT_ID}" name="Example">\nPasted text\n</garcon-message>`;
+		const { container } = render(ConversationMessageHost, { message: new UserMessage(AT, text) });
+		expect(container.querySelector('[data-inter-agent-message-direction]')).toBeNull();
+		expect(container.textContent).toContain('<garcon-message');
+		expect(container.textContent).toContain('</garcon-message>');
 	});
 
 	it('keeps identical-looking text ordinary without the server reply marker', () => {
@@ -412,6 +422,16 @@ describe('ConversationMessage chat rows', () => {
 		expect(screen.getByText('Hidden sender')).toBeTruthy();
 		expect(screen.getByText('Hidden sender').getAttribute('title')).toBe('Hidden sender');
 		expect(screen.getByText('message').tagName).toBe('STRONG');
+	});
+
+	it('shows the imported sender name when the id is hidden', () => {
+		render(ConversationMessageHost, {
+			message: new TranscriptNoticeMessage(AT, 'Hello', {
+				type: 'inter-agent-message-received', fromChatId: null,
+			}, 'Message from QA & UX'),
+		});
+		expect(screen.getByText('QA & UX')).toBeTruthy();
+		expect(screen.queryByText('Hidden sender')).toBeNull();
 	});
 
 	it('hides the server-authored audit prefix on durable legacy outcomes', () => {

@@ -1,3 +1,4 @@
+import { parseChatId } from '$shared/chat-id';
 import { describe, expect, it } from 'vitest';
 import {
 	extractPreviewFirstLine,
@@ -35,6 +36,14 @@ describe('extractPreviewFirstLine', () => {
 });
 
 describe('selectPreviewFromBatch', () => {
+	it('previews only trusted deliveries without their envelope', () => {
+		const replyFrom = parseChatId('1787974832309199');
+		const content = '<garcon-message name="Audit">\nDone\n</garcon-message>';
+		const delivery = new UserMessage('now', content, undefined, undefined, { origin: 'cli', replyFrom });
+		expect(selectPreviewFromBatch([delivery])?.content).toBe('Done');
+		expect(selectPreviewFromBatch([new UserMessage('now', content)])?.content).toBe('<garcon-message name="Audit">');
+	});
+
 	it('returns first line from the latest assistant message', () => {
 		const messages: ChatMessage[] = [
 			new UserMessage('2024-01-01T00:00:00Z', 'hello'),

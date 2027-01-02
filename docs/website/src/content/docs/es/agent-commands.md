@@ -13,6 +13,8 @@ Pide al asistente que emita un bloque `<garcon-script>` completo en sus propias 
 
 Usa `chat_id()` para obtener la identidad actual. Para un destinatario existente, usa `send_message(recipients, body)`. Verifica el destino antes de divulgar contexto del proyecto. Un chat hijo puede usar `reply_parent(body)` para comunicarse con su chat principal.
 
+El agente receptor lee cada mensaje, respuesta o instrucción de reanudación en un bloque `<garcon-message>` independiente. El bloque incluye el ID del remitente y el título guardado de su chat, si están disponibles. Al responder, usa `hide_chat_id=True` para omitir el ID o `hide_name=True` para omitir el título en lo que recibe el agente. Las personas siguen viendo quién respondió.
+
 ## Trabajo delegado {#delegated-work}
 
 Pide una revisión acotada con un ámbito explícito y un resultado esperado. Con permiso, un asistente puede solicitar un chat hijo nuevo así.
