@@ -55,18 +55,7 @@ impl PiRpcRuntime {
                     );
                 }
             }
-            Some("extension_ui_request") => {
-                self.0.logger.warn(
-                    "Pi extension requested unsupported RPC UI",
-                    Some(&fields([
-                        ("sessionId", json!(session.borrow().id)),
-                        (
-                            "method",
-                            json!(event["method"].as_str().unwrap_or("unknown")),
-                        ),
-                    ])),
-                );
-            }
+            Some("extension_ui_request") => self.extension_event(session, event)?,
             Some("compaction_end") => {
                 let turn = session.borrow().turn.clone();
                 if let Some(turn) = turn.filter(|turn| !turn.borrow().settlement.observed())
@@ -77,6 +66,7 @@ impl PiRpcRuntime {
             }
             Some("agent_end") => {
                 if let Some(turn) = &session.borrow().turn {
+                    self.cancel_dialogs(session, turn);
                     let mut turn = turn.borrow_mut();
                     if turn.settlement == Settlement::Running {
                         turn.settlement = Settlement::AwaitingSettlement;
@@ -304,6 +294,7 @@ impl PiRpcRuntime {
                 turn.settle.take(),
             )
         };
+        self.cancel_dialogs(session, turn);
         {
             let mut state = session.borrow_mut();
             if state

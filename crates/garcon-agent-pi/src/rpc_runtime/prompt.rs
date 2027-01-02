@@ -16,6 +16,8 @@ impl PiRpcRuntime {
         let turn = Rc::new(RefCell::new(PiActiveTurn {
             operation: request.operation.clone(),
             bound: false,
+            dialogs: Default::default(),
+            notices: Default::default(),
             stop_requested: false,
             pending_steer_confirmations: Vec::new(),
             settlement: Settlement::Running,
@@ -34,12 +36,16 @@ impl PiRpcRuntime {
         client
             .check_stdout()
             .map_err(|error| provider_failure(error.to_string()))?;
+        session.borrow_mut().mode = request.permission_mode;
         mark_pi_execution_started(request).await?;
         client
             .check_stdout()
             .map_err(|error| provider_failure(error.to_string()))?;
         let generation = {
             let mut session = session.borrow_mut();
+            if !session.ready {
+                return Err(provider_failure("Pi permission extension unavailable").into());
+            }
             session.turn = Some(turn.clone());
             session.state = SessionState::Prompting;
             session.start_time = self.now();

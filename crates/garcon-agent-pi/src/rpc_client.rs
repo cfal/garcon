@@ -24,6 +24,8 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
+const DIALOG_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PiRpcResponse {
     pub id: String,
@@ -91,8 +93,13 @@ struct State {
     killed: Rc<Cell<bool>>,
 }
 
+enum WriteTarget {
+    Request(String),
+    Dialog(oneshot::Sender<Result<(), PiRpcTransportError>>),
+}
+
 struct WriteLine {
-    id: String,
+    target: WriteTarget,
     bytes: Vec<u8>,
     timeout_ms: Option<u64>,
 }
@@ -101,6 +108,7 @@ struct WriteLine {
 pub struct PiRpcClient {
     state: Rc<State>,
     writes: mpsc::UnboundedSender<WriteLine>,
+    writer: AbortHandle,
     exited: watch::Receiver<Option<i32>>,
 }
 
@@ -151,13 +159,15 @@ impl PiRpcClient {
                 }
             });
         }
-        tokio::task::spawn_local(write_lines(state.clone(), stdin, lines));
+        let writer =
+            tokio::task::spawn_local(write_lines(state.clone(), stdin, lines)).abort_handle();
         if let Some(stdout) = stdout {
             tokio::task::spawn_local(read_stdout(state.clone(), stdout, max_bytes));
         }
         Self {
             state,
             writes,
+            writer,
             exited,
         }
     }
@@ -186,6 +196,42 @@ impl PiRpcClient {
         observe: Option<ResponseObserver>,
     ) -> impl Future<Output = ExecutorResult<PiRpcResponse>> + use<> {
         self.send_inner(command, None, observe)
+    }
+
+    pub(crate) fn answer_dialog(
+        &self,
+        id: &str,
+        confirmed: bool,
+    ) -> ExecutorResult<impl Future<Output = ExecutorResult<()>> + use<>> {
+        self.check_stdout()?;
+        if self.state.disposed.get() || self.state.killed.get() || self.exited.borrow().is_some() {
+            return Err(PiRpcTransportError::new("Pi process is not writable", false).into());
+        }
+        let (sender, receipt) = oneshot::channel();
+        let mut bytes = serde_json::to_vec(&serde_json::json!({
+            "type":"extension_ui_response", "id":id, "confirmed":confirmed, "cancelled":!confirmed
+        }))?;
+        bytes.push(b'\n');
+        self.writes
+            .send(WriteLine {
+                target: WriteTarget::Dialog(sender),
+                bytes,
+                timeout_ms: None,
+            })
+            .map_err(|_| PiRpcTransportError::new("Pi process stdin is unavailable", false))?;
+        let delivery = tokio::time::timeout(DIALOG_WRITE_TIMEOUT, receipt);
+        let writer = self.writer.clone();
+        Ok(async move {
+            let result = delivery.await.map_err(|_| {
+                writer.abort();
+                PiRpcTransportError::new(
+                    "Pi dialog response timed out while waiting for stdin",
+                    true,
+                )
+            })?;
+            result??;
+            Ok(())
+        })
     }
 
     pub fn dispose(&self, reason: &str) {
@@ -236,12 +282,12 @@ impl PiRpcClient {
                 },
             );
             if let Err(error) = self.writes.send(WriteLine {
-                id,
+                target: WriteTarget::Request(id),
                 bytes,
                 timeout_ms,
             }) {
                 self.state
-                    .fail(&error.0.id, "Pi process stdin is unavailable");
+                    .write_failed(error.0.target, "Pi process stdin is unavailable");
             }
             Ok(receiver)
         };
@@ -262,6 +308,15 @@ impl State {
         let pending = self.pending.take();
         for (_, request) in pending {
             reject(request, reason);
+        }
+    }
+
+    fn write_failed(&self, target: WriteTarget, message: &str) {
+        match target {
+            WriteTarget::Request(id) => self.fail(&id, message),
+            WriteTarget::Dialog(sender) => {
+                let _ = sender.send(Err(PiRpcTransportError::new(message, true)));
+            }
         }
     }
 
@@ -362,18 +417,22 @@ async fn write_lines(
     mut writes: mpsc::UnboundedReceiver<WriteLine>,
 ) {
     while let Some(line) = writes.recv().await {
-        if !state.pending.borrow().contains_key(&line.id) {
+        if let WriteTarget::Request(id) = &line.target
+            && !state.pending.borrow().contains_key(id)
+        {
             continue;
         }
         let Some(stdin) = &mut stdin else {
-            state.fail(&line.id, "Pi process stdin is unavailable");
+            state.write_failed(line.target, "Pi process stdin is unavailable");
             continue;
         };
         if state.killed.get() || state.disposed.get() {
-            state.fail(&line.id, "Pi process is not writable");
+            state.write_failed(line.target, "Pi process is not writable");
             continue;
         }
-        if let Some(pending) = state.pending.borrow_mut().get_mut(&line.id) {
+        if let WriteTarget::Request(id) = &line.target
+            && let Some(pending) = state.pending.borrow_mut().get_mut(id)
+        {
             pending.write_attempted = true;
         }
         let written = async {
@@ -387,15 +446,21 @@ async fn write_lines(
             } else {
                 error.to_string()
             };
-            state.fail(&line.id, message);
+            state.write_failed(line.target, &message);
             continue;
         }
+        let id = match line.target {
+            WriteTarget::Request(id) => id,
+            WriteTarget::Dialog(sender) => {
+                let _ = sender.send(Ok(()));
+                continue;
+            }
+        };
         let Some(timeout_ms) = line.timeout_ms else {
             continue;
         };
         let mut pending = state.pending.borrow_mut();
-        if let Some(request) = pending.get_mut(&line.id) {
-            let id = line.id;
+        if let Some(request) = pending.get_mut(&id) {
             let command = request.command.clone();
             let state = state.clone();
             let timer = tokio::time::sleep(Duration::from_millis(timeout_ms));

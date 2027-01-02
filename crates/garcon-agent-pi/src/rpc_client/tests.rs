@@ -35,7 +35,7 @@ async fn arms_the_response_timeout_as_the_write_settles() {
             let (writes, lines) = mpsc::unbounded_channel();
             writes
                 .send(WriteLine {
-                    id: "garcon-1".to_owned(),
+                    target: WriteTarget::Request("garcon-1".to_owned()),
                     bytes: b"{\"type\":\"steer\"}\n".to_vec(),
                     timeout_ms: Some(500),
                 })
