@@ -28,17 +28,27 @@ test('snippet approvals show the complete text, usage and hidden changes before 
     const allow = feed.getByRole('button', { name: 'Allow once', exact: true });
     const deny = feed.getByRole('button', { name: 'Deny', exact: true });
     const diff = feed.getByRole('group', { name: 'Proposed changes' });
-    const text = 'Summarize {{arguments}}';
-    await run(`return create_text_snippet("Summary", "${text}", alias="summary", default_arguments="the changes")`, async () => {
+    const text = 'Summarize  {{arguments}}\n  Keep spacing.\n';
+    const catalog = () => client.get<PreamblesSnapshot>('/api/v1/preambles');
+    const before = await catalog();
+    const created = await run(`return create_text_snippet("Summary", ${JSON.stringify(text)}, alias="summary", default_arguments="the changes")`, async () => {
       await expect(feed.getByText('Create text snippet “Summary” (/s summary)?')).toBeVisible();
       await expect(feed.getByText('Default arguments · the changes')).toBeVisible();
       await expect(feed.getByText(/Automatic is off/)).toBeVisible();
       await expect(feed.getByRole('button', { name: 'Allow for this session' })).toHaveCount(0);
-      const details = feed.locator('details').filter({ hasText: text });
+      const details = feed.locator('details').filter({ hasText: 'Keep spacing.' });
       await expect(details.locator('pre')).toBeHidden();
       await details.locator('summary').click();
-      await expect(details.locator('pre')).toHaveText(text);
+      await expect(details.locator('pre')).toBeVisible();
+      expect(await details.locator('pre').textContent()).toBe(text);
+      expect(await catalog()).toEqual(before);
       await allow.click();
+    });
+    expect(created.status).toBe('ok');
+    const saved = await catalog();
+    expect(saved.revision).toBe(before.revision + 1);
+    expect(saved.preambles.find(entry => entry.snippetShortName === 'summary')).toMatchObject({
+      title: 'Summary', content: text, defaultArguments: 'the changes', enabled: false,
     });
     const update = (alias: string, content: string) => run(
       `return update_snippet("${alias}", ${JSON.stringify(content)}, expected_revision=get_snippet("${alias}")["revision"])`,
@@ -64,5 +74,6 @@ test('snippet approvals show the complete text, usage and hidden changes before 
     expect(await update('helper', changed)).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await update('summary', 'Summarize \u202E{{arguments}}')).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    expect(await catalog()).toEqual(saved);
   }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ snippets: 'ask' }) });
 }, 90_000);

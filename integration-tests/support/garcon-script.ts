@@ -70,8 +70,8 @@ export function resultFromModelInput(input: string): Record<string, unknown> {
   return JSON.parse(result[1]);
 }
 
-export async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>) {
-  const end = Date.now() + 10_000;
+export async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>, timeoutMs = 10_000) {
+  const end = Date.now() + timeoutMs;
   do {
     const pending = (await read()).approval;
     if (pending) return pending;
