@@ -89,24 +89,6 @@ test('matrix suites cannot silently pin their fixture or duplicate a backend mat
   }
 });
 
-test('CI runs the shared server inventory and SACS on all three backends', async () => {
-  const source = await readFile(`${root}/../.github/workflows/integration-tests.yml`, 'utf8');
-  const { jobs } = Bun.YAML.parse(source) as { jobs: { 'server-integration-lane': { strategy: { matrix: unknown } } } };
-  const serverSuites = (count: number) => [
-    ...Array.from({ length: count }, (_, index) => ({
-      name: `server-${index + 1}-of-${count}`,
-      script: 'test:server:lane',
-      shard: `${index + 1}/${count}`,
-    })),
-    { name: 'sacs', path: 'tests/sacs', shard: '1/1', test_timeout: 120000 },
-  ];
-  expect(jobs['server-integration-lane'].strategy.matrix).toEqual({
-    execution_backend: ['local', 'remote-controller-dials'],
-    suite: serverSuites(4),
-    include: serverSuites(3).map(suite => ({ execution_backend: 'remote-executor-dials', suite })),
-  });
-});
-
 test('live CI lanes use agent-specific secrets and audit all private configuration', async () => {
   const source = await readFile(`${root}/../.github/workflows/integration-tests.yml`, 'utf8');
   const workflow = Bun.YAML.parse(source);

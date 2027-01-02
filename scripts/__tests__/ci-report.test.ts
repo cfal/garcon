@@ -166,6 +166,34 @@ test('jobs that a partial rerun lists again count once', () => {
   expect(report.runnerMinutes.byJob.find(j => j.job === 'req-a')).toMatchObject({ firstAttemptMinutes: 1, allAttemptsMinutes: 1 });
 });
 
+test('a newer failed run of a reopened pull request outranks an older successful retry', () => {
+  const report = build([run(1, 9, 'sha-reopened', 0, { run_attempt: 2 }), run(2, 9, 'sha-reopened', 300)], {
+    1: [job(1, 'req-a', 0, 20), job(1, 'req-b', 0, 20, { conclusion: 'failure' }), job(1, 'req-b', 400, 420, { attempt: 2, createdSec: 390 })],
+    2: [job(2, 'req-a', 300, 320), job(2, 'req-b', 300, 330, { conclusion: 'failure' })],
+  });
+  expect(report.revisions).toHaveLength(1);
+  expect(report.revisions[0]!.allAttempts.succeeded).toBe(false);
+});
+
+test('pull requests that share a commit are separate revisions', () => {
+  const report = build([run(1, 41, 'sha-shared'), run(2, 42, 'sha-shared')], {
+    1: [job(1, 'req-a', 0, 20)], 2: [job(2, 'req-b', 0, 20)],
+  });
+  expect(report.revisions.map(revision => revision.pr).sort()).toEqual([41, 42]);
+  expect(report.revisions.map(revision => revision.allAttempts.succeeded)).toEqual([false, false]);
+});
+
+test('a parallel build that ends after the check was queued is not its prerequisite', () => {
+  const report = build([run(1, 1, 'sha-parallel')], { 1: [
+    job(1, 'plan', 2, 10, { createdSec: 0 }),
+    job(1, 'build-rust', 12, 600, { createdSec: 10 }),
+    job(1, 'build-web', 540, 603, { createdSec: 10 }),
+    job(1, 'req-a', 602, 700, { createdSec: 600 }),
+    job(1, 'req-b', 12, 30, { createdSec: 10 }),
+  ] });
+  expect(report.revisions[0]!.allAttempts.timingToSuccess).toEqual({ totalMs: 700_000, waitMs: 6_000, runMs: 694_000 });
+});
+
 test('median and p90 report sample sizes', () => {
   expect(summarizeSamples([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])).toEqual({ n: 10, medianMs: 5, p90Ms: 9 });
   expect(summarizeSamples([])).toEqual({ n: 0, medianMs: null, p90Ms: null });

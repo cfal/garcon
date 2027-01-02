@@ -44,7 +44,7 @@ jobs:
             clip="No desktop recording"
             if [[ -n "$platform" ]]; then
               id=$(jq -r --arg prefix "native-$platform-$HEAD_SHA-" --argjson job "$entry" '
-                map(select((.name | startswith($prefix)) and .expired == false and
+                map(select($job.started_at and (.name | startswith($prefix)) and .expired == false and
                   .created_at >= $job.started_at and .created_at <= $job.completed_at)) |
                 max_by(.created_at).id // empty' <<<"$artifacts")
               clip="No clip available"

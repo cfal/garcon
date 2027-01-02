@@ -338,6 +338,20 @@ test('Bombadil prepares once and runs contracts and every backend with isolated 
   expect(localScripts['test:bombadil']).toBe('bun test --max-concurrency=1 --timeout=180000 tests/bombadil');
 });
 
+test('the server matrix runs the shared inventory and SACS on all three backends', () => {
+  const suites = count => [
+    ...Array.from({ length: count }, (_, index) => ({
+      name: `server-${index + 1}-of-${count}`, script: 'test:server:lane', shard: `${index + 1}/${count}`,
+    })),
+    { name: 'sacs', path: 'tests/sacs', shard: '1/1', test_timeout: 120000 },
+  ];
+  expect(workflow.jobs['server-integration-lane'].strategy.matrix).toEqual({
+    execution_backend: ['local', 'remote-controller-dials'],
+    suite: suites(4),
+    include: suites(3).map(suite => ({ execution_backend: 'remote-executor-dials', suite })),
+  });
+});
+
 test('Chromium matrix covers the entire inventory once with serial file isolation', () => {
   expect(lane.strategy['fail-fast']).toBe(false);
   const step = lane.steps.find(step => step.name === 'Run Chromium E2E');

@@ -12,7 +12,7 @@ export interface RawJob {
 }
 
 interface Job {
-  id: number; workflow: string; name: string; attempt: number; status: string;
+  id: number; run: number; runCreated: number; workflow: string; name: string; attempt: number; status: string;
   conclusion: string | null; created: number | null; started: number | null; end: number | null; assigned: boolean;
 }
 
@@ -79,7 +79,7 @@ function normalizeJobs(run: RawRun, rawJobs: readonly RawJob[]): Job[] {
   return rawJobs.map(raw => {
     const name = typeof raw.runner_name === 'string' ? raw.runner_name.trim() : '';
     return {
-      id: raw.id, workflow: raw.workflow_name || run.name || 'unknown', name: raw.name,
+      id: raw.id, run: run.id, runCreated: timeMs(run.created_at) ?? 0, workflow: raw.workflow_name || run.name || 'unknown', name: raw.name,
       attempt: raw.run_attempt && raw.run_attempt > 0 ? raw.run_attempt : 1,
       status: raw.status ?? 'unknown', conclusion: raw.conclusion || null,
       created: timeMs(raw.created_at), started: timeMs(raw.started_at), end: timeMs(raw.completed_at),
@@ -105,9 +105,9 @@ function chainTiming(jobs: readonly Job[], last: Job, triggerMs: number, endMs: 
       waitMs += Math.max(0, Math.min(cur.started, endMs) - Math.max(cur.created, triggerMs));
       runMs += Math.max(0, end - start);
     }
-    const readyAt: number = (cur.created ?? triggerMs) + 5_000, stopAt: number = cur.end ?? endMs;
-    const preds = jobs.filter(p => !seen.has(p.id) && p.workflow === cur.workflow
-      && p.end !== null && p.end <= readyAt && p.end < stopAt && p.end >= triggerMs - 5_000);
+    const queuedAt: number = cur.created ?? triggerMs, stopAt: number = cur.end ?? endMs;
+    const preds = jobs.filter(p => !seen.has(p.id) && p.run === cur.run
+      && p.end !== null && p.end <= queuedAt && p.end < stopAt && p.end >= triggerMs);
     current = preds.sort((a: Job, b: Job) => (b.end! - a.end!) || (a.id - b.id))[0];
   }
   const boundedWait = Math.min(waitMs, totalMs);
@@ -117,7 +117,7 @@ function chainTiming(jobs: readonly Job[], last: Job, triggerMs: number, endMs: 
 function viewSummary(jobs: readonly Job[], requiredNames: readonly string[], triggerMs: number | null, now: number) {
   const required = defined(requiredNames.map(context =>
     jobs.filter(j => j.name === context)
-      .sort((a, b) => (b.attempt - a.attempt) || ((b.created ?? 0) - (a.created ?? 0)) || (b.id - a.id))[0]));
+      .sort((a, b) => (b.runCreated - a.runCreated) || (b.run - a.run) || (b.attempt - a.attempt) || (b.id - a.id))[0]));
   const allPresent = required.length === requiredNames.length && requiredNames.length > 0;
   const succeeded = allPresent && required.every(j => j.conclusion !== null && ACCEPTED_CONCLUSIONS.has(j.conclusion));
   const completed = allPresent && required.every(j => j.status === 'completed' && j.end !== null);
@@ -142,11 +142,13 @@ function viewSummary(jobs: readonly Job[], requiredNames: readonly string[], tri
   };
 }
 
+const pullRequestOf = (run: RawRun): number | null => run.pull_requests?.find(pull => typeof pull?.number === 'number')?.number ?? null;
+
 function groupRuns(runs: readonly RawRun[]): Map<string, RawRun[]> {
   const groups = new Map<string, RawRun[]>();
   for (const run of runs) {
     if (!run || typeof run.id !== 'number') continue;
-    const key = run.head_sha ? `sha:${run.head_sha}` : `run:${run.id}`;
+    const key = run.head_sha ? `${pullRequestOf(run)}:${run.head_sha}` : `run:${run.id}`;
     groups.set(key, [...(groups.get(key) ?? []), run]);
   }
   return groups;
@@ -181,7 +183,7 @@ export function buildCiReport(input: {
     if (jobs.some(j => j.attempt > 1) || kept.some(r => (r.run_attempt ?? 1) > 1)) revisionsWithRetries++;
     const t = Math.min(...kept.map(r => timeMs(r.created_at) ?? Infinity));
     const trigger = Number.isFinite(t) ? t : null;
-    const pr = kept.map(r => r.pull_requests?.find(p => typeof p?.number === 'number')?.number).find(n => n != null) ?? null;
+    const pr = pullRequestOf(kept[0]!);
     return {
       pr, headSha: kept[0]?.head_sha ?? '', triggerAt: trigger !== null ? new Date(trigger).toISOString() : null, runs: kept.length,
       firstAttempt: viewSummary(jobs.filter(j => j.attempt === 1), input.requiredChecks, trigger, input.nowMs),
