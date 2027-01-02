@@ -316,6 +316,8 @@ test('approval at call 60 resumes once and all 64 effects survive a restart', as
       await client.post(`${chatPolicyPath}/decision`, { chatId, approvalId, decision: 'allow-once' });
     });
     expect(result).toMatchObject({ status: 'ok', value: 63 });
+    expect(fixture.fakeProviders.openAi.requests().at(-1)?.lastUserText)
+      .toBe('<garcon-script-result status="ok">\n63\n</garcon-script-result>');
     expect(result.effects).toHaveLength(64);
     expect(result.effects).toMatchObject(rows.map((_, callIndex) => ({
       kind: 'workspace', operation: callIndex === 59 ? 'add_chat_row' : 'add_row', callIndex, status: 'accepted',

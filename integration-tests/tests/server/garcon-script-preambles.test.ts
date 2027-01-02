@@ -693,22 +693,21 @@ test('installed Amp specialists report, expose bounded previews and delete with 
       const receipts = launch.value as Array<{ chat_id: string }>;
       expect(receipts).toHaveLength(number);
       for (const receipt of receipts) expect(receipt).not.toHaveProperty('turn_id');
-      for (const child of children) {
-        const request = await withTimeout(child.received, 15_000, () => 'Missing Finder request');
-        expect(request.lastUserText).toContain('# Finder');
-        expect(request.lastUserText).toContain('reply_parent');
-      }
       const ref = 'amp-finder-' + number;
       const answer = 'Synthetic match '.repeat(300) + 'END';
       const childrenCursor = client.markEvents();
       for (const [index, child] of children.entries()) {
+        const request = await withTimeout(child.received, 15_000, () => 'Missing Finder request');
+        expect(request.lastUserText).toContain('# Finder');
+        const block = request.lastUserText.match(/^<garcon-script>\n[\s\S]*?\n<\/garcon-script>$/mu)?.[0];
+        if (!block) throw new Error('Missing Finder report block');
         const body = `Synthetic report ${number}-${index}`;
         const report = openAi.holdNext({
           matchesLastUserText: text => text.startsWith('<garcon-message') && text.includes(body),
         });
-        expect(child.releaseText(`${answer}\n<garcon-script>\nreply_parent(r\"\"\"${body}\"\"\")\nreturn\n</garcon-script>`)).toBe(true);
+        expect(child.releaseText(`${answer}\n${block.replace('<summary>', body)}`)).toBe(true);
         const delivered = await withTimeout(report.received, 15_000, () => 'Missing Finder report');
-        expect(delivered.lastUserText).toContain(body);
+        expect(delivered.lastUserText).toContain(`${ref}\n\n${body}`);
         const parentCursor = client.markEvents();
         expect(report.releaseText('Report noted.')).toBe(true);
         await client.waitForTurnTerminal(parent, undefined, { afterIndex: parentCursor });

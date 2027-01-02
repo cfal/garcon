@@ -132,8 +132,32 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
     let agent = result.to_agent_input().unwrap();
     documented(&agent);
     assert!(!agent.contains("private ref"));
-    assert!(agent.contains("0 start_child_chat 1796000000000001: accepted"));
-    assert!(agent.contains("1 send_message 1796000000000002: unknown"));
+
+    use ScriptMessageEffectStatus as Recipient;
+    let ScriptEffect::SendMessage { recipients, .. } = &mut result.effects[1] else {
+        unreachable!()
+    };
+    for (id, status, reason) in [
+        ("1796000000000003", Recipient::Rejected, Some("busy")),
+        ("1796000000000004", Recipient::Queued, None),
+        ("1796000000000005", Recipient::Delivered, None),
+    ] {
+        recipients.push(ScriptMessageEffect {
+            chat_id: crate::chat_id::ChatId::parse_str(id).unwrap(),
+            status,
+            reason: reason.map(str::to_owned),
+        });
+    }
+    let agent = result.to_agent_input().unwrap();
+    assert_eq!(
+        agent.lines().skip(1).collect::<Vec<_>>(),
+        [
+            "A recipient may have received the message.",
+            "Already done: 0 start_child_chat 1796000000000001: accepted",
+            "Already done: 1 send_message 1796000000000002: unknown 1796000000000004: accepted 1796000000000005: accepted",
+            "</garcon-script-result>",
+        ]
+    );
     assert_eq!(
         parse_agent_result(&agent),
         Some(ScriptResultStatus::Unknown)
