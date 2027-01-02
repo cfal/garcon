@@ -17,7 +17,7 @@ CI compares the tested merge commit with its first parent. The first class that 
 
 A job is skipped only when the plan excludes it. The required checks fail when planning or a build they need fails, so a broken plan never lets a pull request through. `server-tests` and `change-guards` always run.
 
-The **`full-ci`** label runs everything from the next push on. Adding a label does not start a run by itself.
+With the **`full-ci`** label, the plan selects every check from the next push on. Adding the label does not start a run by itself. The Docker and Native App workflows are not part of the plan: they run when a file on their own path lists changes.
 
 When another check starts to read a file, list it there and add a case in [ci-plan.test.ts](../scripts/__tests__/ci-plan.test.ts). These tests also follow the imports of every lane and name missing entries.
 
