@@ -29,6 +29,7 @@ export class E2eFixture {
   readonly context: BrowserContext;
   readonly page: Page;
   readonly #browserErrors: string[] = [];
+  readonly #redactSensitiveDiagnostics: boolean;
   #disposed = false;
 
   private constructor(input: {
@@ -37,12 +38,14 @@ export class E2eFixture {
     browser: Browser;
     context: BrowserContext;
     page: Page;
+    redactSensitiveDiagnostics?: boolean;
   }) {
     this.integration = input.integration;
     this.lightpanda = input.lightpanda;
     this.browser = input.browser;
     this.context = input.context;
     this.page = input.page;
+    this.#redactSensitiveDiagnostics = input.redactSensitiveDiagnostics === true;
     this.page.on('pageerror', (error) => this.#browserErrors.push(
       `pageerror: ${error instanceof Error ? error.message : String(error)}`,
     ));
@@ -127,6 +130,7 @@ export class E2eFixture {
         browser,
         context,
         page,
+        redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
       });
     } catch (error) {
       await context?.close().catch(() => undefined);
@@ -219,11 +223,16 @@ export class E2eFixture {
     );
   }
 
-  async writeDiagnostics(testName: string, error: unknown): Promise<string> {
+  async writeDiagnostics(testName: string, error: unknown, phase: 'scenario' | 'disposal' = 'scenario'): Promise<string> {
+    if (this.#redactSensitiveDiagnostics) {
+      return this.integration.writeDiagnostics(`${testName}-${phase}`, error, ARTIFACT_ROOT);
+    }
     const safeName = testName.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
     const path = join(ARTIFACT_ROOT, `${safeName || 'e2e'}-${Date.now()}.json`);
     await mkdir(dirname(path), { recursive: true });
-    const pageSnapshot = await this.page.evaluate(() => ({
+    const page = phase === 'scenario' ? this.page : undefined;
+    const emptyPage = { html: null, semanticElements: [] };
+    const pageSnapshot = page ? await page.evaluate(() => ({
       html: document.documentElement.outerHTML,
       semanticElements: [...document.querySelectorAll<HTMLElement>(
         'button, input, textarea, [role], [aria-label]',
@@ -241,13 +250,14 @@ export class E2eFixture {
           ? element.disabled
           : element.getAttribute('aria-disabled') === 'true',
       })),
-    })).catch(() => ({ html: null, semanticElements: [] }));
+    })).catch(() => emptyPage) : emptyPage;
     await writeFile(path, JSON.stringify({
       testName,
+      phase,
       error: error instanceof Error
         ? { name: error.name, message: error.message, stack: error.stack }
         : String(error),
-      url: await this.page.evaluate(() => globalThis.location.href).catch(() => this.page.url()),
+      url: page ? await page.evaluate(() => globalThis.location.href).catch(() => page.url()) : null,
       ...pageSnapshot,
       browserErrors: this.#browserErrors,
       lightpandaLogs: this.lightpanda.logs,
@@ -288,22 +298,31 @@ export async function withE2eFixture<T>(
   options: IntegrationFixtureOptions = {},
 ): Promise<T> {
   const fixture = await E2eFixture.create(options);
-  let failure: unknown;
+  let scenarioFailed = false;
   try {
     const result = await run(fixture);
     fixture.assertNoBrowserErrors();
     return result;
   } catch (error) {
-    failure = error;
+    scenarioFailed = true;
     const artifact = await fixture.writeDiagnostics(testName, error).catch(() => null);
-    if (artifact && error instanceof Error) error.message = `${error.message}\nE2E diagnostics: ${artifact}`;
+    if (artifact && error instanceof Error) {
+      try {
+        error.message = `${error.message}\nE2E diagnostics: ${artifact}`;
+      } catch {}
+    }
     throw error;
   } finally {
     try {
       await fixture.dispose();
     } catch (disposeError) {
-      if (failure === undefined) throw disposeError;
-      console.error(disposeError);
+      if (scenarioFailed) {
+        console.error(options.redactSensitiveDiagnostics ? 'E2E fixture cleanup failed.' : disposeError);
+      } else {
+        const artifact = await fixture.writeDiagnostics(testName, disposeError, 'disposal').catch(() => null);
+        if (artifact) console.error(`E2E disposal diagnostics: ${artifact}`);
+        throw disposeError;
+      }
     }
   }
 }
