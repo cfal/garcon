@@ -35,7 +35,7 @@ import {
   type TranscriptNoticeDetail,
 } from './transcript-notice-details.js';
 export { coerceTodoItems, type UserMessagePresentation };
-export { parseGarconScriptResultContent, type ScriptResultContent } from './tool-result-message.js';
+export { parseGarconScriptResultContent, type ScriptEffect, type ScriptResultContent } from './tool-result-message.js';
 export { CHAT_STOP_OUTCOMES, isAbortAcknowledged, isStopSatisfied, type ChatStopOutcome } from './chat-stop.js';
 export { ToolResultMessage };
 export type { AskUserQuestionPrompt, ChatImage } from './chat-message-coercion.js';

@@ -169,7 +169,7 @@ test('a live script approval stays in its chat feed and a revoked session grant 
 
     phase('denying only the current request');
     await denyRead(turnId);
-    const failedGroup = feed.getByRole('button', { name: 'Execute garcon-script', exact: true });
+    const failedGroup = feed.getByRole('button', { name: 'Execute garcon-script · Denied', exact: true });
     await expect(failedGroup).toBeVisible();
     await failedGroup.click();
     const outcome = page.locator('[data-garcon-script-result="error"]');
@@ -419,7 +419,7 @@ test('a real script approval stays visible and actionable when script tool calls
     await expect(feed.getByText(prompt, { exact: true })).toBeVisible();
     await expect(feed.locator('[data-garcon-script-tool]')).toHaveCount(0);
     await expect(feed.locator('[data-garcon-script-result]')).toHaveCount(0);
-    await expect(feed.getByRole('button', { name: 'Execute garcon-script', exact: true })).toHaveCount(0);
+    await expect(feed.getByRole('button', { name: 'Execute garcon-script' })).toHaveCount(0);
     const allowOnce = feed.getByRole('button', { name: 'Allow once', exact: true });
     await expect(allowOnce).toBeVisible();
     await expect(allowOnce).toBeEnabled();

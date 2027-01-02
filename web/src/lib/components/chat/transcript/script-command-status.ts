@@ -101,7 +101,12 @@ function scriptActivityPhaseLabel(phase: ScriptActivityPhase): string {
 }
 
 export function scriptResultStatusLabel(content: ScriptResultContent): string {
-	if (content.status === 'error') return m.script_tool_failed();
+	if (content.status === 'error') {
+		if (content.code === 'USER_DENIED' || content.code === 'PERMISSION_DENIED' || (!content.code && content.denialCause)) {
+			return m.script_tool_denied();
+		}
+		return m.script_tool_failed();
+	}
 	if (content.status === 'unknown') return m.script_tool_unknown();
 	if (content.returnKind === 'historical') return m.script_tool_completed();
 	if (content.returnKind === 'value') return m.script_tool_returned();

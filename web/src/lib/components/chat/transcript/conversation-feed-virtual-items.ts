@@ -19,6 +19,7 @@ export type TranscriptVirtualFeedItem = {
 	kind: 'transcript';
 	key: string;
 	item: ConversationFeedRenderItem;
+	singleToolHeader?: boolean;
 	spacingAfter: ConversationFeedSpacing;
 };
 
@@ -151,7 +152,7 @@ function groupToolRuns(
 			spacingAfter: expanded ? 'none' : run[run.length - 1].spacingAfter,
 		});
 		if (expanded) {
-			for (const item of run) grouped.push(item);
+			for (const item of run) grouped.push(run.length === 1 ? { ...item, singleToolHeader: true } : item);
 		}
 		run = [];
 	};

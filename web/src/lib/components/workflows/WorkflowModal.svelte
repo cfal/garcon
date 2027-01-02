@@ -21,6 +21,12 @@
 	const bridge = new SurfaceFrameBridge();
 	setSurfaceFrameBridge(() => bridge);
 	const workflows = getWorkflowWorkspace();
+	let viewingRuns = false;
+	function viewRuns(id: string) {
+		viewingRuns = true;
+		onviewruns(id);
+	}
+
 	let maximized = $state(false);
 	const draftId = $derived(workflows.editorDraftId);
 	const headingDraftId = $derived(workflows.ownerReady ? draftId : null);
@@ -34,6 +40,9 @@
 >
 	<Dialog.Content
 		transientKind="file-dialog"
+		onCloseAutoFocus={(event) => {
+			if (viewingRuns) event.preventDefault();
+		}}
 		layout={maximized ? 'sheet' : 'phone-sheet'}
 		class={maximized
 			? undefined
@@ -74,7 +83,7 @@
 						visible
 					/>{/key}
 			{:else}
-				<WorkflowLibrary visible {presentation} {onviewruns} />
+				<WorkflowLibrary visible {presentation} onviewruns={viewRuns} />
 			{/if}
 		</div>
 	</Dialog.Content>

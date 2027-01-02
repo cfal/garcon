@@ -1,14 +1,14 @@
 import { expect } from 'playwright/test';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { holdReply, openChat, start } from '../../acceptance/chat.js';
-import { reviewChapter } from '../../acceptance/clip.js';
+import { reviewChapter, reviewPause } from '../../acceptance/clip.js';
 import { journey } from '../../acceptance/journey.js';
 import { resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
 
 journey('scripts', async (fixture, show) => {
   const { page, integration } = fixture;
   const { client } = integration;
-  await setExecutorScriptRules(integration, { run_child_chats: 'allow', reply_parent: 'allow' });
+  await setExecutorScriptRules(integration, { run_child_chats: 'allow', reply_parent: 'allow', write_tickets: 'allow', snippets: 'allow' });
   const setup = 'The new sign-in page is ready.';
   using ready = holdReply(fixture, setup);
   const { chatId, turnId } = await start(fixture, setup);
@@ -63,5 +63,46 @@ return start_child_chat("${task}", title="${name}", preambles=["task:report"], s
     await expect(reply).toBeInViewport();
     await expect(rows.getByText(answer, { exact: true }).or(card).or(reply)).toContainText([answer, finding, acknowledgement]);
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+
+    const groups = page.locator('[data-chat-tool-group]');
+    await groups.first().describe('Inspect the script').click();
+    const started = rows.getByRole('listitem').filter({ hasText: 'Started chat' });
+    await expect(started).toHaveText('Started chat ' + name);
+    const link = started.getByRole('link', { name });
+    await expect(link).toHaveAttribute('href', new RegExp(childId + '$'));
+    await link.describe('Open the helper chat').click();
+    await expect(rows.getByText(task, { exact: true })).toBeInViewport();
+    await reviewPause(1500);
+    await page.locator(`[data-sidebar-virtual-row="${chatId}"] button`).first().describe('Return to the review').click();
+    await expect(card).toBeInViewport();
+
+    await reviewChapter(page, 'A script stops early', 'Check what was saved before the error.');
+    const followUp = 'File a ticket for the reset link and load the accessibility checklist.';
+    using follow = holdReply(fixture, followUp);
+    using failure = holdReply(fixture, text => text.startsWith('<garcon-script-result'));
+    await composer.fill(followUp);
+    await composer.press('Enter');
+    await follow.received;
+    const beforeFollow = client.markEvents();
+    follow.releaseText(`<garcon-script>
+tickets.create("Make the password reset link reachable by keyboard")
+return get_snippet("accessibility-checklist")
+</garcon-script>`);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: beforeFollow });
+    const result = resultFromModelInput((await failure.received).lastUserText);
+    expect(result).toMatchObject({ status: 'error', error: { code: 'SNIPPET_REFUSED' } });
+    const outcome = 'I filed the ticket, but couldn’t find the checklist.';
+    const afterFailure = client.markEvents();
+    failure.releaseText(outcome);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: afterFailure });
+    await client.waitForProcessing(chatId, false, { afterIndex: afterFailure });
+    await expect(rows.getByText(outcome, { exact: true })).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+    await groups.filter({ hasText: 'Script failed' }).describe('Inspect the failed script').click();
+    const failed = rows.locator('[data-garcon-script-result="error"]');
+    const errorMessage = 'No snippet is called "accessibility-checklist".';
+    await expect(failed.getByText(errorMessage, { exact: true })).toBeInViewport();
+    await expect(failed.getByText('Created ticket', { exact: false })).toBeInViewport();
+    await expect(failed.getByRole('link', { name: 'G-1' })).toBeInViewport();
   });
 });

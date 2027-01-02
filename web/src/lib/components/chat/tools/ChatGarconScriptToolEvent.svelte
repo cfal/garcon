@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ConversationDisclosureStatePort } from '../transcript/conversation-feed-item-state.svelte.js';
 	import {
 		parseGarconScriptResultContent,
 		type GarconScriptToolUseMessage,
@@ -15,31 +16,38 @@
 		type ScriptActivityState,
 	} from '../transcript/script-command-status.js';
 	import ChatToolCopyButton from './ChatToolCopyButton.svelte';
+	import type { ResolveChatReference } from '$lib/chat/transcript/chat-reference.js';
 
 	interface Props {
 		toolMessage: GarconScriptToolUseMessage;
 		label: string;
+		disclosureState?: ConversationDisclosureStatePort;
+		resolveChatReference?: ResolveChatReference;
 		anchorId?: string;
 		toolResult?: Record<string, unknown>;
 		updates?: readonly GarconScriptUpdateMessage[];
 		activityState: ScriptActivityState;
 		requestViewId?: string | null;
 		requestOrdinal?: number;
+		singleToolHeader?: boolean;
 		showStatus: boolean;
 	}
 
 	let {
 		toolMessage,
 		label,
+		disclosureState, resolveChatReference,
 		anchorId,
 		toolResult,
 		updates = [],
 		activityState,
 		requestViewId = null,
 		requestOrdinal,
+		singleToolHeader,
 		showStatus,
 	}: Props = $props();
 
+	let codeOpen = $derived(disclosureState?.open('tool-input', toolMessage.toolId, false) ?? false);
 	const code = $derived('unavailable' in toolMessage.source ? null : toolMessage.source.code);
 	const placeholderLabel = $derived.by(() => {
 		const source = toolMessage.source;
@@ -72,17 +80,30 @@
 				{/if}
 			</div>
 			{#if code !== null}
-				<code
-					class="typography-chat-code code-highlight block whitespace-pre-wrap break-all wrap-anywhere font-mono text-xs leading-[1.25] text-foreground"
-					><HighlightedCodeText text={code} language="python" /></code
-				>
+				{#snippet source()}
+					<code
+						class="typography-chat-code code-highlight block whitespace-pre-wrap break-all wrap-anywhere font-mono text-xs leading-[1.25] text-foreground"
+						><HighlightedCodeText text={code} language="python" /></code
+					>
+				{/snippet}
+				{#if code.length > 480 || code.split('\n', 10).length > 8}
+					<details open={codeOpen} ontoggle={(event) => {
+						codeOpen = event.currentTarget.open;
+						disclosureState?.setOpen('tool-input', toolMessage.toolId, codeOpen, false);
+					}}>
+						<summary class="cursor-pointer text-xs text-muted-foreground">{m.preambles_code()}</summary>
+						{#if codeOpen}{@render source()}{:else}<code>{code}</code>{/if}
+					</details>
+				{:else}
+					{@render source()}
+				{/if}
 			{:else}
 				<p class="wrap-anywhere text-xs text-muted-foreground">{placeholderLabel}</p>
 			{/if}
 			{#if result || pendingStatus || updates.length > 0}
 				<div class="mt-2 space-y-1.5 border-t border-border pt-2" data-garcon-script-outcome>
 					{#if result}
-						<GarconScriptResultSummary content={result} />
+						<GarconScriptResultSummary {disclosureState} {singleToolHeader} content={result} {resolveChatReference} />
 					{:else if pendingStatus}
 						<p
 							class="text-xs text-muted-foreground"
