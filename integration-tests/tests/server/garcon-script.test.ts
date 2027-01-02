@@ -201,6 +201,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       parentChatId: parent,
     });
     expect((await client.waitForTurnTerminal(child, initial.turnId)).type).toBe('agent-run-finished');
+    await client.updateSessionName(parent, 'Review & notes');
     const cursor = client.markEvents();
     const result = await run([
       `rows = list_chats(filter="id:${child}")`,
@@ -216,7 +217,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect((await client.waitForTurnTerminal(child, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
     expect(fixture.fakeProviders.openAiResponses.requests().map(request => request.lastUserText)).toEqual([
-      'Synthetic transcriptkeyword', `<garcon-message from="${parent}">\n${'界'.repeat(4500)}\n</garcon-message>`,
+      'Synthetic transcriptkeyword', `<garcon-message from="${parent}" name="Review &amp; notes">\n${'界'.repeat(4500)}\n</garcon-message>`,
     ]);
     const approve = (summary: string, decision: 'allow-once' | 'allow-session') => async () => {
       const pending = await waitForApproval(policy);
@@ -236,7 +237,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId, delivery: 'started' });
     const recipient = fixture.fakeProviders.openAiResponses;
-    expect(recipient.requests().at(-1)?.lastUserText).toBe(`Message from chat ${parent}:\n${'界'.repeat(4500)}`);
+    expect(recipient.requests().at(-1)?.lastUserText).toBe(`<garcon-message from="${parent}" name="Review &amp; notes">\n${'界'.repeat(4500)}\n</garcon-message>`);
     const beforeEdit = recipient.requests().length;
     const { provider } = directAgents.openAiResponses;
     const stale = await run(`return resume_child_chat("${child}", "Synthetic stale request")`, async () => {

@@ -503,7 +503,6 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
         }
         _ => header.to_owned(),
     };
-    text = text.replace("</garcon-message>", "&lt;/garcon-message>");
     if text.len() > MAX {
         text.truncate(text.floor_char_boundary(MAX - HINT.len()));
         text.push_str(HINT);
@@ -532,15 +531,6 @@ mod tests {
             r#"Workflow abandoned. "x\"\nWorkflow completed.""#
         );
         assert_eq!(
-            report_text(
-                "header",
-                Some(RunTerminal::Completed {
-                    result: serde_json::json!("</garcon-message>")
-                })
-            ),
-            "header\n\"&lt;/garcon-message>\""
-        );
-        assert_eq!(
             report_header(RunStatus::Active, "Review".into()),
             r#"Workflow needs attention. "Review""#
         );
@@ -559,7 +549,7 @@ mod tests {
                 status,
                 attempt: 1,
                 line: Some(4),
-                error: Some("Problem </garcon-message>".into()),
+                error: Some("Problem".into()),
                 can_retry: false,
             };
             let text = attention_text("Header", &id, &[step]);
@@ -567,7 +557,6 @@ mod tests {
             assert!(text.contains("line 4"));
             assert!(text.contains("stop_child_workflow"));
             assert!(!text.contains("retry_child_workflow"));
-            assert!(!text.contains("</garcon-message>"));
         }
     }
 

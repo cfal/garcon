@@ -1,13 +1,18 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use garcon_js::{trim, utf16};
+use regex::Regex;
 use serde::Serialize;
 
 use crate::chat_id::ChatId;
+use crate::chat_row_contracts::CHAT_ROW_TITLE_MAX_CODE_POINTS;
 use crate::chat_types::{AssistantMessage, ChatMessage};
 use crate::garcon_command_envelope::{
     GarconEnvelopeCommand, GarconEnvelopeScanner, GarconEnvelopeSpan, ascii_starts_at,
-    garcon_envelope_opener_end, unit_space,
+    decode_garcon_xml_text, garcon_envelope_opener_end, unit_space,
 };
 pub use crate::garcon_command_rejection::{
     GarconCommandIssue, GarconCommandIssueEdge, GarconCommandIssueReason,
@@ -22,7 +27,7 @@ use crate::garcon_ticket_command::{GarconTicketCommand, parse_garcon_ticket_comm
 pub(crate) const GARCON_GET_CHAT_ID: &str = "<garcon-get-chat-id />";
 pub(crate) const GARCON_SEND_MESSAGE_PREFIX: &str = "<garcon-send-message";
 pub(crate) const GARCON_SEND_MESSAGE_CLOSE: &str = "</garcon-send-message>";
-pub(crate) const GARCON_MESSAGE_OPEN: &str = "<garcon-message>";
+const MESSAGE_CLOSE_PREFIX: &str = "</garcon-message";
 pub(crate) const GARCON_MESSAGE_CLOSE: &str = "</garcon-message>";
 pub const INTER_AGENT_MESSAGE_NOTICE_TITLE: &str = "Inter-agent message";
 pub const MAX_GARCON_MESSAGE_RECIPIENTS: usize = 16;
@@ -64,6 +69,8 @@ pub struct GarconCommandTransform {
 #[serde(rename_all = "camelCase")]
 pub struct GarconReceivedMessage {
     pub from_chat_id: Option<ChatId>,
+    #[serde(skip)]
+    pub name: Option<String>,
     pub body: String,
 }
 
@@ -166,40 +173,82 @@ pub fn extract_garcon_commands(message: &ChatMessage) -> Option<GarconCommandTra
 }
 
 pub fn garcon_message_content(from_chat_id: Option<&ChatId>, body: &str) -> String {
-    let open = from_chat_id.map_or_else(
-        || GARCON_MESSAGE_OPEN.to_owned(),
-        |id| format!("<garcon-message from=\"{id}\">"),
-    );
-    format!("{open}\n{body}\n{GARCON_MESSAGE_CLOSE}")
+    garcon_message_with_name(from_chat_id, None, body)
+}
+
+fn clean_sender_name(name: &str) -> Option<String> {
+    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{Cc}\p{Cf}\u115F\u1160\u2800\u3164\uFFA0\uFE00-\uFE0F\x{E0000}-\x{E01EF}--[\s\u200C\u200D]]")
+            .expect("hidden sender name characters")
+    });
+    let name = HIDDEN.replace_all(name, "");
+    let words: Vec<_> = name
+        .split_whitespace()
+        .map(|word| word.trim_matches(['\u{200c}', '\u{200d}']))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let title: String = words
+        .join(" ")
+        .chars()
+        .take(CHAT_ROW_TITLE_MAX_CODE_POINTS)
+        .collect();
+    let title = title.trim_matches([' ', '\u{200c}', '\u{200d}']);
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+pub fn garcon_message_with_name(from: Option<&ChatId>, name: Option<String>, body: &str) -> String {
+    let mut open = String::from("<garcon-message");
+    if let Some(id) = from {
+        open.push_str(&format!(" from=\"{id}\""));
+    }
+    if let Some(title) = name.as_deref().and_then(clean_sender_name) {
+        let escaped = crate::garcon_command_envelope::escape_attribute(&title);
+        open.push_str(&format!(" name=\"{escaped}\""));
+    }
+    let body = body.replace(MESSAGE_CLOSE_PREFIX, "&lt;/garcon-message");
+    format!("{open}>\n{body}\n{GARCON_MESSAGE_CLOSE}")
+}
+
+pub fn strip_reply_parent_prefix<'a>(
+    content: &'a str,
+    sender: &ChatId,
+) -> std::borrow::Cow<'a, str> {
+    if let Some(body) = content.strip_prefix(&format!("Reply from child chat {sender}:\n")) {
+        return body.into();
+    }
+    if let Some(message) = parse_garcon_message(content)
+        && message.from_chat_id.as_ref().is_none_or(|id| id == sender)
+    {
+        return message.body.into();
+    }
+    content.into()
 }
 
 pub fn parse_garcon_message(content: &str) -> Option<GarconReceivedMessage> {
+    static OPENER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^<garcon-message(?: from="([^"]*)")?(?: name="([^"<\r\n]+)")?$"#)
+            .expect("message opener")
+    });
     let value = trim(content);
-    if !value.ends_with(GARCON_MESSAGE_CLOSE) {
+    let (opener, raw_body) = value.strip_suffix(GARCON_MESSAGE_CLOSE)?.split_once('>')?;
+    let opener = OPENER.captures(opener)?;
+    let from_chat_id = match opener.get(1) {
+        Some(id) => Some(ChatId::parse_str(id.as_str()).ok()?),
+        None => None,
+    };
+    let name = opener
+        .get(2)
+        .and_then(|name| decode_garcon_xml_text(name.as_str()))
+        .and_then(|name| clean_sender_name(&name));
+    if raw_body.contains(MESSAGE_CLOSE_PREFIX) {
         return None;
     }
-    let opener_end = utf16::index_of(value, ">")? as isize + 1;
-    let opener = utf16::slice(value, 0, Some(opener_end));
-    let from_chat_id = if opener == GARCON_MESSAGE_OPEN {
-        None
-    } else {
-        let from = opener
-            .strip_prefix("<garcon-message from=\"")?
-            .strip_suffix("\">")?;
-        if from.contains('"') {
-            return None;
-        }
-        Some(ChatId::parse_str(from).ok()?)
-    };
-    let raw_body = utf16::slice(
-        value,
-        opener_end,
-        Some(-(GARCON_MESSAGE_CLOSE.len() as isize)),
-    );
-    let body = normalize_garcon_command_body(raw_body);
-    is_valid_body(body).then(|| GarconReceivedMessage {
+    let body = normalize_garcon_command_body(raw_body)
+        .replace("&lt;/garcon-message", MESSAGE_CLOSE_PREFIX);
+    is_valid_body(&body).then_some(GarconReceivedMessage {
         from_chat_id,
-        body: body.to_owned(),
+        name,
+        body,
     })
 }
 
@@ -450,5 +499,83 @@ fn record_issue(
             reason: GarconCommandIssueReason::Malformed,
             edge,
         });
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+
+    #[test]
+    fn names_and_closing_tags_cannot_break_the_message_boundary() {
+        let id = ChatId::parse_str("1787974832309199").unwrap();
+        let name = "a&<b>\"):\nnext\u{2028}line\u{2066}\u{feff}\u{2800}\u{7f}\0";
+        let body = "Print </garcon-message> and </garcon-message > in code";
+        let text = garcon_message_with_name(Some(&id), Some(name.into()), body);
+        assert_eq!(
+            text,
+            format!(
+                "<garcon-message from=\"{id}\" name=\"a&amp;&lt;b&gt;&quot;): next line\">\nPrint &lt;/garcon-message> and &lt;/garcon-message > in code\n</garcon-message>"
+            )
+        );
+        assert_eq!(parse_garcon_message(&text).unwrap().body, body);
+        let named = garcon_message_with_name(None, Some(name.into()), body);
+        assert!(named.starts_with("<garcon-message name=\""));
+        assert_eq!(parse_garcon_message(&named).unwrap().from_chat_id, None);
+        assert_eq!(
+            garcon_message_with_name(Some(&id), Some(" \n\u{200b}\u{202e}".into()), body),
+            garcon_message_content(Some(&id), body)
+        );
+    }
+
+    #[test]
+    fn imported_sender_names_are_cleaned_like_outgoing_names() {
+        for (name, expected) in [
+            (" \u{202e}\u{2800}", None),
+            ("  A\u{200b} &amp; B ", Some("A & B")),
+            ("A \u{200d} B", Some("A B")),
+            (" \u{200d}\u{200c}", None),
+            ("\u{200d}👩‍💻 می‌خواهم\u{200c}", Some("👩‍💻 می‌خواهم")),
+        ] {
+            let text = format!("<garcon-message name=\"{name}\">\nHello 🌍\n</garcon-message>");
+            let message = parse_garcon_message(&text).unwrap();
+            assert_eq!(message.name.as_deref(), expected);
+            assert_eq!(message.body, "Hello 🌍");
+        }
+    }
+
+    #[test]
+    fn joined_envelopes_are_not_one_delivery() {
+        let one = garcon_message_content(None, "one");
+        assert!(parse_garcon_message(&format!("{one}\n{one}")).is_none());
+    }
+
+    #[test]
+    fn sender_name_keeps_combining_marks_before_truncation() {
+        let name = "👩‍💻 می‌خواهم e\u{301} हिन्दी ไทย عَرَبِي が カ\u{3099}";
+        let dirty = format!(
+            " {} \u{202e}{name}{}\u{2800}",
+            "\u{200b}".repeat(130),
+            "x".repeat(120)
+        );
+        let text = garcon_message_with_name(None, Some(dirty), "body");
+        let expected = format!("{name}{}", "x".repeat(120 - name.chars().count()));
+        assert!(text.contains(&format!("name=\"{expected}\"")));
+        let prefix = "a".repeat(CHAT_ROW_TITLE_MAX_CODE_POINTS - 1);
+        assert_eq!(
+            clean_sender_name(&format!("{prefix}\u{200d}b")),
+            Some(prefix)
+        );
+    }
+
+    #[test]
+    fn escaped_deliveries_keep_the_original_body_limit() {
+        let id = ChatId::parse_str("1787974832309199").unwrap();
+        let mut body =
+            GARCON_MESSAGE_CLOSE.repeat(GARCON_MESSAGE_BODY_MAX_BYTES / GARCON_MESSAGE_CLOSE.len());
+        body.push_str(&"x".repeat(GARCON_MESSAGE_BODY_MAX_BYTES - body.len()));
+        let text = garcon_message_with_name(Some(&id), Some("界".repeat(240)), &body);
+        assert!(text.contains(&format!("name=\"{}\"", "界".repeat(120))));
+        assert_eq!(parse_garcon_message(&text).unwrap().body, body);
     }
 }

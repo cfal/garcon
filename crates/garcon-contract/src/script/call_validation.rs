@@ -209,7 +209,7 @@ fn valid_start(start: &ScriptStartChat) -> bool {
 }
 
 fn valid_text(text: &str, max_bytes: usize) -> bool {
-    text.len() <= max_bytes && !text.trim().is_empty()
+    text.len() <= max_bytes && !garcon_js::trim(text).is_empty()
 }
 
 fn valid_page(limit: u32, offset: u64) -> bool {

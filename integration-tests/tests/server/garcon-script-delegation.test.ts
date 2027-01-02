@@ -259,7 +259,7 @@ test('Python refuses unsupported steering without queueing and replies work afte
     const child = acceptedTurn(await run('return start_child_chat(prompt="Synthetic assignment")'));
     const chatId = child.chat_id;
     expect((await client.waitForTurnTerminal(chatId, child.turn_id)).type).toBe('agent-run-finished');
-    const held = openAi.holdNext({ lastUserText: `Message from chat ${parent}:\n${'界'.repeat(4500)}` });
+    const held = openAi.holdNext({ lastUserText: `<garcon-message from="${parent}">\n${'界'.repeat(4500)}\n</garcon-message>` });
     const resumed = acceptedTurn(await run(`return resume_child_chat("${chatId}", prompt="界" * 4500, allow_steer=True)`));
     expect(resumed).toMatchObject({ chat_id: chatId, delivery: 'started' });
     await withTimeout(held.received, 15_000, () => 'Missing resumed child request');
@@ -348,7 +348,7 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
 
       const policy = () => client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${child.chat_id}`);
       const reportHold = openAi.holdNext({
-        matchesLastUserText: text => text.startsWith(`Reply from child chat ${child.chat_id}:`) && text.includes(reportBody),
+        matchesLastUserText: text => text.startsWith(`<garcon-message from="${child.chat_id}">`) && text.includes(reportBody),
       });
       const noticeHold = openAi.holdNext({
         matchesLastUserText: text => text.startsWith('<garcon-script-result>') && text.includes(watchId) && text.includes('"turns"'),
@@ -396,7 +396,7 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
 
       const parentDeliveries = openAi.requests()
         .map(request => request.lastUserText)
-        .filter(text => text.startsWith(`Reply from child chat ${child.chat_id}:`)
+        .filter(text => text.startsWith(`<garcon-message from="${child.chat_id}">`)
           || (text.startsWith('<garcon-script-result>') && text.includes(watchId) && text.includes('"turns"')));
       expect((await policy()).approval?.approvalId).toBe(card.approvalId);
       expect(parentDeliveries).toHaveLength(2);

@@ -1,4 +1,5 @@
 import { UserMessage } from '$shared/chat-types';
+import { userMessageBody } from '$shared/user-message-presentation';
 import type { TranscriptMessage } from '$shared/chat-view';
 
 export interface RecallPrompt {
@@ -11,7 +12,7 @@ export function recentRecallPrompts(entries: readonly TranscriptMessage[]): Reca
 	for (let index = entries.length - 1; index >= 0 && prompts.length < 100; index--) {
 		const entry = entries[index];
 		if (entry.message instanceof UserMessage && entry.message.content.trim()) {
-			prompts.push({ ordinal: entry.ordinal, content: entry.message.content });
+			prompts.push({ ordinal: entry.ordinal, content: userMessageBody(entry.message) });
 		}
 	}
 	return prompts;

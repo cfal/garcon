@@ -67,7 +67,7 @@ test('independent chats have no parent and their exact turns can be read, resume
       `stop_child_chat("${id}")`, `resume_child_chat("${id}", "Refused")`, `stop_chat("${caller}")`,
     ]) expect(await run(`return ${call}`)).toMatchObject({ status: 'error', effects: [] });
 
-    const held = openAi.holdNext({ lastUserText: `Message from chat ${caller}:\nContinue review` });
+    const held = openAi.holdNext({ lastUserText: `<garcon-message from="${caller}">\nContinue review\n</garcon-message>` });
     const next = accepted(await run(`return resume_chat("${id}", "Continue review", message_title="Follow-up", color="abcdef", collapsible=True)`));
     expect(next).toMatchObject({ delivery: 'started' });
     await withTimeout(held.received, 15_000, () => 'Missing resumed review');
@@ -300,7 +300,7 @@ test('resume asks once outside Default and allows direct API handoffs in Default
     });
     const changed = accepted(await run(`return resume_chat("${first.chat_id}", "Change model", model="${model}")`));
     await fixture.client.waitForTurnTerminal(changed.chat_id, changed.turn_id);
-    expect(fixture.fakeProviders.openAi.requests().find(request => request.lastUserText.endsWith('Change model'))?.body.model).toBe(model);
+    expect(fixture.fakeProviders.openAi.requests().find(request => request.lastUserText.includes('\nChange model\n'))?.body.model).toBe(model);
     const { agentId, provider } = fixture.directAgents.openAiResponses;
     const options = scriptKeywords({ agent_id: agentId, provider_id: provider.providerId, endpoint_id: provider.endpointId, model: provider.model });
     const source = `return resume_chat("${first.chat_id}", "After handoff", ${options})`;
@@ -525,7 +525,7 @@ test('an approval for work with more permissions cannot survive a mode change', 
         await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
       });
       expect(result).toMatchObject({ status: 'error', effects: [] });
-      expect(openAi.requests().some(request => request.lastUserText.endsWith('Stale work'))).toBe(false);
+      expect(openAi.requests().some(request => request.lastUserText.includes('\nStale work\n'))).toBe(false);
     }
   });
 }, 90_000);

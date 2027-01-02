@@ -9,7 +9,7 @@ use garcon_contract::{
 use super::TranscriptLedgerService;
 use crate::{
     contracts::{LedgerNoticeDetail, LedgerRowData},
-    projection::message_for_conversation_row,
+    projection::message_for_carryover_row,
     sqlite_operations::LedgerResult,
     store::TranscriptReadSignal,
 };
@@ -44,7 +44,7 @@ impl TranscriptLedgerService {
                             title: None,
                         }));
                     } else if !excluded_ordinals.contains(&row.ordinal)
-                        && let Some(message) = message_for_conversation_row(&row)
+                        && let Some(message) = message_for_carryover_row(chat_id, &row)
                     {
                         messages.push(message);
                     }

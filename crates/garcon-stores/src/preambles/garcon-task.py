@@ -35,6 +35,7 @@ return turn
 
 Start and resume return admission receipts, not completion. Register watch_child_turns in the same block when you need the results. A watch stays silent while a helper waits for a permission or an answer. Unless every child runs without questions, sleep with your own shell tool, then call chat_status for the running children: first after about 30 seconds, then after 2, 5 and 10 minutes, and then every 10 minutes. Without a shell tool, end the turn and wait for the notice.
 
+Garcon wraps a resumed prompt in <garcon-message> with the sender’s chat ID and saved title when set.
 resume_child_chat targets only a direct child and uses its saved settings. It never queues behind busy work: BUSY means nothing was queued. allow_steer=True is only for deliberately steering the active turn. It cannot be combined with new settings. A permission_mode on resume applies to one turn unless you switch agents, which saves it.
 
 ~~~python

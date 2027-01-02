@@ -1,4 +1,5 @@
 import { AssistantMessage, AssistantProgressMessage, UserMessage, type ChatMessage } from '$shared/chat-types';
+import { userMessageBody } from '$shared/user-message-presentation';
 
 export interface ChatMessageBatchActivityPort {
 	patchPreview(chatId: string, content: string, timestamp?: string): void;
@@ -18,8 +19,9 @@ export function selectPreviewFromBatch(
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
 		if (message instanceof AssistantMessage || message instanceof AssistantProgressMessage || message instanceof UserMessage || message.type === 'command-output') {
+			const content = message instanceof UserMessage ? userMessageBody(message) : message.content;
 			return {
-				content: extractPreviewFirstLine(String(message.content || '')).slice(0, 200),
+				content: extractPreviewFirstLine(content).slice(0, 200),
 				timestamp: message.timestamp,
 			};
 		}

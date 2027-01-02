@@ -4,6 +4,7 @@ import {
 } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, UserMessage, type ChatMessage } from '$shared/chat-types';
+import { parseChatId } from '$shared/chat-id';
 import type { TranscriptMessage } from '$shared/chat-view';
 import {
 	UserMessageNavigatorController,
@@ -403,4 +404,13 @@ describe('UserMessageNavigatorController', () => {
 		expect(controller.open).toBe(false);
 		expect(controller.openedTranscriptViewId).toBeNull();
 	});
+});
+
+it('shows only the body of trusted replies and leaves pasted envelopes intact', () => {
+	const replyFrom = parseChatId('1787974832309199');
+	const text = '<garcon-message name="Private">\nHello\n</garcon-message>';
+	const reply = new UserMessage(TS, text, undefined, undefined, { origin: 'cli', replyFrom });
+	const { controller } = setup([entry(1, reply), entry(2, user(text))]);
+	controller.openForActiveChat();
+	expect(controller.items.map(item => item.content).sort()).toEqual([text, 'Hello']);
 });

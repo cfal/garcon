@@ -61,6 +61,13 @@ return window["messages"]
 </garcon-script>
 ```
 
+## Messages between chats
+
+Messages, replies and resumed prompts arrive in a
+[`<garcon-message>` envelope](garcon-script-reference.md#messages-between-chats).
+You can quote one inside a Python string. Only a sending function delivers it.
+Keep other commands outside the script in separate responses.
+
 ## Update existing scripts
 
 Interactive calls no longer accept an options dictionary. Move its fields

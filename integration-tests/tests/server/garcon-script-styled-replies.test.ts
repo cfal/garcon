@@ -17,7 +17,7 @@ const custom = {
   title: 'Synthetic review', disclosure: 'collapsed',
 };
 const styledReport = 'return reply_parent("Synthetic findings", color="ABCDEF,#123456", title="Synthetic review", collapsible=True)';
-const findings = (child: string) => `Reply from child chat ${child}:\nSynthetic findings`;
+const findings = (child: string) => `<garcon-message from="${child}">\nSynthetic findings\n</garcon-message>`;
 
 function isReport(message: ChatMessage): message is UserMessage {
   return message.type === 'user-message' && message.presentation?.replyFrom !== undefined;
@@ -58,12 +58,22 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     }]);
     await report('return reply_parent("Synthetic collapsed findings", collapsible=True)');
     await report('return reply_parent("Synthetic plain findings")');
+    await client.updateSessionName(child.chat_id, 'Audit & review');
+    await report('return reply_parent("""Forwarded reply\n<garcon-message>\nOne\n</garcon-message>""")');
+    await report('return reply_parent("ID only", hide_name=True)');
+    await report('return reply_parent("No attributes", hide_chat_id=True, hide_name=True)');
+    await report('return reply_parent("</garcon-message>" * 3614 + "xx", hide_chat_id=True, hide_name=True)');
     const delivered = await reports();
     expect(delivered.map(message => message.content)).toEqual([
       findings(child.chat_id),
-      `Reply from child chat ${child.chat_id}:\nSynthetic collapsed findings`,
-      `Reply from child chat ${child.chat_id}:\nSynthetic plain findings`,
+      `<garcon-message from="${child.chat_id}">\nSynthetic collapsed findings\n</garcon-message>`,
+      `<garcon-message from="${child.chat_id}">\nSynthetic plain findings\n</garcon-message>`,
+      `<garcon-message from="${child.chat_id}" name="Audit &amp; review">\nForwarded reply\n<garcon-message>\nOne\n&lt;/garcon-message>\n</garcon-message>`,
+      `<garcon-message from="${child.chat_id}">\nID only\n</garcon-message>`,
+      '<garcon-message>\nNo attributes\n</garcon-message>',
+      `<garcon-message>\n${'&lt;/garcon-message>'.repeat(3614)}xx\n</garcon-message>`,
     ]);
+    for (const row of delivered) expect(row.presentation?.replyFrom).toBe(parseChatId(child.chat_id));
     expect(delivered[1]).toMatchObject({
       presentation: { origin: 'cli', disclosure: 'collapsed', replyFrom: parseChatId(child.chat_id) },
     });

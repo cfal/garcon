@@ -183,17 +183,8 @@ impl ScriptMessageStyle {
     pub fn presentation(
         &self,
     ) -> Option<crate::user_message_presentation::UserMessagePresentation> {
-        use crate::user_message_presentation::UserMessagePresentation;
-        let style = self.parse()?;
-        if self.r#type.is_none() && self.color.is_none() && self.message_title.is_none() {
-            return style
-                .collapsed
-                .then_some(UserMessagePresentation::Collapsed);
-        }
-        Some(UserMessagePresentation::Styled {
-            presentation: style.presentation,
-            title: style.title,
-            collapsed: style.collapsed,
-        })
+        self.parse()?.user_message(
+            self.r#type.is_some() || self.color.is_some() || self.message_title.is_some(),
+        )
     }
 }

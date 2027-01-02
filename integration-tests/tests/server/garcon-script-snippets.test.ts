@@ -15,12 +15,12 @@ async function tryInChild(fixture: IntegrationFixture, parent: string,
   const { chat_id, turn_id } = started.value as { chat_id: string; turn_id: string };
   const request = await withTimeout(child.received, 15_000, () => 'Missing child request');
   expect(request.lastUserText).toContain('review_label(topic)');
-  const prefix = `Reply from child chat ${chat_id}:\n`;
+  const prefix = `<garcon-message from="${chat_id}">\n`;
   const reply = openAi.holdNext({ matchesLastUserText: text => text.startsWith(prefix) });
   expect(child.releaseText('<garcon-script>\nreply_parent(review_label("login"))\n</garcon-script>')).toBeTrue();
   expect((await client.waitForTurnTerminal(chat_id, turn_id)).type).toBe('agent-run-finished');
   const message = await withTimeout(reply.received, 15_000, () => 'Missing child reply');
-  expect(message.lastUserText).toBe(prefix + expected);
+  expect(message.lastUserText).toBe(prefix + expected + '\n</garcon-message>');
   const afterIndex = client.markEvents();
   expect(reply.releaseText('Checked the heading.')).toBeTrue();
   await client.waitForTurnTerminal(parent, undefined, { afterIndex });

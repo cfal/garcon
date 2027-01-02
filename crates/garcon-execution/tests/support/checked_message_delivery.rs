@@ -268,6 +268,7 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
                 .reserve_direct_turn(&recipients[0], &identity("first"))
                 .unwrap();
             let messages = InterAgentMessageController::new(InterAgentMessageControllerOptions {
+                chat_name: Rc::new(|_| None),
                 chat_exists: Rc::new(|_| true),
                 adoption: views.clone(),
                 execution: Rc::new(AgentCommandQueue(execution.clone())),

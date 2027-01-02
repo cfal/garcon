@@ -158,6 +158,10 @@ impl AgentCommandRuntime {
         });
         self.commands.initialize(AgentCommandCompositionOptions {
             registry: chats.clone(),
+            chat_name: Rc::new({
+                let settings = options.settings.clone();
+                move |id| settings.chat_name(id)
+            }),
             adoption: execution.runtime.adoption.clone(),
             control: queue.clone(),
             message_execution: queue.clone(),

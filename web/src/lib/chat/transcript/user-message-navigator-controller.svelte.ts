@@ -1,3 +1,4 @@
+import { userMessageBody } from '$shared/user-message-presentation';
 import { UserMessage } from '$shared/chat-types';
 import type { UserMessagePresentation } from '$shared/chat-types';
 import type { ChatDisplayRow, ChatLoadStatus } from './active-transcript-state.svelte.js';
@@ -77,7 +78,7 @@ export class UserMessageNavigatorController implements UserMessageNavigatorDialo
 					{
 						id: row.id,
 						ordinal: row.ordinal,
-						content: row.message.content,
+						content: userMessageBody(row.message),
 						timestamp: row.message.timestamp,
 						attachmentCount: row.message.images?.length ?? 0,
 						...(row.message.presentation === undefined

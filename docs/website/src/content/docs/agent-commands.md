@@ -13,6 +13,8 @@ Ask the assistant to emit one complete `<garcon-script>` block on its own lines 
 
 Use `chat_id()` to get the current identity. For an existing recipient, use `send_message(recipients, body)`. Verify the destination before disclosing project context. A child can use `reply_parent(body)` to reach its parent.
 
+The receiving agent reads each message, reply or resumed prompt in a separate `<garcon-message>` envelope. It includes the sender’s ID and saved chat title when available. On replies, `hide_chat_id=True` and `hide_name=True` omit those details independently from the agent’s input. People still see who sent the reply.
+
 ## Delegated work
 
 Ask for a bounded review with an explicit scope and expected result. With permission, an assistant can request a fresh child like this.

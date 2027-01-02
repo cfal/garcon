@@ -1084,6 +1084,57 @@ async fn script_steer_admits_the_report_with_its_presentation() {
 }
 
 #[tokio::test]
+async fn script_steers_two_envelopes_into_the_same_turn_with_trusted_senders() {
+    use garcon_chats::agent_resume_controller::AgentResumeRequest;
+    use garcon_contract::{
+        garcon_commands::garcon_message_with_name,
+        user_message_presentation::UserMessagePresentation,
+    };
+    use garcon_ledger::contracts::transcript_view_id;
+
+    let f = ScriptDelivery::new();
+    let view = transcript_view_id("01010101-0101-4101-8101-010101010101").unwrap();
+    for (id, body) in [
+        ("1700000000000002", "Print </garcon-message>"),
+        ("1700000000000003", "Second"),
+    ] {
+        let sender = ChatId::parse_str(id).unwrap();
+        let content = garcon_message_with_name(Some(&sender), Some("Review".into()), body);
+        let turn = f
+            .coordinator
+            .steer_script_message_locked(
+                AgentResumeRequest {
+                    source_chat_id: id,
+                    source_view_id: &view,
+                    chat_id: &f.chat,
+                    command: &content,
+                    user_message_presentation: Some(UserMessagePresentation::from_chat(
+                        sender, None,
+                    )),
+                    client_request_id: id.into(),
+                    client_message_id: id.into(),
+                },
+                "target-view",
+                1000.0,
+                ScriptControlCheck::new(|| true),
+                Box::new(|_| {}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(turn, "active-turn");
+        let events = f.events();
+        assert!(events.contains(&format!("admit {content}")));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.starts_with("admitted style ReplyFrom") && event.contains(id))
+        );
+        assert!(events.contains(&format!("steer {content}")));
+    }
+    assert!(f.control().await.control_entries.is_empty());
+}
+
+#[tokio::test]
 async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatch() {
     use crate::control_state::ScriptControlCheck;
     let log = Rc::new(DispatchLog::default());
