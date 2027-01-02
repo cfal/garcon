@@ -157,7 +157,7 @@ fn private_helper_resists_shadowing_and_reports_refusals_at_its_call_site() {
     record(
         &mut script,
         json!({"kind":"start_child_chat","prompt":"Assess"}),
-        json!({"kind":"start_child_chat","chat_id":CHILD,"turn_id":"a"}),
+        json!({"kind":"start_child_chat","chat_id":CHILD}),
     );
     script.change(|request| {
         request.answers[0].outcome = ScriptOutcome::Refused {
@@ -179,14 +179,12 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
     record(
         &mut script,
         json!({"kind":"reply_parent","body":"ready","hide_chat_id":true}),
-        json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
+        json!({"kind":"reply_parent","delivery":"steered"}),
     );
     assert_eq!(
         script.reply,
         ScriptStepReply::Done {
-            result: ScriptReturn::Value(
-                serde_json::from_value(json!({"turn_id":"a","delivery":"steered"})).unwrap()
-            ),
+            result: ScriptReturn::Null,
             chat_data: None
         }
     );
@@ -204,7 +202,7 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
         &script,
         ScriptErrorCode::InvalidArgument,
         TEAM,
-        manager_line("return reply_parent(body,"),
+        manager_line("reply_parent(body,"),
     );
 }
 
@@ -215,7 +213,7 @@ fn replayed_library_calls_do_not_own_later_failures() {
     record(
         &mut script,
         json!({"kind":"reply_parent","body":"ready","hide_chat_id":true}),
-        json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
+        json!({"kind":"reply_parent","delivery":"steered"}),
     );
     let invalid = ["str({})", "'bad' % 1", "reply_parent((1, 2))"];
     for expr in invalid {
@@ -260,12 +258,12 @@ fn inline_reporter_replays_from_the_documented_declaration() {
     record(
         &mut script,
         json!({"kind":"reply_parent","body":"ready"}),
-        json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
+        json!({"kind":"reply_parent","delivery":"steered"}),
     );
     assert!(matches!(
         script.reply,
         ScriptStepReply::Done {
-            result: ScriptReturn::Value(_),
+            result: ScriptReturn::Null,
             chat_data: None
         }
     ));
@@ -295,7 +293,7 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
         let mut i = 0;
         while source.len() + 512 < MAX_LIBRARY_BYTES - 128 {
             source.push_str(&format!(
-                "\ndef consult{i}(role, request, specs, protocol):\n    saved = chat_data.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    chat_data['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_child_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    watch_child_turns(turns, ref=ref)\n    return turns\n"
+                "\ndef consult{i}(role, request, specs, protocol):\n    saved = chat_data.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    chat_data['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_child_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    return turns\n"
             ));
             i += 1;
         }

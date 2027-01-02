@@ -345,6 +345,7 @@ async fn read_refuses_stale_view_and_denies_out_of_scope_before_touching_history
                 before: 1,
                 after: 1,
                 limit: None,
+                include_errors: false,
                 included_categories: vec![],
                 transcript_view_id: Some("first-view".into()),
             };
@@ -406,6 +407,7 @@ async fn scoped_window_stops_at_the_first_page_after_an_owner_round_trip() {
                 before: 1,
                 after: 1,
                 limit: None,
+                include_errors: false,
                 included_categories: vec![],
                 transcript_view_id: None,
             };

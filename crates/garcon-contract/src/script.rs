@@ -16,7 +16,6 @@ mod rows;
 mod schedules;
 mod value;
 mod workflow;
-pub(crate) use delegation::MAX_TURNS;
 pub use delegation::*;
 pub use discovery::*;
 pub use exports::*;
@@ -510,10 +509,6 @@ pub enum ScriptCall {
     ResumeChat(ScriptResumeChat),
     ResumeChildChat(ScriptResumeChat),
     ReplyParent(ScriptReplyParent),
-    WatchChildTurns(ScriptWatchTurns),
-    GetChildTurn(ScriptGetTurn),
-    WatchTurns(ScriptWatchTurns),
-    GetTurn(ScriptGetTurn),
     ArchiveChildChat(ScriptChildTarget),
     StopChat(ScriptChildTarget),
     StopChildChat(ScriptChildTarget),
@@ -736,15 +731,11 @@ pub enum ScriptCallResult {
     ChatId {
         chat_id: String,
     },
-    StartChat(ScriptChatTurn),
-    StartChildChat(ScriptChatTurn),
-    ResumeChat(ScriptChatTurn),
-    ResumeChildChat(ScriptChatTurn),
+    StartChat(ScriptChatReceipt),
+    StartChildChat(ScriptChatReceipt),
+    ResumeChat(ScriptChatReceipt),
+    ResumeChildChat(ScriptChatReceipt),
     ReplyParent(ScriptReplyParentResult),
-    WatchChildTurns(ScriptWatchTurnsResult),
-    GetChildTurn(ScriptGetTurnResult),
-    WatchTurns(ScriptWatchTurnsResult),
-    GetTurn(ScriptGetTurnResult),
     ArchiveChildChat(ScriptChatReceipt),
     StopChat(ScriptChatReceipt),
     StopChildChat(ScriptChatReceipt),

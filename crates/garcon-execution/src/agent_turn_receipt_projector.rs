@@ -6,7 +6,6 @@ use garcon_contract::{
         InterruptedAgentTurnReceipt, PendingAgentTurnReceipt,
     },
     error_codes::{ErrorCode, is_error_code},
-    script::{ScriptGetTurn, ScriptGetTurnResult},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -126,44 +125,4 @@ pub fn project_agent_turn_receipt(record: &CommandLedgerRecord) -> AgentTurnRece
         }
     };
     AgentTurnReceiptProjection::Found { receipt }
-}
-
-pub(crate) fn script_turn_page(
-    input: &ScriptGetTurn,
-    record: Option<&CommandLedgerRecord>,
-) -> Option<ScriptGetTurnResult> {
-    let (status, text, incomplete) = match record
-        .filter(|record| record.retained_private_terminal() != Some(&true))
-        .map(outcome)
-    {
-        Some(Outcome::Completed(_, Ok(text))) => ("completed", Some(text), false),
-        Some(Outcome::Completed(_, Err(_))) => ("completed", None, true),
-        Some(Outcome::Failed(_, error)) => ("failed", Some(error), false),
-        Some(Outcome::Interrupted(..)) => ("interrupted", None, false),
-        Some(Outcome::Pending) => ("running", None, false),
-        Some(Outcome::Expired) | None => ("unknown", None, true),
-    };
-    let mut next_offset = None;
-    let text = if let Some(text) = text {
-        let offset = input.offset.unwrap_or_default();
-        let rest = text.get(offset as usize..)?;
-        let end = rest.floor_char_boundary(input.page_bytes());
-        if end < rest.len() {
-            if end == 0 {
-                return None;
-            }
-            next_offset = Some(offset.checked_add(u32::try_from(end).ok()?)?);
-        }
-        Some(rest[..end].to_owned())
-    } else {
-        None
-    };
-    Some(ScriptGetTurnResult {
-        chat_id: input.chat_id.clone(),
-        turn_id: input.turn_id.clone(),
-        status: status.into(),
-        text,
-        next_offset,
-        incomplete,
-    })
 }

@@ -11,7 +11,7 @@ import type { ChatScriptPermissionsInvalidatedMessage } from '../../../contract/
 import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
-  completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, setExecutorScriptRules,
+  acceptedEffectTurnId, completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, setExecutorScriptRules,
   waitForApproval, workspacePolicyRequest,
 } from '../../support/garcon-script.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
@@ -79,10 +79,10 @@ const invalidated = (chatId: string) => (event: ServerWsMessage): event is ChatS
 
 function acceptedTurn(result: Record<string, unknown>) {
   expect(result.status).toBe('ok');
-  const turn = result.value as { chat_id: string; turn_id: string };
-  expect(typeof turn.chat_id).toBe('string');
-  expect(typeof turn.turn_id).toBe('string');
-  return turn;
+  const receipt = result.value as { chat_id: string };
+  expect(typeof receipt.chat_id).toBe('string');
+  expect(receipt).not.toHaveProperty('turn_id');
+  return { ...receipt, turnId: acceptedEffectTurnId(result) };
 }
 
 test('executor defaults are copied once and stale saves cannot replace live rules', async () => {
@@ -467,111 +467,48 @@ test('setting a chat Script choice to Off retires its approval and stops the wai
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
 }, 120_000);
 
-test('changing a chat Script choice or the executor Script rules drops a pending watch follow-up', async () => {
-  await withIntegrationFixture('chat-script-watch-stop', async fixture => {
-    const { client, fakeProviders: { openAi } } = fixture;
-    const originalExecutorRules = await executorScriptRules(client);
-    const isWatchAggregate = (text: string) => text.startsWith('<garcon-script-result>') && text.includes('"turns":');
+test('changing executor Script rules drops a pending legacy child reply', async () => {
+  await withIntegrationFixture('chat-script-legacy-reply-stop', async fixture => {
+    const { client, directAgents, fakeProviders: { openAi } } = fixture;
+    const originalRules = await executorScriptRules(client);
+    const parent = fixture.newChatId();
+    const childPrompt = 'Synthetic legacy reply child';
+    const childRequest = openAi.holdNext({ lastUserText: childPrompt });
+    const content = 'Synthetic legacy parent request';
+    const parentRequest = openAi.holdNext({ lastUserText: content });
+    const turn = await client.startDirectChat({
+      chatId: parent, content, projectPath: fixture.executionDirs.project, agent: directAgents.openAi,
+    });
+    await withTimeout(parentRequest.received, 15_000, () => 'Missing legacy parent request');
+    expect(parentRequest.releaseText(
+      `<garcon-start-agent ref="legacy-reply">${childPrompt}</garcon-start-agent>`,
+    )).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, turn.turnId)).type).toBe('agent-run-finished');
+    await withTimeout(childRequest.received, 15_000, () => 'Missing legacy child request');
 
-    async function startWatched(label: string) {
-      const parent = fixture.newChatId();
-      const run = directScriptRunner(fixture, parent, label);
-      const childPrompt = `Synthetic child task for ${label}`;
-      const held = openAi.holdNext({ lastUserText: childPrompt });
-      const child = acceptedTurn(await run(`return start_child_chat(prompt=${JSON.stringify(childPrompt)})`));
-      await withTimeout(held.received, 15_000, () => `Missing child model request for ${label}`);
-      const turnRefs = JSON.stringify([{ chat_id: child.chat_id, turn_id: child.turn_id }]);
-      const watchRun = await run(`return watch_child_turns(turns=${turnRefs})`);
-      expect(watchRun.status).toBe('ok');
-      const watchId = (watchRun.value as { watch_id: string }).watch_id;
-      const requestOrdinal = watchRun.requestOrdinal;
-      if (typeof watchId !== 'string' || typeof requestOrdinal !== 'number') {
-        throw new Error('Missing watch receipt identity');
-      }
-      async function deliveries() {
-        const modelInputs = openAi.requests()
-          .map((request) => request.lastUserText)
-          .filter((text) => isWatchAggregate(text) && text.includes(watchId));
-        const messages = (await client.getMessages(parent)).messages.map(({ message }) => message);
-        const updates = messages.flatMap((message) =>
-          message.type === 'garcon-script-update' && message.updateId === 'watch:0'
-            && message.requestOrdinal === requestOrdinal ? [message] : []);
-        const inputs = messages.flatMap((message) =>
-          message.type === 'user-message' && message.content.includes(watchId) ? [message.content] : []);
-        return { modelInputs, updates, inputs };
-      }
-      async function expectDropped() {
-        expect(await deliveries()).toEqual({ modelInputs: [], updates: [], inputs: [] });
-        expect((await client.getExecutionControl(parent)).queue.entries).toEqual([]);
-        expect((await client.getChatSnapshot(parent)).processingPhase).toBe(null);
-        expect((await readPolicy(client, parent)).chatScriptPermissions).toBe('executor');
-      }
-      return { parent, child, held, watchId, deliveries, expectDropped };
-    }
-
-    async function settleDropped(watched: Awaited<ReturnType<typeof startWatched>>, answer: string, logCursor: number) {
-      expect(watched.held.releaseText(answer)).toBe(true);
-      expect((await client.waitForTurnTerminal(watched.child.chat_id, watched.child.turn_id)).type)
-        .toBe('agent-run-finished');
-      await waitForStableState(
-        'the suppressed watch follow-up log line',
-        async () => fixture.garcon.logs.slice(logCursor).filter(
-          line => line.includes('follow_up_suppressed') && line.includes('reason=Stale'),
-        ),
-        lines => lines.length > 0,
-        { timeoutMs: 15_000, intervalMs: 25 },
-      );
-      await waitForChatAndScriptIdle(client, watched.parent);
-      await watched.expectDropped();
-    }
-
-    const stopped = await startWatched('interrupted watch');
     const logCursor = fixture.garcon.logs.length;
-    const off = await saveChatChoice(fixture, stopped.parent, 'off');
-    const back = await saveChatChoice(fixture, stopped.parent, 'executor');
-    expect(back.policyRevision).not.toBe(off.policyRevision);
-    await settleDropped(stopped, 'Synthetic interrupted child answer', logCursor);
-
-    const control = await startWatched('undisturbed watch');
-    const notice = openAi.holdNext({
-      matchesLastUserText: text => isWatchAggregate(text) && text.includes(control.watchId),
-    });
-    expect(control.held.releaseText('Synthetic control child answer')).toBe(true);
-    expect((await client.waitForTurnTerminal(control.child.chat_id, control.child.turn_id)).type)
-      .toBe('agent-run-finished');
-    const received = await withTimeout(notice.received, 15_000,
-      () => 'Missing watch follow-up for undisturbed control');
-    expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-      status: 'ok',
-      value: {
-        watch_id: control.watchId,
-        turns: [{
-          chat_id: control.child.chat_id,
-          turn_id: control.child.turn_id,
-          status: 'completed',
-          text: 'Synthetic control child answer',
-        }],
-      },
-    });
-    const cursor = client.markEvents();
-    expect(notice.releaseText('Synthetic watch notice received')).toBe(true);
-    expect((await client.waitForTurnTerminal(control.parent, undefined, { afterIndex: cursor })).type)
-      .toBe('agent-run-finished');
-    await waitForChatAndScriptIdle(client, control.parent);
-    const controlDeliveries = await control.deliveries();
-    expect(controlDeliveries.modelInputs).toHaveLength(1);
-    expect(controlDeliveries.updates).toHaveLength(1);
-    expect(controlDeliveries.updates[0]).toMatchObject({ kind: 'watch', status: 'ok', count: 1 });
-    expect((await client.getChatSnapshot(control.parent)).processingPhase).toBe(null);
-    await stopped.expectDropped();
-
-    const executorStopped = await startWatched('watch after executor rules changed');
-    const executorCursor = fixture.garcon.logs.length;
     await setExecutorScriptRules(fixture, 'standard');
-    await setExecutorScriptRules(fixture, originalExecutorRules);
-    await settleDropped(executorStopped, 'Synthetic child answer after executor rules changed', executorCursor);
+    await setExecutorScriptRules(fixture, originalRules);
+    expect(childRequest.releaseText('Synthetic legacy answer')).toBe(true);
+    const child = (await client.listChats()).sessions.find(chat => chat.parentChatId === parent);
+    if (!child) throw new Error('Missing legacy child');
+    await client.waitForTurnTerminal(child.id, undefined);
+    await waitForStableState(
+      'the suppressed legacy reply log line',
+      async () => fixture.garcon.logs.slice(logCursor).filter(
+        line => line.includes('follow_up_suppressed') && line.includes('reason=Stale'),
+      ),
+      lines => lines.length > 0,
+      { timeoutMs: 15_000, intervalMs: 25 },
+    );
+    await waitForChatAndScriptIdle(client, parent);
+    expect(openAi.requests().some(request => request.lastUserText.includes('<garcon-')
+      && request.lastUserText.includes('Synthetic legacy answer'))).toBe(false);
+    expect((await client.getExecutionControl(parent)).queue.entries).toEqual([]);
+    expect((await client.getChatSnapshot(parent)).processingPhase).toBe(null);
+    expect((await readPolicy(client, parent)).chatScriptPermissions).toBe('executor');
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
-}, 120_000);
+}, 90_000);
 
 test('a new chat observes its Script choice on the first turn', async () => {
   await withIntegrationFixture('chat-script-first-turn', async fixture => {
@@ -634,7 +571,7 @@ test('a chat Script choice cannot widen an immutable launch restriction or the e
     ));
     await withTimeout(held.received, 15_000, () => 'The capped child prompt never reached the model.');
     const denied = { status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } };
-    expect(await completeScript(fixture, child.chat_id, child.turn_id, held, 'return list_chats()')).toMatchObject(denied);
+    expect(await completeScript(fixture, child.chat_id, child.turnId, held, 'return list_chats()')).toMatchObject(denied);
     const ceiling = effectivePolicy({});
     const inherited = await readPolicy(client, child.chat_id);
     expect(inherited).toMatchObject({ chatScriptPermissions: 'executor', ceiling, effective: ceiling });

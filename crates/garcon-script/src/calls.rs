@@ -34,7 +34,7 @@ pub(crate) fn parse_call(
         return None;
     }
     let call = match function {
-        Function::GetPreambleData => return None,
+        Function::GetPreambleData | Function::StoredWatch => return None,
         Function::SetPreambleData => ScriptCall::SetPreambleData {
             id: owner?.into(),
             key: fields.get("key")?.as_str()?.into(),
@@ -47,27 +47,6 @@ pub(crate) fn parse_call(
         Function::ChatId => ScriptCall::ChatId,
         Function::ReplyParent => ScriptCall::ReplyParent(options(fields)?),
         Function::ArchiveChildChat => ScriptCall::ArchiveChildChat(options(fields)?),
-        Function::WatchTurns | Function::WatchChildTurns => {
-            if !fields.get("turns")?.as_array()?.iter().all(Json::is_object) {
-                return None;
-            }
-            if function == Function::WatchTurns {
-                ScriptCall::WatchTurns(options(fields)?)
-            } else {
-                ScriptCall::WatchChildTurns(options(fields)?)
-            }
-        }
-        Function::GetTurn | Function::GetChildTurn => {
-            let mut turn = fields.remove("turn")?;
-            for key in ["chat_id", "turn_id"] {
-                fields.insert(key.to_owned(), turn.as_object_mut()?.remove(key)?);
-            }
-            if function == Function::GetTurn {
-                ScriptCall::GetTurn(options(fields)?)
-            } else {
-                ScriptCall::GetChildTurn(options(fields)?)
-            }
-        }
         Function::StartChat | Function::StartChildChat => {
             let mut start: ScriptStartChat = options(fields)?;
             start.title = parse_chat_row_title(&json!(start.title))
@@ -336,6 +315,7 @@ fn read_chat_fields<Id>(chat_id: Id, fields: Map<String, Json>) -> Option<ReadCh
         before: opts.before.unwrap_or(0),
         after: opts.after.unwrap_or(0),
         limit: opts.limit,
+        include_errors: false,
         included_categories: Vec::new(),
         transcript_view_id: opts.transcript_view_id,
     })

@@ -188,7 +188,7 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
             param_annotation(def, "prompt").and_then(name_of),
             Some("str")
         );
-        assert_eq!(return_type(def), Some("ChatTurn"));
+        assert_eq!(return_type(def), Some("ChatReceipt"));
     }
     let add_row = &signatures["add_row"];
     assert_eq!(add_row.len(), 1);
@@ -222,29 +222,21 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         param_annotation(add_chat_row[0], "chat_id").and_then(name_of),
         Some("str")
     );
-    for name in ["reply_parent", "watch_child_turns"] {
-        let call = &signatures[name];
-        assert_eq!(call.len(), 1);
-        for (styled, row) in call.iter().zip(add_row) {
-            for option in ["title", "collapsible", "color"] {
-                let annotation = |def| param_annotation(def, option).and_then(name_of);
-                assert_eq!(annotation(styled), annotation(row), "{name} {option}");
-            }
-            let types = |def| param_annotation(def, "type").and_then(literal_strings);
-            assert_eq!(types(styled), types(row), "{name}");
+    let name = "reply_parent";
+    let call = &signatures[name];
+    assert_eq!(call.len(), 1);
+    for (styled, row) in call.iter().zip(add_row) {
+        for option in ["title", "collapsible", "color"] {
+            let annotation = |def| param_annotation(def, option).and_then(name_of);
+            assert_eq!(annotation(styled), annotation(row), "{name} {option}");
         }
+        let types = |def| param_annotation(def, "type").and_then(literal_strings);
+        assert_eq!(types(styled), types(row), "{name}");
     }
     assert_eq!(
         return_type(signatures["reply_parent"][0]),
         Some("ParentReply")
     );
-    for def in signatures["watch_child_turns"]
-        .iter()
-        .chain(&signatures["watch_turns"])
-    {
-        assert_eq!(return_type(def), Some("WatchReceipt"));
-        assert_eq!(param_annotation(def, "ref").and_then(name_of), Some("str"));
-    }
     for def in signatures["resume_child_chat"]
         .iter()
         .chain(&signatures["resume_chat"])

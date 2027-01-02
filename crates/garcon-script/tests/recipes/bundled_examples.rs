@@ -64,6 +64,13 @@ fn run_example(
     state: &mut ScriptObject,
     mut host: impl FnMut(&ScriptCall) -> ScriptCallResult,
 ) -> ScriptReturn {
+    let message = AssistantMessage {
+        timestamp: String::new(),
+        content: format!("<garcon-script>\n{source}\n</garcon-script>"),
+        questions: None,
+    };
+    let extracted = extract_script(&message).unwrap();
+    let source = extracted.source.unwrap();
     let mut request = ScriptStepRequest {
         version: SCRIPT_VERSION,
         libraries: vec![library],
@@ -209,9 +216,8 @@ fn team_answer(call: &ScriptCall, children: &mut Vec<Value>) -> ScriptCallResult
                 "executor_id":"local","agent_id":"codex","project_path":"/synthetic",
                 "tags":[],"pinned":false,"unread":false,"archived":false
             }));
-            ScriptCallResult::StartChildChat(garcon_contract::script::ScriptChatTurn {
+            ScriptCallResult::StartChildChat(garcon_contract::script::ScriptChatReceipt {
                 chat_id: chat_id.parse().unwrap(),
-                turn_id: "synthetic-turn".into(),
                 delivery: None,
             })
         }

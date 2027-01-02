@@ -722,7 +722,7 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         assert!(prior());
 
         let current = query(&projector).await;
-        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && !page.items[0].archived && page.items[0].reference.as_deref() == Some("job-1") && page.items[0].turn_id.as_deref() == Some("turn-1")));
+        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && !page.items[0].archived && page.items[0].reference.as_deref() == Some("job-1")));
         let current = current.disclosure.unwrap();
         add_chat(&registry, OTHER, Some(SOURCE));
         assert!(current());
@@ -730,7 +730,7 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         settings.archived_child.set(true);
         let archived = empty_projector(&registry, settings.clone()).await;
         assert!(matches!(query(&archived).await.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.len() == 2
-            && page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.archived && item.reference.as_deref() == Some("job-1") && item.turn_id.as_deref() == Some("turn-1"))
+            && page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.archived && item.reference.as_deref() == Some("job-1"))
             && page.items.iter().any(|item| item.chat_id.as_str() == OTHER && !item.archived)));
         settings.archived_child.set(false);
 
@@ -738,7 +738,7 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         assert!(!current());
         registry.set_delegation_parent_phased(CHILD, Some(ChatId::parse_str(SOURCE).unwrap())).await.unwrap().unwrap();
         assert!(!current());
-        assert!(matches!(query(&projector).await.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.reference.is_none() && item.turn_id.is_none())));
+        assert!(matches!(query(&projector).await.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.reference.is_none())));
         assert!(prior());
         rule.set(ScriptPermissionValue::Deny);
         assert!(!prior());
@@ -762,7 +762,7 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
         let authority = workspace_authority(rule, ScriptPermissionKey::ReadChats, &request, &signal).await.unwrap();
         authority.admit().unwrap();
         let outcome = run_list(&authority, 0, (&registry, &projector), &request, None, &signal).await.unwrap();
-        assert!(matches!(outcome.answer, Ok(ScriptCallResult::ListChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && page.items[0].reference.is_none() && page.items[0].turn_id.is_none()));
+        assert!(matches!(outcome.answer, Ok(ScriptCallResult::ListChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && page.items[0].reference.is_none()));
         assert!(settings.change.take().is_none());
         let disclose = outcome.disclosure.unwrap();
         add_chat(&registry, OTHER, None);

@@ -22,34 +22,32 @@ Trợ lý phải đặt thẻ mở và thẻ đóng trên các dòng riêng bên
 
 ## Thu thập hai đánh giá độc lập {#collect-two-independent-reviews}
 
-Mở một cuộc trò chuyện đã lưu trong một dự án Git có một commit cần đánh giá. Giữ bản checkout ở cùng commit cho cả hai người đánh giá. Đặt `run_child_chats` thành **Cho phép** hoặc phê duyệt các lần khởi động theo **Tiêu chuẩn**. Khi bật Script, bạn luôn có thể liệt kê các cuộc trò chuyện con, theo dõi các lượt và đọc kết quả của chúng.
+Mở một cuộc trò chuyện đã lưu trong một dự án Git có một commit cần đánh giá. Giữ bản checkout ở cùng commit cho cả hai người đánh giá. Đặt `run_child_chats` thành **Cho phép** hoặc phê duyệt các lần khởi động theo **Tiêu chuẩn**. Liệt kê các cuộc trò chuyện con không cần quy tắc nào; `chat_status` và `read_chat` yêu cầu `read_chats`.
 
-Hai cuộc trò chuyện con đều bắt đầu từ đầu trong dự án của cuộc trò chuyện mẹ, dùng cùng tác nhân và chế độ quyền của nhà cung cấp như cuộc trò chuyện mẹ. Ví dụ này tắt Script trong cả hai cuộc trò chuyện con. Để thực sự bảo đảm chỉ đọc, hãy dùng môi trường thực thi chỉ đọc. Chỉ riêng prompt không thể ngăn việc ghi.
+Hai cuộc trò chuyện con đều bắt đầu từ đầu trong dự án của cuộc trò chuyện mẹ, dùng cùng tác nhân và chế độ quyền của nhà cung cấp như cuộc trò chuyện mẹ. Chúng báo cáo bằng `reply_parent`, cần quy tắc đó. Để thực sự bảo đảm chỉ đọc, hãy dùng môi trường thực thi chỉ đọc. Chỉ riêng prompt không thể ngăn việc ghi.
 
-Nhờ trợ lý chạy khối sau một lần, chờ cả hai báo cáo, rồi trả về một danh sách phát hiện đã khử trùng lặp với vị trí tệp và mọi khoảng trống trong phạm vi đánh giá.
+Nhờ trợ lý chạy khối sau một lần, thu thập cả hai báo cáo, rồi trả về một danh sách phát hiện đã khử trùng lặp với vị trí tệp và mọi khoảng trống trong phạm vi đánh giá.
 
 ```xml
 <garcon-script>
 scope = "Inspect HEAD with git show HEAD. Read only. Do not edit files or run tests. "
-correctness = start_child_chat(
+c1 = start_child_chat(
     scope + "Find correctness regressions. Cite files and lines.",
     title="Correctness review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-coverage = start_child_chat(
+c2 = start_child_chat(
     scope + "Find missing test cases. Cite files and expected behavior.",
     title="Coverage review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-turns = [correctness, coverage]
-watch = watch_child_turns(turns)
-return {"turns": turns, "watch_id": watch["watch_id"]}
+return [c1, c2]
 </garcon-script>
 ```
 
-Mỗi lần khởi động trả về một `chat_id` và `turn_id` khi Garcon tiếp nhận công việc. Hãy giữ cả hai cặp và `watch_id`. Lệnh theo dõi chờ tối đa một giờ và gửi hai kết quả sau đó, theo thứ tự yêu cầu, kèm tiêu đề của từng cuộc trò chuyện con và toàn bộ văn bản của nó. Khi cả hai văn bản không vừa một kết quả, mỗi bên nhận phần chia bằng nhau và giữ một `next_offset`.
-
-Với báo cáo bị cắt ngắn hoặc bị thiếu, hãy để trợ lý gọi `get_child_turn(turn)` với biên nhận đã lưu. Đọc từ byte 0 và truyền từng `next_offset` trở lại làm `offset` cho đến khi nó biến mất. Kiểm tra `status` và `incomplete` trước khi gộp các phát hiện. Hãy nêu rõ đầu ra bị thiếu. Nếu thiếu biên nhận, hãy kiểm tra `list_child_chats()` để tìm tiêu đề đánh giá và ID lượt ban đầu trước khi khởi động lại bất cứ thứ gì.
+Mỗi lần khởi động chỉ trả về `chat_id` khi Garcon tiếp nhận công việc. Mỗi chat con gửi tóm tắt của chính mình bằng `reply_parent`, sau đó là `return` trống thay vì trả về biên nhận. Một chat con trên executor khác không thể dùng `reply_parent` với phạm vi mặc định "Chỉ trình thực thi này". Không có theo dõi nhóm. Im lặng có thể là đang chạy, sự cố hoặc quên báo cáo. Kiểm tra các chat con bằng `chat_status` và `read_chat(chat_id, limit=3, text_limit=200)`: running nghĩa là vẫn đang làm việc; `last_turn` nghĩa là thất bại hoặc bị gián đoạn; idle không có trường này nghĩa là đã hoàn thành hoặc đang chờ. Hàng lỗi cho biết lý do nếu tác tử ghi lại. Để đọc toàn bộ câu trả lời, dùng `read_chat` với giới hạn văn bản lớn hơn. Nếu thiếu báo cáo, hãy kiểm tra `list_child_chats()` để tìm tiêu đề đánh giá trước khi khởi động lại bất cứ thứ gì.
 
 Dùng [Quy trình](/vi/workflows/) để mô phỏng và lặp lại một đánh giá với quyết định rõ ràng của con người.
 
@@ -57,11 +55,11 @@ Dùng [Quy trình](/vi/workflows/) để mô phỏng và lặp lại một đán
 
 `start_chat(prompt, **options)` tạo một cuộc trò chuyện độc lập. Việc bắt đầu, tiếp tục và dừng bất kỳ cuộc trò chuyện nào đều cần `run_chats`, kể cả với một cuộc trò chuyện con trực tiếp. Một cuộc trò chuyện độc lập không có cuộc trò chuyện mẹ, bản ghi khởi chạy hay `ref`. Bỏ qua `preambles` để áp dụng mặc định cho dự án, tác nhân và thẻ của nó. Truyền `[]` nếu không muốn dùng đoạn mẫu nào. Theo mặc định, cuộc trò chuyện con không dùng đoạn mẫu.
 
-`resume_chat(chat_id, prompt, **options)` bắt đầu một lượt khác trong một cuộc trò chuyện hiện có. Nó từ chối cuộc trò chuyện đang gọi. Khi đổi tác nhân, các cài đặt chế độ quyền và mức suy luận không được chỉ định sẽ được giữ nguyên nếu tác nhân mới hỗ trợ. Với mỗi cài đặt không được hỗ trợ, mặc định của tác nhân mới sẽ áp dụng. Chế độ quyền được phân giải không thể rộng hơn của bên gọi, ngay cả khi được kế thừa hay chọn theo mặc định. Cả hai lời gọi tiếp tục trả về `{chat_id, turn_id, delivery}`. Delivery là `started` hoặc `steered`. Cả hai lời gọi chấp nhận `agent_id`, `provider_id`, `endpoint_id`, `model`, `reasoning_effort` và `permission_mode`. Các cài đặt không được chỉ định vẫn giữ nguyên hiệu lực. Dùng `allow_steer=True` không kèm cài đặt để định hướng một lượt đang chạy. Bên nhận thấy ID cuộc trò chuyện của bên gửi.
+`resume_chat(chat_id, prompt, **options)` bắt đầu một lượt khác trong một cuộc trò chuyện hiện có. Nó từ chối cuộc trò chuyện đang gọi. Khi đổi tác nhân, các cài đặt chế độ quyền và mức suy luận không được chỉ định sẽ được giữ nguyên nếu tác nhân mới hỗ trợ. Với mỗi cài đặt không được hỗ trợ, mặc định của tác nhân mới sẽ áp dụng. Chế độ quyền được phân giải không thể rộng hơn của bên gọi, ngay cả khi được kế thừa hay chọn theo mặc định. Cả hai lời gọi tiếp tục trả về `{chat_id, delivery}`. Delivery là `started` hoặc `steered`. Cả hai lời gọi chấp nhận `agent_id`, `provider_id`, `endpoint_id`, `model`, `reasoning_effort` và `permission_mode`. Các cài đặt không được chỉ định vẫn giữ nguyên hiệu lực. Dùng `allow_steer=True` không kèm cài đặt để định hướng một lượt đang chạy. Bên nhận thấy ID cuộc trò chuyện của bên gửi.
 
 Cả hai lời gọi bắt đầu chấp nhận `project_path`, `tags` và `endpoint_id`. Hãy định dạng prompt bắt đầu hoặc tiếp tục bằng `message_title`, `type`, `color` và `collapsible`. Cách trình bày chỉ ảnh hưởng đến bản ghi hội thoại. Một lần bắt đầu hoặc thay đổi cài đặt ngoài dự án của bên gọi cần một phê duyệt cho mỗi lời gọi. Một trình thực thi khác được tính là một dự án khác. Chuyển tác nhân hoặc nâng chế độ quyền của một cuộc trò chuyện có tác nhân không thể so sánh cũng cần một phê duyệt. Các tác nhân API trực tiếp ở chế độ Mặc định có thể chuyển đổi qua lại giữa chúng theo quy tắc thông thường. Chỉ bên gọi đang chạy công cụ ở chế độ bỏ qua kiểm tra quyền trên cùng trình thực thi mới có thể bỏ qua phê duyệt bổ sung. Garcon từ chối chế độ có quyền rộng hơn chế độ của bên gọi.
 
-Dùng `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` và `get_turn(turn, *, offset?, limit_bytes?)` để đọc chính xác các lượt trong bất kỳ cuộc trò chuyện nào thuộc phạm vi trình thực thi. Cả hai đều cần `read_chats`, kể cả với cuộc trò chuyện con của chính bạn. Chúng trả về cùng kết quả như các lời gọi dành cho cuộc trò chuyện con.
+Dùng `chat_status` và `read_chat` để xem pha và câu trả lời hoặc lỗi mới nhất của một chat. Việc đọc chat yêu cầu `read_chats`, kể cả với chat con của chính bạn. Một chat con trên executor khác không thể dùng `reply_parent` với phạm vi mặc định "Chỉ trình thực thi này".
 
 `stop_chat(chat_id)` chỉ dừng lượt đang chạy khi lời gọi bắt đầu. Nó từ chối cuộc trò chuyện đang gọi và mọi tổ tiên của nó. Các tin nhắn đang chờ bị tạm dừng.
 

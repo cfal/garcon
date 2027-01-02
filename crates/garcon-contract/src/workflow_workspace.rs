@@ -444,6 +444,7 @@ mod tests {
             before: 0,
             after: 0,
             limit: Some(1),
+            include_errors: false,
             included_categories: vec![TranscriptEntryOptionalCategory::ToolCalls],
             transcript_view_id: None,
         };

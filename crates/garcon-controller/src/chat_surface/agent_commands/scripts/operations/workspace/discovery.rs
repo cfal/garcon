@@ -7,6 +7,7 @@ use garcon_contract::{
         ScriptListAgents, ScriptListAgentsResult, ScriptListModels, ScriptListModelsResult,
         ScriptListPreambles, ScriptListPreamblesResult, ScriptModelItem, ScriptPreambleItem,
         ScriptQuestion, ScriptQuestionOption, script_chat_phase, script_encoded_len,
+        script_last_turn,
     },
 };
 use garcon_execution::catalog_service::{
@@ -257,19 +258,14 @@ impl Operations {
                     return Err(LockAborted.into());
                 }
                 let entry = self.scope.chats.get_chat(&chat).ok_or(LockAborted)?;
-                let phase = script_chat_phase(self.activity.phase(&chat));
-                let active_turn_id = self
-                    .agents
-                    .events()
-                    .get_active_turn(&chat)
-                    .and_then(|t| t.turn_id);
+                let phase = self.activity.phase(&chat);
                 let result = ScriptChatStatusResult {
                     pending_requests: self.pending_requests(&chat)?,
+                    last_turn: script_last_turn(phase, self.projector.run_outcome(&chat)),
                     chat_id: chat,
                     executor_id,
                     agent_id: entry.agent_id,
-                    phase: phase.into(),
-                    active_turn_id,
+                    phase: script_chat_phase(phase).into(),
                     queue_count: control.entries.len(),
                     queue_paused: control.pause.is_some(),
                 };

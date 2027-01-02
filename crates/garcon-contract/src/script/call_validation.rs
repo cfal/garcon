@@ -49,8 +49,6 @@ impl ScriptCall {
             Self::ReplyParent(input) => {
                 valid_text(&input.body, GARCON_MESSAGE_BODY_MAX_BYTES) && input.is_valid()
             }
-            Self::WatchTurns(input) | Self::WatchChildTurns(input) => input.is_valid(),
-            Self::GetTurn(input) | Self::GetChildTurn(input) => input.is_valid(),
             Self::StartChat(start) => start.reference.is_none() && valid_start(start),
             Self::StartChildChat(start) => valid_start(start),
             Self::ResumeChat(resume) | Self::ResumeChildChat(resume) => {

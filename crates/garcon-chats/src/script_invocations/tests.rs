@@ -428,6 +428,7 @@ async fn large_read_replay(over_budget: bool) {
                     before: 0,
                     after: 0,
                     limit: None,
+                    include_errors: false,
                     included_categories: Vec::new(),
                     transcript_view_id: None,
                 };
@@ -565,13 +566,13 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             let answer = ScriptCallResult::ListChildChats(ScriptChatListPage {
                 items: vec![ScriptChatItem {
                     reference: None,
-                    turn_id: None,
                     chat_id: child.clone(),
                     executor_id: "remote-1".into(),
                     title: "Private fixture title".into(),
                     agent_id: "synthetic-provider".into(),
                     project_path: "/synthetic".into(),
                     phase: "idle".into(),
+                    last_turn: None,
                     parent_chat_id: None,
                     model: None,
                     provider_id: None,
@@ -606,7 +607,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             wait_for(&ports, || ports.requests.borrow().len() == 2).await;
             assert_eq!(ports.requests.borrow()[1].1.answers[0].outcome, ScriptOutcome::Success(answer));
             ports.host_outcomes.borrow_mut().push_back(ScriptHostOutcome {
-                answer: Ok(ScriptCallResult::StopChildChat(ScriptChatReceipt { chat_id: child.clone() })),
+                answer: Ok(ScriptCallResult::StopChildChat(ScriptChatReceipt { chat_id: child.clone(), delivery: None })),
                 effect: Some(ScriptEffect::StopChildChat { call_index: 1, status: ScriptEffectStatus::Accepted, chat_id: child.clone() }),
                 disclosure: None,
                 after_result: None,
@@ -679,6 +680,7 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
                 .push_back(ScriptHostOutcome {
                     answer: Ok(ScriptCallResult::StopChildChat(ScriptChatReceipt {
                         chat_id: child.clone(),
+                        delivery: None,
                     })),
                     effect: Some(ScriptEffect::StopChildChat {
                         call_index: 0,
@@ -739,6 +741,7 @@ async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
                     answer: Ok(ScriptCallResult::StopChildChat(
                         garcon_contract::script::ScriptChatReceipt {
                             chat_id: child.clone(),
+                            delivery: None,
                         },
                     )),
                     effect: None,
@@ -838,6 +841,7 @@ async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
                 .push_back(ScriptHostOutcome {
                     answer: Ok(ScriptCallResult::StopChildChat(ScriptChatReceipt {
                         chat_id: target.clone(),
+                        delivery: None,
                     })),
                     effect: Some(ScriptEffect::StopChildChat {
                         call_index: 0,

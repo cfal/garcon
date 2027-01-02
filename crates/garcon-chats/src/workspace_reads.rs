@@ -453,8 +453,11 @@ pub async fn script_chat_list(
             entry.0.title = projector.metadata_only_title(id);
         }
         let processing_phase = entry.processing_phase;
-        let mut item =
-            ScriptChatItem::from_catalog(ChatCatalogItem::from(entry.0), processing_phase);
+        let mut item = ScriptChatItem::from_catalog(
+            ChatCatalogItem::from(entry.0),
+            processing_phase,
+            projector.run_outcome(id),
+        );
         if let Some(parent) = parent
             && let Some(current) = registry.get_chat(id.as_str())
             && let Some(launch) = current.script_launch
@@ -462,7 +465,6 @@ pub async fn script_chat_list(
             && current.parent_chat_id.as_deref() == Some(parent)
         {
             item.reference = launch.reference;
-            item.turn_id = Some(launch.turn_id);
         }
         let added = serde_json::to_vec(&item)?.len() + usize::from(!items.is_empty());
         if envelope.saturating_add(item_bytes).saturating_add(added) > max_result_bytes {

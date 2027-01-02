@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import { withTimeout } from '../../support/deferred.js';
-import { resultFromModelInput, setExecutorScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import { acceptedEffectTurnId, resultFromModelInput, setExecutorScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({ run_child_chats: 'ask' });
@@ -76,7 +76,10 @@ test('cross-integration bypass follows start_child_chat and needs fresh approval
         return;
       }
       expect(result.status).toBe('ok');
-      const { chat_id: child, turn_id: accepted } = result.value as { chat_id: string; turn_id: string };
+      const { chat_id: child } = result.value as { chat_id: string };
+      expect(result.value).not.toHaveProperty('turn_id');
+      const accepted = acceptedEffectTurnId(result);
+      expect(typeof accepted).toBe('string');
       expect((await client.waitForTurnTerminal(child, accepted)).type).toBe('agent-run-finished');
       expect((await children()).map(entry => entry.id).sort()).toEqual([...before, child].sort());
       expect(requests()).toHaveLength(before.length + 1);

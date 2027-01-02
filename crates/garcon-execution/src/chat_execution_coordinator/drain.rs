@@ -519,17 +519,14 @@ impl ChatExecutionCoordinator {
                 && control.control_entries.is_empty()
                 && target.provider_target.is_some()
             {
-                let mut steer_guard = guard.clone();
-                let refreshed = steer_guard.refresh_reply()?;
-                let content = refreshed.as_deref().unwrap_or(&input.content);
                 match self
                     .steer_input
                     .deliver_script_control(
                         chat_id,
-                        content,
+                        &input.content,
                         &input.transcript_view_id,
                         &target,
-                        &steer_guard,
+                        &guard,
                     )
                     .await
                 {

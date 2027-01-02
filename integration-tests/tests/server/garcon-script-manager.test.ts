@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, workflowDecision } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, workflowDecision } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 function scenario(name: string, exercise: (fixture: IntegrationFixture, id: string) => Promise<void>) {
@@ -35,7 +35,7 @@ function manager(fixture: IntegrationFixture, id: string) {
   return { chatId, run, value, fails };
 }
 
-type Turn = { chat_id: string; turn_id: string };
+type Turn = { chat_id: string };
 
 function holdTask({ fakeProviders: { openAi } }: IntegrationFixture, task: string) {
   return openAi.holdNext({ matchesLastUserText: text => text.endsWith(task) || text.endsWith(`${task}\n</garcon-message>`) });
@@ -43,8 +43,9 @@ function holdTask({ fakeProviders: { openAi } }: IntegrationFixture, task: strin
 
 async function finish({ client }: IntegrationFixture, turn: Turn, request: ReturnType<typeof holdTask>, text: string) {
   const { lastUserText } = await withTimeout(request.received, 15_000, () => 'Missing member request');
+  const cursor = client.markEvents();
   expect(request.releaseText(text)).toBe(true);
-  expect((await client.waitForTurnTerminal(turn.chat_id, turn.turn_id)).type).toBe('agent-run-finished');
+  expect((await client.waitForTurnTerminal(turn.chat_id, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
   return lastUserText;
 }
 
@@ -62,6 +63,7 @@ test('a member starts, reports, takes a follow-up, is read, removed and restored
     const added = await lead.value(
       `return add_member("audit", """Synthetic review task\n${quoted}""", description="${description}", profile="review")`,
     ) as Turn;
+    expect(added).not.toHaveProperty('turn_id');
     const { lastUserText } = await withTimeout(task.received, 15_000, () => 'Missing first member request');
     for (const text of ['report(body)', '# Review', 'Never invoke a skill', `Responsibility: ${description.trim()}`]) {
       expect(lastUserText).toContain(text);
@@ -74,8 +76,9 @@ test('a member starts, reports, takes a follow-up, is read, removed and restored
       .toMatchObject([{ label: 'audit', status: { chat_id: added.chat_id, phase: 'running' } }]);
 
     const delivery = openAi.holdNext({ matchesLastUserText: text => text.includes('Synthetic finding') });
+    const initialCursor = client.markEvents();
     expect(task.releaseText(`<garcon-script>\nreport("""Synthetic finding\n${quoted}""")\n</garcon-script>`)).toBe(true);
-    expect((await client.waitForTurnTerminal(added.chat_id, added.turn_id)).type).toBe('agent-run-finished');
+    expect((await client.waitForTurnTerminal(added.chat_id, undefined, { afterIndex: initialCursor })).type).toBe('agent-run-finished');
     const report = await withTimeout(delivery.received, 15_000, () => 'Missing report');
     expect(report.lastUserText).toBe([
       `<garcon-message name="${('audit: ' + description).slice(0, 120).trim()}">`, 'Synthetic finding',
@@ -88,27 +91,20 @@ test('a member starts, reports, takes a follow-up, is read, removed and restored
     await client.updateSessionName(lead.chatId, 'Lead "A" & <B>:\nNext\u202e');
     const followUp = holdTask(fixture, 'Synthetic follow-up');
     const next = await lead.value('return message_member("audit", "Synthetic follow-up")') as Turn;
-    const notice = openAi.holdNext({ matchesLastUserText: text => text.includes('"turns":') });
-    const { watch_id: watchId } = await lead.value('return watch_members(["audit"])') as { watch_id: string };
     const prompt = await finish(fixture, next, followUp, 'Synthetic second answer');
     expect(prompt).toBe(`<garcon-message from="${lead.chatId}" name="Lead &quot;A&quot; &amp; &lt;B&gt;: Next">\nSynthetic follow-up\n</garcon-message>`);
     const { messages } = await client.getMessages(added.chat_id);
     expect(messages.some(({ message }) => message.type === 'user-message'
       && message.content === prompt && message.presentation?.replyFrom === lead.chatId)).toBe(true);
-    const noticed = await withTimeout(notice.received, 45_000, () => 'Missing watch notice');
-    expect(resultFromModelInput(noticed.lastUserText)).toMatchObject({
-      value: { watch_id: watchId, turns: [{ chat_id: added.chat_id, turn_id: next.turn_id, status: 'completed', text: 'Synthetic second answer' }] },
-    });
-    const cursor = client.markEvents();
-    notice.releaseText('Notice noted.');
-    await client.waitForTurnTerminal(lead.chatId, undefined, { afterIndex: cursor });
-    expect(await lead.value('return read_member("audit")')).toMatchObject({ text: 'Synthetic second answer' });
+    expect(await lead.value('return member_status(["audit"])')).toMatchObject([
+      { label: 'audit', status: { chat_id: added.chat_id, phase: 'idle' }, last: 'Synthetic second answer' },
+    ]);
 
     expect(await lead.value('return describe_member("audit", "Owns outputs")')).toMatchObject({ description: 'Owns outputs' });
     expect(await lead.value('return remove_member("audit")')).toEqual({ label: 'audit', archived: true });
     expect((await client.listChats()).sessions.find(chat => chat.id === added.chat_id)).toMatchObject({ isArchived: true });
     await lead.fails('return message_member("audit", "Late")', 'This member is removed');
-    expect(await lead.run('add_member("audit", "Again")\nreturn watch_members(["audit"])')).toMatchObject({
+    expect(await lead.run('add_member("audit", "Again")\nreturn member_status(["audit"])')).toMatchObject({
       status: 'error', error: { code: 'SCRIPT_FAILED', message: expect.stringContaining('audit: This label is taken'), line: 1 },
     });
     expect(await lead.value('return roster()["members"]')).toEqual([]);
@@ -117,7 +113,7 @@ test('a member starts, reports, takes a follow-up, is read, removed and restored
     const last = await lead.value('return message_member("audit", "Synthetic work after restore")') as Turn;
     await finish(fixture, last, restored, 'Synthetic third answer');
     expect(await lead.value('return roster()')).toMatchObject({
-      members: [{ label: 'audit', state: 'active', description: 'Owns outputs', turn_id: last.turn_id }],
+      members: [{ label: 'audit', state: 'active', description: 'Owns outputs' }],
     });
   });
 }, 180_000);
@@ -127,14 +123,16 @@ test('a start whose block fails later is found by its reference and never repeat
     const lead = manager(fixture, id);
     const task = holdTask(fixture, 'Synthetic single task');
     const { effects } = await lead.run('add_member("storage", "Synthetic single task", description="Owns storage")\nfail("stop")');
-    const [{ chatId, turnId }] = effects as [{ chatId: string; turnId: string }];
-    await finish(fixture, { chat_id: chatId, turn_id: turnId }, task, 'Synthetic answer');
+    const [{ chatId }] = effects as [{ chatId: string }];
+    await finish(fixture, { chat_id: chatId }, task, 'Synthetic answer');
     expect(await lead.value('return chat_data["manager:members"]["storage"]["state"]')).toBe('starting');
     await lead.fails('return add_member("storage", "Synthetic single task")', chatId);
     const { members } = await lead.value('chat_data.pop("manager:members")\nreturn roster()') as { members: object[] };
     expect(members).toMatchObject([{ label: 'storage', chat_id: chatId, state: 'active', description: 'Owns storage' }]);
     expect(members[0]).not.toHaveProperty('turn_id');
-    await lead.fails('return read_member("storage")', 'unknown');
+    expect(await lead.value('return member_status(["storage"])')).toMatchObject([
+      { label: 'storage', status: { chat_id: chatId, phase: 'idle' }, last: 'Synthetic answer' },
+    ]);
     expect((await fixture.client.listChats()).sessions.filter(chat => chat.parentChatId === lead.chatId)).toHaveLength(1);
   });
 }, 120_000);
@@ -163,7 +161,7 @@ test('a stored profile field changes a shipped profile in another chat until it 
   });
 }, 120_000);
 
-test('a fork of a member works on its own assignment and is watched as an independent chat', async () => {
+test('a fork of a member works on its own assignment and is inspected as an independent chat', async () => {
   await scenario('script-manager-fork', async (fixture, id) => {
     const lead = manager(fixture, id);
     const task = holdTask(fixture, 'Synthetic original task');
@@ -176,7 +174,9 @@ test('a fork of a member works on its own assignment and is watched as an indepe
     const work = await lead.value('return message_member("copy", "Synthetic fork task")') as Turn;
     expect(work.chat_id).toBe(fork.chat_id);
     expect(await finish(fixture, work, forkTask, 'Synthetic fork answer')).toContain('This chat is a copy');
-    expect(await lead.value('return read_member("copy")')).toMatchObject({ text: 'Synthetic fork answer' });
+    expect(await lead.value('return member_status(["copy"])')).toMatchObject([
+      { label: 'copy', last: 'Synthetic fork answer', status: { chat_id: fork.chat_id, phase: 'idle' } },
+    ]);
     expect(await lead.value('return roster()')).toMatchObject({
       members: [{ label: 'copy', source: original.chat_id, state: 'active', phase: 'idle' }, { label: 'storage' }],
     });

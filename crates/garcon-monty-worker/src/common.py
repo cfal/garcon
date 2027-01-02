@@ -167,11 +167,6 @@ def _g_checked(line, column, fn, block=False):
         return result
     return invoke
 
-def _g_turn(value):
-    if type(value) is not dict or "chat_id" not in value or "turn_id" not in value:
-        _g_fail("invalid")
-    return {"chat_id": value["chat_id"], "turn_id": value["turn_id"]}
-
 def _g_copy(value):
     if type(value) is list:
         return [_g_copy(item) for item in value]
@@ -205,10 +200,6 @@ def _g_script_site(line, column, name, positional, changes, data=None):
             if key in kwargs:
                 _g_fail("arguments", name)
             kwargs[key] = args[i]
-        if name in ("get_turn", "get_child_turn") and "turn" in kwargs:
-            kwargs["turn"] = _g_turn(kwargs["turn"])
-        elif name in ("watch_turns", "watch_child_turns") and type(kwargs.get("turns")) is list:
-            kwargs["turns"] = [_g_turn(turn) for turn in kwargs["turns"]]
         if data is not None and data[1] and _g_replay[0] == 0:
             _g_fail("unavailable-data")
         if name == "get_preamble_data":

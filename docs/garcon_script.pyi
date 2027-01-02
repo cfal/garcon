@@ -97,24 +97,11 @@ PermissionMode = Literal["default", "acceptEdits", "manualBypass", "bypassPermis
 class ChatReceipt(TypedDict):
     chat_id: str
 
-class ChatTurn(ChatReceipt):
-    turn_id: str
-
-class ResumedTurn(ChatTurn):
+class ResumedTurn(ChatReceipt):
     delivery: Literal["started", "steered"]
 
 class ParentReply(TypedDict):
-    turn_id: str
     delivery: Literal["started", "steered"]
-
-class WatchReceipt(TypedDict):
-    watch_id: str
-
-class TurnResult(ChatTurn):
-    status: Literal["running", "completed", "failed", "interrupted", "unknown"]
-    text: NotRequired[str]
-    next_offset: NotRequired[int]
-    incomplete: bool
 
 class MessageReceipt(ChatReceipt):
     status: Literal["delivered", "queued"]
@@ -129,6 +116,7 @@ class ChatSummary(ChatReceipt):
     unread: bool
     archived: bool
     phase: Literal["idle", "running", "stopping", "reconnecting"]
+    last_turn: NotRequired[Literal["failed", "interrupted"]]
     parent_chat_id: NotRequired[str]
     model: NotRequired[str]
     provider_id: NotRequired[str]
@@ -137,7 +125,6 @@ class ChatSummary(ChatReceipt):
     last_activity_at: NotRequired[str]
 
 class ChildSummary(ChatSummary):
-    turn_id: NotRequired[str]
     ref: NotRequired[str]
 
 class ChildPage(TypedDict):
@@ -393,7 +380,7 @@ class ChatStatus(ChatReceipt):
     executor_id: str
     agent_id: str
     phase: Literal["idle", "running", "stopping", "reconnecting"]
-    active_turn_id: NotRequired[str]
+    last_turn: NotRequired[Literal["failed", "interrupted"]]
     queue_count: int
     queue_paused: bool
     pending_requests: list[PendingRequest]
@@ -736,7 +723,7 @@ def start_chat(
     reasoning_effort: str = ...,
     permission_mode: PermissionMode = ...,
     script_permissions: ScriptPermissions = ...,
-) -> ChatTurn: ...
+) -> ChatReceipt: ...
 @overload
 def start_chat(
     prompt: str,
@@ -758,7 +745,7 @@ def start_chat(
     script_permissions: ScriptPermissions = ...,
     agent_id: str = ...,
     provider_id: str = ...,
-) -> ChatTurn: ...
+) -> ChatReceipt: ...
 # First prompt in a new child chat.
 @overload
 def start_child_chat(
@@ -779,7 +766,7 @@ def start_child_chat(
     permission_mode: PermissionMode = ...,
     script_permissions: ScriptPermissions = ...,
     ref: str = ...,
-) -> ChatTurn: ...
+) -> ChatReceipt: ...
 @overload
 def start_child_chat(
     prompt: str,
@@ -802,7 +789,7 @@ def start_child_chat(
     agent_id: str = ...,
     provider_id: str = ...,
     ref: str = ...,
-) -> ChatTurn: ...
+) -> ChatReceipt: ...
 # Received message in the target chat, including when steering.
 @overload
 def resume_chat(
@@ -884,36 +871,6 @@ def reply_parent(
     color: str = ...,
     type: Literal["notice", "info", "error"] = ...,
 ) -> ParentReply: ...
-def watch_child_turns(
-    turns: list[ChatTurn],
-    *,
-    ref: str = ...,
-    title: str = ...,
-    collapsible: bool = ...,
-    color: str = ...,
-    type: Literal["notice", "info", "error"] = ...,
-) -> WatchReceipt: ...
-def get_child_turn(
-    turn: ChatTurn,
-    *,
-    offset: int = ...,
-    limit_bytes: int = ...,
-) -> TurnResult: ...
-def watch_turns(
-    turns: list[ChatTurn],
-    *,
-    ref: str = ...,
-    title: str = ...,
-    collapsible: bool = ...,
-    color: str = ...,
-    type: Literal["notice", "info", "error"] = ...,
-) -> WatchReceipt: ...
-def get_turn(
-    turn: ChatTurn,
-    *,
-    offset: int = ...,
-    limit_bytes: int = ...,
-) -> TurnResult: ...
 Json = None | bool | int | float | str | list["Json"] | dict[str, "Json"]
 
 WorkflowStatus = Literal["running", "awaiting-decision", "needs-attention", "completed", "failed", "stopped", "abandoned"]
@@ -1107,7 +1064,7 @@ def read_chat(
     limit: int = ...,
     text_limit: int = ...,
 ) -> ChatWindow:
-    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted."""
+    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted. Rows of type error and messages received from other chats are included by default; other diagnostics need include."""
     ...
 @overload
 def read_chat(
@@ -1120,7 +1077,7 @@ def read_chat(
     after: int = ...,
     text_limit: int = ...,
 ) -> ChatWindow:
-    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted."""
+    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted. Rows of type error and messages received from other chats are included by default; other diagnostics need include."""
     ...
 # This transcript note is not sent to the current chat’s agent.
 def add_row(

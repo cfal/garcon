@@ -37,8 +37,11 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     const reports = parentReports(client, parent);
     const started = await run('return start_child_chat(prompt="Synthetic assignment")');
     expect(started.status).toBe('ok');
-    const child = started.value as { chat_id: string; turn_id: string };
-    expect((await client.waitForTurnTerminal(child.chat_id, child.turn_id)).type).toBe('agent-run-finished');
+    const child = started.value as { chat_id: string };
+    expect(started.value).not.toHaveProperty('turn_id');
+    const turnId = (started.effects as { turnId?: string }[]).at(-1)?.turnId;
+    expect(typeof turnId).toBe('string');
+    expect((await client.waitForTurnTerminal(child.chat_id, turnId)).type).toBe('agent-run-finished');
 
     async function report(source: string) {
       const request = openAi.holdNext({ lastUserText: 'Synthetic report request' });
@@ -46,10 +49,11 @@ test('a child report reaches an idle parent with its title, color and collapsed 
         chatId: child.chat_id, content: 'Synthetic report request', agent: fixture.directAgents.openAi,
       });
       await withTimeout(request.received, 15_000, () => 'Missing child report request');
+      const parentCursor = client.markEvents();
       const result = await completeScript(fixture, child.chat_id, turn.turnId, request, source);
       expect(result).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
-      const reply = result.value as { turn_id: string };
-      expect((await client.waitForTurnTerminal(parent, reply.turn_id)).type).toBe('agent-run-finished');
+      expect(result.value).not.toHaveProperty('turn_id');
+      expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: parentCursor })).type).toBe('agent-run-finished');
     }
 
     await report(styledReport);
@@ -118,8 +122,9 @@ test('a styled child report steers a running parent with its title, color and co
         expect(child.releaseText(`<garcon-script>\n${styledReport}\n</garcon-script>`)).toBe(true);
         const received = await withTimeout(report.received, 15_000, () => 'Missing report receipt');
         expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-          status: 'ok', value: { turn_id: expect.any(String), delivery: 'steered' },
+          status: 'ok', value: { delivery: 'steered' },
         });
+        expect(resultFromModelInput(received.lastUserText).value).not.toHaveProperty('turn_id');
         const input = await withTimeout(steered.requested, 15_000, () => 'Missing steered parent request');
         expect(input.lastUserText).toContain(findings(launch.chat_id));
         const acknowledged = client.markEvents();

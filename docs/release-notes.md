@@ -1,3 +1,8 @@
+## Script watch and turn lookup removed
+
+Own scripts that call `watch_child_turns`, `watch_turns`, `get_child_turn` or
+`get_turn` become unavailable until they are changed; chats go on without them.
+
 ## Agents can write snippets
 
 Select **garcon-snippets** to ask an agent to write a text snippet or a

@@ -4,6 +4,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
+    chat_activity::ChatRunOutcome,
     chat_id::ChatId,
     chat_list::{ChatListActivity, ChatListEntry, ChatListPreview, ChatOrderGroup},
     chat_snapshot::{ChatSnapshotActivity, ChatSnapshotChat},
@@ -160,6 +161,10 @@ impl ChatListProjector {
         let previews = self.0.metadata.validated_metadata();
         self.list_entry(chat_id, session, previews.get(chat_id), group)
             .map(Some)
+    }
+
+    pub fn run_outcome(&self, chat_id: &ChatId) -> Option<ChatRunOutcome> {
+        self.0.metadata.get_run_outcome(chat_id)
     }
 
     pub(crate) fn metadata_only_title(&self, chat_id: &ChatId) -> String {

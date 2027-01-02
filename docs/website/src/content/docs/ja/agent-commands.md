@@ -21,18 +21,22 @@ description: "識別情報、メッセージ、委任作業、スケジュール
 
 ```xml
 <garcon-script>
-child = start_child_chat("Review the parser diff without editing files.")
-return watch_child_turns([child])
+child = start_child_chat(
+    "Review the parser diff without editing files.",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
+)
+return child["chat_id"]
 </garcon-script>
 ```
 
 別の子を開始する前に、`list_child_chats()` で直接の子チャットを確認してください。追加の指示を送るには `resume_child_chat(chat_id, prompt)` を、チャットを残したまま作業を止めるには `stop_child_chat(chat_id)` を使います。履歴をコピーするには別の権限が必要で、プロジェクトのファイルはそのまま残ります。
 
-親を持たないチャットには `start_chat(prompt)` を使います。既存のチャットを続けるには `resume_chat(chat_id, prompt)` を使い、`delivery` フィールドを確認してください。再開時に指定した `permission_mode` は 1 ターンに適用されます。再開時にエージェントを切り替えた場合、Garcon はそのモードを保存します。結果を集めるには `watch_turns([turn])` を使い、1 つだけ読むには `get_turn(turn)` を使います。これらの呼び出しは、子チャット向けの呼び出しとは[別の権限](/ja/garcon-script/)を持ちます。
+親を持たないチャットには `start_chat(prompt)` を使います。既存のチャットを続けるには `resume_chat(chat_id, prompt)` を使い、`delivery` フィールドを確認してください。再開時に指定した `permission_mode` は 1 ターンに適用されます。再開時にエージェントを切り替えた場合、Garcon はそのモードを保存します。別の実行環境の子チャットは、デフォルトの「この実行環境のみ」スコープでは `reply_parent` を使えません。
 
-子が権限や回答を待っている間、監視は通知を出しません。子が質問をできる状態にある場合は、確認の前に自分のシェルツールでスリープしてください。スリープせずに `chat_status` をポーリングしないでください。
+開始と再開は完了ではなく、受理レシートとして `chat_id` を返します。子チャットには `reply_parent` で短い結果を送るよう依頼してください。`chat_status` と `read_chat(chat_id, limit=3, text_limit=200)` で進捗を確認します。running は作業中、`last_turn` は失敗または中断を示し、それがない idle は完了または待機中です。エラー行があれば、そこに理由があります。完全な回答には `read_chat` を使います。クラッシュや使用量制限では、誰にも通知されません。
 
-独立した 2 つのレビューと統合レポート 1 件を得るには、[両方の子のターンを監視します](/ja/garcon-script/#collect-two-independent-reviews)。
+独立した 2 つのレビューと統合レポート 1 件を得るには、[2 つの独立したレビューを集めてください](/ja/garcon-script/#collect-two-independent-reviews)。
 
 ## スケジュールとチケット {#schedules-and-tickets}
 
@@ -40,6 +44,6 @@ Python を通じて[スケジュール済みプロンプト](/ja/schedules/)を�
 
 ## 結果と不明な結果 {#results-and-unknown-outcomes}
 
-受け付けられたことは、完了したことを意味しません。結果を、要求した子チャットとターンに対応づけてください。スクリプトの結果を集めるには `watch_child_turns` を使います。`async="true"` のない従来の `<garcon-start-agent>` や `<garcon-resume-agent>` では、Garcon は子のターンを最長 1 時間待ち、その後 `result-unavailable`（`receipt-unavailable`）を報告します。利用できる出力はベストエフォートであり得ます。親の削除や再読み込み、コントローラーの再起動によって保留中のコールバックが中断される可能性がありますが、子の作業は取り消されません。
+受け付けられたことは、完了したことを意味しません。結果を、要求した子チャットに対応づけてください。子の結果には `reply_parent` を使い、最新の回答やエラーは `read_chat` で確認します。`async="true"` のない従来の `<garcon-start-agent>` や `<garcon-resume-agent>` では、Garcon は子のターンを最長 1 時間待ち、その後 `result-unavailable`（`receipt-unavailable`）を報告します。利用できる出力はベストエフォートであり得ます。親の削除や再読み込み、コントローラーの再起動によって保留中のコールバックが中断される可能性がありますが、子の作業は取り消されません。
 
 結果が不明な場合は、新たに開始する前に既存の作業を確認してください。新しいリクエストは 2 つ目の子を作ってしまうことがあります。自動化で特定のターンの完了を追跡する必要がある場合は、[CLI](/ja/cli/) が特定のターンのハンドルを提供します。

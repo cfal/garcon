@@ -61,7 +61,7 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `archive_child_chat` | Archive an idle direct child | Deny | Allow |
 | `delete_child_chat` | Delete a child | Deny | Ask |
 | `run_chats` | Start, resume and stop any chat | Deny | Ask |
-| `read_chats` | Watch and read turns, list, search, read any category, check status and export | Allow | Allow |
+| `read_chats` | List, search, read any category, check status and export | Allow | Allow |
 | `send_message` | Message another chat | Deny | Allow |
 | `manage_chats` | Rename, pin, unpin, tag or add a row to another chat | Deny | Ask |
 | `archive_chat` | Archive or unarchive a chat | Deny | Ask |
@@ -93,8 +93,9 @@ including in Bypass. The card shows the title, key and complete old and new
 values. There is no session grant.
 
 When Script is on, you can always get the current chat ID, use `chat_data`,
-add a row to this chat, list children, watch or read child turns, list agents
-and models, and read schedules and saved workflows. The `workflows` rule controls creating, changing and deleting saved workflows across the workspace. Starting a run requires `run_child_chats`. XML commands follow the same rules.
+add a row to this chat, list children, list agents
+and models, and read schedules and saved workflows. Reading a child's chat with
+`read_chat` requires `read_chats`, even when the child is direct. The `workflows` rule controls creating, changing and deleting saved workflows across the workspace. Starting a run requires `run_child_chats`. XML commands follow the same rules.
 
 ### Script Permissions In A Chat
 
@@ -106,9 +107,10 @@ also stops at its next step after any change to the executor's Script rules,
 even if the change does not alter what the script may do or is changed back. A
 choice that is changed back before that step might not stop the script. A
 result that is already queued is dropped under the same conditions when the
-queue delivers it. Changing the choice or the executor's rules also drops
-follow-ups that are still waiting, such as `watch_turns` and
-`watch_child_turns`, and changing it back does not bring them back.
+queue delivers it. Changing the choice or the executor's rules does not make a
+waiting workflow report disappear: the report still arrives, but its content
+may be withheld. Ordinary messages from other chats are not withdrawn; a
+queued `send_message` can still arrive.
 
 ### Scope
 

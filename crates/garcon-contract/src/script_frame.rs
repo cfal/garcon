@@ -210,15 +210,22 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
     let Some(body) = tail.strip_prefix(OPEN) else {
         return Some(reject(ScriptFrameError::Invalid));
     };
-    let Some((raw, after)) = body.split_once(CLOSE) else {
+    let multiline = body.starts_with(['\r', '\n']);
+    let close = if multiline {
+        body.find("\n</garcon-script>").map(|end| end + 1)
+    } else {
+        body.find(CLOSE)
+    };
+    let Some(close) = close else {
         return Some(reject(ScriptFrameError::Invalid));
     };
+    let (raw, after) = (&body[..close], &body[close + CLOSE.len()..]);
     let before = text[..start].trim_end();
     let mut trailing = after.lines();
     let closing_line = trailing.next().unwrap_or_default();
     let mut suffix_fence = CodeFence::default();
     if mixed
-        || raw.contains(OPEN)
+        || !multiline && raw.contains(OPEN)
         || raw.lines().any(|line| candidate(line.trim_start()))
         || closing_line.contains("<garcon-")
         || closing_line.contains(CLOSE)
@@ -361,6 +368,14 @@ mod tests {
         ] {
             assert!(extract_script(&assistant(text)).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_block_quoted_inside_a_line_is_script_text() {
+        let source =
+            r#"return start_child_chat("End with\n<garcon-script>\nreturn\n</garcon-script>")"#;
+        let message = assistant(&format!("{OPEN}\n{source}\n{CLOSE}"));
+        assert_eq!(extract_script(&message).unwrap().source, Ok(source));
     }
 
     #[test]

@@ -21,18 +21,22 @@ description: "了解 Garcon 在对话流内处理的智能体请求：身份查�
 
 ```xml
 <garcon-script>
-child = start_child_chat("Review the parser diff without editing files.")
-return watch_child_turns([child])
+child = start_child_chat(
+    "Review the parser diff without editing files.",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
+)
+return child["chat_id"]
 </garcon-script>
 ```
 
 启动新的子聊天前，先用 `list_child_chats()` 检查现有的直接子聊天。后续追问使用 `resume_child_chat(chat_id, prompt)`，需要停止工作但保留聊天时使用 `stop_child_chat(chat_id)`。复制历史记录需要单独授权，且不会改动项目文件。
 
-对于没有父聊天的独立聊天，使用 `start_chat(prompt)`。继续一个现有聊天使用 `resume_chat(chat_id, prompt)`，并检查返回的 `delivery` 字段。随恢复请求提供的 `permission_mode` 只作用于一个轮次。如果在恢复时切换了智能体，Garcon 则会保存该模式。用 `watch_turns([turn])` 收集结果，或用 `get_turn(turn)` 读取单个结果。这些调用与针对子聊天的调用有[各自独立的权限](/zh-cn/garcon-script/)。
+对于没有父聊天的独立聊天，使用 `start_chat(prompt)`。继续一个现有聊天使用 `resume_chat(chat_id, prompt)`，并检查返回的 `delivery` 字段。随恢复请求提供的 `permission_mode` 只作用于一个轮次。如果在恢复时切换了智能体，Garcon 则会保存该模式。其他执行器上的子聊天无法在默认的“仅此执行器”范围内使用 `reply_parent`。
 
-当协助的子聊天在等待权限批准或回答时，监视会保持静默。如果子聊天可以发起询问，请在你检查 `chat_status` 之前先用你自己的 Shell 工具休眠一段时间；不要在未先休眠的情况下反复轮询。
+开始和恢复返回的是受理回执 `chat_id`，而不是完成。让子聊天通过 `reply_parent` 发送简短结果，然后使用裸 `return`。使用 `chat_status` 和 `read_chat(chat_id, limit=3, text_limit=200)` 检查进度：running 表示仍在工作；`last_turn` 表示失败或中断；没有该字段的 idle 表示已完成或正在等待。如果智能体记录了错误行，其中会说明原因。使用 `read_chat` 查看完整回答。沉默不能说明任何问题：崩溃或使用限制不会通知任何人。
 
-如需两份独立的审查和一份合并报告，请参阅[监视两个子聊天的轮次](/zh-cn/garcon-script/#collect-two-independent-reviews)。
+如需两份独立的审查和一份合并报告，请参阅[收集两份独立的审查意见](/zh-cn/garcon-script/#collect-two-independent-reviews)。
 
 ## 定时计划与工单 {#schedules-and-tickets}
 
@@ -40,6 +44,6 @@ return watch_child_turns([child])
 
 ## 结果与未知结果 {#results-and-unknown-outcomes}
 
-请求被受理不等于已经完成。请将结果与所请求的子聊天和轮次对应起来。使用 `watch_child_turns` 收集脚本结果。对于不带 `async="true"` 的旧版 `<garcon-start-agent>` 或 `<garcon-resume-agent>`，Garcon 最多等待子聊天轮次一小时，然后报告 `result-unavailable`（`receipt-unavailable`）。可用输出的返回可能是尽力而为的；删除或重新加载父聊天，以及控制器重启，都可能打断待处理的回调，但不会撤销子聊天已经完成的工作。
+请求被受理不等于已经完成。请将结果与所请求的子聊天对应起来。使用 `reply_parent` 获取子聊天结果，并使用 `read_chat` 检查最新回答或错误。对于不带 `async="true"` 的旧版 `<garcon-start-agent>` 或 `<garcon-resume-agent>`，Garcon 最多等待子聊天轮次一小时，然后报告 `result-unavailable`（`receipt-unavailable`）。可用输出的返回可能是尽力而为的；删除或重新加载父聊天，以及控制器重启，都可能打断待处理的回调，但不会撤销子聊天已经完成的工作。
 
 当结果未知时，在发起新的启动请求之前，请先检查已有的工作。新的请求可能会创建第二个子聊天。当自动化流程需要精确跟踪完成状态时，[CLI](/zh-cn/cli/) 会提供精确的轮次句柄。

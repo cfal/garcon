@@ -19,7 +19,7 @@ pub use effects::{
 };
 pub use watch::{
     SCRIPT_WATCH_FAILED_CODE, SCRIPT_WATCH_MAX_MEMBERS, SCRIPT_WATCH_UNKNOWN_CODE,
-    ScriptWatchControl, parse_script_watch_control, script_watch_aggregate_status,
+    ScriptWatchControl,
 };
 
 const OPEN: &str = "<garcon-script-result>";

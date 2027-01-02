@@ -22,34 +22,32 @@ The assistant must put the opening and closing tags on separate lines outside Ma
 
 ## Collect two independent reviews
 
-Open a saved chat in a Git project with a commit to review. Keep the checkout at the same commit for both reviewers. Set `run_child_chats` to **Allow** or approve the starts under **Standard**. Listing children, watching turns and reading their results work whenever Script is on.
+Open a saved chat in a Git project with a commit to review. Keep the checkout at the same commit for both reviewers. Set `run_child_chats` to **Allow** or approve the starts under **Standard**. Listing children needs no rule. `chat_status` and `read_chat` require `read_chats`.
 
-Both children start fresh in the parent's project with its agent and provider permission mode. The example adds a Script restriction that turns child scripts off. For enforced read-only access, use a read-only execution environment. The prompts alone cannot prevent writes.
+Both children start fresh in the parent's project with its agent and provider permission mode. They report with `reply_parent`, which needs that rule. For enforced read-only access, use a read-only execution environment. The prompts alone cannot prevent writes.
 
-Ask the assistant to run the following block once, wait for both reports, then return one deduplicated list of findings with file locations and any gaps in coverage.
+Ask the assistant to run the following block once, collect both reports, then return one deduplicated list of findings with file locations and any gaps in coverage.
 
 ```xml
 <garcon-script>
 scope = "Inspect HEAD with git show HEAD. Read only. Do not edit files or run tests. "
-correctness = start_child_chat(
+c1 = start_child_chat(
     scope + "Find correctness regressions. Cite files and lines.",
     title="Correctness review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-coverage = start_child_chat(
+c2 = start_child_chat(
     scope + "Find missing test cases. Cite files and expected behavior.",
     title="Coverage review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-turns = [correctness, coverage]
-watch = watch_child_turns(turns)
-return {"turns": turns, "watch_id": watch["watch_id"]}
+return [c1, c2]
 </garcon-script>
 ```
 
-Each start returns a `chat_id` and `turn_id` when Garcon accepts the work. Keep both pairs and the `watch_id`. The watch waits up to an hour and delivers the two results later, in request order, with each child's title and its complete text. When both texts do not fit one result, each gets the same share and keeps a `next_offset`.
-
-For a truncated or missing report, have the assistant call `get_child_turn(turn)` with the saved receipt. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `incomplete` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_child_chats()` for the review titles and initial turn IDs before launching anything again.
+Each start returns only `chat_id` when Garcon accepts the work. Each child sends its own summary with `reply_parent`, followed by bare `return` rather than returning the receipt. A child on another executor cannot use `reply_parent` with the default scope "This executor only". There is no group watch. Silence can mean running, a crash or a forgotten report. Inspect children with `chat_status` and `read_chat(chat_id, limit=3, text_limit=200)`: running means still working; `last_turn` means failed or interrupted; idle without it means finished or waiting. An error row gives the reason if the agent recorded one. For a complete answer, use `read_chat` with a larger text limit. If a report is missing, check `list_child_chats()` for the review titles before launching anything again.
 
 Use [Workflows](/workflows/) to simulate and repeat a review with an explicit human decision.
 
@@ -64,7 +62,7 @@ chat. It refuses the calling chat. On an agent change, omitted permission mode a
 reasoning effort settings carry over when supported. For each unsupported
 setting, the new agent's default applies. The resolved permission mode
 cannot exceed the caller's, even when inherited or chosen by default.
-Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
+Both resume calls return `{chat_id, delivery}`. Delivery is
 `started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
 `reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
 Use `allow_steer=True` without settings to steer a running turn. The receiver
@@ -80,10 +78,7 @@ in Default mode can switch among themselves under the normal rule. Only a
 caller running tools in bypass mode on the same executor can skip the extra
 approval. A mode broader than the caller's is refused.
 
-Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
-`get_turn(turn, *, offset?, limit_bytes?)` to read exact turns
-in any chat in executor scope. Both require `read_chats`, even for your own
-children. They return the same results as the child calls.
+Use `chat_status` and `read_chat` to inspect a chat's phase and latest answer or error. Reading a chat requires `read_chats`, even for your own children. A child on another executor cannot use `reply_parent` with the default scope "This executor only".
 
 `stop_chat(chat_id)` stops only the turn running
 when the call began. It refuses the calling chat and all its ancestors.

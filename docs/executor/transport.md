@@ -570,13 +570,12 @@ dictionary means Deny. Controller and worker must use matching builds.
 
 Protocol revision 134 changes the calls that a script step proposes. The
 [child calls](../garcon-script-reference.md#discover-and-delegate) `start_child_chat`,
-`resume_child_chat`, `stop_child_chat`, `archive_child_chat`,
-`delete_child_chat`, `watch_child_turns` and `get_child_turn` replace the old
-names, `add_chat_row` is new, and `notify`, `archive`, the ticket and row
+`resume_child_chat`, `stop_child_chat`, `archive_child_chat` and
+`delete_child_chat` replace the old names. `add_chat_row` is new, and `notify`, `archive`, the ticket and row
 `ref` and the `success` receipt field are gone. A worker and a controller of
 different builds reject each other's proposals and answers.
 
-Protocol revision 135 adds `start_chat`, `resume_chat`, `stop_chat`, `watch_turns` and `get_turn` for chats in executor scope. Start and resume carry message presentation and execution settings. Omitted preambles and an explicit empty list have distinct meanings.
+Protocol revision 135 adds `start_chat`, `resume_chat` and `stop_chat` for chats in executor scope. Start and resume carry message presentation and execution settings. Omitted preambles and an explicit empty list have distinct meanings.
 
 Protocol revision 139 adds the transcript search role, raises the per-chat
 snippet limit to 20, and carries `textLimit` and the optional `textTruncated`
@@ -594,6 +593,14 @@ Protocol revision 147 allows up to 64 calls in a script block.
 Protocol revision 148 adds the optional `hide_chat_id` and `hide_name` flags to
 `reply_parent`. Resumed prompts and parent replies carry `replyFrom` for the
 transcript even when the sender hides an attribute from the receiving agent.
+
+Protocol revision 149 removes `watch_child_turns`, `watch_turns`,
+`get_child_turn` and `get_turn` from Garcon Script and removes turn IDs from
+script receipts, status and child lists. Status and chat lists add `last_turn`
+for an idle chat whose last turn failed or was interrupted. Script `read_chat`
+includes rows of type `error` and messages received from other chats by default;
+other diagnostics still require an explicit include. Stored histories remain
+importable.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior

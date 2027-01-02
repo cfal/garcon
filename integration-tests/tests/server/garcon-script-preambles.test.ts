@@ -11,7 +11,7 @@ import { withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { completeScript, directScriptRunner, resultFromModelInput, workflowDecision, waitForApproval, prepareScriptWorkspace, setExecutorScriptRules } from '../../support/garcon-script.js';
+import { acceptedEffectTurnId, completeScript, directScriptRunner, resultFromModelInput, workflowDecision, waitForApproval, prepareScriptWorkspace, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -75,13 +75,6 @@ async function save({ client }: IntegrationFixture, title: string, script: strin
   if (!entry) throw new Error(`Missing saved preamble ${title}`);
   expect(entry).toMatchObject({ script, content: '' });
   return entry.id;
-}
-
-function receiptTurnId(value: unknown): string {
-  if (!isRecord(value) || typeof value.turn_id !== 'string' || !value.turn_id) {
-    throw new Error('Missing turn ID in script receipt');
-  }
-  return value.turn_id;
 }
 
 function scripts(fixture: IntegrationFixture, chatId: string) {
@@ -217,7 +210,8 @@ test('self resolves the exporting file on the first child input and only a bound
     const child = (await client.listChats()).sessions.find(chat => chat.parentChatId === parent);
     if (!child) throw new Error('Missing delegated member');
     expect(result.value).toMatchObject({ chat_id: child.id });
-    const turnId = receiptTurnId(result.value);
+    expect(result.value).not.toHaveProperty('turn_id');
+    const turnId = acceptedEffectTurnId(result);
     const { lastUserText } = await withTimeout(childRequest.received, 15_000, () => 'Missing first member request');
     expect(lastUserText).toContain(`Review ${child.id}`);
     expect(lastUserText).toContain('report(body)');
@@ -225,13 +219,14 @@ test('self resolves the exporting file on the first child input and only a bound
       expect(lastUserText).not.toContain(hidden);
     }
     const delivery = openAi.holdNext({ matchesLastUserText: text => text.includes('original findings') });
+    const parentCursor = client.markEvents();
     const receipt = await completeScript(fixture, child.id, turnId, childRequest, 'return report(" findings")');
     expect(receipt).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
-    const parentTurnId = receiptTurnId(receipt.value);
+    expect(receipt.value).not.toHaveProperty('turn_id');
     const reply = await withTimeout(delivery.received, 15_000, () => 'Missing parent delivery');
     expect(reply.lastUserText).toContain(`<garcon-message from="${child.id}">\noriginal findings\n</garcon-message>`);
     expect(delivery.releaseText('Review received.')).toBe(true);
-    expect((await client.waitForTurnTerminal(parent, parentTurnId)).type).toBe('agent-run-finished');
+    expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: parentCursor })).type).toBe('agent-run-finished');
     const policy = await client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${child.id}`);
     expect(policy.effective.rules).toMatchObject({
       send_message: { value: 'deny' }, run_child_chats: { value: 'deny' },
@@ -641,7 +636,43 @@ test('unreadable data before a write approval is reported as unavailable', async
   }, { prepareControllerWorkspace: prepareSharedWrites });
 }, 60_000);
 
-test('installed Amp watches, replays ended turns and deletes specialists with inherited and stored settings', async () => {
+test('a child started with task:report uses its own block to report', async () => {
+  await withIntegrationFixture('script-task-report', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const parent = fixture.newChatId();
+    const run = directScriptRunner(fixture, parent, 'task report');
+    const prompt = 'Inspect the proposed interface.';
+    const childRequest = openAi.holdNext({ matchesLastUserText: text => text.endsWith(prompt) });
+    const started = await run([
+      `return start_child_chat(${JSON.stringify(prompt)}, preambles=["task:report"],`,
+      'script_permissions={"reply_parent":"allow"}, ref="interface-review")',
+    ].join('\n'));
+    expect(started).toMatchObject({ status: 'ok' });
+    const childId = (started.value as { chat_id: string }).chat_id;
+    expect(started.value).not.toHaveProperty('turn_id');
+    const request = await withTimeout(childRequest.received, 15_000, () => 'Missing report-group child');
+    expect(request.lastUserText).toContain('<garcon-script>\nreply_parent(r"""Your result.""")\nreturn\n</garcon-script>');
+    expect(request.lastUserText).toContain('No other calls.');
+
+    const reply = openAi.holdNext({
+      matchesLastUserText: text => text.startsWith(`<garcon-message from="${childId}">`),
+    });
+    const childCursor = client.markEvents();
+    expect(childRequest.releaseText(
+      '<garcon-script>\nreply_parent(r"""Interface looks fine.""")\nreturn\n</garcon-script>',
+    )).toBe(true);
+    expect((await client.waitForTurnTerminal(childId, undefined, { afterIndex: childCursor })).type)
+      .toBe('agent-run-finished');
+    const delivered = await withTimeout(reply.received, 15_000, () => 'Missing task report');
+    expect(delivered.lastUserText).toBe(`<garcon-message from="${childId}">\nInterface looks fine.\n</garcon-message>`);
+    const parentCursor = client.markEvents();
+    expect(reply.releaseText('Interface report acknowledged.')).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: parentCursor })).type)
+      .toBe('agent-run-finished');
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 90_000);
+
+test('installed Amp specialists report, expose bounded previews and delete with inherited and stored settings', async () => {
   await withIntegrationFixture('script-amp', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const snapshot = await client.get<PreamblesSnapshot>(catalog);
@@ -659,35 +690,45 @@ test('installed Amp watches, replays ended turns and deletes specialists with in
       const children = Array.from({ length: number }, () => openAi.holdNext({ matchesLastUserText: text => text.endsWith(prompt) }));
       const launch = await run('return finder("' + prompt + '")');
       expect(launch.status).toBe('ok');
-      const turns = launch.value as Array<{ chat_id: string; turn_id: string }>;
-      expect(turns).toHaveLength(number);
+      const receipts = launch.value as Array<{ chat_id: string }>;
+      expect(receipts).toHaveLength(number);
+      for (const receipt of receipts) expect(receipt).not.toHaveProperty('turn_id');
       for (const child of children) {
         const request = await withTimeout(child.received, 15_000, () => 'Missing Finder request');
         expect(request.lastUserText).toContain('# Finder');
+        expect(request.lastUserText).toContain('reply_parent');
       }
-      const waitForNotice = () => openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
       const ref = 'amp-finder-' + number;
       const answer = 'Synthetic match '.repeat(300) + 'END';
-      const checkNotice = async (notice: ReturnType<typeof waitForNotice>) => {
-        const received = await withTimeout(notice.received, 15_000, () => 'Missing Finder result');
-        const result = resultFromModelInput(received.lastUserText);
-        expect(result).toMatchObject({
-          status: 'ok', value: { ref, turns: turns.map(({ chat_id, turn_id }) => ({ chat_id, turn_id, status: 'completed', text: answer })) },
+      const childrenCursor = client.markEvents();
+      for (const [index, child] of children.entries()) {
+        const body = `Synthetic report ${number}-${index}`;
+        const report = openAi.holdNext({
+          matchesLastUserText: text => text.startsWith('<garcon-message') && text.includes(body),
         });
-        return (result.value as { watch_id: string }).watch_id;
-      };
-      const notice = waitForNotice();
-      for (const child of children) expect(child.releaseText(answer)).toBe(true);
-      const first = await checkNotice(notice);
-      const replay = waitForNotice();
-      expect(notice.releaseText(`<garcon-script>\namp_collect("${ref}")\n</garcon-script>`)).toBe(true);
-      expect(await checkNotice(replay)).not.toBe(first);
-      const cursor = client.markEvents();
-      expect(replay.releaseText('Received')).toBe(true);
-      await client.waitForTurnTerminal(parent, undefined, { afterIndex: cursor });
+        expect(child.releaseText(`${answer}\n<garcon-script>\nreply_parent(r\"\"\"${body}\"\"\")\nreturn\n</garcon-script>`)).toBe(true);
+        const delivered = await withTimeout(report.received, 15_000, () => 'Missing Finder report');
+        expect(delivered.lastUserText).toContain(body);
+        const parentCursor = client.markEvents();
+        expect(report.releaseText('Report noted.')).toBe(true);
+        await client.waitForTurnTerminal(parent, undefined, { afterIndex: parentCursor });
+      }
+      for (const receipt of receipts) {
+        expect((await client.waitForTurnTerminal(receipt.chat_id, undefined, { afterIndex: childrenCursor })).type)
+          .toBe('agent-run-finished');
+      }
+      const collected = await run(`return amp_collect("${ref}")`);
+      expect(collected).toMatchObject({
+        status: 'ok',
+        value: {
+          children: receipts.map(receipt => ({
+            ref, chat_id: receipt.chat_id, phase: 'idle', last: answer.slice(0, 200),
+          })),
+        },
+      });
       expect((await run('amp_delete("' + ref + '")\nreturn True')).status).toBe('ok');
       const { sessions } = await client.listChats();
-      for (const turn of turns) expect(sessions.some(chat => chat.id === turn.chat_id)).toBe(false);
+      for (const receipt of receipts) expect(sessions.some(chat => chat.id === receipt.chat_id)).toBe(false);
     }
-  }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'ask', delete_child_chat: 'allow' }) });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'ask', delete_child_chat: 'allow', read_chats: 'allow' }) });
 }, 90_000);

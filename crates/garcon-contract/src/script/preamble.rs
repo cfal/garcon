@@ -32,7 +32,7 @@ pub fn render_script_preamble(
         "Filter operators: {}. Unknown operators are refused; quote colon words to keep them as text. URLs with // and Windows drive paths with / or \\ stay text. Quote other colon forms such as mailto: and C:relative.\n\n",
         chat_filter_operators_with_session()
     ));
-    result.push_str("Pass required arguments by position or name. Use keywords for optional settings except a leading chat_id. For styling, use type or color alone. Turn reads and watches accept dictionaries with chat_id and turn_id and ignore other fields. If a result is too large, lower the named limit and page through the remainder. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
+    result.push_str("Pass required arguments by position or name. Use keywords for optional settings except a leading chat_id. For styling, use type or color alone. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
     for function in Call::all().filter(|function| !function.preamble_only()) {
         let available = match function {
             Call::SearchTranscripts => availability.transcript_search,
@@ -46,7 +46,7 @@ pub fn render_script_preamble(
         if !available || value.is_none() {
             continue;
         }
-        let Some((arguments, meaning)) = example(function) else {
+        let Some((arguments, meaning)) = example(function, policy) else {
             continue;
         };
         let name = function.qualified_name();
@@ -73,7 +73,14 @@ pub fn render_script_preamble(
         result.push_str("Start accepts project_path and tags. Start and resume accept agent_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode and prompt styling (message_title, type, color, collapsible). Resume keeps omitted settings. Selection errors name the setting to fix; choose listed agents, routes and supported modes. Do not combine allow_steer=True with setting changes.\n");
     }
     if permission(policy, Key::RunChildChats).is_some() {
-        result.push_str("Receive the turn's result with watch_child_turns and read long results with get_child_turn.\n");
+        if permission(policy, Key::ReplyParent).is_some() {
+            result.push_str("Children report with reply_parent.\n");
+        }
+        if permission(policy, Key::ReadChats).is_some() {
+            result.push_str("Use chat_status and read_chat to inspect them.\n");
+        } else {
+            result.push_str("Use list_child_chats to inspect their phase.\n");
+        }
     }
     if availability.tickets && permission(policy, Key::WriteTickets).is_some() {
         result.push_str(TICKET_WRITE);
@@ -93,9 +100,12 @@ fn approval(value: Option<ScriptPermissionValue>) -> &'static str {
     }
 }
 
-fn example(function: Call) -> Option<(&'static str, &'static str)> {
+fn example(function: Call, policy: &EffectiveScriptPolicy) -> Option<(&'static str, &'static str)> {
     Some(match function {
-        Call::GetPreambleData | Call::SetPreambleData | Call::DeletePreambleData => return None,
+        Call::GetPreambleData
+        | Call::SetPreambleData
+        | Call::DeletePreambleData
+        | Call::StoredWatch => return None,
         Call::ChatId => ("()", "Get the current chat ID."),
         Call::SendMessage => (
             "('1700000000000001', 'Synthetic update')",
@@ -149,11 +159,15 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::StartChat => (
             "('Review the change')",
-            "Start an independent chat. Omit preambles for project defaults or supply [] for none. Keep chat_id and turn_id for the result.",
+            "Start an independent chat. Omit preambles for project defaults or supply [] for none.",
         ),
         Call::StartChildChat => (
-            "('Review the example changes', preambles=['11111111-1111-4111-8111-111111111111:member'])",
-            "Start a direct child and keep its chat_id and turn_id for watch_child_turns or get_child_turn. Select snippets in order by alias or UUID, once per entry. Append :group for a named group. Omit preambles for an empty selection.",
+            if permission(policy, Key::ReplyParent).is_some() {
+                "('Review the example changes', preambles=['task:report'], script_permissions={'reply_parent': 'allow'})"
+            } else {
+                "('Review the example changes')"
+            },
+            "Start a direct child. Select snippets in order by alias or UUID, once per entry. Append :group for a named group. Omit preambles for an empty selection.",
         ),
         Call::ResumeChat => (
             "('1700000000000001', 'Continue')",
@@ -161,27 +175,11 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::ResumeChildChat => (
             "('1700000000000001', 'Continue the review', allow_steer=True)",
-            "Resume a direct child. Set allow_steer only to permit steering an active turn. The receipt includes delivery (started or steered) alongside chat_id and turn_id.",
+            "Resume a direct child. Set allow_steer only to permit steering an active turn. The receipt includes delivery (started or steered) alongside chat_id.",
         ),
         Call::ReplyParent => (
             "('Review complete')",
-            "Reply only to the parent that delegated this task. Check turn_id and delivery (started or steered) in the receipt.",
-        ),
-        Call::WatchChildTurns => (
-            "([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='review')",
-            "Watch exact child turns for one result in request order. It reads the children and changes nothing. Keep the returned watch_id for correlation. The receipt confirms registration only.",
-        ),
-        Call::GetChildTurn => (
-            "({'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}, offset=0, limit_bytes=2000)",
-            "Inspect one child turn. Check status and incomplete before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
-        ),
-        Call::WatchTurns => (
-            "([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='review')",
-            "Watch exact turns in scope for one result in request order. It changes nothing. Keep the returned watch_id for correlation. The receipt confirms registration only.",
-        ),
-        Call::GetTurn => (
-            "({'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}, offset=0, limit_bytes=2000)",
-            "Inspect one turn in scope. Check status and incomplete before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
+            "Reply only to the parent that delegated this task. Check delivery (started or steered) in the receipt.",
         ),
         Call::ArchiveChildChat => (
             "('1700000000000001')",
@@ -209,7 +207,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::ReadChat => (
             "('1700000000000001', limit=5)",
-            "Use limit=100 and text_limit=120 for an outline. For text_truncated rows, reread by ordinal without text_limit. For rows over 56 KiB, use export_chat if allowed. For a search hit, pass its ordinal and transcript_view_id; a stale view is refused.",
+            "Use limit=100 and text_limit=120 for an outline. Rows of type error and messages received from other chats are included by default; other diagnostics need include. For text_truncated rows, reread by ordinal without text_limit. For rows over 56 KiB, use export_chat if allowed. For a search hit, pass its ordinal and transcript_view_id; a stale view is refused.",
         ),
         Call::AddRow => (
             "('Example progress note')",
@@ -221,7 +219,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::ChatStatus => (
             "()",
-            "Check turn, queue and pending_requests. Pass chat_id for another chat.",
+            "Check phase, queue and pending_requests. Pass chat_id for another chat.",
         ),
         Call::ListAgents => (
             "(limit=25)",
@@ -483,8 +481,6 @@ mod tests {
             (
                 &[Key::ReadChats],
                 &[
-                    "watch_turns(",
-                    "get_turn(",
                     "list_chats(",
                     "search_transcripts(",
                     "read_chat(",
@@ -597,8 +593,6 @@ mod tests {
             "return chat_id()",
             "return check_script(",
             "return list_child_chats(",
-            "return watch_child_turns(",
-            "return get_child_turn(",
             "return add_row('Example progress note')",
             "return list_agents(",
             "return list_models(",
@@ -671,15 +665,33 @@ mod tests {
     }
 
     #[test]
-    fn child_guidance_teaches_watches_and_never_notify_or_archival_options() {
+    fn child_guidance_teaches_reports_and_never_notify_or_archival_options() {
         let text = render_grants(&[
             (Key::RunChildChats, ScriptPermissionValue::Allow),
             (Key::ArchiveChildChat, ScriptPermissionValue::Allow),
             (Key::WriteTickets, ScriptPermissionValue::Allow),
         ]);
-        assert!(text.contains("Receive the turn's result with watch_child_turns"));
+        assert!(text.contains("Use list_child_chats to inspect their phase."));
+        assert!(text.contains("return start_child_chat('Review the example changes')"));
+        assert!(!text.contains("Children report with reply_parent"));
+        assert!(!text.contains("task:report"));
+        assert!(!text.contains("11111111-1111-4111-8111-111111111111"));
+        assert!(!text.contains("read_chat("));
         assert!(!text.contains("notify"));
         assert!(!text.contains("archive="));
         assert!(text.contains("idempotency_key='create-example'"));
+    }
+
+    #[test]
+    fn child_guidance_names_reports_and_reads_only_with_their_permissions() {
+        let text = render_grants(&[
+            (Key::RunChildChats, ScriptPermissionValue::Allow),
+            (Key::ReplyParent, ScriptPermissionValue::Allow),
+            (Key::ReadChats, ScriptPermissionValue::Allow),
+        ]);
+        assert!(text.contains("Children report with reply_parent."));
+        assert!(text.contains("return start_child_chat('Review the example changes', preambles=['task:report'], script_permissions={'reply_parent': 'allow'})"));
+        assert!(!text.contains("11111111-1111-4111-8111-111111111111"));
+        assert!(text.contains("Use chat_status and read_chat to inspect them."));
     }
 }

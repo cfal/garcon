@@ -157,7 +157,7 @@ Every key is always present, with `None` for an unavailable value. An empty stri
 
 For example, `await wf.get_turn(receipt, wait=False, check=False)` inspects the status at once, including errors. `await wf.get_turn(receipt, check=False)` waits for the outcome so Python can handle a failed reviewer beside successful siblings.
 
-The three `*_blocking` calls are shorthand for a submission and a waiting read. `answer = await wf.start_chat_blocking(prompt)` does the same as `receipt = await wf.start_chat(prompt)` followed by `answer = await wf.get_turn(receipt)`. They accept `check=` and pass it to the waiting read, where it has no effect on the submission. An invalid receipt, a refused submission and an uncertain delivery never produce a turn result through `check=False`. A successful `wf.fork` returns a `ChatTurnResult`. Interactive Garcon Script keeps its immediate, paged `get_turn(turn)`.
+The three `*_blocking` calls are shorthand for a submission and a waiting read. `answer = await wf.start_chat_blocking(prompt)` does the same as `receipt = await wf.start_chat(prompt)` followed by `answer = await wf.get_turn(receipt)`. They accept `check=` and pass it to the waiting read, where it has no effect on the submission. An invalid receipt, a refused submission and an uncertain delivery never produce a turn result through `check=False`. A successful `wf.fork` returns a `ChatTurnResult`.
 
 Start several chats before collecting their replies for simple parallel work. Each submission waits only for acceptance, so the agents can work at the same time even while Python collects their replies in order.
 

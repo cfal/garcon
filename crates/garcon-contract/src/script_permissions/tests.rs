@@ -366,3 +366,21 @@ fn shared_scope_by_itself_does_not_activate_cli() {
     assert!(!effective.has_actions());
     assert!(!effective.allows_management);
 }
+
+#[test]
+fn complete_earlier_rule_maps_keep_watch_turns_only_as_a_legacy_key() {
+    let rules = EARLIER_RULES
+        .iter()
+        .map(|key| (key.to_string(), json!("allow")))
+        .collect::<serde_json::Map<_, _>>();
+    assert_eq!(
+        ScriptPreset::from_complete_earlier_rules(&json!(rules)),
+        Some(ScriptPreset::Privileged)
+    );
+    let mut without_watch = rules.clone();
+    without_watch.remove("watch_turns");
+    assert_eq!(
+        ScriptPreset::from_complete_earlier_rules(&json!(without_watch)),
+        None
+    );
+}

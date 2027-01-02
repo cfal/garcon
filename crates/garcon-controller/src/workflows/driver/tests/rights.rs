@@ -553,6 +553,7 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
                     before: 0,
                     after: 0,
                     limit: Some(1),
+                    include_errors: false,
                     included_categories: vec![],
                     transcript_view_id: None,
                 },

@@ -16,7 +16,7 @@ fn block(source: &str, chat_data: Value, data: Value) -> Evaluation {
 fn child(label: &str, chat_id: &str, archived: bool) -> Value {
     json!({"chat_id":chat_id,"executor_id":"local","title":format!("{label}: Owns {label}"),
         "agent_id":"codex","project_path":"/synthetic","tags":[],"pinned":false,"unread":false,
-        "archived":archived,"ref":format!("manager-{label}"),"turn_id":"first","phase":"idle"})
+        "archived":archived,"ref":format!("manager-{label}"),"phase":"idle"})
 }
 
 fn children(items: &[Value]) -> Value {
@@ -38,7 +38,7 @@ fn five_members_start_within_the_call_limit() {
     assert_eq!(script.answer(children(&[]))["kind"], "list_child_chats");
     for index in 0..5 {
         let call = script.answer(json!({
-            "kind":"start_child_chat","chat_id":format!("170000000000001{index}"),"turn_id":"first"
+            "kind":"start_child_chat","chat_id":format!("170000000000001{index}")
         }));
         assert_eq!(call["ref"], format!("manager-m{index}"));
         assert_eq!(call["script_permissions"], json!({"reply_parent":"allow"}));
@@ -287,17 +287,19 @@ fn team(entries: Value) -> Value {
 }
 
 fn status(chat_id: &str, active: Option<&str>) -> Value {
-    let mut status = json!({"kind":"chat_status","chat_id":chat_id,"executor_id":"local","agent_id":"codex",
+    json!({"kind":"chat_status","chat_id":chat_id,"executor_id":"local","agent_id":"codex",
         "phase":if active.is_some() { "running" } else { "idle" },
-        "queue_count":0,"queue_paused":false,"pending_requests":[]});
-    if let Some(turn) = active {
-        status["active_turn_id"] = json!(turn);
-    }
-    status
+        "queue_count":0,"queue_paused":false,"pending_requests":[]})
+}
+
+fn read_window(chat_id: &str, kind: &str, text: &str) -> Value {
+    json!({"kind":"read_chat","chatId":chat_id,"transcriptViewId":"view","messages":[{
+        "ordinal":1,"message":{"type":kind,"content":text}
+    }],"truncated":false})
 }
 
 #[test]
-fn a_saved_roster_never_names_a_turn_before_the_last_message() {
+fn an_old_turn_id_survives_saving_until_roster_drops_it() {
     let members = team(json!({"audit":{"state":"active","chat_id":CHILD,"turn_id":"old"}}));
     let mut script = block(
         "return message_member('audit', 'Go on')",
@@ -307,30 +309,17 @@ fn a_saved_roster_never_names_a_turn_before_the_last_message() {
     let saved = script.saved();
     assert_eq!(
         saved["manager:members"]["audit"],
-        json!({"state":"active","chat_id":CHILD})
+        json!({"state":"active","chat_id":CHILD,"turn_id":"old"})
     );
-    let call = script.answer(
-        json!({"kind":"resume_child_chat","chat_id":CHILD,"turn_id":"new","delivery":"steered"}),
-    );
+    let call =
+        script.answer(json!({"kind":"resume_child_chat","chat_id":CHILD,"delivery":"steered"}));
     assert_eq!(call["allow_steer"], true);
     let (result, state) = script.done();
     assert_eq!(result["delivery"], "steered");
-    assert_eq!(state["manager:members"]["audit"]["turn_id"], "new");
-
-    for (source, kind) in [
-        ("return read_member('audit')", "get_child_turn"),
-        ("return watch_members(['audit'])", "watch_child_turns"),
-    ] {
-        let mut idle = block(source, saved.clone(), json!({}));
-        idle.answer(status(CHILD, None));
-        assert!(failure_message(&idle).contains("unknown"));
-        assert!(failure_message(&idle).contains(CHILD));
-        let mut running = block(source, saved.clone(), json!({}));
-        running.answer(status(CHILD, Some("current")));
-        let call = json!(running.call());
-        assert_eq!(call["kind"], kind);
-        assert!(call.to_string().contains("current"), "{call}");
-    }
+    let mut roster = block("return roster()", state, json!({}));
+    roster.answer(children(&[child("audit", CHILD, false)]));
+    let (result, _) = roster.done();
+    assert!(result["members"][0].get("turn_id").is_none());
 }
 
 #[test]
@@ -351,22 +340,15 @@ fn a_status_check_scans_once_and_reports_deleted_members_beside_the_others() {
     ]);
     script.answer(live.clone());
     script.answer(status(CHILD, Some("current")));
+    script.answer(read_window(CHILD, "assistant-progress", "Working on it"));
     script.answer(status("1700000000000003", None));
-    let (rows, state) = script.done();
+    script.answer(read_window("1700000000000003", "assistant-message", "Done"));
+    let (rows, _) = script.done();
     assert_eq!(rows[0]["status"]["phase"], "running");
+    assert_eq!(rows[0]["last"], "Working on it");
     assert_eq!(rows[1]["error"], "The chat of this member was not found");
     assert_eq!(rows[2]["status"]["phase"], "idle");
-    assert_eq!(state["manager:members"]["audit"]["turn_id"], "current");
-
-    let mut watch = block(
-        "return watch_members(['audit', 'review'])",
-        members.clone(),
-        json!({}),
-    );
-    watch.answer(live.clone());
-    watch.answer(status(CHILD, Some("a")));
-    watch.answer(status("1700000000000003", Some("b")));
-    assert_eq!(json!(watch.call())["kind"], "watch_child_turns");
+    assert_eq!(rows[2]["last"], "Done");
 
     let mut removed = block("return remove_member('gone')", members, json!({}));
     removed.answer(live);
@@ -377,6 +359,113 @@ fn a_status_check_scans_once_and_reports_deleted_members_beside_the_others() {
         json!(restore.call()),
         json!({"kind":"unarchive_chat","chat_id":"1700000000000002"})
     );
+}
+
+#[test]
+fn member_status_defaults_to_active_members_and_bounds_answer_and_error_previews() {
+    let review = "1700000000000002";
+    let fresh = "1700000000000003";
+    let members = team(json!({
+        "fresh":{"state":"active","chat_id":fresh},
+        "removed":{"state":"removed","chat_id":"1700000000000004"},
+        "review":{"state":"active","chat_id":review},
+        "audit":{"state":"active","chat_id":CHILD},
+    }));
+    let mut script = block("return member_status()", members, json!({}));
+    let mut live = children(&[
+        child("audit", CHILD, false),
+        child("review", review, false),
+        child("fresh", fresh, false),
+    ]);
+    live["items"][0]["last_turn"] = json!("failed");
+    live["items"][1]["phase"] = json!("running");
+    script.answer(live);
+    let read = script.answer(
+        json!({"kind":"read_chat","chatId":CHILD,"transcriptViewId":"view","messages":[
+        {"ordinal":1,"message":{"type":"user-message","content":"Manager prompt"}},
+        {"ordinal":2,"message":{"type":"error","content":"\nUsage limit reached\nDetails"}}
+    ],"truncated":false}),
+    );
+    assert_eq!(read["limit"], 3);
+    assert_eq!(read["textLimit"], 200);
+    script.answer(json!({"kind":"read_chat","chatId":fresh,"transcriptViewId":"view","messages":[
+        {"ordinal":1,"message":{"type":"assistant-message","content":"Old answer before the follow-up"}},
+        {"ordinal":2,"message":{"type":"user-message","content":"Follow-up without an answer"}}
+    ],"truncated":false}));
+    let long = "x".repeat(250);
+    script.answer(json!({"kind":"read_chat","chatId":review,"transcriptViewId":"view","messages":[
+        {"ordinal":1,"message":{"type":"user-message","content":"Another manager prompt"}},
+        {"ordinal":2,"message":{"type":"assistant-message","content":format!("\n  {long}\nSecond line")}}
+    ],"truncated":false}));
+    let (rows, _) = script.done();
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert_eq!(rows[0]["label"], "audit");
+    assert_eq!(rows[0]["status"]["last_turn"], "failed");
+    assert_eq!(rows[0]["last"], "Usage limit reached");
+    assert_eq!(rows[0]["error"], true);
+    assert_eq!(rows[1]["label"], "fresh");
+    assert!(rows[1].get("last").is_none());
+    assert!(rows[1].get("error").is_none());
+    assert_eq!(rows[2]["label"], "review");
+    assert_eq!(rows[2]["status"]["phase"], "running");
+    assert_eq!(rows[2]["last"], "x".repeat(200));
+    assert!(rows[2].get("error").is_none());
+    for row in rows.as_array().unwrap() {
+        assert!(row["status"].get("pending_requests").is_none());
+    }
+}
+
+#[test]
+fn a_received_assignment_hides_the_previous_answer_preview() {
+    let members = team(json!({"audit":{"state":"active","chat_id":CHILD}}));
+    let mut script = block("return member_status(['audit'])", members, json!({}));
+    script.answer(children(&[child("audit", CHILD, false)]));
+    script.answer(status(CHILD, None));
+    script.answer(
+        json!({"kind":"read_chat","chatId":CHILD,"transcriptViewId":"view","messages":[
+        {"ordinal":1,"message":{"type":"assistant-message","content":"Old answer"}},
+        {"ordinal":2,"message":{"type":"transcript-notice","content":"New assignment","detail":{
+            "type":"inter-agent-message-received","fromChatId":SOURCE_CHAT
+        }}}
+    ],"truncated":false}),
+    );
+    let (rows, _) = script.done();
+    assert!(rows[0].get("last").is_none());
+    assert!(rows[0].get("error").is_none());
+}
+
+#[test]
+fn member_status_overview_handles_32_active_members_with_one_read_each() {
+    let entries = (0..32)
+        .map(|i| {
+            (
+                format!("m{i:02}"),
+                json!({"state":"active","chat_id":format!("17000000000000{i:02}")}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let mut script = block("return member_status()", team(json!(entries)), json!({}));
+    let items = (0..32)
+        .map(|i| child(&format!("m{i:02}"), &format!("17000000000000{i:02}"), false))
+        .collect::<Vec<_>>();
+    script.answer(children(&items));
+    for i in 0..32 {
+        script.answer(read_window(
+            &format!("17000000000000{i:02}"),
+            "assistant-message",
+            &format!("Answer {i}"),
+        ));
+    }
+    let (rows, _) = script.done();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 32);
+    assert!(serde_json::to_string(rows).unwrap().len() < 10_000);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["label"], format!("m{i:02}"));
+        assert_eq!(row["last"], format!("Answer {i}"));
+        assert_eq!(row["status"]["phase"], "idle");
+        assert!(row["status"].get("pending_requests").is_none());
+    }
 }
 
 #[test]
@@ -424,7 +513,7 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
         state.clone(),
         json!({}),
     );
-    let turn = json!({"kind":"resume_chat","chat_id":CHILD,"turn_id":"t","delivery":"started"});
+    let turn = json!({"kind":"resume_chat","chat_id":CHILD,"delivery":"started"});
     assert_eq!(message.saved(), state);
     let first = message.answer(turn.clone());
     assert_eq!(first["kind"], "resume_chat");
@@ -435,9 +524,15 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
     assert!(prompt.ends_with("Assignment:\nReview it"));
     assert_eq!(message.answer(turn)["prompt"], "Go on");
     let (_, state) = message.done();
-    let mut watch = block("return watch_members(['copy'])", state, json!({}));
-    let call = watch.answer(json!({"kind":"watch_turns","watch_id":"w"}));
-    assert_eq!(call["turns"], json!([{"chat_id":CHILD,"turn_id":"t"}]));
+    let mut check = block("return member_status(['copy'])", state, json!({}));
+    check.answer(children(&[]));
+    let mut fork = child("copy", CHILD, false);
+    fork.as_object_mut().unwrap().remove("ref");
+    check.answer(json!({"kind":"list_chats","items":[fork],"total":1}));
+    check.answer(status(CHILD, None));
+    check.answer(read_window(CHILD, "assistant-message", "Copied answer"));
+    let (rows, _) = check.done();
+    assert_eq!(rows[0]["last"], "Copied answer");
 }
 
 #[test]
@@ -451,7 +546,6 @@ fn forks_are_listed_from_every_page_and_only_removed_while_idle() {
         let mut item = child("copy", chat, false);
         item["phase"] = json!(phase);
         item.as_object_mut().unwrap().remove("ref");
-        item.as_object_mut().unwrap().remove("turn_id");
         json!({"kind":"list_chats","items":[item],"total":2})
     };
     let mut first = page(CHILD, "running");
@@ -493,7 +587,6 @@ fn a_child_with_the_label_of_a_fork_never_replaces_it() {
     script.answer(children(&[child("copy", other, false)]));
     let mut fork = child("copy", CHILD, false);
     fork.as_object_mut().unwrap().remove("ref");
-    fork.as_object_mut().unwrap().remove("turn_id");
     script.answer(json!({"kind":"list_chats","items":[fork],"total":1}));
     let (result, state) = script.done();
     assert_eq!(result["members"][0]["chat_id"], CHILD);

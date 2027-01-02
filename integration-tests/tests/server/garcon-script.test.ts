@@ -232,10 +232,10 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     const terminal = await client.waitForTurnTerminal(child, undefined, { afterIndex: beforeResume });
     expect(terminal.type).toBe('agent-run-finished');
     expect(resumed).toMatchObject({
-      status: 'ok', value: { chat_id: child, turn_id: terminal.turnId },
+      status: 'ok', value: { chat_id: child },
       effects: [{ kind: 'resume_child_chat', status: 'accepted', chatId: child, turnId: terminal.turnId }],
     });
-    expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId, delivery: 'started' });
+    expect(resumed.value).toEqual({ chat_id: child, delivery: 'started' });
     const recipient = fixture.fakeProviders.openAiResponses;
     expect(recipient.requests().at(-1)?.lastUserText).toBe(`<garcon-message from="${parent}" name="Review &amp; notes">\n${'界'.repeat(4500)}\n</garcon-message>`);
     const beforeEdit = recipient.requests().length;
@@ -640,21 +640,21 @@ test('committed assistant script returns its captured chat ID to the next provid
 
 const SCRIPT_RESULTS = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/gu;
 const LIMIT_RESULT_CODE = 'COMMAND_LIMIT_REACHED';
-const LIMIT_RESULT_MESSAGE = 'Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.';
+const LIMIT_RESULT_MESSAGE = 'Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Messages from other chats start a fresh limit. Workflow reports still arrive, but allow no further blocks.';
 
-test('25 script results reach the agent, the 26th gets one limit answer and notice, later blocks stay silent, a watch still arrives without resetting the limit and a new message restores 25', async () => {
+test('25 script results reach the agent, the 26th gets one limit answer and notice, later blocks stay silent, a child report restores commands and a new message restores 25', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
     await withIntegrationFixture('garcon-script-command-limit', async (fixture) => {
       const { client, directAgents, fakeProviders } = fixture;
       const chatId = fixture.newChatId();
-      const childPrompt = 'Synthetic command-limit watch child';
+      const childPrompt = 'Synthetic command-limit report child';
       const childRequest = fakeProviders.openAi.holdNext({ lastUserText: childPrompt });
       const { agentId, provider } = directAgents.openAi;
-      const watchScript = [
+      const reportScript = [
         '<garcon-script>',
-        `child = start_child_chat(prompt=${JSON.stringify(childPrompt)}, agent_id=${JSON.stringify(agentId)}, provider_id=${JSON.stringify(provider.providerId)}, model=${JSON.stringify(provider.model)})`,
-        'return watch_child_turns(turns=[{"chat_id": child["chat_id"], "turn_id": child["turn_id"]}])',
+        `child = start_child_chat(prompt=${JSON.stringify(childPrompt)}, agent_id=${JSON.stringify(agentId)}, provider_id=${JSON.stringify(provider.providerId)}, model=${JSON.stringify(provider.model)}, script_permissions={"reply_parent":"allow"})`,
+        'return child',
         '</garcon-script>',
       ].join('\n');
       const resultsIn = (request: Parameters<typeof claudeModelInputText>[0]) =>
@@ -685,15 +685,15 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       let firstLimitInput: Record<string, unknown> | undefined;
       let limitInputUserText = '';
       const toolBarriers: Array<string | undefined> = [];
-      let watchInputText = '';
-      let watchResults: Array<Record<string, unknown>> = [];
-      let afterWatchToolResult: string | undefined;
+      let reportInputText = '';
+      let reportResults: Array<Record<string, unknown>> = [];
+      let afterReportToolResult: string | undefined;
       let secondChain: Array<Record<string, unknown>> = [];
 
       for (let step = 1; step <= 25; step++) {
         environment.model.scriptTurn((request) => {
           if (step > 1) received = resultsIn(request).length;
-          return [claudeText(step === 1 ? watchScript : `<garcon-script>return ${step}</garcon-script>`)];
+          return [claudeText(step === 1 ? reportScript : `<garcon-script>return ${step}</garcon-script>`)];
         });
       }
       environment.model.scriptTurn((request) => {
@@ -732,9 +732,9 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
 
       expect(delivered).toHaveLength(25);
       expect(delivered.slice(1).map(result => result.value)).toEqual(Array.from({ length: 24 }, (_, index) => index + 2));
-      const firstValue = delivered[0]!.value as { watch_id: string };
-      const watchId = firstValue.watch_id;
-      expect(typeof watchId).toBe('string');
+      const firstValue = delivered[0]!.value as { chat_id: string };
+      expect(typeof firstValue.chat_id).toBe('string');
+      expect(firstValue).not.toHaveProperty('turn_id');
       expect(limitInputUserText).toContain(LIMIT_RESULT_CODE);
       expect(firstLimitInput).toMatchObject({
         status: 'error',
@@ -755,33 +755,34 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       ]);
 
       environment.model.scriptTurn((request) => {
-        watchInputText = request.lastUserText;
-        watchResults = resultsIn(request);
+        reportInputText = request.lastUserText;
         return [
           claudeText('<garcon-script>return 4242</garcon-script>'),
-          claudeToolUse('toolu_after_watch', 'Bash', { command: 'true' }),
+          claudeToolUse('toolu_after_report', 'Bash', { command: 'true' }),
         ];
       });
       environment.model.scriptTurn((request) => {
-        afterWatchToolResult = request.toolResults.at(-1)?.toolUseId;
-        return [claudeText('Later block after watch silent')];
+        reportResults = resultsIn(request);
+        afterReportToolResult = request.toolResults.at(-1)?.toolUseId;
+        return [claudeText('Child report restored commands')];
       });
       await withTimeout(childRequest.received, 15_000, () => 'Missing child request');
-      const watchCursor = client.markEvents();
-      expect(childRequest.releaseText('Synthetic child result for watch')).toBe(true);
-      await waitForTextAndIdle('Later block after watch silent', watchCursor, 60_000);
-      expect(watchInputText).toContain('<garcon-script-result>');
-      expect(watchResults.at(-1)).toMatchObject({ status: 'ok', value: { watch_id: watchId } });
-      expect((watchResults.at(-1)!.value as { turns: Array<Record<string, unknown>> }).turns).toEqual([
-        expect.objectContaining({ status: 'completed', text: 'Synthetic child result for watch' }),
-      ]);
-      expect(afterWatchToolResult).toBe('toolu_after_watch');
+      const reportCursor = client.markEvents();
+      expect(childRequest.releaseText(
+        '<garcon-script>\nreply_parent(body="Synthetic child report after limit")\nreturn\n</garcon-script>',
+      )).toBe(true);
+      await waitForTextAndIdle('Child report restored commands', reportCursor, 60_000);
+      expect(reportInputText).toContain('<garcon-message');
+      expect(reportInputText).toContain(firstValue.chat_id);
+      expect(reportInputText).toContain('Synthetic child report after limit');
+      expect(reportResults.at(-1)).toMatchObject({ status: 'ok', value: 4242 });
+      expect(afterReportToolResult).toBe('toolu_after_report');
       expect(environment.model.requests()).toHaveLength(33);
-      const afterWatch = await transcriptState();
-      expect(afterWatch.uses).toBe(31);
-      expect(afterWatch.results).toHaveLength(26);
-      expect(afterWatch.results.filter(result => result.status === 'ok')).toHaveLength(25);
-      expect(afterWatch.notices).toHaveLength(1);
+      const afterReport = await transcriptState();
+      expect(afterReport.uses).toBe(31);
+      expect(afterReport.results).toHaveLength(27);
+      expect(afterReport.results.filter(result => result.status === 'ok')).toHaveLength(26);
+      expect(afterReport.notices).toHaveLength(1);
 
       for (let step = 1; step <= 25; step++) {
         environment.model.scriptTurn(() => [claudeText(`<garcon-script>return ${100 + step}</garcon-script>`)]);
@@ -800,7 +801,7 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       expect(secondChain.every(result => result.status === 'ok')).toBe(true);
       expect(environment.model.requests()).toHaveLength(59);
       const afterSecond = await transcriptState();
-      expect(afterSecond.results).toHaveLength(51);
+      expect(afterSecond.results).toHaveLength(52);
       expect(afterSecond.notices).toHaveLength(1);
       environment.model.assertSettled();
     }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
@@ -1216,7 +1217,7 @@ test.each(['provider', 'agent'] as const)('a Standard workspace asks before a Py
         const terminal = await client.waitForTurnTerminal(child.id, undefined, { afterIndex: cursor });
         expect(terminal.type).toBe('agent-run-finished');
         expect(result).toMatchObject({
-          status: 'ok', value: { chat_id: child.id, turn_id: terminal.turnId },
+          status: 'ok', value: { chat_id: child.id },
           effects: [{ kind: 'start_child_chat', status: 'accepted', chatId: child.id, ref }],
         });
         expect(childModel.requests().filter(({ lastUserText }) => lastUserText === childPrompt)).toHaveLength(1);
@@ -1447,7 +1448,7 @@ test('interactive script guidance shows keyword arguments for the enabled operat
   await withIntegrationFixture('garcon-script-guidance', async fixture => {
     const guidance = await interactivePreamble(fixture);
     for (const example of [
-      'copy_history=True', 'watch_child_turns(', "read_chat('1700000000000001', limit=5)",
+      'copy_history=True', 'reply_parent(', "read_chat('1700000000000001', limit=5)",
       "add_chat_row('1700000000000002', 'Example progress note')",
     ]) {
       expect(guidance).toContain(example);

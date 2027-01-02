@@ -14,7 +14,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     garcon_commands::garcon_message_with_name,
     run_or_steer::RunOrSteerRoute,
-    script::{ScriptChatTurn, ScriptFunction, ScriptReplyParentResult, ScriptResumeChat},
+    script::{ScriptChatReceipt, ScriptFunction, ScriptReplyParentResult, ScriptResumeChat},
     start_selection::{
         RequestedModelSelection, ResolvedModelSelection, StartSelectionError,
         StartSelectionErrorCode, resolve_model_selection,
@@ -1107,22 +1107,17 @@ impl Operations {
             let (answer, status, turn_id) = match result {
                 Ok((turn, delivery)) => {
                     let delivery = delivery.to_owned();
-                    let turn_id = turn.clone();
                     let result = match mode {
                         DeliveryMode::Parent => {
-                            ScriptCallResult::ReplyParent(ScriptReplyParentResult {
-                                turn_id,
-                                delivery,
-                            })
+                            ScriptCallResult::ReplyParent(ScriptReplyParentResult { delivery })
                         }
                         DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => {
                             (if any_chat {
                                 ScriptCallResult::ResumeChat
                             } else {
                                 ScriptCallResult::ResumeChildChat
-                            })(ScriptChatTurn {
+                            })(ScriptChatReceipt {
                                 chat_id: chat.clone(),
-                                turn_id,
                                 delivery: Some(delivery),
                             })
                         }

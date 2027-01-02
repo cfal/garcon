@@ -3,7 +3,7 @@ use garcon_chats::agent_start_controller::{
     AgentStartFailureKind, AgentStartRequest, AgentStartSnapshot,
 };
 use garcon_contract::{
-    script::{ScriptChatReceipt, ScriptChatTurn, ScriptStartChat},
+    script::{ScriptChatReceipt, ScriptStartChat},
     script_permissions::{ScriptPermissions, WorkspaceScriptPolicySnapshot},
 };
 use garcon_execution::{
@@ -614,10 +614,9 @@ impl Operations {
                                 ScriptCallResult::StartChat
                             } else {
                                 ScriptCallResult::StartChildChat
-                            })(ScriptChatTurn {
+                            })(ScriptChatReceipt {
                                 delivery: None,
                                 chat_id: chat.clone(),
-                                turn_id: turn_id.clone(),
                             })),
                             ScriptEffectStatus::Accepted,
                             Some(turn_id),
@@ -857,6 +856,7 @@ impl Operations {
                     let (answer, status) = match deletion {
                         Ok(_) => (Ok(ScriptCallResult::DeleteChildChat(ScriptChatReceipt {
                             chat_id: chat.clone(),
+                            delivery: None,
                         })), ScriptEffectStatus::Accepted),
                         Err(error) if stop_turn.is_none() && (
                             error.is::<garcon_base::keyed_lock::LockAborted>()
@@ -874,7 +874,7 @@ impl Operations {
                     let stopped = self.coordinator.stop_script_child(chat, stop_turn, guard).await;
                     let (answer, status) = match stopped {
                         Ok(ManagedStopOutcome::InterruptRequested | ManagedStopOutcome::AlreadyIdle) => {
-                            let receipt = ScriptChatReceipt { chat_id: chat.clone() };
+                            let receipt = ScriptChatReceipt { chat_id: chat.clone(), delivery: None };
                             let result = if any_chat { ScriptCallResult::StopChat(receipt) } else { ScriptCallResult::StopChildChat(receipt) };
                             (Ok(result), ScriptEffectStatus::Accepted)
                         }
