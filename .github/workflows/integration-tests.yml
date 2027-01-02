@@ -801,11 +801,11 @@ jobs:
         run: |
           mapfile -t ids < <(jq -r '.scenarios[].id' <<< "$SELECTION")
           status=0
-          bun run acceptance --record "${ids[@]/#/--scenario=}" || status=$?
+          bun run acceptance --record "${ids[@]/#/--scenario=}" || status=1
           cd integration-tests/artifacts/acceptance
           for i in "${!ids[@]}"; do
             clip="acceptance-${ids[i]}-${PR_HEAD_SHA:0:7}-$GITHUB_RUN_ATTEMPT.webm"
-            if mv "${ids[i]}.webm" "$clip"; then echo "clip$((i + 1))=$clip" >> "$GITHUB_OUTPUT"; fi
+            if mv "${ids[i]}.webm" "$clip"; then echo "clip$((i + 1))=$clip" >> "$GITHUB_OUTPUT"; else status=1; fi
           done
           exit $status
 
@@ -862,6 +862,7 @@ jobs:
         id: summary
         if: ${{ !cancelled() && steps.record.outcome != 'skipped' }}
         env:
+          JOB_STATUS: ${{ job.status }}
           STEPS: ${{ toJSON(steps) }}
         run: |
           bun scripts/acceptance-report.ts > "$GITHUB_STEP_SUMMARY"

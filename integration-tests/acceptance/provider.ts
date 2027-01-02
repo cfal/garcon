@@ -21,9 +21,11 @@ export async function runScriptedProvider<Reply>(
   try {
     await run(options);
     model.assertSettled();
-  } finally {
-    await dispose();
+  } catch (error) {
+    await (async () => dispose())().catch(console.error);
+    throw error;
   }
+  await dispose();
 }
 
 export function providerJourney<Reply>(

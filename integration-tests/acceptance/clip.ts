@@ -55,7 +55,10 @@ export async function recordClip(
 }
 
 export async function validateClip(browser: Browser, path: string, elapsedMs: number): Promise<void> {
-  const source = 'data:video/webm;base64,' + await readFile(path, 'base64');
+  const bytes = await readFile(path);
+  const segmentSize = bytes.indexOf(Buffer.from('18538067', 'hex')) + 4;
+  if (bytes.readBigUInt64BE(segmentSize) !== (1n << 56n) + BigInt(bytes.length - segmentSize - 8)) throw new Error('Clip is incomplete');
+  const source = 'data:video/webm;base64,' + bytes.toString('base64');
   const probe = await browser.newPage();
   try {
     await probe.evaluate(async ({ source, shortestSeconds, leastVisibleShare }) => {

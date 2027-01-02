@@ -16,7 +16,10 @@ test('every journey has one test and product files that lead to it', () => {
 test.each([
   ['web/src/lib/components/chat/queue/QueueControls.svelte', ['queue-edit']],
   ['web/src/lib/components/chat/queue/QueuedInputTrayRow.svelte', ['queue-edit']],
-  ['crates/garcon-execution/src/accepted_input_handler/steer.rs', ['steer-and-stop']],
+  ['crates/garcon-execution/src/accepted_input_handler.rs', ['queue-edit', 'steer-and-stop']],
+  ['web/src/lib/components/chat/chat-action-controller.svelte.ts', ['chat-maintenance', 'fork-handoff']],
+  ['web/src/lib/components/chat/shared-message-projection.ts', ['public-share']],
+  ['crates/garcon-ledger/src/connection_setup.rs', ['chat-send']],
   ['web/src/lib/components/layout/AppShell.svelte', ['chat-switching', 'mobile-sidebar']],
   ['crates/garcon-http/src/ws/chat_reload.rs', ['chat-maintenance', 'reconnect']],
   ['web/src/lib/ws/connection.svelte.ts', ['reconnect']],
@@ -61,6 +64,7 @@ test('journeys with the most changed files come first, up to six', () => {
   });
   const all = scenarios.map(({ id }) => `integration-tests/tests/acceptance/${id}.test.ts`);
   expect(ids(...all)).toHaveLength(6);
+  expect(selectScenarios(['web/src/a`\n## heading.ts']).scenarios[0]!.reason).toBe('`web/src/a ## heading.ts`');
   expect(selectScenarios(all).gaps.at(-1)).toContain('The limit of 6 clips leaves out');
 });
 

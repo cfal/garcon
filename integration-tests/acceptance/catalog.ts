@@ -25,13 +25,13 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'queue-edit',
     title: 'Edit the message queue',
     expectation: 'Edit one queued message and remove another. Only the edited message should be delivered.',
-    areas: ['queue', 'queued'],
+    areas: ['queue', 'queued', 'accepted-input'],
   },
   {
     id: 'steer-and-stop',
     title: 'Steer and stop a running turn',
     expectation: 'Steer the active turn. Stop should return the chat to idle and keep both messages.',
-    areas: ['steer', 'steering', 'stop', 'composer-status-bar'],
+    areas: ['steer', 'steering', 'stop', 'accepted-input', 'composer-status-bar'],
   },
   {
     id: 'chat-switching',
@@ -43,7 +43,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'chat-maintenance',
     title: 'Reload and archive a chat',
     expectation: 'Recover the conversation from native history and reopen it in Archived.',
-    areas: ['archive', 'archived', 'reload', 'chat-order', 'native-chat'],
+    areas: ['archive', 'archived', 'reload', 'chat-action', 'chat-order', 'native-chat'],
   },
   {
     id: 'reconnect',
@@ -105,7 +105,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'sign-in',
     title: 'Sign in to the workspace',
     expectation: 'Submit the isolated account and open its saved conversation.',
-    areas: ['auth', 'login', 'setup', 'onboarding'],
+    areas: ['auth', 'login', 'routes/setup', 'onboarding'],
   },
   {
     id: 'new-chat-model',
@@ -135,7 +135,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'public-share',
     title: 'Review a public chat',
     expectation: 'Open the shared chat without signing in. Private answers and drafts should stay out.',
-    areas: ['share', 'shared-chat', 'routes/shared'],
+    areas: ['share', 'shared-chat', 'shared-message', 'routes/shared'],
   },
   {
     id: 'chat-views',
@@ -159,7 +159,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'fork-handoff',
     title: 'Fork a conversation',
     expectation: 'Continue with the same history in a fork and leave the original chat unchanged.',
-    areas: ['fork', 'forking', 'handoff', 'native-chat'],
+    areas: ['fork', 'forking', 'handoff', 'chat-action', 'native-chat'],
   },
   ...(['claude', 'codex', 'pi', 'opencode'] as const).map(agent => {
     const name = { claude: 'Claude', codex: 'Codex', pi: 'Pi', opencode: 'OpenCode' }[agent];
@@ -192,7 +192,7 @@ function kebabPath(path: string): string {
 
 function describe(paths: readonly string[]): string {
   if (!paths.length) return 'General coverage';
-  const shown = paths.slice(0, 3).map(path => `\`${path}\``).join(', ');
+  const shown = paths.slice(0, 3).map(path => `\`${path.replace(/[`\s]+/g, ' ')}\``).join(', ');
   return paths.length > 3 ? `${shown} and ${paths.length - 3} more` : shown;
 }
 

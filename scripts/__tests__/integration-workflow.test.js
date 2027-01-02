@@ -747,12 +747,12 @@ test('UI acceptance records the planned journeys and keeps the clips of a failed
     touch integration-tests/artifacts/acceptance/{queue-edit,search}.webm
     return "$STATUS"
   }`;
-  const selection = JSON.stringify({ scenarios: ['chat-send', 'queue-edit', 'search'].map(id => ({ id })), gaps: [] });
-  for (const STATUS of ['0', '7']) {
-    expect(runStep(record.run, stub, { STATUS, SELECTION: selection, GITHUB_RUN_ATTEMPT: '2' })).toEqual({
-      exitCode: Number(STATUS),
-      stdout: 'run acceptance --record --scenario=chat-send --scenario=queue-edit --scenario=search\n',
-      output: 'clip2=acceptance-queue-edit-abcdef0-2.webm\nclip3=acceptance-search-abcdef0-2.webm\n',
+  for (const [STATUS, recorded, exitCode] of [['0', ['search', 'queue-edit'], 0], ['7', ['search', 'queue-edit'], 1], ['0', ['search', 'chat-send', 'queue-edit'], 1]]) {
+    const SELECTION = JSON.stringify({ scenarios: recorded.map(id => ({ id })), gaps: [] });
+    expect(runStep(record.run, stub, { STATUS, SELECTION, GITHUB_RUN_ATTEMPT: '2' })).toEqual({
+      exitCode,
+      stdout: `run acceptance --record ${recorded.map(id => '--scenario=' + id).join(' ')}\n`,
+      output: `clip1=acceptance-search-abcdef0-2.webm\nclip${recorded.length}=acceptance-queue-edit-abcdef0-2.webm\n`,
     });
   }
   const clips = steps.filter(step => step.with?.archive === false);

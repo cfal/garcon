@@ -5,10 +5,9 @@ export function renderAcceptanceReport(
   { scenarios: selected, gaps }: ScenarioSelection,
   results: Record<string, string>,
   clips: readonly (string | undefined)[],
-  source: { head: string; run: string },
+  { status, head, run }: { status: string; head: string; run: string },
 ): string {
-  const passed = selected.every(({ id }) => results[id] === 'passed');
-  const lines = [`## UI acceptance ${passed ? 'passed' : 'failed'}`, '', `Commit \`${source.head}\` · [Run](${source.run})`];
+  const lines = [`## UI acceptance ${status === 'success' ? 'passed' : 'failed'}`, '', `Commit \`${head}\` · [Run](${run})`];
   for (const [index, { id, reason }] of selected.entries()) {
     const { title, expectation } = scenarios.find(entry => entry.id === id)!;
     const clip = clips[index] ? `[Watch clip](${clips[index]})` : 'No clip';
@@ -20,7 +19,7 @@ export function renderAcceptanceReport(
 }
 
 if (import.meta.main) {
-  const { SELECTION, STEPS, PR_HEAD_SHA, GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
+  const { SELECTION, STEPS, JOB_STATUS, PR_HEAD_SHA, GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
   const steps: Record<string, { outputs: Record<string, string> }> = JSON.parse(STEPS!);
   const selection: ScenarioSelection = JSON.parse(SELECTION!);
   const results = Bun.file(join(import.meta.dir, '../integration-tests/artifacts/acceptance/results.json'));
@@ -28,6 +27,6 @@ if (import.meta.main) {
     selection,
     await results.exists() ? await results.json() : {},
     selection.scenarios.map((_, index) => steps[`clip${index + 1}`]?.outputs['artifact-url']),
-    { head: PR_HEAD_SHA!, run: `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}` },
+    { status: JOB_STATUS!, head: PR_HEAD_SHA!, run: `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}` },
   ));
 }
