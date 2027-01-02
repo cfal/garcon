@@ -108,16 +108,16 @@ fn format_message(
     let text = || s(wire, "content").to_owned();
     let role = |name: &str| (name.to_owned(), text());
     match message {
-        ChatMessage::User(_) => {
+        ChatMessage::User(user) => {
             let p = &wire["presentation"];
             let mut role = "User".to_owned();
-            if p.is_object() {
+            if crate::transcript_rendering::cli_presentation(p).is_some() {
                 role.push_str(" (CLI");
                 suffix(&mut role, " ", &title(s(p, "style")));
                 role.push(')');
                 suffix(&mut role, " \u{2014} ", s(p, "title"));
             }
-            let mut body = text();
+            let mut body = user.attributed_content().into_owned();
             if wire["metadata"]["contentMode"] != "literal" {
                 if let Some(images) = wire["images"]
                     .as_array()

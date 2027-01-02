@@ -237,7 +237,12 @@ fn imported_control_input(
             timestamp.into()
         };
         let title = received.from_chat_id.as_ref().map_or_else(
-            || "Inter-agent message".to_owned(),
+            || {
+                received.name.map_or_else(
+                    || "Inter-agent message".to_owned(),
+                    |name| format!("Message from {name}"),
+                )
+            },
             |id| format!("Message from chat {id}"),
         );
         return Ok(Some(vec![notice(

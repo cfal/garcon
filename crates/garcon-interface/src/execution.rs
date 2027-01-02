@@ -330,7 +330,7 @@ mod tests {
             client_message_id: Some("reply-message".into()),
             timestamp: "2026-08-28T00:00:00.000Z".into(),
             presentation: Some(UserMessagePresentation::ReplyFrom {
-                from_chat_id: Some(ChatId::parse_str("1787974832309199").unwrap()),
+                from_chat_id: ChatId::parse_str("1787974832309199").unwrap(),
                 presentation: Some(CliPresentation::Notice),
                 title: Some("Synthetic reply".into()),
                 collapsed: true,

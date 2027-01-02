@@ -22,14 +22,15 @@ fn bounded_preview(text: &str, maximum: usize) -> String {
     }
 }
 
-pub(crate) fn text(message: &ChatMessage) -> &str {
+pub(crate) fn text(message: &ChatMessage) -> std::borrow::Cow<'_, str> {
     match message {
-        ChatMessage::User(message) => &message.content,
+        ChatMessage::User(message) => return message.display_content(),
         ChatMessage::Assistant(message) => &message.content,
         ChatMessage::AssistantProgress(message) => &message.content,
         ChatMessage::CommandOutput(message) => &message.content,
         _ => "",
     }
+    .into()
 }
 
 pub(crate) fn timestamp(message: &ChatMessage) -> &str {
@@ -90,4 +91,13 @@ pub(super) fn normalize_persisted(chat_id: &str, value: &Value) -> Option<ChatMe
         },
         identity,
     })
+}
+
+#[test]
+fn private_sender_is_not_a_preview() {
+    let message = garcon_contract::chat_types::parse_chat_message(&serde_json::json!({
+        "type":"user-message", "content":"<garcon-message name=\"Private\">\nPublic\n</garcon-message>",
+        "presentation":{"origin":"cli","replyFrom":"1787974832309199"}
+    })).unwrap().unwrap();
+    assert_eq!(text(&message), "Public");
 }

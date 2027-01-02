@@ -4,7 +4,7 @@ import { parseTranscriptMessage } from '../chat-view.js';
 import { parseTranscriptNoticeDetail } from '../transcript-notice-details.js';
 import { parseServerWsMessage } from '../ws-events.js';
 import { parseGarconScriptResultContent } from '../tool-result-message.js';
-import { parseUserMessagePresentation } from '../user-message-presentation.js';
+import { parseUserMessagePresentation, userMessageBody } from '../user-message-presentation.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
 const invalid = [null, undefined, false, 42, 'message', [], {},
@@ -199,6 +199,22 @@ describe('Garcon Script message contracts', () => {
 });
 
 describe('reply-parent user presentation', () => {
+  it('shows only the body of old and enveloped replies, including replies with hidden fields', () => {
+    const id = '1787974832309199';
+    const body = 'First line\nSecond line):\n';
+    const shown = (content, replyFrom) => userMessageBody({ content, presentation: { origin: 'cli', replyFrom } });
+    expect(shown(`Reply from child chat ${id}:\n${body}`, id)).toBe(body);
+    for (const from of ['', ` from="${id}"`]) {
+      for (const name of ['', ' name="One ): &quot;two&quot;"']) {
+        const content = `<garcon-message${from}${name}>\n${body}\n</garcon-message>`;
+        expect(shown(content, id)).toBe(body);
+        if (from) expect(shown(content, '1787974832309200')).toBe(content);
+      }
+    }
+    const broken = '<garcon-message name="first\nsecond">\nBody\n</garcon-message>';
+    expect(shown(broken, id)).toBe(broken);
+  });
+
   it('accepts replyFrom in stored user rows and refuses it from external presentation', () => {
     const fromChatId = '1787974832309199';
     const presentation = { origin: 'cli', replyFrom: fromChatId };

@@ -43,7 +43,7 @@ pub fn fold_handoff_artifact_entries(
                 message,
             } => {
                 has_publication_gap |= is_publication_gap_message(message);
-                if matches!(message.as_ref(), ChatMessage::User(_)) && !source.is_empty() {
+                if garcon_contract::transcript_seed::is_user_turn(message) && !source.is_empty() {
                     turn += 1;
                 }
                 if let Some(projected) = project_entry(*ordinal, turn, message)? {
@@ -119,7 +119,9 @@ fn project_entry(
             if value["metadata"]["contentMode"] == "literal" {
                 attributes.push(Attribute::new("content-mode", "literal"));
             }
-            if let Some(presentation) = value["presentation"].as_object() {
+            if let Some(presentation) =
+                crate::transcript_rendering::cli_presentation(&value["presentation"])
+            {
                 attributes.push(Attribute::new("origin", "cli"));
                 for key in ["style", "title"] {
                     if let Some(value) = presentation.get(key).and_then(serde_json::Value::as_str) {
@@ -234,7 +236,13 @@ fn project_entry(
             let (body, abridged) = artifact_body(&notice.content);
             ("assistant-message", EntryTag::Notice, Some(body), abridged)
         }
-        _ => return Ok(None),
+        _ => {
+            let Some(content) = garcon_contract::transcript_seed::received_envelope(message) else {
+                return Ok(None);
+            };
+            let (body, abridged) = artifact_body(&content);
+            ("user-message", EntryTag::User, Some(body), abridged)
+        }
     };
     Ok(Some(SourceEntry {
         ordinal,
@@ -438,4 +446,41 @@ pub fn select_handoff_artifact_entries<'a>(
         gap_count,
         projection_truncated: budget_omitted_entry_count > 0 || abridged_entry_count > 0,
     })
+}
+
+#[test]
+fn handoff_preserves_the_name_and_hidden_id_chosen_for_the_agent() {
+    let content = "<garcon-message name=\"audit: Review\">\nDone\n</garcon-message>";
+    let message = garcon_contract::chat_types::parse_chat_message(&serde_json::json!({
+        "type":"user-message", "content":content,
+        "presentation":{"origin":"cli","replyFrom":"1787974832309199"}
+    }))
+    .unwrap()
+    .unwrap();
+    let entry = project_entry(1, 0, &message).unwrap().unwrap();
+    assert_eq!(entry.body.as_deref(), Some(content));
+    assert!(entry.attributes.is_empty());
+    for (id, title, expected) in [
+        (None, "Message from audit: Review", content),
+        (
+            Some("1787974832309199"),
+            "Message from chat 1787974832309199",
+            "<garcon-message from=\"1787974832309199\">\nDone\n</garcon-message>",
+        ),
+    ] {
+        let notice = garcon_contract::chat_types::parse_chat_message(&serde_json::json!({
+            "type":"transcript-notice","timestamp":"2026-01-01T00:00:00.000Z",
+            "title":title,"content":"Done",
+            "detail":{"type":"inter-agent-message-received","fromChatId":id}
+        }))
+        .unwrap()
+        .unwrap();
+        let entry = project_entry(1, 0, &notice).unwrap().unwrap();
+        assert_eq!(entry.body.as_deref(), Some(expected));
+        let history =
+            garcon_contract::transcript_seed::create_carryover_transcript(&[notice], 0.0, None)
+                .unwrap()
+                .unwrap();
+        assert!(history.prefix.contains("Done"));
+    }
 }

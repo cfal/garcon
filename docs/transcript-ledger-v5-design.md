@@ -2446,7 +2446,9 @@ model context, carryover, or export.
   remains eligible for this fold. Core does not supply this fold as prior
   context on every resumed turn: integrations reconstruct execution context
   from their own native state, including Direct's persisted history (section
-  13). The frozen projection has one display-only exception
+  13). Carryover and frozen copies also keep received chat messages
+  (`inter-agent-message-received` without `fromRunId`). They start user turns
+  in model context and stay out of previews. The frozen projection has one display-only exception
   to the conversational matrix: it preserves carryover-quarantine and typed
   preamble-application notices. The former keeps permanent prior loss visible;
   the latter preserves immutable title snapshots next to copied boundary
@@ -2707,7 +2709,8 @@ It is never automatic and is the sole full-transcript replacement path:
    stretch of the conversation survives reload rather than being lost
    with the owner that wrote it. Frozen assistant rows retain their text but
    drop optional conversational-question data, so copies never become reply
-   sources. The projection also preserves the durable carryover
+   sources. The projection retains received chat messages without `fromRunId`.
+   It also preserves the durable carryover
    quarantine and typed preamble-application notices, when present, because
    Reload cannot repair prior loss or discard immutable application title
    snapshots from earlier bindings. It preserves typed Garcon Script request,

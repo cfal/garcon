@@ -23,7 +23,7 @@
 	import CliPresentationHeader from './CliPresentationHeader.svelte';
 	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
 	import { userMessageBodyDisclosure } from '$lib/chat/transcript/user-message-body-disclosure.js';
-	import { stripReplyParentPrefix } from '$shared/user-message-presentation';
+	import { userMessageBody } from '$shared/user-message-presentation';
 	import { cn } from '$lib/utils/cn';
 
 	interface Props {
@@ -62,6 +62,12 @@
 				? message.title
 				: m.chat_message_inter_agent_received_title(),
 	);
+	const senderName = $derived(
+		detail.type === 'inter-agent-message-received' && !detail.fromChatId && !detail.fromRunId &&
+		message.type === 'transcript-notice' && message.title?.startsWith('Message from ')
+			? message.title.slice('Message from '.length)
+			: null,
+	);
 	const participantLabel = $derived(
 		isOutcome ? m.chat_message_inter_agent_to() : m.chat_message_inter_agent_from(),
 	);
@@ -71,8 +77,8 @@
 	const messageBody = $derived(
 		detail.type === 'inter-agent-message-outcome'
 			? stripLegacyInterAgentOutcomePrefix(message.content, detail.results)
-			: isUserReply && message instanceof UserMessage && message.presentation?.replyFrom
-				? stripReplyParentPrefix(message.content, message.presentation.replyFrom)
+			: message instanceof UserMessage
+				? userMessageBody(message)
 				: message.content,
 	);
 	const presentation = $derived(
@@ -151,9 +157,9 @@
 								{:else}
 									<span
 										class="min-w-0 truncate text-sm"
-										title={m.chat_message_inter_agent_sender_hidden()}
+										title={senderName || m.chat_message_inter_agent_sender_hidden()}
 									>
-										{m.chat_message_inter_agent_sender_hidden()}
+										{senderName || m.chat_message_inter_agent_sender_hidden()}
 									</span>
 								{/if}
 								{#if participant.status === 'failed'}

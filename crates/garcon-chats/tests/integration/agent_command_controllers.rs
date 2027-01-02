@@ -180,6 +180,7 @@ impl Fixture {
         let features = self.clone();
         let diagnostics = self.clone();
         InterAgentMessageController::new(InterAgentMessageControllerOptions {
+            chat_name: Rc::new(|_| Some("QA & review".into())),
             chat_exists: Rc::new(move |id| {
                 (id == TARGET && !fixture.target_removed.get())
                     || (id == OTHER && fixture.other_available.get())
@@ -574,7 +575,7 @@ async fn delivers_the_exact_visible_sender_envelope_and_records_target_then_sour
         let control = &controls[0];
         let title = format!("Message from chat {SOURCE}");
         let received = json!({"type": "inter-agent-message-received", "fromChatId": SOURCE});
-        assert_eq!(control.content, format!("<garcon-message from=\"{SOURCE}\">\nfixture <&>\n</garcon-message>"));
+        assert_eq!(control.content, format!("<garcon-message from=\"{SOURCE}\" name=\"QA &amp; review\">\nfixture <&>\n</garcon-message>"));
         assert_eq!((control.transcript_view_id.as_str(), control.created_at.as_str()), (VIEW, AT));
         let receipt = control.receipt.as_ref().unwrap();
         assert_eq!(receipt.title, title);
@@ -859,7 +860,7 @@ async fn fans_out_independently_and_preserves_recipient_order_in_one_partial_out
             let control = fixture.control.borrow();
             assert_eq!(
                 control[0].content,
-                "<garcon-message from=\"1000000000000001\">\nfixture <&>\n</garcon-message>"
+                "<garcon-message from=\"1000000000000001\" name=\"QA &amp; review\">\nfixture <&>\n</garcon-message>"
             );
             let rows = fixture.events.borrow();
             assert_eq!(
@@ -994,6 +995,7 @@ async fn dispatches_a_committed_schedule_once_after_initialization() {
             );
             composition
                 .initialize(AgentCommandCompositionOptions {
+                    chat_name: Rc::new(|_| None),
                     registry,
                     adoption: fixture.clone(),
                     control: fixture.clone(),

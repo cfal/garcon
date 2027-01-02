@@ -13,7 +13,7 @@ const originalCorpora = [
   ['crates/garcon-contract/tests/cases/common/chat-row-contracts', 2426952, '0c4cfa015cedcfe0e9a97359a20329bad09d1e1ba130c4f57fed658c5daebfc3'],
   ['crates/garcon-contract/tests/cases/common/chat-title-contracts', 1276635, 'b3ce1f34ff947022e48bb9f7a34c8b8b2ff75c8c3032020198d59487238c4858'],
   ['crates/garcon-contract/tests/cases/common/garcon-command-rejection', 1247397, 'd04aecc6f80044eee809168bcf489aebaf0c07e25f2d8bb710b0682b2cb1b84b'],
-  ['crates/garcon-contract/tests/cases/common/garcon-commands', 2631217, '935cd44741720e8837c0df126b8f14e140b4d5ae196de8707974797197163e47'],
+  ['crates/garcon-contract/tests/cases/common/garcon-commands', 2631155, '235d4e3e3a4f76c278d6daa7c7577995f4dbf16e743a57190d60e33cc511d209'],
   ['crates/garcon-contract/tests/cases/common/git-request-validation', 888996, '48ce4cb7083a09ef8a55e066b5dc883a7c8b42c82728e75740fceb09cc19cc22'],
   ['crates/garcon-contract/tests/cases/common/hidden-bash-command-patterns', 1370574, '59f825377cc0545f5b19087738a7ec1c3a8dcacfbfc3c6c4f1c3a131d035742d'],
   ['crates/garcon-contract/tests/cases/common/preambles', 476544, '3ca0de0b9ae2403cac3a32ee787786807553c490ca2bf30368c8e46f2d1045fb'],

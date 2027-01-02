@@ -54,7 +54,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 37] = [
     ("garcon-base", [0, 0, 5, 0, 0, 0]),
     ("garcon-chats", [0, 0, 6, 0, 0, 1]),
     ("garcon-cli", [0, 0, 2, 0, 0, 0]),
-    ("garcon-contract", [0, 0, 35, 0, 1, 1]),
+    ("garcon-contract", [0, 0, 37, 0, 1, 1]),
     ("garcon-controller", [0, 0, 1, 0, 0, 0]),
     ("garcon-execution", [0, 0, 18, 0, 0, 0]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),

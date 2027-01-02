@@ -13,6 +13,8 @@ Hãy yêu cầu trợ lý xuất một khối `<garcon-script>` hoàn chỉnh n�
 
 Dùng `chat_id()` để lấy danh tính hiện tại. Với một người nhận đã có, hãy dùng `send_message(recipients, body)`. Kiểm tra đích trước khi tiết lộ ngữ cảnh dự án. Cuộc trò chuyện con có thể dùng `reply_parent(body)` để liên hệ cuộc trò chuyện mẹ.
 
+Tác nhân nhận đọc từng tin nhắn, câu trả lời hoặc lời nhắc tiếp tục trong một khối `<garcon-message>` riêng. Khối này chứa ID và tiêu đề đã lưu của cuộc trò chuyện gửi nếu có. Khi trả lời, dùng `hide_chat_id=True` để ẩn ID hoặc `hide_name=True` để ẩn tiêu đề trong nội dung tác nhân nhận được. Người dùng vẫn thấy ai đã trả lời.
+
 ## Công việc được ủy quyền {#delegated-work}
 
 Hãy yêu cầu một đợt đánh giá có giới hạn với phạm vi và kết quả mong đợi rõ ràng. Khi có quyền, trợ lý có thể yêu cầu một cuộc trò chuyện con mới như sau.

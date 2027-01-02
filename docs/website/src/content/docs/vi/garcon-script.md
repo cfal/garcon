@@ -73,6 +73,8 @@ Một quy trình gửi báo cáo cho cuộc trò chuyện khởi động nó khi
 
 ## Viết một khối {#write-a-block}
 
+Mỗi khối có thể gọi tối đa 64 lần. Tổng dung lượng các kết quả trả về không được vượt quá 1 MiB.
+
 Dùng Python đồng bộ với vòng lặp có giới hạn và lời gọi hàm trực tiếp. Một `chat_id` đứng đầu có thể được truyền theo vị trí. Truyền các đối số tùy chọn khác theo từ khóa. Import, `await` và truy cập hệ thống tùy ý không khả dụng. Khi Script được bật, trợ lý có thể dùng `return list_child_chats()` để kiểm tra công việc hiện có trước khi yêu cầu một cuộc trò chuyện con khác.
 
 Để có hàm dùng lại được và chỉ dẫn theo vai trò, hãy [nhập một script Python](/vi/snippets/). Xem [tham chiếu hàm](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) để biết chữ ký và giới hạn.

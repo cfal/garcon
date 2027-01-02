@@ -73,6 +73,8 @@ Un flujo de trabajo envía al chat que lo inició un informe cuando termina. Tam
 
 ## Escribir un bloque {#write-a-block}
 
+Un bloque puede hacer hasta 64 llamadas. Las respuestas en conjunto no deben superar 1 MiB.
+
 Usa Python síncrono con bucles acotados y llamadas directas a funciones. Un `chat_id` inicial puede ser posicional. Pasa los demás argumentos opcionales por palabra clave. Las importaciones, `await` y el acceso arbitrario al sistema no están disponibles. Cuando Script está activado, un asistente puede usar `return list_child_chats()` para comprobar el trabajo existente antes de solicitar otro chat hijo.
 
 Para funciones reutilizables e instrucciones específicas de cada rol, [importa un script de Python](/es/snippets/). Consulta la [referencia de funciones](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) para ver las firmas y los límites.

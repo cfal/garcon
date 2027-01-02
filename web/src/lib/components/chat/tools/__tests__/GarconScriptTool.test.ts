@@ -140,7 +140,7 @@ describe('GarconScriptResultRow', () => {
     expect(container.textContent).not.toContain('Ran silently');
   });
 
-  it('includes a zero effect count for errors', () => {
+  it.each([0, 64])('shows %i effects even on failure', (effectCount) => {
     const { container } = render(GarconScriptResultSummary, {
       content: {
         type: 'garcon-script-result',
@@ -148,9 +148,9 @@ describe('GarconScriptResultRow', () => {
         requestOrdinal: 4,
         status: 'error',
         returnKind: 'silent',
-        effectCount: 0,
+        effectCount,
       },
     });
-    expect(container.querySelector('[data-script-effects]')?.textContent).toBe('Recorded effects: 0');
+    expect(container.querySelector('[data-script-effects]')?.textContent).toBe(`Recorded effects: ${effectCount}`);
   });
 });

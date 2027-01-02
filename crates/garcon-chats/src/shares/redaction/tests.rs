@@ -844,3 +844,49 @@ fn codex_native_option_id_is_free_text() {
     );
     assert!(text.contains("Which mode?: option-0"));
 }
+
+#[test]
+fn private_sender_title_is_not_shared_but_attribution_is_kept() {
+    use garcon_contract::script::{ScriptCall, ScriptReplyParent};
+    assert!(
+        !ScriptCall::ReplyParent(ScriptReplyParent {
+            body: "\u{feff}".into(),
+            ..Default::default()
+        })
+        .is_valid()
+    );
+    let (rows, text) = shared(vec![json!({
+        "type":"transcript-notice","timestamp":AT,"content":"Hello","title":"Message from Private",
+        "detail":{"type":"inter-agent-message-received","fromChatId":null}
+    })]);
+    assert!(!whole_output(&rows, &text).contains("Private"));
+    let id = "1787974832309199";
+    for content in [
+        format!("<garcon-message from=\"{id}\" name=\"Private\">\nHello\n</garcon-message>"),
+        "<garcon-message name=\"Private\">\nHello\n</garcon-message>".into(),
+        format!("Reply from child chat {id}:\nHello"),
+    ] {
+        let mut row = json!({"type":"user-message","timestamp":AT,"content":content});
+        let pasted = row.clone();
+        row["presentation"] = json!({"origin":"cli","replyFrom":id});
+        let (rows, text) = shared(vec![row]);
+        assert_eq!(
+            rows[0]["content"],
+            format!("Reply from child chat {id}:\nHello")
+        );
+        assert_eq!(rows[0]["presentation"]["replyFrom"], id);
+        assert!(text.contains("[User]"));
+        assert!(text.contains(id));
+        assert!(!whole_output(&rows, &text).contains("Private"));
+        assert!(!whole_output(&rows, &text).contains("garcon-message"));
+        assert_eq!(shared(vec![pasted.clone()]).0[0]["content"], content);
+        let mut styled = pasted;
+        styled["presentation"] = json!({"origin":"cli","style":"notice","replyFrom":id});
+        let (rows, text) = shared(vec![styled]);
+        assert_eq!(
+            rows[0]["presentation"],
+            json!({"origin":"cli","style":"notice","replyFrom":id})
+        );
+        assert!(text.contains("[User (CLI Notice)]"));
+    }
+}

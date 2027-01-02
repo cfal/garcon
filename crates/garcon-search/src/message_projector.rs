@@ -60,7 +60,7 @@ pub fn project_search_message(message: &ChatMessage) -> Option<SearchMessageRowI
     };
     let mut budget = ExtractionBudget::new(cap, MAX_RECURSIVE_NODES);
     let raw = match message {
-        ChatMessage::User(value) => budget.join([value.content.as_str()]),
+        ChatMessage::User(value) => budget.join([value.display_content()]),
         ChatMessage::Assistant(value) => budget.join([value.content.as_str()]),
         ChatMessage::AssistantProgress(value) => budget.join([value.content.as_str()]),
         ChatMessage::CommandOutput(value) => budget.join([value.content.as_str()]),
@@ -482,6 +482,15 @@ mod tests {
             None,
         ));
         assert!(project_search_message(&malformed).is_none());
+    }
+
+    #[test]
+    fn private_sender_is_not_indexed() {
+        let message = garcon_contract::chat_types::parse_chat_message(&serde_json::json!({
+            "type":"user-message", "content":"<garcon-message name=\"Private\">\nPublic\n</garcon-message>",
+            "presentation":{"origin":"cli","replyFrom":"1787974832309199"}
+        })).unwrap().unwrap();
+        assert_eq!(project_search_message(&message).unwrap().body, "Public");
     }
 
     #[test]

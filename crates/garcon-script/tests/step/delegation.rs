@@ -113,6 +113,8 @@ fn malformed_delegation_requests_fail_before_dispatch() {
     for source in [
         "reply_parent(' ')",
         "reply_parent('hello','extra')",
+        "reply_parent('hello', hide_chat_id=1)",
+        "reply_parent('hello', hide_name=None)",
         "get_turn('1700000000000001', 'a')",
         "get_turn({'turn_id': 'a'})",
         "get_child_turn({'chat_id': '1700000000000001'})",

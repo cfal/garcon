@@ -429,7 +429,6 @@ impl Operations {
                 ScriptCall::DeletePreambleData { id, key } => {
                     self.change_preamble_data(&request, id, key, None).await
                 }
-                ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
                 ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
                     self.watch_turns(&request, input).await
                 }
@@ -439,9 +438,9 @@ impl Operations {
                 ScriptCall::ArchiveChildChat(input) => {
                     self.archive_child_chat(&request, input).await
                 }
-                ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
-                    self.resume_chat(&request, input, admission).await
-                }
+                ScriptCall::ReplyParent(_)
+                | ScriptCall::ResumeChat(_)
+                | ScriptCall::ResumeChildChat(_) => self.deliver_message(&request, admission).await,
                 ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
                 ScriptCall::StartChat(start) | ScriptCall::StartChildChat(start) => {
                     self.start_chat(&request, start, admission).await
@@ -671,10 +670,16 @@ impl Operations {
                     .ok_or_else(|| refused(request.index))
             })
             .transpose()?;
+        let sender_name = if message.hide_sender {
+            None
+        } else {
+            self.scope.settings.chat_name(&source.chat_id)
+        };
         let mut operation = message_operation(
             request.invocation.ordinal,
             request.index,
             &source.chat_id,
+            sender_name.as_deref(),
             message,
             &targets,
         )
@@ -911,10 +916,11 @@ fn message_operation(
     ordinal: u64,
     index: u32,
     sender: &ChatId,
+    sender_name: Option<&str>,
     message: &ScriptSendMessage,
     targets: &[MessageTarget],
 ) -> ExecutorResult<ScriptOperation> {
-    let exact_digest = digest(&(sender, message, targets))?;
+    let exact_digest = digest(&(sender, sender_name, message, targets))?;
     Ok(ScriptOperation {
         request_ordinal: ordinal,
         call_index: index,

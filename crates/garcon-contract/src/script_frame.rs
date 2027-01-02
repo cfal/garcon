@@ -219,7 +219,7 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
     let mut suffix_fence = CodeFence::default();
     if mixed
         || raw.contains(OPEN)
-        || raw.lines().any(other_markup)
+        || raw.lines().any(|line| candidate(line.trim_start()))
         || closing_line.contains("<garcon-")
         || closing_line.contains(CLOSE)
         || trailing
@@ -361,6 +361,23 @@ mod tests {
         ] {
             assert!(extract_script(&assistant(text)).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_quoted_message_is_script_text() {
+        let envelope = "<garcon-message from=\"1787974832309199\">\nReview\n</garcon-message>";
+        let source = format!("return reply_parent('''Forwarded:\n{envelope}\n''')");
+        let block = format!("{OPEN}\n{source}\n{CLOSE}");
+        let message = assistant(&block);
+        assert_eq!(
+            extract_script(&message).unwrap().source,
+            Ok(source.as_str())
+        );
+        let mixed = assistant(&format!("{block}\n<garcon-get-chat-id />"));
+        assert_eq!(
+            extract_script(&mixed).unwrap().source,
+            Err(ScriptFrameError::Mixed)
+        );
     }
 
     #[test]

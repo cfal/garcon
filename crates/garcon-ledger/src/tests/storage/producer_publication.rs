@@ -290,6 +290,83 @@ async fn assert_imported_user_text(content: String) {
     assert_eq!(detail.message.content, content);
 }
 
+#[tokio::test]
+async fn imported_message_envelopes_keep_the_original_body_and_optional_sender() {
+    for (attributes, sender) in [
+        ("from=\"1787974832309199\"", Some("1787974832309199")),
+        (
+            "from=\"1787974832309199\" name=\"A &amp; B\"",
+            Some("1787974832309199"),
+        ),
+        ("name=\"QA &amp; UX\"", None),
+    ] {
+        let text =
+            format!("<garcon-message {attributes}>\nPrint &lt;/garcon-message>\n</garcon-message>");
+        let rows = import_commands([command_user(text)]).await;
+        let LedgerRowData::Notice {
+            message,
+            detail: LedgerNoticeDetail::Other(detail),
+        } = &rows[0].data
+        else {
+            panic!("expected a received message");
+        };
+        assert_eq!(message, "Print </garcon-message>");
+        assert_eq!(detail["type"], "inter-agent-message-received");
+        assert_eq!(detail["fromChatId"], json!(sender));
+        if sender.is_none() {
+            assert_eq!(detail["title"], "Message from QA & UX");
+        }
+    }
+    assert_imported_user_text("Reply from child chat 1787974832309199:\nLegacy".into()).await;
+}
+
+#[tokio::test]
+async fn imported_messages_reach_agent_switches_and_copied_history() {
+    use crate::projection::{frozen_conversation_drafts, preview_messages};
+    use garcon_contract::transcript_seed::create_carryover_transcript;
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
+            let drafts = import_commands([
+                command_user(
+                    "<garcon-message from=\"1787974832309199\">\nFirst reply\n</garcon-message>"
+                        .into(),
+                ),
+                command_user(
+                    "<garcon-message name=\"Review\">\nSecond reply\n</garcon-message>".into(),
+                ),
+            ])
+            .await;
+            let _pin = initialize(&store, CHAT, VIEW, &drafts).await;
+            let edges = store
+                .preview_edges(CHAT, &transcript_view_id(VIEW).unwrap())
+                .unwrap();
+            assert!(preview_messages(&edges).is_none());
+            let rows = store.current_rows(CHAT).unwrap();
+            let copy = frozen_conversation_drafts(&rows, &transcript_view_id("copy-view").unwrap());
+            let _copy = initialize(&store, "copy", "copy-view", &copy).await;
+            for chat in [CHAT, "copy"] {
+                let messages = ledger
+                    .carryover_messages(chat, &Default::default(), None)
+                    .await
+                    .unwrap();
+                let history = create_carryover_transcript(&messages, 0.0, None)
+                    .unwrap()
+                    .unwrap();
+                assert!(history.prefix.contains("First reply"));
+                assert!(history.prefix.contains("Second reply"));
+                let retained = ledger
+                    .carryover_messages(chat, &[1].into(), None)
+                    .await
+                    .unwrap();
+                assert_eq!(retained, messages[1..]);
+            }
+        })
+        .await;
+}
+
 fn result_input(detail: &Value) -> ChatMessage {
     command_user(garcon_command_result_content(detail).unwrap())
 }

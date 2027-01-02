@@ -679,25 +679,24 @@ impl MetadataIndex {
                 .or_else(|| messages.first().map(timestamp)),
         )?;
         let first_message = nonempty(current.as_ref().map(|entry| entry.first_message.as_str()))
-            .map_or_else(
-                || {
-                    first_preview(
-                        messages
-                            .iter()
-                            .find_map(|message| match message {
-                                ChatMessage::User(message) => nonempty(Some(&message.content)),
-                                _ => None,
-                            })
-                            .unwrap_or_default(),
-                    )
-                },
-                str::to_owned,
-            );
+            .map(str::to_owned)
+            .or_else(|| {
+                messages.iter().find_map(|message| match message {
+                    ChatMessage::User(user) if !user.content.is_empty() => {
+                        Some(first_preview(&user.display_content()))
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_default();
+        let last_message = messages
+            .iter()
+            .rev()
+            .map(text)
+            .find(|body| !body.is_empty());
         let last_message = last_preview(
-            messages
-                .iter()
-                .rev()
-                .find_map(|message| nonempty(Some(text(message))))
+            last_message
+                .as_deref()
                 .or_else(|| current.as_ref().map(|entry| entry.last_message.as_str()))
                 .unwrap_or(&first_message),
         );
@@ -741,10 +740,10 @@ impl MetadataIndex {
             for message in page.map_err(MetadataError::Transcript)? {
                 let text = text(&message);
                 if first_message.is_empty() && matches!(message, ChatMessage::User(_)) {
-                    first_message = first_preview(text);
+                    first_message = first_preview(&text);
                 }
                 if !text.is_empty() {
-                    last_text = Some(last_preview(text));
+                    last_text = Some(last_preview(&text));
                 }
                 let timestamp = timestamp(&message);
                 if first_at.is_none() {

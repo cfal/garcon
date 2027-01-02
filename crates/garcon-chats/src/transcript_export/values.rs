@@ -76,10 +76,16 @@ impl Entry {
         match entry {
             TranscriptExportEntry::Message {
                 ordinal, message, ..
-            } => Self::message(
-                *ordinal,
-                wire(garcon_js::json::to_value(projected.unwrap_or(message)))?,
-            ),
+            } => {
+                let message = projected.unwrap_or(message);
+                let mut value = wire(garcon_js::json::to_value(message))?;
+                if let ChatMessage::User(user) = message
+                    && let Cow::Owned(content) = user.attributed_content()
+                {
+                    value["content"] = Value::String(content);
+                }
+                Self::message(*ordinal, value)
+            }
             TranscriptExportEntry::RunEnded {
                 ordinal,
                 outcome,
@@ -205,7 +211,9 @@ fn cli(kind: &str, value: &Map<String, Value>) -> Option<Cli> {
     let p = value.get("presentation");
     let mut title = p.and_then(|p| p.get("title"));
     match kind {
-        "user-message" if p.is_some_and(Value::is_object) => (),
+        "user-message"
+            if p.and_then(crate::transcript_rendering::cli_presentation)
+                .is_some() => {}
         "cli-row" => title = value.get("title").or(title),
         _ => return None,
     }

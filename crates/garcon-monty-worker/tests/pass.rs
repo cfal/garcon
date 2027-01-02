@@ -1169,12 +1169,12 @@ fn repeated_containers_still_pay_expanded_size() {
 #[test]
 fn call_limit_errors_are_profile_specific() {
     for (profile, max, code) in [
-        (Profile::Interactive, 16, DiagnosticCode::InvalidArgument),
+        (Profile::Interactive, 64, DiagnosticCode::InvalidArgument),
         (Profile::EmitOnly, 64, DiagnosticCode::DataLimit),
     ] {
         let mut w = Worker::new(profile);
         let mut event = if profile == Profile::Interactive {
-            w.start("for i in range(17): chat_id()")
+            w.start("for i in range(65): chat_id()")
         } else {
             w.send(Command::Begin {
                 input: Box::new(PassInput::EmitOnly {
@@ -1200,10 +1200,10 @@ fn call_limit_errors_are_profile_specific() {
     }
 }
 #[test]
-fn oversized_return_fails_after_sixteen_calls() {
+fn oversized_return_fails_after_the_last_call() {
     let mut w = Worker::new(Profile::Interactive);
-    let mut event = w.start("for i in range(16): chat_id()\nreturn 'a'*70000");
-    for call in 1..=16 {
+    let mut event = w.start("for i in range(64): chat_id()\nreturn 'a'*70000");
+    for call in 1..=64 {
         assert!(matches!(event, Event::Call { .. }));
         event = w.send(Command::Reply {
             call,

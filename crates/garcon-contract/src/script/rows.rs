@@ -7,6 +7,7 @@ use crate::{
     chat_row_contracts::AddChatRowRequest,
     cli_presentation::{CliCustomStyle, CliPresentation, normalize_cli_hex_color},
     garcon_agent_request::is_agent_reference,
+    user_message_presentation::UserMessagePresentation,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,6 +136,17 @@ impl ScriptRowStyle {
                 .ok()?
                 .map(str::to_owned),
             collapsed,
+        })
+    }
+
+    pub(super) fn user_message(self, styled: bool) -> Option<UserMessagePresentation> {
+        if !styled {
+            return self.collapsed.then_some(UserMessagePresentation::Collapsed);
+        }
+        Some(UserMessagePresentation::Styled {
+            presentation: self.presentation,
+            title: self.title,
+            collapsed: self.collapsed,
         })
     }
 }

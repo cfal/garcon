@@ -385,7 +385,7 @@ async fn keeps_discovery_notices_out_of_conversational_folds() {
 }
 
 #[tokio::test]
-async fn keeps_inter_agent_evidence_private_and_both_audit_notices_presentation_only() {
+async fn keeps_inter_agent_evidence_private_and_run_receipts_presentation_only() {
     tokio::task::LocalSet::new()
         .run_until(async {
     let root = tempfile::tempdir().unwrap();
@@ -410,7 +410,7 @@ async fn keeps_inter_agent_evidence_private_and_both_audit_notices_presentation_
             notice(
                 AT,
                 "Synthetic receipt",
-                json!({"type":"inter-agent-message-received", "fromChatId":"1111111111111112"}),
+                json!({"type":"inter-agent-message-received", "fromChatId":null, "fromRunId":"1111111111111112"}),
             ),
         ],
     ).await;

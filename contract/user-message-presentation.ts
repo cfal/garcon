@@ -1,3 +1,4 @@
+import { parseGarconMessage } from './garcon-command-text.js';
 import { parseChatId, type ChatId } from './chat-id.js';
 import { parseChatRowTitle } from './chat-row-contracts.js';
 import {
@@ -73,7 +74,15 @@ function parse(value: unknown, allowReplyFrom: boolean): UserMessagePresentation
   };
 }
 
-export function stripReplyParentPrefix(content: string, replyFrom: ChatId): string {
+export function userMessageBody({ content, presentation }: {
+  content: string; presentation?: UserMessagePresentation;
+}): string {
+  const replyFrom = presentation?.replyFrom;
+  if (!replyFrom) return content;
   const prefix = `Reply from child chat ${replyFrom}:\n`;
-  return content.startsWith(prefix) ? content.slice(prefix.length) : content;
+  if (content.startsWith(prefix)) return content.slice(prefix.length);
+  const message = parseGarconMessage(content);
+  return message && (message.fromChatId === null || message.fromChatId === replyFrom)
+    ? message.body
+    : content;
 }

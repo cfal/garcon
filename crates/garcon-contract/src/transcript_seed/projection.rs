@@ -347,7 +347,7 @@ fn prepare_projection<'a>(
         if is_publication_gap_message(message) {
             publication_gap = true;
         } else if is_projectable_message(message) {
-            if matches!(message, ChatMessage::User(_)) || turns.is_empty() {
+            if is_user_turn(message) || turns.is_empty() {
                 turns.push(vec![message]);
             } else {
                 turns
@@ -563,6 +563,12 @@ fn render_message(message: &ChatMessage, turn: usize) -> Option<SeedEntry> {
                 "</user>",
             )
         }
+        Notice(_) => (
+            UserMessage::TYPE,
+            "    <user>",
+            bounded_collapse(&received_envelope(message)?),
+            "</user>",
+        ),
         User(user) => (
             UserMessage::TYPE,
             "    <user>",
@@ -631,16 +637,50 @@ fn literal(message: &UserMessage) -> bool {
         .is_some_and(|metadata| metadata.content_mode.is_some())
 }
 
+fn received(
+    message: &ChatMessage,
+) -> Option<(Option<&crate::chat_id::ChatId>, Option<&str>, &str)> {
+    let ChatMessage::Notice(notice) = message else {
+        return None;
+    };
+    let Some(TranscriptNoticeDetail::InterAgentMessageReceived {
+        from_chat_id,
+        from_run_id: None,
+    }) = &notice.detail
+    else {
+        return None;
+    };
+    let name = notice
+        .title
+        .as_deref()
+        .filter(|_| from_chat_id.is_none())
+        .and_then(|title| title.strip_prefix("Message from "));
+    Some((from_chat_id.as_ref(), name, &notice.content))
+}
+
+pub fn received_envelope(message: &ChatMessage) -> Option<String> {
+    let (id, name, body) = received(message)?;
+    Some(crate::garcon_commands::garcon_message_with_name(
+        id,
+        name.map(str::to_owned),
+        body,
+    ))
+}
+
+pub fn is_user_turn(message: &ChatMessage) -> bool {
+    matches!(message, ChatMessage::User(_)) || received(message).is_some()
+}
+
 pub fn is_projectable_message(message: &ChatMessage) -> bool {
     matches!(
         message,
-        ChatMessage::User(_)
-            | ChatMessage::Assistant(_)
+        ChatMessage::Assistant(_)
             | ChatMessage::AssistantProgress(_)
             | ChatMessage::CommandOutput(_)
             | ChatMessage::CommandResult(_)
             | ChatMessage::ToolUse(_)
-    ) || is_publication_gap_message(message)
+    ) || is_user_turn(message)
+        || is_publication_gap_message(message)
 }
 
 pub fn is_publication_gap_message(message: &ChatMessage) -> bool {
@@ -761,6 +801,9 @@ pub fn render_transcript_seed(
                     tool_name(tool),
                     legacy_tool_summary(tool)
                 ),
+                ChatMessage::Notice(_) => {
+                    format!("User: {}", collapse(&received_envelope(message)?))
+                }
                 ChatMessage::User(user) => format!("User: {}", collapse(&user.content)),
                 ChatMessage::Assistant(assistant) => {
                     format!("Assistant: {}", collapse(&assistant.content))

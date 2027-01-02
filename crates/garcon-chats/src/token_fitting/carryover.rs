@@ -7,6 +7,7 @@ use garcon_contract::{
         CARRYOVER_INJECTION_MAX_CHARS, CarriedContext, CarriedContextBudgetTooSmall,
         ProjectionCostBudget, RECENT_TURNS_VERBATIM, RecentTranscript, create_carryover_transcript,
         create_compaction_history, is_projectable_message, is_publication_gap_message,
+        is_user_turn,
     },
 };
 use serde::Serialize;
@@ -91,7 +92,7 @@ pub fn fit_compaction_prompt(input: CompactionPromptInput<'_>) -> Option<Compact
         .iter()
         .enumerate()
         .rev()
-        .filter(|(_, message)| matches!(message, ChatMessage::User(_)))
+        .filter(|(_, message)| is_user_turn(message))
         .map(|(index, _)| index)
         .take(RECENT_TURNS_VERBATIM)
         .collect::<Vec<_>>();

@@ -12,6 +12,10 @@ pub(crate) const MAX_TURNS: usize = 16;
 #[serde(deny_unknown_fields)]
 pub struct ScriptReplyParent {
     pub body: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_chat_id: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_name: bool,
     #[serde(
         default,
         deserialize_with = "present",
@@ -53,14 +57,8 @@ impl ScriptReplyParent {
     }
 
     pub fn user_message_presentation(&self) -> Option<UserMessagePresentation> {
-        let style = self.style()?;
-        let styled = self.r#type.is_some() || self.color.is_some() || self.title.is_some();
-        Some(UserMessagePresentation::ReplyFrom {
-            from_chat_id: None,
-            presentation: styled.then_some(style.presentation),
-            title: styled.then_some(style.title).flatten(),
-            collapsed: style.collapsed,
-        })
+        self.style()?
+            .user_message(self.r#type.is_some() || self.color.is_some() || self.title.is_some())
     }
 }
 
@@ -242,28 +240,19 @@ mod tests {
             serde_json::from_value::<ScriptReplyParent>(value).ok()
         };
         let styled = |presentation, title: Option<&str>, collapsed| {
-            Some(UserMessagePresentation::ReplyFrom {
-                from_chat_id: None,
-                presentation: Some(presentation),
+            Some(UserMessagePresentation::Styled {
+                presentation,
                 title: title.map(str::to_owned),
                 collapsed,
             })
         };
-        let plain = |collapsed| {
-            Some(UserMessagePresentation::ReplyFrom {
-                from_chat_id: None,
-                presentation: None,
-                title: None,
-                collapsed,
-            })
-        };
         for (fields, expected) in [
-            (vec![], plain(false)),
-            (vec![("collapsible", serde_json::json!(true))], plain(true)),
+            (vec![], None),
             (
-                vec![("collapsible", serde_json::json!(false))],
-                plain(false),
+                vec![("collapsible", serde_json::json!(true))],
+                Some(UserMessagePresentation::Collapsed),
             ),
+            (vec![("collapsible", serde_json::json!(false))], None),
             (
                 vec![("title", serde_json::json!(" Report "))],
                 styled(CliPresentation::Notice, Some("Report"), false),

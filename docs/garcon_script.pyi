@@ -1,3 +1,56 @@
+# What agents read
+#
+# First prompt. The new chat’s agent reads the prompt directly.
+#
+#     Review the sign-in page.
+#
+# With a preamble, the same first prompt looks like this.
+#
+#     <garcon-preambles version="1">
+#     Check keyboard access.
+#     </garcon-preambles>
+#
+#     <!-- garcon-preamble-input --> Review the sign-in page.
+#
+# Received message. The receiving chat’s agent reads one envelope per delivery.
+# The saved title is optional. A closing tag in the body is escaped.
+#
+#     <garcon-message from="1787974832309199" name="audit: Forms &amp; links">
+#     Print &lt;/garcon-message> in the example.
+#     </garcon-message>
+#
+# Without a saved title or with hide_name=True
+#
+#     <garcon-message from="1787974832309199">
+#     Review complete.
+#     </garcon-message>
+#
+# With hide_chat_id=True and a saved title
+#
+#     <garcon-message name="audit: Forms &amp; links">
+#     Review complete.
+#     </garcon-message>
+#
+# With hide_sender=True or both reply fields hidden
+#
+#     <garcon-message>
+#     Review complete.
+#     </garcon-message>
+#
+# Scheduled action. At run time the scheduled chat’s agent reads the action.
+#
+#     <garcon-schedule-action>
+#     Check A &amp; B.
+#     </garcon-schedule-action>
+#
+# With an empty body
+#
+#     <garcon-schedule-action />
+#
+# Message titles, type, color and collapsible do not change the agent’s input.
+# Transcript notes are not sent to the agent. A script can read them with
+# read_chat(..., include=["diagnostics"]).
+
 from typing import Callable, Literal, Mapping, NoReturn, NotRequired, Protocol, TypedDict, overload
 
 class PreambleGroup(TypedDict):
@@ -662,6 +715,9 @@ def set_preamble_data(key: str, value: Value) -> None: ...
 def delete_preamble_data(key: str) -> None: ...
 def fail(message: str) -> NoReturn: ...
 def chat_id() -> str: ...
+# First prompt in a new independent chat.
+# With copy_history=True the prompt follows a copy of the current chat through this request.
+# If preambles is omitted, matching automatic prompts precede the first prompt.
 @overload
 def start_chat(
     prompt: str,
@@ -703,6 +759,7 @@ def start_chat(
     agent_id: str = ...,
     provider_id: str = ...,
 ) -> ChatTurn: ...
+# First prompt in a new child chat.
 @overload
 def start_child_chat(
     prompt: str,
@@ -746,6 +803,7 @@ def start_child_chat(
     provider_id: str = ...,
     ref: str = ...,
 ) -> ChatTurn: ...
+# Received message in the target chat, including when steering.
 @overload
 def resume_chat(
     chat_id: str,
@@ -774,6 +832,7 @@ def resume_chat(
     collapsible: bool = ...,
     allow_steer: bool,
 ) -> ResumedTurn: ...
+# Received message in the child chat, including when steering.
 @overload
 def resume_child_chat(
     chat_id: str,
@@ -806,15 +865,20 @@ def stop_chat(chat_id: str) -> ChatReceipt: ...
 def stop_child_chat(chat_id: str) -> ChatReceipt: ...
 def archive_child_chat(chat_id: str) -> ChatReceipt: ...
 def delete_child_chat(chat_id: str) -> ChatReceipt: ...
+# Received message for each recipient. hide_sender omits both sender fields.
 def send_message(
     recipients: str | list[str],
     body: str,
     *,
     hide_sender: bool = ...,
 ) -> list[MessageReceipt]: ...
+# Received message in the parent. hide_chat_id and hide_name affect only the agent.
+# People still see the sender. type, color, title and collapsible style the card.
 def reply_parent(
     body: str,
     *,
+    hide_chat_id: bool = ...,
+    hide_name: bool = ...,
     title: str = ...,
     collapsible: bool = ...,
     color: str = ...,
@@ -1058,6 +1122,7 @@ def read_chat(
 ) -> ChatWindow:
     """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted."""
     ...
+# This transcript note is not sent to the current chat’s agent.
 def add_row(
     body: str,
     *,
@@ -1068,6 +1133,7 @@ def add_row(
     type: Literal["notice", "info", "error"] = ...,
     idempotency_key: str = ...,
 ) -> AddedRow: ...
+# This transcript note is not sent to the target chat’s agent.
 def add_chat_row(
     chat_id: str,
     body: str,
@@ -1138,10 +1204,12 @@ def export_handoff(
     to_file: Literal[True],
     context_window_size: int = ...,
 ) -> ExportFile: ...
+# Copies history without sending a prompt or starting a turn.
 def fork_chat(chat_id: str, *, allow_handoff_fork: bool = ...) -> ChatReceipt: ...
 def list_schedules(*, limit: int = ..., offset: int = ...) -> ScheduleList: ...
 def get_schedule(schedule_id: str) -> ScheduleDetail: ...
 def schedule_history(*, schedule_id: str = ..., limit: int = ...) -> ScheduleHistory: ...
+# Scheduled action in this chat when the schedule runs.
 @overload
 def create_schedule(
     *,
@@ -1178,6 +1246,7 @@ def create_schedule(
     body: str = ...,
     end_at: str = ...,
 ) -> CreateScheduleReceipt: ...
+# Scheduled action in this chat when the schedule runs.
 @overload
 def update_schedule(
     schedule_id: str,

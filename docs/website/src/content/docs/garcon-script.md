@@ -97,6 +97,8 @@ A workflow sends its starting chat a report when it finishes. It also sends one 
 
 ## Write a block
 
+A block can make up to 64 calls. Their answers together must fit within 1 MiB.
+
 Use synchronous Python with bounded loops and direct function calls. A leading `chat_id` can be positional. Pass other optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_child_chats()` to check existing work before requesting another child.
 
 For reusable functions and role-specific instructions, [import a Python script](/snippets/). See the [function reference](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) for signatures and limits.

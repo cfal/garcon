@@ -896,6 +896,42 @@ async fn snippet_creation_checks_aliases_and_keeps_the_kind_and_defaults() {
 }
 
 #[tokio::test]
+async fn refused_snippet_update_keeps_the_original_and_can_be_retried() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::unique_ids().await;
+            f.service
+                .create(0, &global("First", "before"))
+                .await
+                .unwrap();
+            let before = f.service.store.get_snippet(&id(1)).unwrap();
+            let call = garcon_contract::script::ScriptCall::UpdateSnippet {
+                reference: id(1),
+                content: "after".into(),
+                expected_revision: before.receipt.revision.clone(),
+            };
+            let change = f.service.plan_snippet(&call).unwrap();
+            f.writer.refuse.set(true);
+            let error = f.service.save_snippet(change, || true).await.unwrap_err();
+            assert!(!error.snippet_save_unknown());
+            assert_eq!(f.service.store.revision(), 1);
+            assert_eq!(f.events.borrow().len(), 1);
+            let reopened = PreambleStore::open(f.root.path()).await.unwrap();
+            for store in [&f.service.store, &reopened] {
+                let entry = store.get_snippet(&id(1)).unwrap();
+                assert_eq!(entry.content, "before");
+                assert_eq!(entry.receipt, before.receipt);
+            }
+            f.writer.refuse.set(false);
+            let retry = f.service.plan_snippet(&call).unwrap();
+            f.service.save_snippet(retry, || true).await.unwrap();
+            let reopened = PreambleStore::open(f.root.path()).await.unwrap();
+            assert_eq!(reopened.get_snippet(&id(1)).unwrap().content, "after");
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn snippet_save_reports_uncertainty_after_the_catalog_rename() {
     LocalSet::new()
         .run_until(async {

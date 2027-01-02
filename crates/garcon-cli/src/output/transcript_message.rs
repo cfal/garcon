@@ -52,13 +52,18 @@ pub(crate) fn format_transcript_message(
     .filter(|title| !title.is_empty())
     .map_or_else(String::new, |title| format!(" \u{2014} {title}"));
     let label = match (kind, presentation) {
-        ("user-message", Some(presentation)) => match presentation["style"]
-            .as_str()
-            .filter(|style| !style.is_empty())
+        ("user-message", Some(presentation))
+            if garcon_contract::user_message_presentation::cli_presentation(presentation)
+                .is_some() =>
         {
-            Some(style) => format!(" (CLI {style})"),
-            None => " (CLI)".into(),
-        },
+            match presentation["style"]
+                .as_str()
+                .filter(|style| !style.is_empty())
+            {
+                Some(style) => format!(" (CLI {style})"),
+                None => " (CLI)".into(),
+            }
+        }
         ("cli-row", Some(presentation)) => format!(
             " (CLI {})",
             presentation["style"].as_str().unwrap_or_default()
@@ -163,4 +168,19 @@ mod tests {
             .join()
             .unwrap();
     }
+}
+
+#[test]
+fn unstyled_replies_have_no_cli_label() {
+    let message = garcon_contract::chat_types::parse_chat_message(&serde_json::json!({
+        "type":"user-message","content":"Hello",
+        "presentation":{"origin":"cli","replyFrom":"1787974832309199"}
+    }))
+    .unwrap()
+    .unwrap();
+    let entry = TranscriptMessage {
+        ordinal: garcon_js::Number(1.0),
+        message,
+    };
+    assert!(!format_transcript_message(&entry).unwrap().contains("(CLI"));
 }

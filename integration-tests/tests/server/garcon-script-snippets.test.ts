@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { mkdir, readFile, rmdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
@@ -15,12 +17,12 @@ async function tryInChild(fixture: IntegrationFixture, parent: string,
   const { chat_id, turn_id } = started.value as { chat_id: string; turn_id: string };
   const request = await withTimeout(child.received, 15_000, () => 'Missing child request');
   expect(request.lastUserText).toContain('review_label(topic)');
-  const prefix = `Reply from child chat ${chat_id}:\n`;
+  const prefix = `<garcon-message from="${chat_id}">\n`;
   const reply = openAi.holdNext({ matchesLastUserText: text => text.startsWith(prefix) });
   expect(child.releaseText('<garcon-script>\nreply_parent(review_label("login"))\n</garcon-script>')).toBeTrue();
   expect((await client.waitForTurnTerminal(chat_id, turn_id)).type).toBe('agent-run-finished');
   const message = await withTimeout(reply.received, 15_000, () => 'Missing child reply');
-  expect(message.lastUserText).toBe(prefix + expected);
+  expect(message.lastUserText).toBe(prefix + expected + '\n</garcon-message>');
   const afterIndex = client.markEvents();
   expect(reply.releaseText('Checked the heading.')).toBeTrue();
   await client.waitForTurnTerminal(parent, undefined, { afterIndex });
@@ -87,17 +89,26 @@ test('snippet reads and saves follow Allow, Deny and Ask across rule changes', a
         default_arguments: 'notes', groups: {}, automatic: false, error: null,
       },
     });
+    const { revision } = result.value as { revision: string };
     await setExecutorScriptRules(fixture, { snippets: 'deny' });
-    for (const source of ['get_snippet("snippets")', 'create_text_snippet("Notes", "Review")']) {
+    const before = await fixture.client.get<PreamblesSnapshot>(catalog);
+    for (const source of [
+      'get_snippet("snippets")',
+      'create_text_snippet("Notes", "Review")',
+      'create_script_snippet("def broken(")',
+      `update_snippet("read_notes", "Changed", expected_revision="${revision}")`,
+    ]) {
       expect(await run(`return ${source}`)).toMatchObject({
         status: 'error', error: { code: 'PERMISSION_DENIED' }, effects: [],
       });
     }
+    expect(await fixture.client.get<PreamblesSnapshot>(catalog)).toEqual(before);
     expect(await run('return check_script("def broken(")')).toMatchObject({
       status: 'ok', value: { ok: false, error: expect.any(String) },
     });
     await setExecutorScriptRules(fixture, { snippets: 'ask' });
     await checkRefusalsAndConcurrentEdit(fixture);
+    await checkAutomaticEdit(fixture);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ snippets: 'allow' }) });
 }, 90_000);
 
@@ -144,12 +155,14 @@ test('only an independent chat can remove a selected group and usage is informat
     });
     const other = fixture.newChatId();
     const change = directScriptRunner(fixture, other, 'independent');
-    const inspect = (chats: number) => workflowDecision(client, other, approval => {
-      expect(approval.operation.snippet).toMatchObject({ removedGroups: ['member'], chats, schedules: 2 });
-    }, 'deny');
-    expect(await change(replace(source), inspect(1))).toMatchObject({ error: { code: 'USER_DENIED' } });
+    const inspect = (chats: number, decision: 'deny' | 'allow-once') => workflowDecision(client, other, approval => {
+      expect(approval.operation.snippet).toMatchObject({ source, removedGroups: ['member'], chats, schedules: 2 });
+    }, decision);
+    expect(await change(replace(source), inspect(1, 'deny'))).toMatchObject({ error: { code: 'USER_DENIED' } });
     await client.put('/api/v1/chats/archive', { chatId: selected, isArchived: true });
-    expect(await change(replace(source), inspect(0))).toMatchObject({ error: { code: 'USER_DENIED' } });
+    expect(await change(replace(source), inspect(0, 'allow-once'))).toMatchObject({ status: 'ok', value: { id } });
+    const saved = await client.get<PreamblesSnapshot>(catalog);
+    expect(saved.preambles.find(entry => entry.id === id)?.script).toBe(source);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ snippets: 'ask' }) });
 }, 60_000);
 
@@ -167,7 +180,8 @@ async function checkRefusalsAndConcurrentEdit(fixture: IntegrationFixture) {
   await addSnippet(fixture, { ...note, snippetShortName: 'large', defaultArguments: 'x'.repeat(32000) });
   for (const [source, reason] of [
     ['return get_snippet("absent")', 'No snippet is called "absent"'],
-    ['return create_text_snippet("Review", "x" * 32001)', '32,000'],
+    ['return create_text_snippet("Review", "x" * 31999 + "😀")', '32,000'],
+    ['return create_text_snippet("Review", "Read", default_arguments="x" * 31999 + "😀")', '32,000'],
     ['return create_text_snippet("Review", "x", alias="Bad alias")', '64'],
     [replace('Before'), 'Nothing changed.'],
     ['return update_snippet("large", "界" * 12000, expected_revision=get_snippet("large")["revision"])', 'browser'],
@@ -183,6 +197,53 @@ async function checkRefusalsAndConcurrentEdit(fixture: IntegrationFixture) {
     const { revision } = await client.get<PreamblesSnapshot>(catalog);
     await client.put(catalog, { expectedRevision: revision, id, preamble: { ...note, content: 'Browser' } });
   }));
-  expect(result).toMatchObject({ error: { message: expect.stringContaining('changed') } });
+  expect(result).toMatchObject({
+    status: 'error', error: { code: 'SNIPPET_REFUSED', message: expect.stringContaining('changed') },
+    effects: [{ operation: 'update_snippet', status: 'rejected' }],
+  });
+  const folder = join(fixture.dirs.workspace, 'preambles', id);
+  const pending = join(folder, 'content.txt.new');
+  const failed = await run(replace('Retry'), workflowDecision(client, chatId, async approval => {
+    expect(approval.operation.snippet).toMatchObject({ previousSource: 'Browser', source: 'Retry' });
+    await mkdir(pending);
+  }));
+  expect(failed).toMatchObject({
+    status: 'error', error: { code: 'SNIPPET_REFUSED' },
+    effects: [{ operation: 'update_snippet', status: 'rejected' }],
+  });
+  await rmdir(pending);
+  expect(await readFile(join(folder, 'content.txt'), 'utf8')).toBe('Browser');
   expect(await run('return get_snippet("notes")["content"]')).toMatchObject({ value: 'Browser' });
+}
+
+async function checkAutomaticEdit(fixture: IntegrationFixture) {
+  const { client } = fixture;
+  const chatId = fixture.newChatId();
+  const run = directScriptRunner(fixture, chatId, 'automatic snippet');
+  const { revision } = await client.get<PreamblesSnapshot>(catalog);
+  const definition = {
+    ...note, snippetShortName: 'filtered', enabled: true, defaultArguments: 'the diff',
+    scope: {
+      type: 'project-paths',
+      rules: [{ executorId: client.executorId, projectPath: fixture.executionDirs.project, includeNested: true }],
+    },
+    tagFilter: { mode: 'any', tags: ['review'] },
+  };
+  await client.post(catalog, { expectedRevision: revision, preamble: definition });
+  const read = async () => (await client.get<PreamblesSnapshot>(catalog)).preambles
+    .find(entry => entry.snippetShortName === 'filtered')!;
+  const before = await read();
+  const content = 'x'.repeat(31998) + '😀';
+  const result = await run([
+    'entry = get_snippet("filtered")',
+    'return update_snippet(entry["id"], "x" * 31998 + "😀", expected_revision=entry["revision"])',
+  ].join('\n'), workflowDecision(client, chatId, async approval => {
+    expect(approval.allowsSession).toBe(false);
+    expect(approval.operation.snippet).toMatchObject({
+      automatic: 'selected-projects', filtered: true, previousSource: 'Before', source: content,
+    });
+    expect(await read()).toEqual(before);
+  }));
+  expect(result).toMatchObject({ status: 'ok', value: { id: before.id } });
+  expect(await read()).toEqual({ ...before, content, updatedAt: expect.any(String) });
 }

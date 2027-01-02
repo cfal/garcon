@@ -1178,6 +1178,7 @@ impl ScriptInvocations {
             },
             answers: Vec::new(),
         };
+        let mut answer_bytes = 2;
         let mut snapshots = self.preamble_snapshots(&mut request.libraries).await;
         loop {
             let deadline = budget.deadline();
@@ -1197,15 +1198,12 @@ impl ScriptInvocations {
             if Instant::now() >= deadline {
                 return Err(deadline_error());
             }
-            let too_large = || {
-                diagnostic(
-                    ScriptErrorPhase::Limit,
-                    "SCRIPT_TOO_LARGE",
-                    "The script request exceeds its size limit.",
-                )
-            };
-            if !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES) {
-                return Err(too_large());
+            let too_large =
+                |message| diagnostic(ScriptErrorPhase::Limit, "SCRIPT_TOO_LARGE", message);
+            if answer_bytes > SCRIPT_MAX_PREFIX_BYTES {
+                return Err(too_large(
+                    "Call answers exceed 1 MiB. Request smaller pages or split the work across blocks.",
+                ));
             }
             for library in &mut request.libraries {
                 if let Some(snapshot @ Ok(_)) = snapshots.get_mut(&library.id)
@@ -1219,8 +1217,8 @@ impl ScriptInvocations {
                     ));
                 }
             }
-            let request_bytes =
-                script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).ok_or_else(too_large)?;
+            let request_bytes = script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES)
+                .ok_or_else(|| too_large("The script request exceeds its size limit."))?;
             let step_deadline = deadline.min(Instant::now() + STEP_TIMEOUT);
             let timeout_ms = step_deadline
                 .saturating_duration_since(Instant::now())
@@ -1318,16 +1316,6 @@ impl ScriptInvocations {
                             return Err(error);
                         }
                         other => {
-                            if !script_fits_encoded(
-                                &evidence.effects,
-                                SCRIPT_EFFECT_BYTES - MAX_EFFECT_BYTES_PER_CALL - 1,
-                            ) {
-                                return Err(diagnostic(
-                                    ScriptErrorPhase::Limit,
-                                    "SCRIPT_EFFECTS_TOO_LARGE",
-                                    "No room remains for another operation receipt.",
-                                ));
-                            }
                             let prior_disclosure = Rc::new({
                                 let disclosures = evidence.disclosures.clone();
                                 move || disclosures.iter().all(|guard| guard())
@@ -1384,20 +1372,22 @@ impl ScriptInvocations {
                             answer
                         }
                     };
-                    request.answers.push(ScriptAnswer {
+                    let answer = ScriptAnswer {
                         index,
                         call_digest: digest,
                         outcome: ScriptOutcome::Success(answer),
-                    });
-                    if !request.answers.last().is_some_and(|answer| {
-                        script_fits_encoded(&answer.outcome, SCRIPT_MAX_VALUE_BYTES)
-                    }) {
+                    };
+                    if !script_fits_encoded(&answer.outcome, SCRIPT_MAX_VALUE_BYTES) {
                         return Err(diagnostic(
                             ScriptErrorPhase::Limit,
                             "SCRIPT_ANSWER_TOO_LARGE",
                             "The host answer exceeds the script data limit.",
                         ));
                     }
+                    answer_bytes += usize::from(!request.answers.is_empty())
+                        + script_encoded_len(&answer, SCRIPT_MAX_PREFIX_BYTES)
+                            .ok_or_else(invalid_reply)?;
+                    request.answers.push(answer);
                 }
                 ScriptStepReply::Done { result, chat_data } => {
                     if let Some((state, data)) = state.zip(chat_data) {

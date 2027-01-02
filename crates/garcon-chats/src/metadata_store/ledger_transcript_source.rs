@@ -80,7 +80,7 @@ impl MetadataTranscriptSource for LedgerMetadataSource {
             };
             AgentPreviewMetadata {
                 first_message: match &messages.first {
-                    ChatMessage::User(message) => message.content.clone(),
+                    ChatMessage::User(message) => message.display_content().into_owned(),
                     _ => String::new(),
                 },
                 last_message: Some(preview_message_text(&messages.last).into()),
@@ -111,12 +111,12 @@ impl MetadataTranscriptSource for LedgerMetadataSource {
     }
 }
 
-fn preview_message_text(message: &ChatMessage) -> &str {
+fn preview_message_text(message: &ChatMessage) -> std::borrow::Cow<'_, str> {
     match message {
         ChatMessage::User(_)
         | ChatMessage::Assistant(_)
         | ChatMessage::AssistantProgress(_)
-        | ChatMessage::CommandOutput(_) => text(message),
+        | ChatMessage::CommandOutput(_) => return text(message),
         ChatMessage::CommandResult(message) => &message.content,
         ChatMessage::Thinking(message) => &message.content,
         ChatMessage::ToolUse(ToolUseChatMessage::Write {
@@ -138,6 +138,7 @@ fn preview_message_text(message: &ChatMessage) -> &str {
         ChatMessage::AgentSwitch(_) => AgentSwitchMessage::TYPE,
         ChatMessage::GarconScriptUpdate(_) => GarconScriptUpdateMessage::TYPE,
     }
+    .into()
 }
 
 #[cfg(test)]

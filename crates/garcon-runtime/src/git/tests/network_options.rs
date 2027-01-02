@@ -82,7 +82,7 @@ esac
         let result = with_git_operation_with_environment(
             project,
             None,
-            Some(Duration::from_secs(2)),
+            hang.then_some(Duration::from_secs(2)),
             command == "push",
             Some(env),
             |_| async {

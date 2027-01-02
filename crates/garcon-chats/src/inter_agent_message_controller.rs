@@ -9,7 +9,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     chat_id::ChatId,
-    garcon_commands::{INTER_AGENT_MESSAGE_NOTICE_TITLE, garcon_message_content},
+    garcon_commands::{INTER_AGENT_MESSAGE_NOTICE_TITLE, garcon_message_with_name},
     transcript_notice_details::{
         InterAgentMessageFailureReason as Failure, InterAgentMessageResult as DeliveryResult,
         TranscriptNoticeDetail,
@@ -116,7 +116,10 @@ pub struct InterAgentMessageErrorContext<'a> {
 pub(crate) type OnDisposition = dyn Fn(&str, &DeliveryResult);
 pub(crate) type OnRoutingError = dyn Fn(&(dyn Error + 'static), InterAgentMessageErrorContext<'_>);
 
+pub type ChatName = Rc<dyn Fn(&str) -> Option<String>>;
+
 pub struct InterAgentMessageControllerOptions {
+    pub chat_name: ChatName,
     pub chat_exists: Rc<dyn Fn(&str) -> bool>,
     pub adoption: Rc<dyn InterAgentMessageAdoption>,
     pub execution: Rc<dyn InterAgentMessageExecution>,
@@ -150,6 +153,11 @@ pub struct CheckedMessage<'a> {
 }
 
 impl InterAgentMessageController {
+    fn content(&self, from: Option<&ChatId>, body: &str) -> String {
+        let name = from.and_then(|id| (self.options.chat_name)(id));
+        garcon_message_with_name(from, name, body)
+    }
+
     pub fn new(options: InterAgentMessageControllerOptions) -> Rc<Self> {
         Rc::new(Self {
             options,
@@ -214,7 +222,7 @@ impl InterAgentMessageController {
             hide_sender,
         } = input.origin;
         let from = (!hide_sender).then_some(chat_id);
-        let content = garcon_message_content(from, input.body);
+        let content = self.content(from, input.body);
         let receipt = received_message_notice(from, input.body);
         let mut receipts = Vec::with_capacity(input.recipients.len());
         let keys: Vec<_> = input
@@ -650,7 +658,7 @@ impl InterAgentMessageController {
                     }
                     let from = (!input.hide_sender).then_some(source);
                     let control = ServerControlInput {
-                        content: garcon_message_content(from, &input.body),
+                        content: self.content(from, &input.body),
                         transcript_view_id: view,
                         created_at: input.request_at.clone(),
                         receipt: Some(received_message_notice(from, &input.body)),

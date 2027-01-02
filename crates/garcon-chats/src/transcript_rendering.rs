@@ -17,6 +17,8 @@ use crate::transcript_export::{
 };
 use crate::{diagnostics::transcript_work_busy, shares::upgrade_share};
 
+pub(crate) use garcon_contract::user_message_presentation::cli_presentation;
+
 pub struct TranscriptRenderingWorker {
     worker: TaskWorker<RenderTask, StoredLedgerRow, Rendered>,
     share_reads: TaskTracker,
