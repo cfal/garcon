@@ -300,14 +300,29 @@ describe('Docker contract', () => {
   test('smokes the candidate Docker image before merging packaging changes', () => {
     const workflow = Bun.YAML.parse(dockerPublishWorkflow);
     const paths = workflow.on.pull_request.paths;
-    for (const path of ['Dockerfile', 'contract/**', 'web/**', '**/package.json', 'bun.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'crates/**',
-      'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/web-build-cache.js', 'scripts/smoke-docker.js']) {
-      expect(paths).toContain(path);
+    const selected = file => paths.some(pattern => new Bun.Glob(pattern).match(file));
+    for (const file of [
+      'Dockerfile', '.dockerignore', 'docker-compose.executor.yml', 'web/package.json', 'contract/package.json',
+      'package.json', 'bun.lock', 'bunfig.toml', 'patches/example.patch', 'Cargo.toml', 'Cargo.lock',
+      'crates/garcon-controller/Cargo.toml', 'crates/garcon-base/build.rs', 'THIRD_PARTY_NOTICES.txt',
+      'rust-toolchain.toml', 'clippy.toml', 'web/vite.config.ts', 'web/scripts/eager-assets.ts', 'contract/runtime-shell.ts',
+      'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/web-build-cache.js', 'scripts/smoke-docker.js',
+      'scripts/docker-release.js', '.github/workflows/docker-publish.yml', 'contract/json.ts', 'web/static/site.webmanifest',
+      'crates/garcon-controller/src/config.rs', 'crates/garcon-controller/src/main.rs',
+      'crates/garcon-controller/src/server/runtime_environment.rs', 'crates/garcon-executor/src/cli.rs',
+      'crates/garcon-executor/src/main.rs',
+    ]) expect(selected(file), file).toBe(true);
+    for (const file of ['web/src/app.css', 'contract/chat-types.ts', 'crates/garcon-controller/src/server.rs']) {
+      expect(selected(file), file).toBe(false);
     }
     for (const path of ['docker/**', 'legacy/cli/**', 'legacy/server/**', 'legacy/server-agents/**']) expect(paths).not.toContain(path);
     const verify = workflow.jobs.verify_pr;
     expect(verify['timeout-minutes']).toBe(60);
     expect(verify.if).toBe("github.event_name == 'pull_request'");
+    expect(verify.concurrency).toEqual({
+      group: 'docker-verify-${{ github.event.pull_request.number }}',
+      'cancel-in-progress': true,
+    });
     expect(verify.permissions).toEqual({ contents: 'read' });
     const build = verify.steps.find(step => step.name === 'Build candidate image');
     expect(build.with.load).toBe(true);

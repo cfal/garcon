@@ -1,0 +1,20 @@
+name: Plan CI
+description: Select checks for the tested change
+outputs:
+  skip:
+    description: Checks that the change does not need, each between commas
+    value: ${{ steps.plan.outputs.skip }}
+  scenarios:
+    description: Acceptance journeys to record
+    value: ${{ steps.plan.outputs.scenarios }}
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      with:
+        bun-version: 1.4.3
+    - id: plan
+      shell: bash
+      env:
+        CI_PLAN_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+      run: bun scripts/ci-plan.ts --github

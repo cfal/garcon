@@ -20,39 +20,46 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.3
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/ci-plan
+        id: plan
 
       # Node backs Vitest's thread pools and node-shebang tooling.
       - name: Set up Node.js
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Install web dependencies
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun install --frozen-lockfile
 
       - name: Check translations
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run check:translations
 
       # Svelte checks and ESLint run under Bun; Vitest stays on Node.
       - name: Run web checks
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run --bun check
 
       - name: Run web lint
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run --bun lint
 
       - name: Run unused-code checks
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run check:unused
 
       - name: Run web tests
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run test

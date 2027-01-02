@@ -50,6 +50,8 @@ export function createSpecification(config: BrowserConfig) {
       queues: Array.from(document.querySelectorAll('[data-queue-status-summary]')).filter(visible).map(queue =>
         Array.from(queue.querySelectorAll('[data-queue-entry-id]')).map(row => row.getAttribute('data-queue-entry-id')!)),
       queueText: panel?.querySelector('[data-queue-status-summary]')?.textContent?.slice(0, 2_000) ?? '',
+      drafts: Object.fromEntries(Object.entries<string>(window.localStorage)
+        .filter(([key]) => key.startsWith('chat_draft_')).map(([key, draft]) => [key.slice('chat_draft_'.length), draft])),
     };
   });
   const checkpoint = registerCustomAction('garcon-checkpoint', async (_document, window, stage: number) => {
@@ -62,11 +64,11 @@ export function createSpecification(config: BrowserConfig) {
     progress.stage = stage;
     persistObservation(window);
   });
-  const activate = registerCustomAction('garcon-control', async (document, window, control: Control, stage: number) => {
+  const activate = registerCustomAction('garcon-control', async (document, window, control: Control, stage: number, owner: string) => {
     const progress = window.__bombadil!;
     try {
       if (control !== 'chatA' && control !== 'chatB'
-        && commandPanel(document)?.getAttribute('data-conversation-panel-chat-id') !== config.chatA) {
+        && commandPanel(document)?.getAttribute('data-conversation-panel-chat-id') !== owner) {
         throw new Error('Command owner changed');
       }
       const element = requireTarget(document, findControl(document, config, control));
@@ -82,7 +84,7 @@ export function createSpecification(config: BrowserConfig) {
     }
     persistObservation(window);
   });
-  const explore = registerCustomAction('garcon-explore', async (document, window, choice: 'chatA' | 'chatB' | 'scroll') => {
+  const explore = registerCustomAction('garcon-explore', async (document, window, choice: 'chatA' | 'chatB' | 'drawer' | 'scroll') => {
     const progress = window.__bombadil!;
     try {
       if (choice === 'scroll') {
@@ -94,7 +96,7 @@ export function createSpecification(config: BrowserConfig) {
       } else {
         requireTarget(document, findControl(document, config, choice)).click();
       }
-      if (progress.stage >= steps.length) progress.randomActions++;
+      if (progress.stage >= steps.length && progress.randomActions < 30) progress.randomActions++;
     } catch (error) {
       progress.actionErrors.push(String(error));
     }
@@ -110,27 +112,33 @@ export function createSpecification(config: BrowserConfig) {
   const waitUntil = (predicate: (snapshot: Snapshot) => boolean): Step => (snapshot, next) =>
     predicate(snapshot) ? [checkpoint(next)] : ['Wait'];
   const click = (control: Control): Step => (snapshot, next) =>
-    snapshot.controls.includes(control) ? [activate(control, next)] : ['Wait'];
-  const enterText = (value: string, target: 'composer' | 'editor' = 'composer'): Step => (snapshot, next) => {
+    snapshot.controls.includes(control) ? [activate(control, next, config.chatA)] : ['Wait'];
+  const openChat = (chat: 'chatA' | 'chatB'): Step => (snapshot, next) =>
+    !snapshot.controls.includes(chat) && snapshot.controls.includes('drawer') ? [explore('drawer')] : click(chat)(snapshot, next);
+  const enterText = (value: string, target: 'composer' | 'editor' = 'composer', owner = config.chatA): Step => (snapshot, next) => {
     if (snapshot[target] === value) return [checkpoint(next)];
     if (snapshot.focused !== target || (snapshot[target] !== '' && !snapshot[`${target}Selected`])) {
-      return [activate(target, snapshot.stage)];
+      return [activate(target, snapshot.stage, owner)];
     }
     return [{ TypeText: { text: { Regexp: value } } }];
   };
   const readyFor = (chatId: string) => (snapshot: Snapshot) => snapshot.ready && snapshot.chatId === chatId && snapshot.documentWsOpen;
   const hasReply = (prompt: string) => (snapshot: Snapshot) => snapshot.panels.some(panel => panel.chatId === config.chatA
     && panel.text.replace(/\s/g, '').includes(`echo:${prompt}`.replace(/\s/g, '')));
-  const steps: Step[] = [
+  const reload: Step[] = [
+    (_snapshot, next) => [prepareReload(next)],
+    (snapshot, next) => snapshot.documents <= snapshot.reloadBaseline ? ['Reload'] : [checkpoint(next)],
+  ];
+  const scroll: Step = (snapshot, next) => snapshot.scrollChanges > 0 ? [checkpoint(next)] : [explore('scroll')];
+  const steps: Step[] = config.campaign === 'active' ? [] : [
     waitUntil(readyFor(config.chatA)),
     click('chatB'),
     waitUntil(readyFor(config.chatB)),
     click('chatA'),
     waitUntil(readyFor(config.chatA)),
-    (_snapshot, next) => [prepareReload(next)],
-    (snapshot, next) => snapshot.documents <= snapshot.reloadBaseline ? ['Reload'] : [checkpoint(next)],
+    ...reload,
     waitUntil(readyFor(config.chatA)),
-    (snapshot, next) => snapshot.scrollChanges > 0 ? [checkpoint(next)] : [explore('scroll')],
+    scroll,
   ];
   if (config.campaign === 'submission') {
     steps.push(
@@ -168,6 +176,39 @@ export function createSpecification(config: BrowserConfig) {
       waitUntil(hasReply('bombadilheld\n\nbombadilafterstop')),
     );
   }
+  if (config.campaign === 'active') {
+    const drafts = (first: string, second?: string) => (snapshot: Snapshot) =>
+      snapshot.drafts[config.chatA] === first && snapshot.drafts[config.chatB] === second;
+    const running = (snapshot: Snapshot) => readyFor(config.chatA)(snapshot) && snapshot.controls.includes('stop');
+    steps.push(
+      waitUntil(running),
+      scroll,
+      enterText('draftalpha'),
+      waitUntil(drafts('draftalpha')),
+      openChat('chatB'),
+      waitUntil(snapshot => readyFor(config.chatB)(snapshot) && snapshot.composer === ''),
+      enterText('draftbravo', 'composer', config.chatB),
+      waitUntil(drafts('draftalpha', 'draftbravo')),
+      openChat('chatA'),
+      waitUntil(snapshot => running(snapshot) && snapshot.composer === 'draftalpha'),
+      enterText('bombadilqueued'),
+      click('queue'),
+      waitUntil(snapshot => snapshot.queueText.includes('bombadilqueued') && snapshot.composer === ''),
+      click('edit'),
+      waitUntil(snapshot => snapshot.controls.includes('editor')),
+      enterText('bombadiledited', 'editor'),
+      click('save'),
+      waitUntil(snapshot => snapshot.queueText.includes('bombadiledited') && !snapshot.controls.includes('editor')),
+      ...reload,
+      waitUntil(snapshot => running(snapshot) && snapshot.queueText.includes('bombadiledited')),
+      click('stop'),
+      waitUntil(snapshot => !snapshot.controls.includes('stop') && snapshot.queueText.includes('bombadiledited')),
+      enterText('draftfinal'),
+      waitUntil(drafts('draftfinal', 'draftbravo')),
+      click('resume'),
+      waitUntil(snapshot => hasReply('bombadilheld\n\nbombadiledited')(snapshot) && snapshot.composer === 'draftfinal'),
+    );
+  }
   return {
     properties: always(() => {
       const snapshot = observation.current;
@@ -177,9 +218,9 @@ export function createSpecification(config: BrowserConfig) {
     actions: actions(() => {
       const snapshot = observation.current;
       if (snapshot.stage < steps.length) return steps[snapshot.stage](snapshot, snapshot.stage + 1);
-      if (!snapshot.ready || !snapshot.documentWsOpen || snapshot.complete) return ['Wait'];
-      if (snapshot.randomActions >= 30) return [finish()];
-      return ['Wait', explore('scroll'), ...(['chatA', 'chatB'] as const)
+      if (!snapshot.documentWsOpen || snapshot.complete) return ['Wait'];
+      if (snapshot.ready && snapshot.randomActions >= 30) return [finish()];
+      return ['Wait', ...snapshot.ready ? [explore('scroll')] : [], ...(['chatA', 'chatB', 'drawer'] as const)
         .filter(control => snapshot.controls.includes(control)).map(control => explore(control))];
     }),
   };

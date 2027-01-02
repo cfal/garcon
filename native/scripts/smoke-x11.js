@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { recordSmoke } from './smoke-recording.js';
 
 assert.ok(process.env.DISPLAY, 'Run inside a dedicated X server with xvfb-run -a');
 const startup = AbortSignal.timeout(10_000);
@@ -53,6 +54,7 @@ async function runSmoke() {
         }
         assert.fail(`Openbox exited before becoming ready (${manager.signalCode ?? `status ${manager.exitCode}`})`);
       }
+      await using _ = recordSmoke('linux');
       const smoke = Bun.spawn(['bun', `${import.meta.dir}/smoke.js`], { stdout: 'inherit', stderr: 'inherit' });
       return await smoke.exited;
     } finally {

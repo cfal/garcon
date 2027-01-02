@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { recordSmoke } from './smoke-recording.js';
 import { AndroidReleaseError, artifact, buildTool, run, scratch } from './verify-android-release';
 
 const app = 'com.garconcode.garcon';
@@ -30,7 +31,8 @@ export async function adb(args: string[], spawn: typeof Bun.spawn = Bun.spawn) {
 }
 
 export function checkSmokeLog(log: string) {
-  const failure = log.match(/FATAL EXCEPTION|NoClassDefFoundError|NoSuchMethodError|ClassNotFoundException|UnsatisfiedLinkError|Fatal signal/);
+  const own = log.replaceAll(/^.*\bpid \d+ \((?:\/system\/bin\/)?screenrecord\).*$/gm, '');
+  const failure = own.match(/FATAL EXCEPTION|NoClassDefFoundError|NoSuchMethodError|ClassNotFoundException|UnsatisfiedLinkError|Fatal signal/);
   if (failure) throw new AndroidReleaseError('Android crash or linkage failure in logcat: ' + failure[0]);
 }
 
@@ -104,6 +106,7 @@ async function smoke() {
         }
         throw new AndroidReleaseError('R8 smoke readiness failed during ' + stage);
       };
+      await using _ = recordSmoke('android');
       console.log('R8 smoke: launch');
       await adb(['logcat', '-c']);
       await adb(['shell', 'am', 'start', '-W', '-n', app + '/.MainActivity']);

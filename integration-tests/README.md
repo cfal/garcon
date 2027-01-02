@@ -98,7 +98,7 @@ Await IO before asserting on it. Bun 1.4.2's pending `.resolves`/`.rejects` matc
 
 ## Executor Parity
 
-`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI runs four shards each for Local and controller-dials and three for executor-dials. SACS runs separately in all three modes. Local shard 1 typechecks the entire integration suite, including browser tests. No live credentials are needed.
+`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI runs four shards each for Local and controller-dials and three for executor-dials. SACS runs separately in all three modes. The Server Tests workflow typechecks the entire integration suite, including browser tests. The shards are balanced by the measured times in `suite-durations.json`. To refresh them, add `--timings=suite-durations.json --update-timings` to a full local run of a lane. No live credentials are needed.
 
 ```bash
 GARCON_TEST_EXECUTION_BACKEND=remote-controller-dials bun run --cwd integration-tests test:server:lane
@@ -195,13 +195,26 @@ Keep the configured single-test concurrency. The suites exercise process lifecyc
 
 When a proxy is set in your environment, Bun tests still reach `127.0.0.1`, `localhost` and `::1` directly. Cargo tests do too, through a default `NO_PROXY`; if you set your own, include those addresses in it.
 
-CI splits Chromium files across three runners, retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
+CI splits Chromium files across three runners by duration, retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
 
 The separate WebKit CI lane installs Playwright WebKit with its system dependencies and runs a focused desktop/touch-viewport smoke. Install it locally with `bunx playwright install --with-deps webkit` from `integration-tests/`. This checks another browser engine on Linux, not native Safari, iOS, or macOS. Chromium remains the full rendered-geometry lane.
 
 `scripts/__tests__/test-inventory.test.js` reconciles repository test filenames with primary discovery commands. Backend matrices and browser shards subdivide those lanes; live and endurance commands remain separate.
 
 Transcript inventory supports direct `test`/`it`/`describe` registrations, `each`, `skipIf`/`runIf`, and `concurrent`/`serial`. Titles may use literal strings, template fragments, and literal object tables in `for...of` loops. Keep case IDs in those forms: registration aliases, computed titles, arbitrary function bodies, focused/inverted tests, and statically skipped declarations do not count. Platform conditions and nonliteral loop bounds are not evaluated. This is a source-inventory guard, not a JavaScript interpreter or proof that every matrix case executed; runtime suites own that evidence.
+
+## UI acceptance
+
+Journeys in `tests/acceptance/` show the main workflows in an isolated Chromium session with synthetic models. Pull requests that can change the UI record the matching ones as video clips. Install the root and integration dependencies and Playwright Chromium, run `bun run build`, then from the root:
+
+```sh
+bun run acceptance --record --scenario chat-send --scenario queue-edit
+bun run acceptance --all
+```
+
+Without arguments the command lists the journeys. Without `--record` the same checks run without video and pauses. Clips land in `artifacts/acceptance/`. A clip that is too short or shows blank frames fails its journey.
+
+To add a journey, pair an entry in `acceptance/catalog.ts` with `tests/acceptance/<id>.test.ts`. Prepare data before `show`, then drive the UI and assert the visible result inside it. Use synthetic data and aim for 10 to 45 seconds. The entry's `areas` are words that occur in the paths of the files it covers, such as `terminal` for `components/terminal/TerminalSurface.svelte` and `routes/terminals.rs`. Watch the clip before sharing it.
 
 ## Bombadil Exploration
 
@@ -234,12 +247,14 @@ Generated source is mode 0600 and removed even when fixture retention is enabled
 Campaigns seed eight turns per chat and force authenticated A/B/A navigation,
 browser reload and measured transcript scroll movement before bounded random
 chat switching and nested scrolling. Additional campaigns exercise Send,
-Enter, held output, queue edit/removal, Stop and post-stop submission. Only these
+Enter, held output, queue edit/removal, Stop and post-stop submission. The
+`active` campaign keeps a turn running through chat switches, drafts, queue edits,
+a reload and Stop, and also runs in a 390x844 viewport. Only these
 controls are allowlisted; clicks revalidate visibility, command ownership and
 hit testing at execution time. They invoke DOM clicks, not trusted pointer
 events. Typing and Enter use Bombadil's native actions; focus can change between
-observation and dispatch. All campaigns use a fixed 1440x900 desktop viewport,
-not mobile layouts. Settings, terminals,
+observation and dispatch. The other campaigns use a 1440x900 desktop viewport.
+Settings, terminals,
 files, Git, native-history reload, deletion and executor administration are not
 explored. Source composer coverage does not establish formatted-editor parity.
 

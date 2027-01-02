@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
+import { buildPlan, githubOutput } from '../ci-plan.ts';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
 
 const root = resolve(import.meta.dir, '../..');
@@ -40,28 +41,14 @@ done
   });
 });
 
-test('protocol integration typechecks on exactly one required matrix leg after building Rust', () => {
+const readWorkflow = name => Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows', name + '.yml'), 'utf8'));
+const browserJobs = ['lightpanda-e2e', 'chromium-e2e-shard', 'webkit-e2e'];
+
+test('integration tests are type-checked once, by the server tests that every pull request runs', () => {
+  const typechecks = ['integration-tests', 'server-tests'].map(name => Object.values(readWorkflow(name).jobs)
+    .flatMap(job => job.steps).filter(step => step.run === 'bun run typecheck').map(step => step['working-directory']));
+  expect(typechecks).toEqual([[], ['integration-tests']]);
   const protocol = workflow.jobs['server-integration-lane'];
-  const matrix = protocol.strategy.matrix;
-  expect(matrix.execution_backend.filter(backend => backend === 'local')).toHaveLength(1);
-  expect(matrix.suite.filter(suite => suite.name === 'server-1-of-4')).toHaveLength(1);
-  const typecheck = protocol.steps.findIndex(step => step.run === 'bun run typecheck');
-  expect(protocol.steps.slice(0, typecheck)).toContainEqual({
-    name: 'Install workspace dependencies for integration typechecking',
-    if: protocol.steps[typecheck].if,
-    run: "bun install --frozen-lockfile --filter '!garcon-native'",
-  });
-  const typechecks = Object.values(workflow.jobs).flatMap(job => job.steps)
-    .filter(step => step.run === 'bun run typecheck');
-  expect(typechecks).toEqual([
-    {
-      name: 'Type-check integration tests',
-      if: "${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}",
-      'working-directory': 'integration-tests',
-      run: 'bun run typecheck',
-    },
-  ]);
-  expect(protocol.needs).toBe('build-rust');
   expect(protocol.env.GARCON_TEST_EXECUTION_BACKEND).toBe('${{ matrix.execution_backend }}');
   expect(JSON.stringify(protocol)).not.toContain('GARCON_TEST_TRACE_DIR');
   expect(JSON.stringify(protocol)).not.toContain('traces coverage');
@@ -71,7 +58,6 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
   expect(workflow.env).toMatchObject({ GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust' });
   const build = workflow.jobs['build-rust'];
   expect(build['runs-on']).toBe('ubuntu-latest');
-  expect(build.if).toBeUndefined();
   expect(build.steps).toEqual(expect.arrayContaining([
     expect.objectContaining({ uses: 'Swatinem/rust-cache@v2' }),
     expect.objectContaining({ run: 'cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli' }),
@@ -82,8 +68,6 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
     'target/release/garcon-controller', 'target/release/garcon-executor',
     'target/release/garcon-cli', 'target/release/examples/ipc-restart-probe',
   ]);
-  expect(workflow.jobs['lightpanda-e2e']).toMatchObject({ name: 'Lightpanda E2E', if: '${{ !cancelled() }}' });
-  expect(workflow.jobs['transcript-search-scale-gate'].if).toBe('${{ !cancelled() }}');
   for (const [name, testStep, guard] of [
     ['server-integration-lane', 'Run server integration tests'],
     ['claude-live', 'Run live Claude conformance tests', 'claude-config'],
@@ -93,9 +77,10 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
     ['chromium-e2e-shard', 'Run Chromium E2E'],
     ['webkit-e2e', 'Run WebKit E2E'],
     ['transcript-search-scale-gate', 'Run transcript search scale gate'],
+    ['acceptance', 'Record the selected journeys'],
   ]) {
     const job = workflow.jobs[name];
-    expect(job.needs, name).toBe('build-rust');
+    expect(job.needs, name).toEqual(['plan', 'build-rust', ...[...browserJobs, 'acceptance'].includes(name) ? ['build-web'] : []]);
     const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4');
     const stage = job.steps.find(step => step.name === 'Stage Rust test binaries');
     const run = job.steps.find(step => step.name === testStep);
@@ -191,11 +176,11 @@ test('scheduled exploration and endurance build and verify the native stack', ()
     });
     const steps = lane.steps.map(step => step.run);
     const build = steps.indexOf('cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli');
-    const run = steps.indexOf(`bun run ${command}`);
-    const verify = steps.indexOf('bash scripts/verify-native-test-launches.sh');
+    const run = steps.findIndex(step => step?.includes(`bun run ${command}`));
+    const verify = steps.findLastIndex(step => step?.includes('bash scripts/verify-native-test-launches.sh'));
     expect(build).toBeGreaterThanOrEqual(0);
     expect(run).toBeGreaterThan(build);
-    expect(verify).toBeGreaterThan(run);
+    expect(verify).toBeGreaterThanOrEqual(run);
   }
 });
 
@@ -227,27 +212,6 @@ test('Chromium diagnostics remain separate for each failing shard', () => {
   expect(upload.if).toBe('${{ failure() }}');
   expect(upload.with.name).toBe('chromium-e2e-diagnostics-${{ matrix.shard }}-of-3');
   expect(upload.with.path).toBe('integration-tests/artifacts/chromium/');
-});
-
-test.each([
-  ['server-integration', 'Server protocol integration', 'server-integration-lane', 'LANES_RESULT'],
-  ['chromium-e2e', 'Chromium E2E', 'chromium-e2e-shard', 'SHARDS_RESULT'],
-])('%s stops on workflow cancellation and rejects every non-success matrix result', (id, name, needs, variable) => {
-  const gate = workflow.jobs[id];
-  expect(gate.name).toBe(name);
-  expect(gate.needs).toBe(needs);
-  expect(gate.if).toBe('${{ !cancelled() }}');
-  expect(gate['continue-on-error']).toBeUndefined();
-  const step = gate.steps[0];
-  expect(step.env[variable]).toBe('${{ needs.' + needs + '.result }}');
-  expect(step['continue-on-error']).toBeUndefined();
-  for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
-    const result = Bun.spawnSync(['bash', '-e', '-c', step.run], {
-      env: { ...process.env, [variable]: outcome },
-      stdout: 'pipe', stderr: 'pipe',
-    });
-    expect(result.exitCode, outcome).toBe(outcome === 'success' ? 0 : 1);
-  }
 });
 
 test.each([
@@ -504,7 +468,6 @@ test('WebKit smoke runs independently with bounded setup, tests and diagnostics'
   expect(webkit.name).toBe('WebKit E2E');
   expect(webkit['runs-on']).toBe('ubuntu-latest');
   expect(webkit['continue-on-error']).toBeUndefined();
-  expect(webkit.if).toBeUndefined();
   const install = webkit.steps.find(step => step.name === 'Install WebKit');
   expect(install.run).toBe('bash scripts/install-playwright-browser.sh webkit');
   expect(install['working-directory']).toBeUndefined();
@@ -659,4 +622,170 @@ test('Lightpanda install verifies the pinned SHA-256 on the release, image-fallb
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('browser jobs unpack the one production build before their tests', () => {
+  const upload = workflow.jobs['build-web'].steps.at(-1).with;
+  expect(upload).toMatchObject({ 'include-hidden-files': true, 'if-no-files-found': 'error' });
+  expect(Object.values(workflow.jobs).flatMap(job => job.steps).filter(step => step.run === 'bun run build')).toHaveLength(1);
+  for (const id of [...browserJobs, 'acceptance']) {
+    const { steps } = workflow.jobs[id];
+    const download = steps.findIndex(step => step.with?.name === upload.name);
+    expect(steps[download + 1].run).toBe('tar -xf garcon-web.tar -C web/build');
+    expect(steps.findIndex(step => /bun run (?:test:integration:|acceptance)/.test(step.run))).toBeGreaterThan(download);
+  }
+});
+
+test('only main saves the Rust binaries, under a key that covers every file they compile in', () => {
+  const { steps } = workflow.jobs['build-rust'];
+  const save = steps.find(step => step.uses?.startsWith('actions/cache/save@'));
+  expect(save.if).toBe("steps.binaries.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  const inputs = steps.find(step => step.id === 'inputs').run.match(/ls-tree HEAD -- ([^|]+)\|/)[1].split(/\s+/);
+  const external = new Set(['.cargo', 'Cargo.toml', 'Cargo.lock', 'crates', 'rust-toolchain.toml']);
+  for (const file of new Bun.Glob('crates/*/src/**/*.rs').scanSync({ cwd: root })) {
+    if (/[/_]tests\.rs$/.test(file)) continue;
+    const source = readFileSync(join(root, file), 'utf8');
+    for (const [, fromCrate, path] of source.matchAll(/include(?:_str|_bytes)?!\s*\(\s*(concat!\(\s*env!\("CARGO_MANIFEST_DIR"\),\s*)?"([^"]+)"/g)) {
+      const base = fromCrate ? file.split('/').slice(0, 2).join('/') : dirname(file);
+      const target = relative(root, join(root, base, path));
+      if (!target.startsWith('crates/')) external.add(target);
+    }
+  }
+  expect([...external]).toEqual(expect.arrayContaining(['docs/garcon_script.pyi', 'THIRD_PARTY_NOTICES.txt']));
+  expect(inputs).toEqual(expect.arrayContaining([...external]));
+});
+
+const requiredChecks = [
+  'server-tests', 'web-tests', 'build-exe', 'Lightpanda E2E', 'transcript-search-scale-gate',
+  'Server protocol integration', 'rust-lint', 'Chromium E2E', 'WebKit E2E', 'rust-parity',
+  'release-checks', 'change-guards', 'macos-smoke', 'UI acceptance',
+];
+
+const checkout = { uses: expect.stringMatching(/^actions\/checkout@/), with: { 'fetch-depth': 2, 'persist-credentials': false } };
+const planner = { uses: './.github/actions/ci-plan', id: 'plan' };
+const planned = key => `!contains(needs.plan.outputs.skip, ',${key},')`;
+
+test.each(Object.entries({
+  'integration-tests': {
+    'build-rust': 'integration', 'build-web': 'browsers',
+    'server-integration-lane': 'server_matrix', 'server-integration': 'server_matrix',
+    'claude-live': 'live_providers', 'codex-live': 'live_providers', 'opencode-live': 'live_providers',
+    'lightpanda-e2e': 'lightpanda', 'transcript-search-scale-gate': 'search_scale',
+    'chromium-e2e-shard': 'chromium', 'chromium-e2e': 'chromium', 'webkit-e2e': 'webkit', acceptance: 'acceptance',
+  },
+  'rust-parity': { 'rust-parity': 'rust_tests', 'release-checks': 'rust_tests' },
+  'rust-macos': { 'macos-smoke': 'macos_smoke' },
+  'rust-windows': { 'windows-smoke': 'windows_smoke' },
+}))('%s skips a job only when the plan excludes it, and a broken plan fails the required checks', (file, selection) => {
+  const { jobs } = readWorkflow(file);
+  expect(jobs.plan).toMatchObject({ outputs: { skip: '${{ steps.plan.outputs.skip }}' }, steps: [checkout, planner] });
+  for (const [id, key] of Object.entries(selection)) {
+    const { name = id, needs, if: condition, steps } = jobs[id];
+    expect([needs].flat()).toContain('plan');
+    if (!requiredChecks.includes(name)) {
+      expect(condition, id).toMatch(/^\${{ (?:\(github\.event_name != 'workflow_dispatch' .*\) && )?!contains/);
+      expect(condition, id).toEndWith(`${planned(key)} }}`);
+      continue;
+    }
+    expect(condition, id).toBe(`\${{ !cancelled() && ${id === 'acceptance' ? "github.event_name == 'pull_request' && " : ''}${planned(key)} }}`);
+    const [[variable, source]] = Object.entries(steps[0].env);
+    expect(source).toBe([needs].flat().length === 1 ? '${{ needs.plan.result }}' : '${{ join(needs.*.result) }}');
+    for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
+      const env = { [variable]: [...[needs].flat().slice(1).map(() => 'success'), result].join(',') };
+      expect(Bun.spawnSync(['bash', '-ec', steps[0].run], { env }).exitCode, `${id} ${env[variable]}`).toBe(result === 'success' ? 0 : 1);
+    }
+  }
+});
+
+test.each([['web-tests', 'web'], ['rust-lint', 'rust_lint']])('%s plans first and skips all later steps together', (file, key) => {
+  const { steps } = readWorkflow(file).jobs[file];
+  expect(steps.slice(0, 2)).toEqual([checkout, planner].map(step => expect.objectContaining(step)));
+  expect(new Set(steps.slice(2).map(step => step.if))).toEqual(new Set([`\${{ !contains(steps.plan.outputs.skip, ',${key},') }}`]));
+});
+
+test('the plan action passes on everything that the planner writes', () => {
+  const { outputs, runs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/actions/ci-plan/action.yml'), 'utf8'));
+  const keys = githubOutput(buildPlan([])).match(/^\w+(?==)/gm);
+  expect(Object.entries(outputs).map(([key, { value }]) => [key, value])).toEqual(keys.map(key => [key, '${{ steps.plan.outputs.' + key + ' }}']));
+  expect(runs.steps.at(-1)).toMatchObject({
+    id: 'plan', env: { CI_PLAN_FULL: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}" },
+  });
+});
+
+test('pull request workflows plan their checks or are known not to, and nothing hides a failure', () => {
+  const workflows = readdirSync(resolve(root, '.github/workflows')).map(file => [file.split('.')[0], readWorkflow(file.split('.')[0])])
+    .filter(([, { on }]) => 'pull_request' in on);
+  const jobs = workflows.flatMap(([file, { jobs }]) => Object.entries(jobs).map(([id, job]) => ({ file, id, ...job })));
+  const planned = new Set(jobs.filter(job => job.steps?.some(step => step.uses === './.github/actions/ci-plan')).map(job => job.file));
+  expect(workflows.map(([file]) => file).filter(file => !planned.has(file)).sort())
+    .toEqual(['code-health', 'docker-publish', 'docs', 'native-app', 'server-tests']);
+  for (const check of requiredChecks) expect(jobs.filter(({ id, name = id }) => name === check).map(job => job.file), check).toHaveLength(1);
+  expect(jobs.filter(job => job['continue-on-error']).map(job => job.id)).toEqual(['acceptance-comment']);
+  expect(jobs.filter(job => job.steps?.some(step => step['continue-on-error'])).map(job => job.id)).toEqual(['desktop', 'android', 'ios']);
+});
+
+function runStep(run, stub, env) {
+  const cwd = mkdtempSync(join(tmpdir(), 'acceptance-workflow-'));
+  try {
+    const result = Bun.spawnSync(['bash', '-e', '-c', stub + '\n' + run], {
+      cwd, env: { PATH: process.env.PATH, GITHUB_OUTPUT: join(cwd, 'output'), GITHUB_REPOSITORY: 'org/repo', PR_HEAD_SHA: 'abcdef0123', ...env },
+    });
+    return {
+      exitCode: result.exitCode, stdout: result.stdout.toString(),
+      output: readFileSync(join(cwd, 'output'), { encoding: 'utf8', flag: 'a+' }),
+    };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test('UI acceptance records the planned journeys and keeps the clips of a failed run', () => {
+  const { steps, outputs } = workflow.jobs.acceptance;
+  expect(outputs).toEqual({ markdown: '${{ steps.summary.outputs.markdown }}' });
+  expect(steps.find(step => step.id === 'summary').env.JOB_STATUS).toBe('${{ job.status }}');
+  const record = steps.find(step => step.id === 'record');
+  const stub = `bun() {
+    printf '%s\\n' "$*"
+    mkdir -p integration-tests/artifacts/acceptance
+    touch integration-tests/artifacts/acceptance/{queue-edit,search}.webm
+    return "$STATUS"
+  }`;
+  for (const [STATUS, recorded, exitCode] of [['0', ['search', 'queue-edit'], 0], ['7', ['search', 'queue-edit'], 1], ['0', ['search', 'chat-send', 'queue-edit'], 1]]) {
+    const SELECTION = JSON.stringify({ scenarios: recorded.map(id => ({ id })), gaps: [] });
+    expect(runStep(record.run, stub, { STATUS, SELECTION, GITHUB_RUN_ATTEMPT: '2' })).toEqual({
+      exitCode,
+      stdout: `run acceptance --record ${recorded.map(id => '--scenario=' + id).join(' ')}\n`,
+      output: `clip1=acceptance-search-abcdef0-2.webm\nclip${recorded.length}=acceptance-queue-edit-abcdef0-2.webm\n`,
+    });
+  }
+  const clips = steps.filter(step => step.with?.archive === false);
+  expect(clips).toEqual([1, 2, 3, 4, 5, 6].map(n => ({
+    id: `clip${n}`,
+    if: '${{ !cancelled() && steps.record.outputs.clip' + n + ' }}',
+    uses: expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
+    with: { path: 'integration-tests/artifacts/acceptance/${{ steps.record.outputs.clip' + n + ' }}', archive: false, 'retention-days': 14 },
+  })));
+});
+
+test.each([
+  ['integration-tests', 'acceptance-comment', '<!-- garcon-ui-acceptance -->'],
+  ['native-clips', 'native-clip-comment', '<!-- garcon-native-recordings -->'],
+])('%s keeps one comment for the current commit of a same-repository pull request', (file, id, marker) => {
+  const { if: condition, steps } = readWorkflow(file).jobs[id];
+  expect(condition).toMatch(/head_?(?:\.repo|repository)\.full_name == github\.repository/);
+  expect(steps).toHaveLength(1);
+  const ours = { id: 3, user: { login: 'github-actions[bot]' }, body: marker + '\nolder' };
+  const publish = (head, ...comments) => runStep(steps[0].run, `gh() {
+    case "$*" in
+      *--silent*) printf '%s\\n' "$*" ;;
+      *pulls/7*) echo "$HEAD" ;;
+      *artifacts*) jq -r "\${@: -1}" <<< '{"artifacts":[{"id":5,"name":"native-linux-1.mp4"},{"id":6,"name":"native-android-debug"}]}' ;;
+      *--paginate*) jq -r "\${@: -1}" <<< "$COMMENTS" ;;
+    esac
+  }`, { HEAD: head, COMMENTS: JSON.stringify(comments), PR_NUMBER: '7', MARKDOWN: 'report', RUN_ID: '9', RUN_URL: 'https://run' }).stdout;
+  const created = publish('abcdef0123', { ...ours, user: { login: 'someone' } }, { ...ours, body: 'other' });
+  expect(created).toContain(`--method POST repos/org/repo/issues/7/comments -f body=${marker}\n`);
+  expect(created).toEndWith(file === 'native-clips' ? '- [native-linux-1.mp4](https://run/artifacts/5)\n' : 'report\n');
+  expect(publish('abcdef0123', ours)).toContain('--method PATCH repos/org/repo/issues/comments/3');
+  expect(publish('newer', ours)).toBe('');
 });

@@ -13,7 +13,7 @@ if (args.includes('--list')) {
 } else {
   console.log(`Server integration: ${backend}, ${selected.length} suites`);
   const run = (env: NodeJS.ProcessEnv) => Bun.spawn(
-    [process.execPath, 'test', '--max-concurrency=1', `--timeout=${SERVER_SUITE_TIMEOUT_MS}`, ...args, ...selected.map(file => resolve(cwd, file))],
+    [process.execPath, 'test', '--max-concurrency=1', `--timeout=${SERVER_SUITE_TIMEOUT_MS}`, '--timings=suite-durations.json', ...args, ...selected.map(file => resolve(cwd, file))],
     { cwd, env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
   ).exited;
   process.exit(await withServerSuiteLane(selected, process.env, run));

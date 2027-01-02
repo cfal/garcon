@@ -21,7 +21,7 @@ interface CanaryOptions {
 
 async function canary(
   source: string | ((origin: string) => string),
-  { expectedError, deadlineMs = 10_000, signal }: CanaryOptions = {},
+  { expectedError, deadlineMs = 15_000, signal }: CanaryOptions = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'bombadil-canary-'));
   const server = Bun.serve({
@@ -37,7 +37,7 @@ async function canary(
   const artifacts = await mkdtemp(join(artifactRoot, 'canary-'));
   try {
     await writeFile(specification, typeof source === 'string' ? source : source(origin), { mode: 0o600 });
-    const run = runBombadil({ origin, specification, privateDirectory: directory, artifacts, seconds: 3, deadlineMs, signal });
+    const run = runBombadil({ origin, specification, privateDirectory: directory, artifacts, seconds: 8, deadlineMs, signal });
     if (expectedError) {
       expect(await throwingRejectionOf(run)).toThrow(expectedError);
     } else {

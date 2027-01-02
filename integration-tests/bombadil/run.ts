@@ -10,7 +10,6 @@ import { readTrace, requireCoverage, type TraceSummary } from './trace.js';
 export const BOMBADIL_VERSION = '0.7.10';
 export const BOMBADIL_REVISION = '832faf4d953e2c56d1d901aca1bb2c3c3170221d';
 const ROOT = resolve(import.meta.dir, '../..');
-const VIEWPORT = { width: 1440, height: 900 };
 let interruptedSignal: NodeJS.Signals | null = null;
 
 export function assertBombadilNotInterrupted(): void {
@@ -23,6 +22,7 @@ export interface RunOptions {
   privateDirectory: string;
   artifacts: string;
   seconds: number;
+  viewport?: { width: number; height: number };
   instrument?: boolean;
   signal?: AbortSignal;
   deadlineMs?: number;
@@ -66,6 +66,7 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   const bombadilVersion = await executableVersion(binary, env);
   if (bombadilVersion !== `bombadil ${BOMBADIL_VERSION}`) throw new Error(`Unexpected Bombadil version: ${bombadilVersion}`);
   const chromeVersion = await executableVersion(chrome, env);
+  const { width, height } = options.viewport ?? { width: 1440, height: 900 };
   const command = [binary, 'browser', 'test', '--headless'];
   if (options.reproduce) {
     command.push('--reproduce', resolve(options.reproduce));
@@ -73,7 +74,7 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
     command.push('--exit-on-violation', '--time-limit', `${options.seconds}s`);
   }
   command.push(
-    '--width', String(VIEWPORT.width), '--height', String(VIEWPORT.height),
+    '--width', String(width), '--height', String(height),
     `--instrument-javascript=${options.instrument ? 'files,inline' : ''}`,
     '--output-path', join(options.artifacts, 'trace'),
   );
@@ -162,7 +163,7 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
     specificationSources: Object.fromEntries(await Promise.all((options.sources ?? []).map(async path =>
       [basename(path), await fileHash(path)]))),
     chrome, chromeVersion, seconds: options.seconds, instrument: options.instrument ?? false,
-    viewport: [VIEWPORT.width, VIEWPORT.height],
+    viewport: [width, height],
     reproduce: options.reproduce ?? null,
     noSandbox: process.env.BOMBADIL_NO_SANDBOX === '1', exitCode, canceled, forcedCleanup, actionFailure,
     summary: summary && { ...summary, observations: summary.observations.slice(-1) },

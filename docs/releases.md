@@ -68,7 +68,8 @@ and system library dependencies. A second Apple Silicon job runs the installer
 against the assembled stable or Canary downloads, then exercises the CLI,
 web app, managed Local executor and standalone executor. Pull requests skip
 this second job. To run it before merging, dispatch **Build Executable** on the
-branch. On branch pushes and pull requests, the distribution suite downloads the
+branch. Pull requests build only the distributions that [their changes need](ci.md).
+On branch pushes and those pull requests, the distribution suite downloads the
 glibc bundle and musl executor from that run. It compiles
 only the IPC and evaluator test probes. The separate Rust Parity workflow keeps its workspace
 tests and release-profile builds.
@@ -223,8 +224,8 @@ Pushes to `cfal/garcon`'s `main` branch update the existing
 [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary) after
 both Linux builds, the macOS build, archive and installation smoke tests and
 **Validate Linux Distribution** pass.
-New pushes cancel superseded builds. Pull requests verify the archives without
-publishing. A manual **Build Executable** run with `canary` set to `dry-run`
+New pushes cancel superseded builds. Pull requests that build both Linux and macOS
+verify the archives without publishing. A manual **Build Executable** run with `canary` set to `dry-run`
 checks the archives and prints the publication plan with read-only permissions.
 
 The title `Canary (YYYY-MM-DD) at <hash8>` gives the UTC update date and first

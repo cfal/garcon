@@ -11,6 +11,7 @@ import { withTimeout } from './deferred.js';
 import { awaitFixtureSetup } from './fixture-setup.js';
 import { requireCurrentWebBuild } from './web-build-gate.js';
 import { captureBrowserErrors, consumeExpectedBrowserErrors, withExpectedConsoleErrors } from './browser-errors.js';
+import { serveLocalTerminalFonts } from './local-terminal-fonts.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ARTIFACT_ROOT = join(REPO_ROOT, 'integration-tests', 'artifacts', 'chromium');
@@ -85,6 +86,7 @@ export async function createChromiumFixture(
       viewport: { width: 1440, height: 900 },
       serviceWorkers,
     });
+    await serveLocalTerminalFonts(context);
     await authenticateChromiumContext(context, integration);
     await context.addInitScript((composerInputMode) => {
       if (location.hostname !== '127.0.0.1') return;

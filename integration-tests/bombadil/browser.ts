@@ -1,6 +1,6 @@
 import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../contract/chat-command-contracts.js';
 
-export type Campaign = 'navigation' | 'submission' | 'queue';
+export type Campaign = 'navigation' | 'submission' | 'queue' | 'active';
 export interface BrowserConfig {
   origin: string;
   token: string;
@@ -116,7 +116,7 @@ export function commandPanel(document: Document): HTMLElement | null {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-conversation-panel-command-owner="true"]')).find(visible) ?? null;
 }
 
-export const controlNames = ['chatA', 'chatB', 'composer', 'send', 'queue', 'stop', 'edit', 'editor', 'save', 'menu', 'remove'] as const;
+export const controlNames = ['chatA', 'chatB', 'composer', 'send', 'queue', 'stop', 'edit', 'editor', 'save', 'menu', 'remove', 'drawer', 'resume'] as const;
 export type Control = typeof controlNames[number];
 
 export function findControl(document: Document, config: BrowserConfig, control: Control): HTMLElement | null {
@@ -129,6 +129,11 @@ export function findControl(document: Document, config: BrowserConfig, control: 
       return document.querySelector<HTMLElement>('textarea[placeholder="Reply..."]');
     case 'editor':
       return document.querySelector<HTMLElement>('#queued-input-draft');
+    case 'drawer':
+      return Array.from(document.querySelectorAll<HTMLElement>('nav[aria-label="Workspace navigation"] button'))
+        .find(button => button.textContent?.trim() === 'Menu') ?? null;
+    case 'resume':
+      return document.querySelector<HTMLElement>('button[aria-label="Resume queue"]');
     case 'save':
       return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button'))
         .find(button => button.textContent?.trim() === 'Save edit') ?? null;

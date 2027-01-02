@@ -6,8 +6,14 @@ on:
       - Dockerfile
       - .dockerignore
       - docker-compose*.yml
-      - contract/**
-      - web/**
+      - contract/json.ts
+      - contract/runtime-shell.ts
+      - web/static/site.webmanifest
+      - web/vite.config.ts
+      - web/tsconfig.json
+      - web/scripts/**
+      - web/project.inlang/**
+      - web/codemirror-*.ts
       - '**/package.json'
       - bun.lock
       - bunfig.toml
@@ -16,7 +22,14 @@ on:
       - Cargo.lock
       - rust-toolchain.toml
       - clippy.toml
-      - crates/**
+      - crates/**/Cargo.toml
+      - crates/**/build.rs
+      - crates/garcon-controller/src/config.rs
+      - crates/garcon-controller/src/main.rs
+      - crates/garcon-controller/src/server/runtime_environment.rs
+      - crates/garcon-executor/src/cli.rs
+      - crates/garcon-executor/src/main.rs
+      - THIRD_PARTY_NOTICES.txt
       - scripts/build-web.js
       - scripts/runtime-shell.ts
       - scripts/web-build-cache.js

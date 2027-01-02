@@ -15,7 +15,7 @@ Thanks for contributing to Garcon.
 
 - Describe the problem and the behavioral change clearly.
 - Link related issues when applicable.
-- Add screenshots for UI changes.
+- For visible changes, add or extend a [UI acceptance journey](integration-tests/README.md#ui-acceptance). Describe the expected result and the remaining manual checks. For chat layout changes, include a rapid-switch verification note.
 - Ensure CI and required checks are green before requesting merge.
 
 ## Development setup

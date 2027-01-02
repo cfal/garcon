@@ -16,12 +16,34 @@ env:
   PROPTEST_RNG_SEED: "20261210"
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/ci-plan
+        id: plan
+
   rust-parity:
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',rust_tests,') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
+      - &require-plan
+        name: Require a successful plan
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+        run: test "$PLAN_RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
@@ -96,11 +118,15 @@ jobs:
           bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/native-worker.log" remote_client_interop::native_worker_supports_both_dial_directions
 
   release-checks:
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',rust_tests,') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
+      - *require-plan
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:

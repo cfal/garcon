@@ -181,3 +181,18 @@ test('mobile safety and artifact gates precede uploads without signing secrets',
   expect(android.find(step => step.if === 'always()').with.name).toBe('native-android-safety');
   expect(workflow.jobs.ios.steps.find(step => step.name === 'Run Swift and launcher tests in isolated simulators').run).toContain('test:ios-launch');
 });
+
+test('pull requests keep one recording per platform without risking the smoke tests', () => {
+  for (const [job, platforms] of Object.entries({ desktop: ['Linux'], android: ['Android'], ios: ['iPhone', 'iPad'] })) {
+    const { steps } = workflow.jobs[job];
+    const smoke = steps.findIndex(step => step.env?.GARCON_NATIVE_RECORD_DIR?.includes("github.event_name == 'pull_request'"));
+    expect(steps[smoke].run ?? steps[smoke].with.script).toMatch(/smoke-x11|test:ios-launch|android-r8-smoke/);
+    const uploads = steps.filter(step => step['continue-on-error']);
+    expect(uploads.map(step => step.name)).toEqual(platforms.map(platform => `Upload ${platform} recording`));
+    for (const [index, { if: condition, with: options }] of uploads.entries()) {
+      expect(condition).toStartWith('always()');
+      expect(options.path).toBe('${{ runner.temp }}/native-clips/native-' + platforms[index].toLowerCase() + '-*.mp4');
+      expect(options.archive).toBe(false);
+    }
+  }
+});

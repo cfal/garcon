@@ -129,6 +129,6 @@ test('the retry job runs only trusted code with the permissions it needs', () =>
 
 test('the ignored summary check only reports the results of other build jobs', () => {
   const summary = Object.values(load('build-exe.yml').jobs).find(job => job.name === SUMMARY_JOB);
-  expect(summary?.needs).toEqual(['build-exe', 'darwin']);
+  expect(summary?.needs).toEqual(['version', 'build-exe', 'darwin']);
   expect(summary?.steps).toHaveLength(1);
 });

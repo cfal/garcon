@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
 
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+const timings = new URL('../integration-tests/suite-durations.json', import.meta.url);
 
 export function parseTestArguments(args) {
   let shard;
@@ -23,11 +26,15 @@ export function parseTestArguments(args) {
   return { shard, testArgs };
 }
 
-export function selectTestFiles(files, shard) {
-  const sorted = [...files].sort((left, right) => left.localeCompare(right));
-  const selected = shard
-    ? sorted.filter((_, index) => index % shard.total === shard.index - 1)
-    : sorted;
+export function selectTestFiles(files, shard = { index: 1, total: 1 }, durations = JSON.parse(readFileSync(timings, 'utf8')).files) {
+  const duration = file => durations[file] ?? 5_000;
+  const shards = Array.from({ length: shard.total }, () => ({ load: 0, files: [] }));
+  for (const file of [...files].sort().sort((left, right) => duration(right) - duration(left))) {
+    const lightest = shards.reduce((least, next) => next.load < least.load ? next : least);
+    lightest.files.push(file);
+    lightest.load += duration(file);
+  }
+  const selected = shards[shard.index - 1].files.sort();
   if (selected.length === 0) throw new Error('No test files selected.');
   return selected;
 }

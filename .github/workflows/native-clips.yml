@@ -1,0 +1,37 @@
+name: Native recording links
+
+on:
+  workflow_run:
+    workflows: [Native App]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  native-clip-comment:
+    if: >-
+      github.event.workflow_run.pull_requests[0].number &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Link the recordings of the current commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          PR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          if [[ "$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)" != "$PR_HEAD_SHA" ]]; then exit 0; fi
+          clips=$(gh api --paginate "$repo/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] |
+            select(.name | endswith(".mp4")) | "- [\(.name)](\(env.RUN_URL)/artifacts/\(.id))"' | sort)
+          if [[ -z "$clips" ]]; then exit 0; fi
+          marker='<!-- garcon-native-recordings -->'
+          comment=$(gh api --paginate "$repo/issues/$PR_NUMBER/comments?per_page=100" --jq ".[] |
+            select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          target=(--method POST "$repo/issues/$PR_NUMBER/comments")
+          if [[ -n "$comment" ]]; then target=(--method PATCH "$repo/issues/comments/$comment"); fi
+          gh api --silent "${target[@]}" -f body="$marker"$'\n'"Native app recordings of $PR_HEAD_SHA, numbered by attempt:"$'\n\n'"$clips"

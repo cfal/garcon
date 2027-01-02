@@ -126,6 +126,7 @@ test('async adb logcat read fails after the third read with the last error', asy
 });
 
 test('R8 log gate rejects crashes and linkage failures', () => {
+  checkSmokeLog('F libc: Fatal signal 6 in tid 41 (main), pid 41 (screenrecord)');
   checkSmokeLog('I/Garcon: page loaded\nD/WebView: request finished');
   for (const marker of ['FATAL EXCEPTION', 'NoClassDefFoundError', 'NoSuchMethodError',
     'ClassNotFoundException', 'UnsatisfiedLinkError', 'Fatal signal']) {

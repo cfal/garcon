@@ -157,6 +157,10 @@ A task is not complete until:
 - No un-rationalized `svelte-ignore` additions.
 - Validation commands pass.
 
+### Recorded UI Acceptance
+
+For a UI-affecting change, including server changes, add or extend a journey that shows the expected result: `integration-tests/tests/acceptance/<id>.test.ts` and its entry in `integration-tests/acceptance/catalog.ts`. Run `bun run acceptance --record --scenario <id>`, watch the clip and name the remaining manual checks in the PR.
+
 ### Pre-Merge Checks for Chat UX
 
 - Rapidly switch chats while queue and processing states change; verify dock and composer position remain stable.
@@ -479,6 +483,8 @@ After completion of a task, verify:
 - No duplicated flows for the same operation.
 
 ## Testing Standard
+
+Run `bun run ci:fast` before pushing. After renaming UI text, roles or controls, also run the journeys that `bun run ci:plan` lists, because `bun run test` does not include them. See [CI guidance](docs/ci.md).
 
 ### Minimum
 

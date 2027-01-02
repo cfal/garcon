@@ -26,6 +26,9 @@
     "url": "https://github.com/cfal/garcon/issues"
   },
   "scripts": {
+    "ci:plan": "bun scripts/ci-plan.ts",
+    "ci:fast": "bun scripts/ci-plan.ts --fast",
+    "ci:report": "bun scripts/ci-report.ts",
     "setup": "bun scripts/setup.js",
     "setup:integration": "bun install --cwd integration-tests --frozen-lockfile",
     "setup:tunnel": "bun scripts/setup-tunnel.js",
@@ -45,6 +48,7 @@
     "test:integration": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test",
     "test:integration:server": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:server",
     "test:integration:e2e": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:e2e",
+    "acceptance": "bun scripts/acceptance-run.ts",
     "test:integration:chromium": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:chromium",
     "test:integration:webkit": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:webkit",
     "test:bombadil": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:bombadil",

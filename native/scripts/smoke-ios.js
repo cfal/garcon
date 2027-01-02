@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { recordSmoke } from './smoke-recording.js';
 import { bundleId, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
 import { artifacts, run, runSwiftTests, runUITest, simctl, withSimulators } from './ios-simulator.js';
 
@@ -17,6 +18,7 @@ try {
     await runSwiftTests(device, family);
     await simctl('uninstall', device, bundleId);
     await simctl('install', device, app);
+    await using _ = recordSmoke(family.toLowerCase(), device);
     await exerciseLauncher(device, family);
   });
 } finally {

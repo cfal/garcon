@@ -1,0 +1,50 @@
+import { join } from 'node:path';
+import { expect } from 'playwright/test';
+import { journey } from '../../acceptance/journey.js';
+import { openChat, seed, transcript } from '../../acceptance/chat.js';
+import { answer, nativeHistory, openNativeChat, prompt } from '../../acceptance/native-chat.js';
+
+journey('chat-maintenance', async (fixture, show) => {
+  const { page, integration: { client } } = fixture;
+  const other = await seed(fixture, 'Pack a raincoat.');
+  const { chatId, original, path } = await openNativeChat(fixture);
+  const updated = 'The trail now starts at the south gate.';
+  const history = await Bun.file(path).text();
+  await Bun.write(path, history.replaceAll(answer, updated));
+  const actions = page.getByRole('button', { name: 'Window actions', exact: true }).first().describe('Window actions');
+  const menu = (name: string) => page.getByRole('menuitem', { name, exact: true }).describe(name);
+  const archived = async () => (await client.listChats()).sessions.find(chat => chat.id === chatId)?.isArchived;
+  await show(async () => {
+    await actions.click();
+    await menu('Reload from native history').click();
+    await page.getByRole('button', { name: 'Replace transcript' }).describe('Replace transcript').click();
+    await expect.poll(async () => (await client.getMessages(chatId)).transcriptViewId).not.toBe(original.transcriptViewId);
+    const restored = await client.getMessages(chatId);
+    const checkRestored = async () => {
+      await transcript(fixture, chatId, [prompt], [updated]);
+      const rows = page.locator(`[data-chat-row-id^="${restored.transcriptViewId}:"]`);
+      await expect(rows.getByText(updated, { exact: true })).toBeInViewport();
+      await expect(page.locator('[data-chat-row-id]').getByText(answer, { exact: true })).toHaveCount(0);
+    };
+    await checkRestored();
+    expect(await archived()).toBe(false);
+    await actions.click();
+    await menu('Archive').click();
+    await expect.poll(archived).toBe(true);
+    const settings = Bun.file(join(fixture.integration.dirs.workspace, 'project-settings.json'));
+    await expect.poll(async () => (await settings.json()).archivedChatIds).toContain(chatId);
+    await openChat(fixture, other);
+    await expect(page.locator('[data-chat-row-id]').getByText('Pack a raincoat.', { exact: true })).toBeInViewport();
+    await page.getByRole('button', { name: 'Search chats...', exact: true }).describe('Search chats').click();
+    await page.getByPlaceholder('Search chats...', { exact: true }).describe('Archived chats').fill('is:archived');
+    await expect(page.getByRole('option').filter({ hasText: 'Pack a raincoat.' })).toHaveCount(0);
+    await page.getByRole('option').filter({ hasText: prompt }).describe('Archived chat').click();
+    await expect(page.getByPlaceholder('Search chats...', { exact: true })).toBeHidden();
+    await expect(page.locator('[data-conversation-panel-chat-id]')).toHaveAttribute('data-conversation-panel-chat-id', chatId);
+    expect(await archived()).toBe(true);
+    const reopened = await client.getMessages(chatId);
+    expect(reopened.transcriptViewId).toBe(restored.transcriptViewId);
+    expect(reopened.messages).toEqual(restored.messages);
+    await checkRestored();
+  });
+}, nativeHistory);
