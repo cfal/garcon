@@ -228,9 +228,11 @@ test('fast commands cover the touched areas and nearby tests', () => repository(
     'bun run --cwd integration-tests typecheck', 'bun scripts/prepare-integration-binaries.js', 'bun run build',
     'bun test --cwd integration-tests --max-concurrency=1 --timeout=120000 ./tests/chromium/a.test.ts',
   ]);
-  const crates = commands('crates/a/src/lib.rs', 'crates/b/src/lib.rs', 'crates/c/src/lib.rs');
-  expect(crates.commands).toContain('cargo test --locked -p b');
-  expect(crates.omitted).toEqual(['c']);
+  const many = (path: string) => Array.from({ length: 7 }, (_, index) => path.replace('*', String(index)));
+  const limited = commands(...many('scripts/*.test.ts'), ...many('integration-tests/tests/sacs/*.test.ts'), ...['a', 'b', 'c'].map(name => `crates/${name}/src/lib.rs`));
+  expect(limited.commands.join().match(/scripts\/\d\.test\.ts/g)).toHaveLength(7);
+  expect(limited.commands).toContain('cargo test --locked -p b');
+  expect(limited.omitted).toEqual(['c', 'integration-tests/tests/sacs/6.test.ts']);
 }));
 
 test('the fast command stops at the first failure', () => repository((cwd, _, write) => {

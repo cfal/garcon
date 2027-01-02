@@ -63,7 +63,7 @@ export function githubOutput({ reasons, acceptance }: CiPlan): string {
   return `skip=,${skipped.join(',')},\nscenarios=${JSON.stringify(acceptance)}\n`;
 }
 
-export function summary({ files, reasons, acceptance }: CiPlan): string {
+function summary({ files, reasons, acceptance }: CiPlan): string {
   return [
     `## CI plan for ${files.length} changed files`, '',
     '| Check | Decision | Reason |',
@@ -110,38 +110,44 @@ export function fastCommands(root: string, changed: readonly string[]): { comman
   for (const name of limit(crates, 2)) {
     commands.push(`cargo fmt --check -p ${name}`, `cargo clippy --locked --all-targets -p ${name} -- -D warnings`, `cargo test --locked -p ${name}`);
   }
-  const tests = limit(nearbyTests(root, existing), 6);
+  const tests = nearbyTests(root, existing);
+  const integration = limit(tests.filter(path => path.startsWith('integration-tests/')), 6);
   add('bun run --cwd web test', tests, 'web/');
   add('bun test', tests.filter(path => !/^(?:web|integration-tests)\//.test(path)));
-  if (tests.some(path => path.startsWith('integration-tests/'))) commands.push('bun scripts/prepare-integration-binaries.js');
-  if (tests.some(path => /\/tests\/(?:e2e|chromium|webkit|acceptance)\//.test(path))) commands.push('bun run build');
-  add('bun test --cwd integration-tests --max-concurrency=1 --timeout=120000', tests, 'integration-tests/');
+  if (integration.length) commands.push('bun scripts/prepare-integration-binaries.js');
+  if (integration.some(path => /\/tests\/(?:e2e|chromium|webkit|acceptance)\//.test(path))) commands.push('bun run build');
+  add('bun test --cwd integration-tests --max-concurrency=1 --timeout=120000', integration, 'integration-tests/');
   return { commands, omitted };
+}
+
+async function runFast(root: string, { files }: CiPlan): Promise<void> {
+  const { commands, omitted } = fastCommands(root, files.map(({ path }) => path));
+  for (const command of commands) {
+    console.log(`$ ${command}`);
+    const { exitCode } = await Bun.$`${{ raw: command }}`.cwd(root).nothrow();
+    if (exitCode !== 0) process.exit(exitCode);
+  }
+  if (omitted.length) console.log(`Not run because of the limits: ${omitted.join(', ')}`);
+}
+
+function githubPlan(root: string): CiPlan {
+  const { GITHUB_EVENT_NAME, CI_PLAN_FULL } = process.env;
+  if (GITHUB_EVENT_NAME !== 'pull_request') return buildPlan([], `${GITHUB_EVENT_NAME} event`);
+  git(root, ['rev-parse', '--verify', 'HEAD^2']);
+  return buildPlan(changedFiles(root, 'HEAD^1', 'HEAD'), CI_PLAN_FULL === 'true' ? 'full-ci label' : undefined);
 }
 
 if (import.meta.main) {
   const mode = process.argv[2];
-  const { GITHUB_EVENT_NAME, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, CI_PLAN_FULL } = process.env;
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
   if (mode === '--github') {
-    const pullRequest = GITHUB_EVENT_NAME === 'pull_request';
-    if (pullRequest) git(root, ['rev-parse', '--verify', 'HEAD^2']);
-    const forced = pullRequest ? CI_PLAN_FULL === 'true' && 'full-ci label' : `${GITHUB_EVENT_NAME} event`;
-    const plan = buildPlan(pullRequest ? changedFiles(root, 'HEAD^1', 'HEAD') : [], forced || undefined);
-    appendFileSync(GITHUB_STEP_SUMMARY!, summary(plan));
-    appendFileSync(GITHUB_OUTPUT!, githubOutput(plan));
-  } else if (mode && mode !== '--fast') {
-    throw new Error('Usage: bun scripts/ci-plan.ts [--fast | --github]');
+    const plan = githubPlan(root);
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY!, summary(plan));
+    appendFileSync(process.env.GITHUB_OUTPUT!, githubOutput(plan));
   } else {
     const plan = buildPlan(changedFiles(root, git(root, ['merge-base', 'origin/main', 'HEAD']).trim()));
     console.log(summary(plan));
-    for (const { path, classes } of mode ? [] : plan.files) console.log(`${path}: ${classes.join(', ')}`);
-    const { commands, omitted } = mode ? fastCommands(root, plan.files.map(({ path }) => path)) : { commands: [], omitted: [] };
-    for (const command of commands) {
-      console.log(`$ ${command}`);
-      const { exitCode } = await Bun.$`${{ raw: command }}`.cwd(root).nothrow();
-      if (exitCode !== 0) process.exit(exitCode);
-    }
-    if (omitted.length) console.log(`Not run because of the limits: ${omitted.join(', ')}`);
+    if (mode === '--fast') await runFast(root, plan);
+    else for (const { path, classes } of plan.files) console.log(`${path}: ${classes.join(', ')}`);
   }
 }

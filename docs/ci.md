@@ -7,7 +7,7 @@ Pull requests run only the checks that their changed files need. [ci-policy.ts](
 Install the dependencies with `bun run setup` and `bun run setup:integration`, then:
 
 - `bun run ci:plan` shows which checks CI will run for your change, why, and which UI journeys it will record.
-- `bun run ci:fast` type-checks, lints and tests the touched areas and stops at the first failure. It covers up to two crates and six test files and names what it left out.
+- `bun run ci:fast` type-checks, lints and tests the touched areas and stops at the first failure. It covers up to two crates and six integration tests and names what it left out.
 
 Both compare the working tree with the merge base on `origin/main`. `bun run ci:report` shows how long the last 50 pull request revisions waited for their required checks, and which jobs took the time.
 
