@@ -44,14 +44,18 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     expect(typeof turnId).toBe('string');
     expect((await client.waitForTurnTerminal(child.chat_id, turnId)).type).toBe('agent-run-finished');
 
-    async function report(source: string) {
+    async function send(source: string) {
       const request = openAi.holdNext({ lastUserText: 'Synthetic report request' });
       const turn = await client.runDirectChat({
         chatId: child.chat_id, content: 'Synthetic report request', agent: fixture.directAgents.openAi,
       });
       await withTimeout(request.received, 15_000, () => 'Missing child report request');
+      return completeScript(fixture, child.chat_id, turn.turnId, request, source);
+    }
+
+    async function report(source: string) {
       const parentCursor = client.markEvents();
-      const result = await completeScript(fixture, child.chat_id, turn.turnId, request, source);
+      const result = await send(source);
       expect(result).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
       expect(result.value).not.toHaveProperty('turn_id');
       expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: parentCursor })).type).toBe('agent-run-finished');
@@ -84,19 +88,26 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     });
     expect(delivered[2]?.presentation).toEqual({ origin: 'cli', replyFrom: parseChatId(child.chat_id) });
     expect(openAi.requests().some(request => request.lastUserText.includes(findings(child.chat_id)))).toBe(true);
+    expect((await client.toggleArchive(parent)).isArchived).toBe(true);
+    expect(await send(styledReport)).toMatchObject({
+      status: 'error', error: { function: 'reply_parent', code: 'DELIVERY_REFUSED' },
+    });
+    expect((await client.toggleArchive(parent)).isArchived).toBe(false);
     await fixture.restartGarcon();
     expect(await parentReports(fixture.client, parent)()).toEqual(delivered);
   }, { prepareControllerWorkspace });
 }, 60_000);
 
-test('a busy parent receives serial reports in order and concurrent reports once each', async () => {
+test('a busy parent receives queued reports in order after stop and concurrent reports once each after completion', async () => {
   await withIntegrationFixture('script-queued-reports', async fixture => {
-    await busyReports(fixture, false);
-    await busyReports(fixture, true);
+    await busyReports(fixture, 'serial');
+    await busyReports(fixture, 'concurrent');
+    await busyReports(fixture, 'stop');
   }, { prepareControllerWorkspace });
 }, 60_000);
 
-async function busyReports(fixture: IntegrationFixture, simultaneous: boolean) {
+async function busyReports(fixture: IntegrationFixture, mode: 'serial' | 'concurrent' | 'stop') {
+  const simultaneous = mode === 'concurrent';
   const { client, fakeProviders: { openAi } } = fixture;
   const parent = fixture.newChatId();
   const run = directScriptRunner(fixture, parent, 'assign reports');
@@ -119,14 +130,28 @@ async function busyReports(fixture: IntegrationFixture, simultaneous: boolean) {
   else for (const child of children) await submit(child);
   const reports = parentReports(client, parent);
   expect(await reports()).toEqual([]);
-  const pending = ids.map(id => openAi.waitForRequest({ lastUserText: findings(id) }, { timeoutMs: 15_000 }));
-  expect(held.releaseText('Finished')).toBe(true);
-  await Promise.all(pending);
+  const beforeDelivery = openAi.requests().length;
+  if (mode === 'stop') {
+    const aborted = held.expectAbort();
+    await client.stopChat({ chatId: parent, clientRequestId: crypto.randomUUID() });
+    await aborted;
+  } else {
+    expect(held.releaseText('Finished')).toBe(true);
+  }
+  await Promise.all(ids.map(id => openAi.waitForRequest({
+    matchesLastUserText: text => text.endsWith(findings(id)),
+  }, { timeoutMs: 15_000 })));
+  const followUp = `After reports ${parent}`;
+  await client.enqueueNew(parent, followUp);
+  const next = await openAi.waitForRequest({ lastUserText: followUp }, { timeoutMs: 15_000 });
   const rows = await reports();
   const ordered = (texts: string[]) => simultaneous ? texts.sort() : texts;
   const expected = ordered(ids.map(findings));
   expect(ordered(rows.map(row => row.content))).toEqual(expected);
-  const deliveries = openAi.requests().map(request => request.lastUserText).filter(text => ids.some(id => text === findings(id)));
+  const deliveries = openAi.requests().slice(beforeDelivery)
+    .filter(request => request.id < next.id)
+    .map(request => request.lastUserText);
+  if (mode === 'stop' && deliveries[0]) deliveries[0] = deliveries[0].replace(/^Keep working\n\n/u, '');
   expect(ordered(deliveries)).toEqual(expected);
   for (const row of rows) expect(row.presentation).toMatchObject(custom);
 }
