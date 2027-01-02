@@ -75,7 +75,7 @@
 	bind:filter
 	label={searchLabel}
 	options={[
-		{ value: 'all', label: m.sidebar_select_all() },
+		{ value: 'all', label: m.preambles_all_filter() },
 		{
 			value: 'problems',
 			label: m.scheduled_prompts_problems(),

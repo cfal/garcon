@@ -48,6 +48,8 @@ Elige un **Preajuste** para rellenar todas las reglas. Editar una regla cambia a
 
 Cada regla es **Permitir**, **Preguntar** o **Denegar**. **Permitir** normalmente se ejecuta de inmediato. Cambiar los datos del script sigue requiriendo aprobación a menos que el agente ejecute sus propias herramientas en el modo Omitir permisos. Los chats de API directa siempre necesitan aprobación para estos cambios. **Preguntar** espera tu decisión en el chat. **Denegar** es definitivo.
 
+La regla `snippets` controla si un agente puede leer y guardar fragmentos. Solo lectura impide ambas acciones. Estándar permite leer y pide permiso antes de cada guardado. Privilegiado guarda de inmediato. Antes de aprobar, revisa qué chats y programaciones usan el fragmento. Garcon no conserva la versión anterior.
+
 `run_chats` controla iniciar, reanudar y detener cualquier chat dentro del ámbito. Solo lectura lo deniega, Estándar pide permiso y Privilegiado lo permite. Las llamadas sobre chats hijos comprueban `run_child_chats` por separado. Observar o leer un turno con `watch_turns` o `get_turn` requiere `read_chats` incluso para un hijo directo.
 
 **¿Dónde puede trabajar Script?** limita a qué equipos llegan las reglas.

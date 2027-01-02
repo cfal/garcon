@@ -98,6 +98,18 @@ impl ScriptOperation {
         };
         self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
+            && self.presentation.snippet.as_ref().is_none_or(|snippet| {
+                self.session_scope_digest.is_none()
+                    && [
+                        Some(&snippet.source),
+                        snippet.previous_source.as_ref(),
+                        snippet.default_arguments.as_ref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .all(|text| text.len() <= garcon_contract::script::SCRIPT_MAX_SOURCE_BYTES)
+                    && garcon_contract::script::script_fits_encoded(snippet, 256 * 1024)
+            })
             && self.presentation.workflow.as_ref().is_none_or(|plan| {
                 self.session_scope_digest.is_none()
                     && plan
@@ -245,7 +257,7 @@ impl ScriptApprovalBroker {
         })
     }
 
-    fn check(
+    pub(crate) fn check(
         &self,
         saved: &ScriptPolicySnapshot,
         cancellation: &CancellationToken,

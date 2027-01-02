@@ -1,7 +1,21 @@
+## Agents can write snippets
+
+Select **garcon-snippets** to ask an agent to write a text snippet or a
+script snippet. The new `snippets` rule controls reading contents and saving
+changes. Existing custom rule sets deny both until you enable them.
+Standard asks before each save. Privileged saves immediately.
+
+For text snippets, `list_preambles()` now returns `kind: "text"` instead of `"prompt"`.
+
+The names `get_snippet`, `check_script`, `create_text_snippet`,
+`create_script_snippet` and `update_snippet` are now reserved. A script
+that defines one of these names appears as unavailable with the reason.
+Rename the definition and its uses in **Snippets**.
+
 ## Snippets
 
-The library is called **Snippets** again, with text snippets for reusable text
-and script snippets for Python code. On the first start, snippets are imported
+Snippets and preambles are now one library, **Snippets**. It holds text snippets for reusable text and script snippets for Python code.
+On the first start, snippets are imported
 with their alias as the title, their default arguments preserved, and automatic
 use switched off. `snippets.json` stays in place, and the previous
 `preambles.json` and `preambles/` folder are kept as backups before conversion.
@@ -13,9 +27,10 @@ changes made after conversion. If a backup or body file already contains
 different contents, Garcon keeps the old list read-only until you resolve the
 conflict and restart.
 
-Projects, agents and tags now control only automatic use. Picking a snippet by
-hand works in every chat. Entries that were previously skipped because of their
-project are removed once from the chats and scheduled prompts that had them.
+Projects, agents and tags now control only automatic use; those automatic
+filters do not limit picking a snippet by hand. Entries that were previously
+skipped because of their project are removed once from the chats and scheduled
+prompts that had them.
 Agents allowed to read the library can now see former snippets as well as
 earlier preamble entries.
 

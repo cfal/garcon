@@ -75,8 +75,10 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
         if function != ScriptFunction::GetPreambleData || !positional.is_empty() {
             assert_eq!(positional, function.positional_parameters(), "{name}");
         }
+        let mut keyword_only = params.kwonlyargs.iter();
         let required: Vec<_> = args
             .by_ref()
+            .chain(keyword_only.by_ref())
             .take(function.required_parameters().len())
             .map(|arg| {
                 assert!(
@@ -89,7 +91,7 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
         assert_eq!(required, function.required_parameters(), "{name}");
         let mut allowed = BTreeSet::new();
         let mut required = BTreeSet::new();
-        for arg in args.chain(&params.kwonlyargs) {
+        for arg in args.chain(keyword_only) {
             assert!(arg.parameter.annotation.is_some(), "{name}");
             let key = arg.parameter.name.as_str();
             keywords.insert(key);

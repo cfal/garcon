@@ -708,6 +708,15 @@ impl ScheduledPromptStore {
         self.file.borrow().revision
     }
 
+    pub fn count_matching(&self, matches: impl Fn(&ScheduledPrompt) -> bool) -> usize {
+        self.file
+            .borrow()
+            .prompts
+            .iter()
+            .filter(|prompt| matches(prompt))
+            .count()
+    }
+
     pub fn list(&self) -> Vec<ScheduledPrompt> {
         self.file.borrow().prompts.clone()
     }

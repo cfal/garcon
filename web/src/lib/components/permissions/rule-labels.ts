@@ -28,6 +28,7 @@ export const presetLabels = {
 } satisfies Record<ScriptPreset | CliPreset | 'custom', () => string>;
 
 export const scriptRuleLabels: Record<ScriptPermissionKey, () => string> = {
+	snippets: m.script_permissions_rule_snippets,
 	preamble_data: m.script_permissions_rule_preamble_data,
 	run_child_chats: m.script_permissions_rule_run_child_chats,
 	archive_child_chat: m.script_permissions_rule_archive_child_chat,
@@ -61,7 +62,7 @@ export const scriptGroups: readonly {
 		],
 	},
 	{ id: 'this-chat', label: m.script_permissions_group_this_chat, keys: ['reply_parent', 'schedules'] },
-	{ id: 'preambles', label: m.preambles_title, keys: ['preamble_data'] },
+	{ id: 'preambles', label: m.preambles_title, keys: ['snippets', 'preamble_data'] },
 	{ id: 'workflows', label: m.workflow_sidebar_title, keys: ['workflows'] },
 	{ id: 'tickets', label: m.permission_group_tickets, keys: ['read_tickets', 'write_tickets'] },
 ];

@@ -41,7 +41,7 @@ Para esperar un turno concreto sin que otro posterior dé por terminada la esper
 
 ### Reanudar a través de la puerta de enlace de un ejecutor {#resuming-through-an-executor-gateway}
 
-Ambos comandos de reanudación necesitan un chat dentro del ámbito, **Metadatos de chat** y **Leer transcripciones** para la instantánea, y luego **Iniciar y reanudar chats** para Run.
+Ambos comandos de reanudación necesitan un chat dentro del ámbito, **Metadatos de chat y fragmentos** y **Leer transcripciones** para la instantánea, y luego **Iniciar y reanudar chats** para Run.
 
 - `resume-async` hereda los permisos guardados, incluidos `manualBypass` y `bypassPermissions`. Con `--allow-steer`, solo un Run ocupado (409 `SESSION_BUSY`) lleva a Steer. Eso también requiere **Controlar chats en ejecución**. Una acción denegada termina el intento.
 - `resume` del mismo agente nunca redirige. Para iniciar un turno en un chat guardado con cualquiera de los modos que omiten permisos, elige un modo admitido con `--permissions`.

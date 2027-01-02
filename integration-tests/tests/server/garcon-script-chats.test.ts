@@ -382,7 +382,7 @@ test('Python list_preambles returns selectable metadata without contents', async
       description: 'Role description for lookup', scope: { type: 'global' },
     });
     expect([...(byId.get(pythonId)!.groups as string[])].sort()).toEqual(['default', 'member']);
-    expect(byId.get(textId)).toMatchObject({ id: textId, kind: 'prompt', is_default: false, scope: { type: 'global' } });
+    expect(byId.get(textId)).toMatchObject({ id: textId, kind: 'text', is_default: false, scope: { type: 'global' } });
     expect(byId.get(projectId)).toMatchObject({ id: projectId, is_default: true, scope: { type: 'project-paths' } });
     for (const item of result.value.items) {
       expect('content' in item).toBe(false);

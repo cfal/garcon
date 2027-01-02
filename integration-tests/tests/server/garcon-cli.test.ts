@@ -762,7 +762,7 @@ describe('garcon-cli', () => {
       const status = await runCli(controlArguments(fixture, ['status', chatId]));
       expect(status.stdout).toContain('snippets: rules, amp:oracle');
       const json = await runCli(controlArguments(fixture, ['status', chatId, '--json']));
-      expect(JSON.parse(json.stdout)).toMatchObject({ promptsAndScripts: ['rules', 'amp:oracle'] });
+      expect(JSON.parse(json.stdout)).toMatchObject({ snippets: ['rules', 'amp:oracle'] });
       expect(await show('--chat', chatId, '--arguments', 'the login page')).toMatchObject({
         exitCode: 0, stdout: `Review the login page in ${project}.`,
       });
@@ -814,7 +814,7 @@ describe('garcon-cli', () => {
       missing.splice(-1, 0, '--preamble', 'reviw');
       const refused = await runCli(missing);
       expect(refused).toMatchObject({ exitCode: 2, stdout: '' });
-      expect(refused.stderr).toContain('No prompt or script is called "reviw". Nothing was started.');
+      expect(refused.stderr).toContain('No snippet is called "reviw". Nothing was started.');
       for (const references of [['puck', puckId], ['amp:reviewer']]) {
         const impossible = startArguments(fixture, 'never launched');
         impossible.splice(-1, 0, ...references.flatMap(reference => ['--preamble', reference]));

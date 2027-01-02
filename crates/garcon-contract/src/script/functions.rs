@@ -75,6 +75,11 @@ pub enum ScriptFunction {
     ChatStatus,
     ListAgents,
     ListModels,
+    GetSnippet,
+    CheckScript,
+    CreateTextSnippet,
+    CreateScriptSnippet,
+    UpdateSnippet,
     ListPreambles,
     RenameChat,
     ArchiveChat,
@@ -99,7 +104,7 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 55] = [
+    pub const TOP_LEVEL: [Self; 60] = [
         Self::ChatId,
         Self::SendMessage,
         Self::GetSavedWorkflow,
@@ -135,6 +140,11 @@ impl ScriptFunction {
         Self::ChatStatus,
         Self::ListAgents,
         Self::ListModels,
+        Self::GetSnippet,
+        Self::CheckScript,
+        Self::CreateTextSnippet,
+        Self::CreateScriptSnippet,
+        Self::UpdateSnippet,
         Self::ListPreambles,
         Self::RenameChat,
         Self::ArchiveChat,
@@ -176,6 +186,8 @@ impl ScriptFunction {
             | ChatStatus
             | ListAgents
             | ListModels
+            | GetSnippet
+            | CheckScript
             | ListPreambles
             | ListSchedules
             | GetSchedule
@@ -223,6 +235,11 @@ impl ScriptFunction {
             | Self::StopChat
             | Self::StopChildChat
             | Self::DeleteChildChat => (&["chat_id"], &[]),
+            Self::GetSnippet => (&["ref"], &[]),
+            Self::CheckScript => (&["source"], &[]),
+            Self::CreateTextSnippet => (&["title", "text"], &["alias", "default_arguments"]),
+            Self::CreateScriptSnippet => (&["source"], &["title", "alias"]),
+            Self::UpdateSnippet => (&["ref", "content", "expected_revision"], &[]),
             Self::GetSavedWorkflow => (&["workflow_id"], &[]),
             Self::CreateSavedWorkflow => (&["source"], &[]),
             Self::UpdateSavedWorkflow => (&["workflow_id", "source"], &["expected_revision"]),
@@ -451,6 +468,7 @@ impl ScriptFunction {
     pub const fn positional_parameters(self) -> &'static [&'static str] {
         match self {
             Self::GetPreambleData => &["key"],
+            Self::UpdateSnippet => &["ref", "content"],
             Self::ChatStatus
             | Self::ArchiveChat
             | Self::UnarchiveChat
@@ -570,6 +588,11 @@ impl ScriptFunction {
             Self::ChatStatus => "chat_status",
             Self::ListAgents => "list_agents",
             Self::ListModels => "list_models",
+            Self::GetSnippet => "get_snippet",
+            Self::CheckScript => "check_script",
+            Self::CreateTextSnippet => "create_text_snippet",
+            Self::CreateScriptSnippet => "create_script_snippet",
+            Self::UpdateSnippet => "update_snippet",
             Self::ListPreambles => "list_preambles",
             Self::RenameChat => "rename_chat",
             Self::ArchiveChat => "archive_chat",
@@ -651,6 +674,11 @@ impl ScriptFunction {
             Self::CreateSavedWorkflow | Self::UpdateSavedWorkflow | Self::DeleteSavedWorkflow => {
                 Some(Key::Workflows)
             }
+            Self::GetSnippet
+            | Self::CreateTextSnippet
+            | Self::CreateScriptSnippet
+            | Self::UpdateSnippet => Some(Key::Snippets),
+            Self::CheckScript => None,
             Self::Ticket(_) => Some(Key::WriteTickets),
             Self::ChatId
             | Self::GetSavedWorkflow
@@ -722,6 +750,11 @@ impl ScriptCall {
             Self::ChatStatus(_) => Function::ChatStatus,
             Self::ListAgents(_) => Function::ListAgents,
             Self::ListModels(_) => Function::ListModels,
+            Self::GetSnippet { .. } => Function::GetSnippet,
+            Self::CheckScript { .. } => Function::CheckScript,
+            Self::CreateTextSnippet { .. } => Function::CreateTextSnippet,
+            Self::CreateScriptSnippet { .. } => Function::CreateScriptSnippet,
+            Self::UpdateSnippet { .. } => Function::UpdateSnippet,
             Self::ListPreambles(_) => Function::ListPreambles,
             Self::RenameChat(_) => Function::RenameChat,
             Self::ArchiveChat(_) => Function::ArchiveChat,

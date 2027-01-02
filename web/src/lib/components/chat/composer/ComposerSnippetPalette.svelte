@@ -259,8 +259,8 @@
 											<span
 												class="shrink-0 text-muted-foreground"
 												role="img"
-												aria-label={m.prompts_in_this_chat_badge()}
-												title={m.prompts_in_this_chat_badge()}
+												aria-label={m.preambles_new_chats()}
+												title={m.preambles_new_chats()}
 											>
 												<Check class="size-4" aria-hidden="true" />
 											</span>

@@ -39,7 +39,7 @@ describe('chat preamble selection contracts', () => {
       [null, 'must be an array'],
       [Array(PREAMBLE_MAX_COUNT + 1).fill(null), 'is too long'],
       [[ID_A, `${ID_A}:review`, null], 'contains a duplicate ID'],
-      [[ID_A, null, ID_A], 'contains an invalid preamble ID'],
+      [[ID_A, null, ID_A], 'contains an invalid snippet ID'],
     ]) {
       const parse = () => parsePreambleSelectionPreviewRequest({ ...preview, orderedPreambleIds });
       expect(parse).toThrow(CommandRequestValidationError);

@@ -132,7 +132,7 @@ pub fn check_key(key: &str) -> Result<()> {
 
 pub fn check_value(value: &ScriptValue) -> Result<()> {
     if !garcon_contract::script::script_fits_encoded(value, VALUE_LIMIT) {
-        return Err(invalid("A preamble value exceeds 32 KiB.").into());
+        return Err(invalid("A snippet value exceeds 32 KiB.").into());
     }
     Ok(())
 }
@@ -155,17 +155,17 @@ impl File {
 
     fn validate(&self) -> Result<usize> {
         if self.version != 1 {
-            return Err(invalid("Unknown preamble data version.").into());
+            return Err(invalid("Unknown snippet data version.").into());
         }
         for (key, entry) in &self.entries {
             check_key(key)?;
             check_value(&entry.value)?;
             if parse_iso_timestamp(&entry.updated_at).is_none() {
-                return Err(invalid("Invalid preamble data timestamp.").into());
+                return Err(invalid("Invalid snippet data timestamp.").into());
             }
         }
         script_encoded_len(&self.values(), TOTAL_LIMIT)
-            .ok_or_else(|| invalid("The preamble data exceeds 64 KiB.").into())
+            .ok_or_else(|| invalid("The snippet data exceeds 64 KiB.").into())
     }
 
     fn apply(&mut self, change: DataChange) -> Result<bool> {
@@ -173,7 +173,7 @@ impl File {
             DataChange::Read => return Ok(false),
             DataChange::Clear(expected) => {
                 if expected.is_some_and(|revision| revision != self.revision) {
-                    return Err(changed("The preamble data changed.").into());
+                    return Err(changed("The snippet data changed.").into());
                 }
                 if expected.is_none() {
                     self.revision =
@@ -189,7 +189,7 @@ impl File {
             } => {
                 check_key(&key)?;
                 if self.entries.get(&key).map(|entry| &entry.value) != expected.as_ref() {
-                    return Err(changed(format!("Preamble key {key:?} changed.")).into());
+                    return Err(changed(format!("Snippet key {key:?} changed.")).into());
                 }
                 if value == expected {
                     return Ok(false);
@@ -210,7 +210,7 @@ impl File {
             }
         }
         self.revision = JsSafeU64::new(self.revision.get() + 1)
-            .ok_or_else(|| invalid("The preamble data revision is exhausted."))?;
+            .ok_or_else(|| invalid("The snippet data revision is exhausted."))?;
         Ok(true)
     }
 
@@ -244,10 +244,10 @@ async fn load(path: &Path) -> Result<File> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(File::empty()),
         Ok(meta)
             if garcon_base::private_file::is_regular_file(&meta) && meta.len() <= FILE_LIMIT => {}
-        _ => return Err(invalid("Cannot read the preamble data file.").into()),
+        _ => return Err(invalid("Cannot read the snippet data file.").into()),
     }
     let bytes = fs::read(path).await?;
-    let file: File = decode(&bytes).map_err(|_| invalid("Invalid preamble data file."))?;
+    let file: File = decode(&bytes).map_err(|_| invalid("Invalid snippet data file."))?;
     file.validate()?;
     Ok(file)
 }
@@ -274,10 +274,10 @@ impl PreambleStore {
                 .preambles
                 .iter()
                 .find(|item| item.id == library.id)
-                .ok_or_else(|| format!("Preamble {} was deleted.", library.id))?;
+                .ok_or_else(|| format!("Snippet {} was deleted.", library.id))?;
             let changed = || {
                 format!(
-                    "Preamble {:?} has changed. Check completed effects before retrying.",
+                    "Snippet {:?} has changed. Check completed effects before retrying.",
                     entry.definition.title
                 )
             };
@@ -378,10 +378,10 @@ impl PreambleStore {
                     error: error.to_string(),
                 });
             }
-            Err(_) => return Err(invalid("Cannot edit unreadable preamble data.").into()),
+            Err(_) => return Err(invalid("Cannot edit unreadable snippet data.").into()),
         };
         if !guard() {
-            return Err(invalid("The preamble write is no longer authorized.").into());
+            return Err(invalid("The snippet write is no longer authorized.").into());
         }
         let save = file.apply(change)?;
         let total = file.validate()?;

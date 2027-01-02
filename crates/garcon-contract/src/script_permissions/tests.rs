@@ -50,6 +50,7 @@ fn a_limit_is_a_preset_name_or_custom_rules_with_deny_for_a_missing_rule() {
     assert_eq!(custom.value(Key::ReplyParent), Allow);
     assert_eq!(custom.value(Key::ReadChats), Deny);
     assert_eq!(custom.value(Key::Workflows), Deny);
+    assert_eq!(custom.value(Key::Snippets), Deny);
     assert_eq!(
         to_value(&custom).unwrap(),
         json!({"rules": {"send_message": "ask", "reply_parent": "allow"}})

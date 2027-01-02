@@ -298,7 +298,7 @@
 					label={m.scheduled_prompts_filter_label()}
 					placeholder={m.scheduled_prompts_filter_placeholder()}
 					options={[
-						{ value: 'all', label: m.sidebar_select_all() },
+						{ value: 'all', label: m.preambles_all_filter() },
 						{ value: 'active', label: m.scheduled_prompts_active() },
 						{ value: 'paused', label: m.scheduled_prompts_paused() },
 						{

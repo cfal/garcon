@@ -386,62 +386,52 @@ impl Operations {
         self.preflight(request, &[])?;
         let executor_id = request.invocation.origin.scope.executor_id.clone();
         let store = self.scope.preambles.clone();
-        let current_store = store.clone();
-        let revision = store.revision();
         let authority = self
-            .read_authority(request, None, "List prompts and scripts", input)
+            .read_authority(request, None, "List snippets", input)
             .await?;
         authority
-            .run_read(
-                request.index,
-                Rc::new(move || current_store.revision() == revision),
-                move |_| async move {
-                    let catalog = store.snapshot();
-                    let items = catalog
-                        .preambles
-                        .into_iter()
-                        .filter(|entry| !entry.definition.unavailable())
-                        .filter_map(|entry| {
-                            let (description, groups) = match &entry.definition.script {
-                                Some(source) => {
-                                    let library = source.library().ok()?;
-                                    (
-                                        library.description.clone(),
-                                        Some(library.groups.keys().cloned().collect()),
-                                    )
-                                }
-                                None => (None, None),
-                            };
-                            let kind = if entry.is_script() {
-                                "script"
-                            } else {
-                                "prompt"
-                            };
-                            Some(ScriptPreambleItem {
-                                alias: entry.definition.snippet_short_name,
-                                kind: kind.into(),
-                                id: entry.id,
-                                title: entry.definition.title,
-                                description,
-                                groups,
-                                scope: garcon_contract::script::ScriptPreambleScope::for_executor(
-                                    entry.definition.scope,
-                                    &executor_id,
-                                ),
-                                is_default: entry.definition.enabled,
-                            })
+            .run_read(request.index, Rc::new(|| true), move |_| async move {
+                let catalog = store.snapshot();
+                let items = catalog
+                    .preambles
+                    .into_iter()
+                    .filter(|entry| !entry.definition.unavailable())
+                    .filter_map(|entry| {
+                        let (description, groups) = match &entry.definition.script {
+                            Some(source) => {
+                                let library = source.library().ok()?;
+                                (
+                                    library.description.clone(),
+                                    Some(library.groups.keys().cloned().collect()),
+                                )
+                            }
+                            None => (None, None),
+                        };
+                        let kind = if entry.is_script() { "script" } else { "text" };
+                        Some(ScriptPreambleItem {
+                            alias: entry.definition.snippet_short_name,
+                            kind: kind.into(),
+                            id: entry.id,
+                            title: entry.definition.title,
+                            description,
+                            groups,
+                            scope: garcon_contract::script::ScriptPreambleScope::for_executor(
+                                entry.definition.scope,
+                                &executor_id,
+                            ),
+                            is_default: entry.definition.enabled,
                         })
-                        .collect::<Vec<_>>();
-                    let total = items.len();
-                    let (items, next_offset) =
-                        page(items.into_iter(), input.limit, input.offset, &executor_id)?;
-                    Ok(ScriptCallResult::ListPreambles(ScriptListPreamblesResult {
-                        items,
-                        total,
-                        next_offset,
-                    }))
-                },
-            )
+                    })
+                    .collect::<Vec<_>>();
+                let total = items.len();
+                let (items, next_offset) =
+                    page(items.into_iter(), input.limit, input.offset, &executor_id)?;
+                Ok(ScriptCallResult::ListPreambles(ScriptListPreamblesResult {
+                    items,
+                    total,
+                    next_offset,
+                }))
+            })
             .await
     }
 

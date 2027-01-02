@@ -6,7 +6,7 @@
 	import { editorFont } from '$lib/theme/editor-font.js';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let { previous, current }: { previous: string; current: string } = $props();
+	let { previous, current, label }: { previous: string; current: string; label?: string } = $props();
 	const narrow = new MediaQuery('(max-width: 640px)');
 	let host = $state<HTMLDivElement | null>(null);
 
@@ -52,4 +52,4 @@
 </script>
 
 <div bind:this={host} class="max-h-56 min-w-0 overflow-auto rounded border border-border bg-background text-foreground [&_.cm-editor]:min-w-0"
-	role="group" aria-label={m.workflow_source_diff()}></div>
+	role="group" aria-label={label ?? m.workflow_source_diff()}></div>

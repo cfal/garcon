@@ -177,7 +177,7 @@
 	<Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
 		<Dialog.Content
 			layout="phone-sheet"
-			class="flex flex-col gap-0 overflow-hidden max-sm:border-0 p-0 sm:h-auto sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-lg sm:rounded-lg"
+			class="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-lg sm:rounded-lg"
 			onOpenAutoFocus={handleOpenAutoFocus}
 			onCloseAutoFocus={handleCloseAutoFocus}
 		>

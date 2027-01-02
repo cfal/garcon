@@ -6,8 +6,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122561,
-          "sha256": "1126c35515718d9e6726d4fc2cf25051bbe533a9155abf068e1bda6043545107"
+          "length": 127888,
+          "sha256": "9e9b9c22bc244f28540e72319ca4de83eef145cc4fe6432d31e8c22651fb9c3e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -81,7 +81,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -185,7 +185,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -211,7 +211,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -237,7 +237,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -263,7 +263,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -289,7 +289,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -315,7 +315,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -341,7 +341,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -367,7 +367,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -393,7 +393,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -419,7 +419,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -445,7 +445,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -471,7 +471,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -497,7 +497,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -523,7 +523,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -549,7 +549,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Combined matching preambles contain a reserved separator at the global scope",
+            "error": "Combined matching snippets contain a reserved separator at the global scope",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -575,7 +575,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -601,7 +601,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -627,7 +627,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -653,7 +653,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -679,7 +679,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -705,7 +705,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -731,7 +731,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -757,7 +757,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -783,7 +783,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -809,7 +809,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -835,7 +835,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -861,7 +861,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -887,7 +887,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -913,7 +913,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -939,7 +939,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -965,7 +965,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -991,7 +991,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1017,7 +1017,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1043,7 +1043,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1069,7 +1069,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1095,7 +1095,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1121,7 +1121,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1147,7 +1147,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1173,7 +1173,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1199,7 +1199,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1225,7 +1225,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1251,7 +1251,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1277,7 +1277,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1303,7 +1303,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1329,7 +1329,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1355,7 +1355,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1381,7 +1381,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1407,7 +1407,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1537,7 +1537,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1563,7 +1563,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1901,7 +1901,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1927,7 +1927,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1953,7 +1953,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1979,7 +1979,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false
@@ -2005,7 +2005,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble not found",
+            "error": "Snippet not found",
             "errorCode": "PREAMBLE_NOT_FOUND",
             "retryable": false,
             "success": false
@@ -2056,8 +2056,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 105983,
-          "sha256": "570a4f71d100bc03b5378ecfec439c9640d494ba1067d7b44043613877d0e587"
+          "length": 111318,
+          "sha256": "2ddc3451df13d6892b647e6c9ec9f3c375bc43ee49be391f7537507a78d89944"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2078,8 +2078,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101476,
-          "sha256": "ba41208009587020d528531832acccd423db17b842d4968ff9d1c7b750640435"
+          "length": 106822,
+          "sha256": "1c1f89907b578d7d50a272fd1a482dc0d2a4757ef9fb3912fcc5ac3e8d6a72c5"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2126,8 +2126,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101488,
-          "sha256": "44c60a9c8afd677052544b995bd8afdb2e11ea25bcf20d641b60aec147393337"
+          "length": 106834,
+          "sha256": "c649997acf9d25bd902c52395eecce3ecf8e5290bfd5cb951306132b91a82ee9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2200,8 +2200,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 101460,
-          "sha256": "772fbdd4f390e1a970abcaf1c7f541c20a67d117c2f7de277fba56dd321386c2"
+          "length": 106806,
+          "sha256": "06c740a295367d0ed458bc1a566ae3db02ed5124e5ff1ebd139a8e2951230d0e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2327,7 +2327,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble not found",
+            "error": "Snippet not found",
             "errorCode": "PREAMBLE_NOT_FOUND",
             "retryable": false,
             "success": false
@@ -2353,7 +2353,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false
@@ -2378,8 +2378,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97295,
-          "sha256": "8eacefd84106d05b4e95ce856ed07ad85e2220a4ca8a717a5c0dd3f5099a925f"
+          "length": 102641,
+          "sha256": "5d23e0b2b5b6a0d587be4d3c5b9162b770b50606ae4aead156d4b1b31020a98e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2401,7 +2401,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble not found",
+            "error": "Snippet not found",
             "errorCode": "PREAMBLE_NOT_FOUND",
             "retryable": false,
             "success": false
@@ -2426,8 +2426,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97267,
-          "sha256": "c58be3dd8f70994ef67afce1c8cd0a0c56596b41567aea1a3d736a6155db7d29"
+          "length": 102613,
+          "sha256": "3da89bb664240dc4e27577b2ad092e5d4d601462f0102e637bf09bb74e1ee867"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2579,7 +2579,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2605,7 +2605,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble order is invalid",
+            "error": "Snippet order is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2631,7 +2631,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble order is invalid",
+            "error": "Snippet order is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2657,7 +2657,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false
@@ -2682,8 +2682,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97295,
-          "sha256": "cbb0d122a288144812f254794c8743a7a23e73a022b1c7061c397586fa5ececa"
+          "length": 102641,
+          "sha256": "6ca0d4a0fa91e81012d6090378e6c7c31298533364951ed3b44728438a53ded6"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2704,8 +2704,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97267,
-          "sha256": "ee3cad56c65f6d514ebfacb2af88a8b1117066b84bf138058206cac63c7bb5ba"
+          "length": 102613,
+          "sha256": "5586506c9cb6b2325876ad59025a53352600575919477bef2e090fc0cb0aa2a1"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2726,8 +2726,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97575,
-          "sha256": "b2147124ad2be911825058c92cfad832a55021f93a2764bbdceefb810fb6be70"
+          "length": 102921,
+          "sha256": "af47fe7dca789a5eb59dc0a39b7368f20eabe482467a5ee7bbc833aef23e7e3f"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2749,7 +2749,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false
@@ -2775,7 +2775,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false
@@ -2827,7 +2827,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false
@@ -2930,8 +2930,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 97879,
-          "sha256": "63734889bb1f8a2f8f90fe9fe50a6ae151e763630a9b4c15aca5f4aa66d03aea"
+          "length": 103225,
+          "sha256": "a7ac75e7df12e647e71122b6d3eb9a18d3afaf4fa73ac51b5c81eb1e3a6d2a15"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2978,8 +2978,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98250,
-          "sha256": "85ebc900c79e48e5b60211c9d6e5e20d0f49d2490887eb08ecf5b08e2695460e"
+          "length": 103596,
+          "sha256": "207b406f9947f6cf44860913732bc8699650bbd3fbd10b4c64105577ea1df2bd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3000,8 +3000,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3116,7 +3116,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98951",
+          "content-length": "104397",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3153,8 +3153,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3215,8 +3215,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -12027,7 +12027,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98951",
+          "content-length": "104397",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -12064,8 +12064,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -12126,8 +12126,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -13034,7 +13034,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98951",
+          "content-length": "104397",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -13071,8 +13071,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -13133,8 +13133,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -14249,7 +14249,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98951",
+          "content-length": "104397",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14286,8 +14286,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -14348,8 +14348,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15568,7 +15568,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "98951",
+          "content-length": "104397",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -15605,8 +15605,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -15667,8 +15667,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 98222,
-          "sha256": "785a4c659381ba4bbe10afff3950347f7c97bca71499feaa58d5514bdf0f4376"
+          "length": 103568,
+          "sha256": "2f8a92e6d4f045f4fa2c987142ad4dd1cfc604949007a41f86fdab06b91989e9"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -16105,6 +16105,24 @@
                     "tags": []
                   },
                   "title": "All calls",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "6ec43c6b-1826-4e4a-b45a-37222f1806cd",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
                   "updatedAt": "{{timestamp}}"
                 },
                 {

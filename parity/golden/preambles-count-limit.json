@@ -7,7 +7,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The library can hold up to 200 prompts and scripts",
+            "error": "The library can hold up to 200 snippets",
             "errorCode": "PREAMBLE_LIMIT_REACHED",
             "retryable": false,
             "success": false
@@ -33,7 +33,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false
@@ -58,8 +58,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 164483,
-          "sha256": "68b7a08e04027babb50ead7895cfa05960ade557231d8a37c1c648f8aa3a7e06"
+          "length": 169591,
+          "sha256": "b371c96da342170b193f90e41a305766915d3b27a66681557c291248a64621ed"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -80,8 +80,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 164263,
-          "sha256": "2bb0803a4171a784554aa38e9b8282ee14e9bbd3c004f1a1f190702d23d56ae7"
+          "length": 169371,
+          "sha256": "9a06fa90cfd6dbbfef216a95c30e4d677ddfff44869a2a2073480c0e1d93c8df"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -102,8 +102,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 164484,
-          "sha256": "5107d333409dac83799f648c15fd55bd1aae675db56784feb71f28ab50cd1fc7"
+          "length": 169592,
+          "sha256": "8f1e13ea1d0f95df2b671e53095117c8fe8c9fa8f2b90e33358bbecd7fc4d273"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -838,8 +838,7 @@
           "workspace/preambles/000000bb-0000-4000-8000-0000000000bb": "0700",
           "workspace/preambles/000000bc-0000-4000-8000-0000000000bc": "0700",
           "workspace/preambles/000000bd-0000-4000-8000-0000000000bd": "0700",
-          "workspace/preambles/000000be-0000-4000-8000-0000000000be": "0700",
-          "workspace/preambles/{{uuid11}}": "0700",
+          "workspace/preambles/{{uuid12}}": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700"
         },
@@ -4125,23 +4124,6 @@
                 },
                 {
                   "agentIds": [],
-                  "createdAt": "2020-01-01T00:00:00.000Z",
-                  "enabled": false,
-                  "id": "000000be-0000-4000-8000-0000000000be",
-                  "kind": "text",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "sha256": "c27702237a11e6eb8a4d6039d9daee5bf8acb9a9131ba98f510c6c47a6e62bad",
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Filler 190",
-                  "updatedAt": "2020-01-01T00:00:00.000Z"
-                },
-                {
-                  "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
                   "id": "{{uuid1}}",
@@ -4312,6 +4294,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -4323,7 +4323,7 @@
                   "agentIds": [],
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid11}}",
+                  "id": "{{uuid12}}",
                   "kind": "text",
                   "scope": {
                     "type": "global"
@@ -7372,22 +7372,6 @@
                   },
                   "title": "Filler 189",
                   "updatedAt": "2020-01-01T00:00:00.000Z"
-                },
-                {
-                  "agentIds": [],
-                  "content": "Filler content 190",
-                  "createdAt": "2020-01-01T00:00:00.000Z",
-                  "enabled": false,
-                  "id": "000000be-0000-4000-8000-0000000000be",
-                  "scope": {
-                    "type": "global"
-                  },
-                  "tagFilter": {
-                    "mode": "any",
-                    "tags": []
-                  },
-                  "title": "Filler 190",
-                  "updatedAt": "2020-01-01T00:00:00.000Z"
                 }
               ],
               "retiredPreambleIds": [],
@@ -8335,12 +8319,7 @@
             "mode": "0600",
             "value": "Filler content 189"
           },
-          "workspace/preambles/000000be-0000-4000-8000-0000000000be/content.txt": {
-            "kind": "text",
-            "mode": "0600",
-            "value": "Filler content 190"
-          },
-          "workspace/preambles/{{uuid11}}/content.txt": {
+          "workspace/preambles/{{uuid12}}/content.txt": {
             "kind": "text",
             "mode": "0600",
             "value": "Content of Overflow"
@@ -8479,7 +8458,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   0
                 ]
               ],
@@ -8664,7 +8643,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid13}}",
+                  "{{uuid14}}",
                   0,
                   0
                 ]

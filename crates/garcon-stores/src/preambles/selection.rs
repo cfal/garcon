@@ -25,7 +25,7 @@ use super::{
     scripts,
 };
 
-pub const PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE: &str = "Selected preambles can\u{2019}t be applied in this order. Reconfigure this chat\u{2019}s preambles and try again.";
+pub const PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE: &str = "Selected snippets can\u{2019}t be applied in this order. Reconfigure this chat\u{2019}s snippets and try again.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedPreambleSelection {
@@ -164,7 +164,7 @@ fn select_scripts(
     mut purpose: SelectionPurpose<'_>,
 ) -> Result<Option<ScriptRequirements>> {
     if selection.ordered_preamble_ids.len() > PREAMBLE_MAX_COUNT {
-        return Err(invalid_selection("Too many selected preambles").into());
+        return Err(invalid_selection("Too many selected snippets").into());
     }
     let by_id = preamble_lookup(entries, selection.ordered_preamble_ids.len());
     let mut seen = HashSet::new();
@@ -173,9 +173,9 @@ fn select_scripts(
     let mut bytes = 0;
     for value in &selection.ordered_preamble_ids {
         let (id, group) = split_preamble_selection(value)
-            .ok_or_else(|| invalid_selection("Invalid preamble selection"))?;
+            .ok_or_else(|| invalid_selection("Invalid snippet selection"))?;
         if !seen.insert(id) {
-            return Err(invalid_selection("Select each prompt or script only once").into());
+            return Err(invalid_selection("Select each snippet only once").into());
         }
         let entry = by_id(id);
         if matches!(purpose, SelectionPurpose::Collect(_))
@@ -192,7 +192,7 @@ fn select_scripts(
             }
             if entry.definition.script.is_none() {
                 return Err(invalid_selection(format!(
-                    "The text of preamble \"{}\" is unavailable",
+                    "The text snippet \"{}\" is unavailable",
                     entry.definition.title
                 ))
                 .into());
@@ -200,7 +200,7 @@ fn select_scripts(
         }
         let source = entry.and_then(|entry| entry.definition.script.as_ref());
         if matches!(purpose, SelectionPurpose::StrictRequirements) && entry.is_none() {
-            return Err(invalid_selection("Requested prompt or script is missing").into());
+            return Err(invalid_selection("The requested snippet is missing").into());
         }
         let Some(source) = source else {
             if group != "default" {
@@ -211,7 +211,7 @@ fn select_scripts(
         let library = source.library().map_err(|error| {
             let title = entry.map_or(id, |entry| entry.definition.title.as_str());
             invalid_selection(format!(
-                "The script of preamble \"{title}\" is unavailable. {error}"
+                "The script snippet \"{title}\" is unavailable. {error}"
             ))
         })?;
         bytes += if let SelectionPurpose::Collect(libraries) = &mut purpose {
@@ -225,13 +225,13 @@ fn select_scripts(
                 .map_err(invalid_selection)?
         };
         if bytes > MAX_SELECTED_BYTES {
-            return Err(invalid_selection("Selected script preambles exceed 512 KiB").into());
+            return Err(invalid_selection("Selected script snippets exceed 512 KiB").into());
         }
         let role = &library.groups[group];
         for name in &role.exports {
             if !names.insert(name) {
                 return Err(
-                    invalid_selection(format!("Duplicate script preamble export: {name}")).into(),
+                    invalid_selection(format!("Duplicate script snippet export: {name}")).into(),
                 );
             }
         }

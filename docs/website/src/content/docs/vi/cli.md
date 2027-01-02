@@ -41,7 +41,7 @@ Truyền đúng ID lượt đã nhận cho `wait` để lệnh không trả về
 
 ### Tiếp tục qua gateway của trình thực thi {#resuming-through-an-executor-gateway}
 
-Cả hai lệnh tiếp tục đều cần một cuộc trò chuyện trong phạm vi, **Siêu dữ liệu cuộc trò chuyện** và **Đọc bản ghi hội thoại** cho bản chụp, rồi **Bắt đầu và tiếp tục cuộc trò chuyện** cho lần chạy.
+Cả hai lệnh tiếp tục đều cần một cuộc trò chuyện trong phạm vi, **Siêu dữ liệu cuộc trò chuyện và đoạn mẫu** và **Đọc bản ghi hội thoại** cho bản chụp, rồi **Bắt đầu và tiếp tục cuộc trò chuyện** cho lần chạy.
 
 - `resume-async` kế thừa quyền đã lưu, kể cả `manualBypass` và `bypassPermissions`. Với `--allow-steer`, chỉ một lần chạy đang bận (409 `SESSION_BUSY`) mới dẫn đến Định hướng. Điều đó cũng yêu cầu **Điều khiển cuộc trò chuyện đang chạy**. Một thao tác bị từ chối sẽ kết thúc nỗ lực.
 - `resume` cùng tác nhân không bao giờ định hướng. Để bắt đầu một lượt trên cuộc trò chuyện đã lưu với một trong hai chế độ bỏ qua kiểm tra quyền, hãy chọn một chế độ được hỗ trợ bằng `--permissions`.

@@ -1094,6 +1094,7 @@ impl WorkflowRunService {
                 }
                 details
             },
+            snippet: None,
             workflow: Some(WorkflowApproval {
                 version: None,
                 previous_source: None,

@@ -41,7 +41,7 @@ garcon-cli --runtime controller stop <chat-id>
 
 ### 透過執行器閘道繼續聊天 {#resuming-through-an-executor-gateway}
 
-兩個繼續聊天的指令都需要範圍內的聊天、用於快照的**聊天中繼資料**與**讀取對話記錄**規則，以及用於執行（Run）動作的**啟動與繼續聊天**規則。
+兩個繼續聊天的指令都需要範圍內的聊天、用於快照的**聊天中繼資料和片段**與**讀取對話記錄**規則，以及用於執行（Run）動作的**啟動與繼續聊天**規則。
 
 - `resume-async` 會繼承已儲存的權限，包括 `manualBypass` 和 `bypassPermissions`。加上 `--allow-steer` 時，只有忙碌的執行動作（409 `SESSION_BUSY`）才會改用引導（Steer）。這也需要**控制執行中的聊天**。被拒絕的動作會直接結束該次嘗試。
 - 同代理程式的 `resume` 絕不使用引導。若要在以任一略過模式儲存的聊天上啟動輪次，請用 `--permissions` 選擇支援的模式。

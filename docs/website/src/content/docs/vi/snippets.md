@@ -11,7 +11,7 @@ Chọn **Mới > Đoạn mẫu văn bản** hoặc **Mới > Đoạn mẫu scrip
 
 **Bí danh** là tùy chọn. Đây là tên ngắn dùng với `/s`, `;;` và nút kéo cắt. Mỗi bí danh là duy nhất trong toàn bộ thư viện. Một mục không có bí danh luôn có thể tìm thấy theo tiêu đề. Khi xóa bí danh của một đoạn mẫu script tích hợp, nó vẫn trống sau khi khởi động lại và cập nhật.
 
-Dùng **Sửa TÊN** để thay đổi một mục và **Xóa TÊN** để xóa mục khỏi thư viện. **Khôi phục đoạn mẫu tích hợp** có thể khôi phục một mục tích hợp đã xóa hoặc hoàn nguyên tiêu đề và mã nguồn đã sửa. Đổi bí danh không dừng các bản cập nhật tích hợp.
+Nhấp vào một hàng hoặc **... > Sửa** để chỉnh sửa, và chọn **Xóa** để xóa khỏi thư viện. **Khôi phục đoạn mẫu tích hợp** có thể khôi phục một mục tích hợp đã xóa hoặc hoàn nguyên tiêu đề và mã nguồn đã sửa. Đổi bí danh không dừng các bản cập nhật tích hợp.
 
 ## Chèn thủ công {#insert-by-hand}
 
@@ -19,11 +19,11 @@ Nhập `/s alias` với chữ hoa hoặc chữ thường bất kỳ, hoặc mở
 
 Một đoạn mẫu văn bản trở thành văn bản có thể chỉnh sửa trong bản nháp. Hãy xem lại văn bản đã mở rộng trước khi gửi. Một đoạn mẫu script xuất hiện phía trên bản nháp và được thêm vào lựa chọn của chat khi bạn gửi tin nhắn. Các mục không có bí danh được hiển thị theo tiêu đề. Đoạn mẫu script không xuất hiện trong prompt đã lên lịch hoặc Shell; ở đó **Thêm đoạn mẫu** chỉ chèn đoạn mẫu văn bản.
 
-`{{arguments}}` được điền bằng nội dung bạn nhập hoặc giá trị mặc định đã lưu. Những từ sau một bí danh vẫn được giữ nguyên. Một đoạn mẫu được chọn thủ công hoạt động trong mọi chat, bất kể cài đặt tự động về dự án, agent hoặc thẻ.
+`{{arguments}}` được điền bằng nội dung bạn nhập hoặc giá trị mặc định đã lưu. Những từ sau một bí danh vẫn được giữ nguyên.
 
 ## Dùng đoạn mẫu tự động {#use-snippets-automatically}
 
-Bật **Tự động trong các chat mới** trong cài đặt của một mục. Chọn nơi áp dụng: tất cả dự án hoặc các thư mục và executor được chọn, cùng bộ lọc agent và thẻ tùy chọn. Các cài đặt này chỉ ảnh hưởng đến việc sử dụng tự động, không ảnh hưởng đến chèn thủ công.
+Bật **Bật tự động trong các chat mới** trong cài đặt của một mục. Chọn nơi áp dụng: tất cả dự án hoặc các thư mục và executor được chọn, cùng bộ lọc agent và thẻ tùy chọn. Các cài đặt này chỉ ảnh hưởng đến việc sử dụng tự động, không ảnh hưởng đến chèn thủ công.
 
 Các chat mới nhận đoạn mẫu tự động theo thứ tự trong thư viện. Mở **Đoạn mẫu tự động** để xem hoặc thay đổi lựa chọn của một chat đang chạy. Thay đổi có hiệu lực với tin nhắn tiếp theo, kể cả tin nhắn xếp hàng và tin nhắn điều khiển. Bản ghi đánh dấu việc gửi là **Đã gửi cho agent**; các hàng trước đó không bị viết lại. Xóa một đoạn mẫu khỏi chat để ngừng gửi trong tương lai mà không xóa nó khỏi thư viện.
 
@@ -57,6 +57,7 @@ Garcon cung cấp các đoạn mẫu script sau, tắt theo mặc định:
 | `garcon-amp` | `amp` | Tham vấn Oracle, Finder, Librarian và Reporter trong các chat con riêng biệt. |
 | `garcon-manager` | `manager` | Dẫn dắt một nhóm các chat con bền vững. |
 | `garcon-workflow` | `workflow` | Viết, lưu và bắt đầu quy trình. |
+| `garcon-snippets` | `snippets` | Viết, kiểm tra và lưu đoạn mẫu. |
 
 Các mục tích hợp theo phiên bản đã cài đặt. Bí danh tích hợp chỉ xuất hiện khi chưa có mục nào khác sử dụng nó; nếu đã có, mục tích hợp không có bí danh và được tìm theo tiêu đề. Garcon không bao giờ đổi tên mục của người dùng để giải quyết xung đột.
 

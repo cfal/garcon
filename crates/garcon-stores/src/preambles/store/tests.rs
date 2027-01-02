@@ -359,6 +359,7 @@ async fn restoring_a_script_drops_prompt_defaults() {
         update(&store, id, prompt, store.revision(), no_references())
             .await
             .unwrap();
+        let modified = store.entry(id).unwrap().updated_at;
         restore(&store, vec![id.clone()], store.revision())
             .await
             .unwrap();
@@ -367,6 +368,7 @@ async fn restoring_a_script_drops_prompt_defaults() {
             let mut wire = json!(snapshot);
             let row = &mut wire["preambles"][0];
             assert_eq!(row["id"], *id);
+            assert!(row["updatedAt"].as_str().unwrap() > modified.as_str());
             assert!(row.get("defaultArguments").is_none());
             assert_eq!(
                 row.as_object_mut().unwrap().remove("builtIn"),
@@ -426,7 +428,7 @@ async fn unknown_built_in_stays_editable_and_does_not_block_start() {
                 .definition
                 .text_error
                 .as_deref(),
-            Some("This built-in preamble is not part of this version of Garcon.")
+            Some("This built-in snippet is not part of this version of Garcon.")
         );
         store
             .create(preamble(LOCAL), 7, no_references())
@@ -589,7 +591,7 @@ async fn renamed_script_marker_stays_custom_with_its_composition_error() {
                 .text_error
                 .as_deref()
                 .unwrap()
-                .contains("combined preamble text is too long")
+                .contains("combined snippet text is too long")
         );
     })
     .await;
@@ -1185,12 +1187,14 @@ preamble(name="Role", groups={
         let pinned = store.script_libraries(&selection).unwrap();
         assert_eq!(pinned.len(), 1);
         assert!(store.scripts_still_selected(&pinned));
+        let original = store.entry(LOCAL).unwrap().updated_at;
         edit.script = Some(source.replace("original", "edited").parse().unwrap());
         update(&store, LOCAL, edit.clone(), 1, retain())
             .await
             .unwrap();
         assert_eq!(store.revision(), 2);
         assert!(store.scripts_still_selected(&pinned));
+        assert!(store.entry(LOCAL).unwrap().updated_at > original);
         assert!(pinned[0].source.contains("original"));
         let refreshed = store.script_libraries(&selection).unwrap();
         assert!(refreshed[0].source.contains("edited"));

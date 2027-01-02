@@ -44,6 +44,8 @@ use crate::error::StoreError;
 
 mod files;
 mod import;
+mod snippets;
+pub use snippets::{SnippetChange, describe};
 const FILE_VERSION: u8 = 5;
 
 #[derive(Debug, Clone, Serialize)]
@@ -123,6 +125,23 @@ impl PreamblesFile {
         }
     }
 
+    fn validate_change(&self) -> Result<()> {
+        if let Some(name) = duplicate_short_name(&self.preambles) {
+            return Err(PreambleDomainError::new(
+                PreambleErrorCode::SNIPPET_NAME_CONFLICT,
+                format!("The alias {name} is already in use"),
+                409,
+            )
+            .into());
+        }
+        if self.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
+            return Err(lifetime_limit().into());
+        }
+        check_automatic_count(&self.preambles)?;
+        assert_catalog_composition(&self.preambles)?;
+        Ok(())
+    }
+
     fn check_writable(&self) -> Result<()> {
         if let Some(reason) = &self.read_only {
             return Err(PreambleDomainError::new(
@@ -162,9 +181,7 @@ impl PreamblesFile {
         if self.preambles.len() >= PREAMBLE_CATALOG_MAX_COUNT {
             return Err(PreambleDomainError::new(
                 PreambleErrorCode::LIMIT_REACHED,
-                format!(
-                    "The library can hold up to {PREAMBLE_CATALOG_MAX_COUNT} prompts and scripts"
-                ),
+                format!("The library can hold up to {PREAMBLE_CATALOG_MAX_COUNT} snippets"),
                 409,
             )
             .into());
@@ -184,7 +201,7 @@ impl PreamblesFile {
         {
             return Err(PreambleDomainError::new(
                 PreambleErrorCode::ID_COLLISION,
-                "Generated preamble ID collides with an active or retired ID",
+                "Generated snippet ID collides with an active or retired ID",
                 409,
             )
             .into());
@@ -256,7 +273,7 @@ fn parse_file(value: &Value, version: u8) -> Result<PreamblesFile> {
         retired_preamble_ids,
     };
     if file.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
-        return Err("preambles.json exceeds the preamble ID lifetime limit".into());
+        return Err("preambles.json exceeds the snippet ID lifetime limit".into());
     }
     Ok(file)
 }
@@ -271,9 +288,7 @@ fn check_automatic_count(entries: &[Preamble]) -> Result<()> {
     {
         return Err(PreambleDomainError::new(
             PreambleErrorCode::LIMIT_REACHED,
-            format!(
-                "The library can have up to {PREAMBLE_MAX_COUNT} automatic prompts and scripts"
-            ),
+            format!("Up to {PREAMBLE_MAX_COUNT} snippets can be automatic"),
             409,
         )
         .into());
@@ -334,7 +349,7 @@ fn parse_retired(raw: &Value, preambles: &[Preamble]) -> Result<Vec<String>> {
         let id = item
             .as_str()
             .filter(|id| is_preamble_id(item) && retired.insert(*id))
-            .ok_or("preambles.json contains an invalid retired preamble ID")?;
+            .ok_or("preambles.json contains an invalid retired snippet ID")?;
         ids.push(id.to_owned());
     }
     if preambles
@@ -347,7 +362,7 @@ fn parse_retired(raw: &Value, preambles: &[Preamble]) -> Result<Vec<String>> {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("The preambles catalog was committed, but its durability could not be confirmed.")]
+#[error("The snippet library was committed, but its durability could not be confirmed.")]
 pub struct PreambleCatalogCommittedUnknownError(#[source] pub(crate) Box<dyn Error>);
 
 impl DiagnosticError for PreambleCatalogCommittedUnknownError {
@@ -390,7 +405,7 @@ impl CatalogPolicy for PreamblePolicy {
         Some((PREAMBLES_FILE_MAX_BYTES, || {
             PreambleDomainError::new(
                 PreambleErrorCode::VALIDATION_FAILED,
-                "The preambles catalog would exceed the maximum file size",
+                "The snippet library would exceed the maximum file size",
                 400,
             )
             .into()
@@ -400,7 +415,7 @@ impl CatalogPolicy for PreamblePolicy {
     fn unknown_durability_error() -> StoreError {
         PreambleDomainError::new(
             PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
-            "The preambles catalog has an unconfirmed save; restart the server before further catalog changes.",
+            "The snippet library has an unconfirmed save; restart the server before further catalog changes.",
             503,
         )
         .into()
@@ -409,7 +424,7 @@ impl CatalogPolicy for PreamblePolicy {
     fn revision_conflict_error(_current: &Self::State) -> StoreError {
         let mut error = PreambleDomainError::new(
             PreambleErrorCode::REVISION_CONFLICT,
-            "Preambles changed in another client; refresh and try again",
+            "Snippets changed in another client; refresh and try again",
             409,
         );
         error.retryable = true;
@@ -419,7 +434,7 @@ impl CatalogPolicy for PreamblePolicy {
     fn revision_exhausted_error() -> StoreError {
         PreambleDomainError::new(
             PreambleErrorCode::REVISION_EXHAUSTED,
-            "Preamble revision limit reached",
+            "Snippet revision limit reached",
             409,
         )
         .into()
@@ -602,7 +617,7 @@ impl PreambleStore {
             if !is_preamble_id(&Value::String(id.clone())) {
                 return Err(PreambleDomainError::new(
                     PreambleErrorCode::VALIDATION_FAILED,
-                    "Generated preamble ID is not a canonical UUID v4",
+                    "Generated snippet ID is not a canonical UUID v4",
                     500,
                 )
                 .into());
@@ -612,7 +627,7 @@ impl PreambleStore {
             if preamble.id != id {
                 return Err(PreambleDomainError::new(
                     PreambleErrorCode::VALIDATION_FAILED,
-                    "Generated preamble does not use its assigned ID",
+                    "Generated snippet does not use its assigned ID",
                     500,
                 )
                 .into());
@@ -692,7 +707,7 @@ impl PreambleStore {
                         if ids.is_empty() || candidates.len() != ids.len() {
                             return Err(PreambleDomainError::new(
                                 PreambleErrorCode::VALIDATION_FAILED,
-                                "Select one or more deleted or edited built-in preambles",
+                                "Select one or more deleted or edited built-in snippets",
                                 400,
                             )
                             .into());
@@ -788,7 +803,7 @@ impl PreambleStore {
                 .ok_or_else(|| {
                     PreambleDomainError::new(
                         PreambleErrorCode::VALIDATION_FAILED,
-                        "Preamble order is invalid",
+                        "Snippet order is invalid",
                         400,
                     )
                 })?;
@@ -810,20 +825,7 @@ impl PreambleStore {
                 expected_revision,
                 move |draft| {
                     change(draft)?;
-                    if let Some(name) = duplicate_short_name(&draft.preambles) {
-                        return Err(PreambleDomainError::new(
-                            PreambleErrorCode::SNIPPET_NAME_CONFLICT,
-                            format!("The alias {name} is already in use"),
-                            409,
-                        )
-                        .into());
-                    }
-                    if draft.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
-                        return Err(lifetime_limit().into());
-                    }
-                    check_automatic_count(&draft.preambles)?;
-                    assert_catalog_composition(&draft.preambles)?;
-                    Ok(())
+                    draft.validate_change()
                 },
                 move |draft, before| {
                     retain
@@ -847,7 +849,7 @@ async fn prepare_restore(path: &Path, id: &str, legacy: bool) -> Result<()> {
         PreambleDomainError::new(
             PreambleErrorCode::VALIDATION_FAILED,
             format!(
-                "Preamble folder could not be removed: {}{detail}",
+                "Snippet folder could not be removed: {}{detail}",
                 files::folder_path(path, id).display()
             ),
             409,
@@ -884,7 +886,7 @@ fn normalize_created(value: Preamble) -> Result<Preamble> {
     normalize_preamble(&serde_json::to_value(value)?).ok_or_else(|| {
         PreambleDomainError::new(
             PreambleErrorCode::VALIDATION_FAILED,
-            "Preamble is invalid",
+            "Snippet is invalid",
             500,
         )
         .into()
@@ -892,14 +894,14 @@ fn normalize_created(value: Preamble) -> Result<Preamble> {
 }
 
 fn not_found() -> PreambleDomainError {
-    PreambleDomainError::new(PreambleErrorCode::NOT_FOUND, "Preamble not found", 404)
+    PreambleDomainError::new(PreambleErrorCode::NOT_FOUND, "Snippet not found", 404)
 }
 
 fn lifetime_limit() -> PreambleDomainError {
     PreambleDomainError::new(
         PreambleErrorCode::ID_LIFETIME_LIMIT_REACHED,
         format!(
-            "The workspace preamble ID lifetime limit of {PREAMBLE_ID_LIFETIME_MAX_COUNT} is reached"
+            "The workspace snippet ID lifetime limit of {PREAMBLE_ID_LIFETIME_MAX_COUNT} is reached"
         ),
         409,
     )
@@ -927,7 +929,7 @@ pub fn resolve_selection_in(
     let (name, group) = split_preamble_reference(reference).ok_or_else(|| {
         PreambleDomainError::new(
             PreambleErrorCode::VALIDATION_FAILED,
-            "Invalid prompt or script reference",
+            "Invalid snippet reference",
             400,
         )
     })?;

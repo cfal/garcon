@@ -44,6 +44,14 @@ steer counts as delivered.
 See [Garcon Script](garcon-script.md) for block placement and how Garcon
 delivers results.
 
+## Write a snippet with an agent
+
+Select **garcon-snippets** (alias `snippets`) and describe the text or function
+you want. The [guide](../crates/garcon-stores/src/preambles/garcon-snippets.py)
+shows how to try a function in a block, check and save the file, then test
+it in a child chat. Review the child's actual reply before asking for edits.
+A script snippet runs with the permissions of the chat that calls it.
+
 ## Write a workflow
 
 Select **garcon-workflow** to turn a recurring task into a

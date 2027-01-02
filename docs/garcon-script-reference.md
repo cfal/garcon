@@ -295,14 +295,14 @@ These three catalog calls need no rule.
 - `list_preambles(*, limit?, offset?)` returns `{items, total, next_offset?}` with up
   to 25 items by default (maximum 100 per page). It lists snippets from all
   projects. Each item has `id, title, kind, alias?, scope, is_default`. The
-  kind is `prompt` or `script`. Scripts can also include `description` and
-  `groups` (group names). Prompt text, script source and group guidance
+  kind is `text` or `script`. Scripts can also include `description` and
+  `groups` (group names). Snippet text, script source and group guidance
   are never returned. `scope` is `{"type":"global"}` or
   `{"type":"project-paths","rules":[{"project_path":"/p","include_nested":true}]}`
   Only rules for the caller’s executor appear, with `executor_id` for a remote executor.
-  `is_default` is the preamble's automatic-inclusion setting: matching new
+  `is_default` controls automatic use. Matching new
   chats include it by default, while manual selection works even when
-  `is_default` is False. Pass an alias or ID for a prompt or default group, or
+  `is_default` is False. Pass an alias or ID for a text snippet or default group, or
   append `:group` for a named group, in `start_chat(..., preambles=[...])`.
 
 - `start_child_chat(prompt, *, title?, project_path?, tags?, copy_history?, agent_id?, executor_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, ref?, message_title?, type?, color?, collapsible?)`
@@ -455,6 +455,42 @@ return start_child_chat(
     script_permissions="off",
 )
 ```
+
+## Snippets
+
+Use [list_preambles](#discover-and-delegate) to find aliases and UUIDs.
+Pass either as `ref`.
+
+- `get_snippet(ref)` returns `id`, `title`, `alias`, `kind` (`text` or `script`),
+  `content`, `default_arguments`, `groups`, `automatic`, `built_in`, `revision`
+  and `error`. Content is the text or Python source. Each script group maps to
+  a list of function signatures. Text snippets have empty groups. `get_snippet` never
+  returns stored data. The script’s own functions can. The error is `None` for a healthy snippet.
+- `check_script(source)` checks a complete file without running or saving it.
+  Success returns `{ok: True, bytes, name, groups}`. Invalid source returns
+  `{ok: False, error, line}` without stopping the block. The line can be `None`.
+
+Text snippets can contain up to 32,000 UTF-16 code units. An emoji such as 😀 counts as two.
+Choose a unique alias matching `^[a-z0-9][a-z0-9_-]{0,63}$`. UUIDs are reserved.
+
+Each save returns `{id, title, alias, revision}`.
+
+- `create_text_snippet(title, text, *, alias?, default_arguments?)`
+- `create_script_snippet(source, *, title?, alias?)` uses the declared name if you omit the title.
+- `update_snippet(ref, content, *, expected_revision)` replaces the entire text
+  or Python file and preserves the kind.
+
+New snippets follow your other snippets with Automatic off. Updates preserve
+the title, alias, default arguments, automatic settings, order and stored data.
+Pass the opaque revision string from the snippet you read. A change to that
+snippet, even to its settings, requires a fresh read and review. Changes to
+other snippets do not invalidate the revision. Garcon keeps no previous version.
+Repair missing or unreadable content in the browser before using `update_snippet`.
+To adapt a built-in snippet, create a copy. It starts without stored data.
+
+The [snippets rule](script-permissions.md#rules-and-operations) controls reads
+and saves. The library holds 200 snippets. Use **Snippets** in the browser to
+delete a snippet or edit one too large for a 64 KiB block or response.
 
 ## Saved workflows
 

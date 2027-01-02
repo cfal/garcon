@@ -118,7 +118,7 @@ function parseOrderedPreambleIds(value: readonly unknown[]): readonly PreambleId
   const ids: PreambleId[] = [];
   const seen = new Set<PreambleId>();
   for (const id of value) {
-    if (!isPreambleSelectionId(id)) return 'orderedPreambleIds contains an invalid preamble ID';
+    if (!isPreambleSelectionId(id)) return 'orderedPreambleIds contains an invalid snippet ID';
     const catalogId = preambleCatalogId(id);
     if (seen.has(catalogId)) return 'orderedPreambleIds contains a duplicate ID';
     seen.add(catalogId);

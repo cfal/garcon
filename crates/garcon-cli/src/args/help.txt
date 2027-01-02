@@ -229,8 +229,8 @@ Workspace options belong only to the controller. Runtime failures never switch r
 --executor changes the execution target, not the authenticated origin. Cross-executor
 starts require an explicit absolute --cwd on that target; it is sent unchanged.
 Existing-chat commands retain their owner and reject --executor. Listing and showing entries require “Chat metadata and snippets” and “All executors with shared search”.
-show prints a prompt or a script by alias or UUID. For prompts, --expand uses the saved default arguments.
+show prints a text or script snippet by alias or UUID. For text snippets, --expand uses the saved default arguments.
 --arguments supplies your own words. --chat supplies the chat ID and project. --cwd supplies the project path.
-Any of these options expands the prompt. Scripts accept none of them.
+Any of these options expands a text snippet. Script snippets accept none of them.
 Use -- before prompt text that begins with an option-like token.
 The cli tag records creation through garcon-cli; resume, resume-async, and stop never add it.

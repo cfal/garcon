@@ -1296,7 +1296,7 @@ guarantees the model followed the guidance. Garcon bounds run/steer race
 retries. Check the response before resending unconfirmed guidance.
 
 Through an executor gateway, both resume commands first read a one-message
-snapshot. The chat must be in scope and the caller needs **Chat metadata**
+snapshot. The chat must be in scope and the caller needs **Chat metadata and snippets**
 and **Read transcripts**. Both then try Run, which requires
 **Start and resume chats**, even when the chat is busy.
 

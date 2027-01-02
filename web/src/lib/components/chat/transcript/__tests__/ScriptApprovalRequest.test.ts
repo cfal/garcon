@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ChatScriptPolicySnapshot, PendingScriptApproval } from '$shared/script-permissions';
+import type { ChatScriptPolicySnapshot, SnippetApproval, PendingScriptApproval } from '$shared/script-permissions';
 import { decideScriptApproval } from '$lib/api/script-permissions';
 import { ScriptPolicySession } from '$lib/chat/conversation/script-policy-session.svelte.js';
 import { scriptPolicyFixture } from '../../../../../test/script-policy';
@@ -8,19 +8,28 @@ import ScriptApprovalRequest from '../ScriptApprovalRequest.svelte';
 
 vi.mock('$lib/api/script-permissions', () => ({ decideScriptApproval: vi.fn() }));
 
+const failDiff = vi.hoisted(() => vi.fn(() => false));
+vi.mock('$lib/utils/lazy-renderer.js', async (original) => {
+	const { lazyRenderer } = await original<typeof import('$lib/utils/lazy-renderer.js')>();
+	return { lazyRenderer: (load: Parameters<typeof lazyRenderer>[0]) => {
+		const render = lazyRenderer(load);
+		return () => failDiff() ? Promise.reject(new Error('Unavailable')) : render();
+	} };
+});
+
 const target = {
 	chatId: '1700000000000001',
 	transcriptViewId: 'synthetic-view',
 	agentOwnershipEpoch: 'synthetic-epoch',
 };
 
-async function showApproval(allowsSession: boolean, automaticTurn = false) {
+async function showApproval(allowsSession: boolean, automaticTurn = false, snippet?: SnippetApproval) {
 	const approval: PendingScriptApproval = {
 		approvalId: 'synthetic-approval',
 		allowsSession,
 		automaticTurn,
 		requestedAt: new Date().toISOString(),
-		operation: { summary: 'Read a synthetic transcript', details: ['Synthetic target chat'] },
+		operation: { snippet, summary: 'Read a synthetic transcript', details: ['Synthetic target chat'] },
 	};
 	const snapshot: ChatScriptPolicySnapshot = {
 		...target,
@@ -87,4 +96,76 @@ it('allows a new click after a failed decision and a fresh read', async () => {
 	expect(once).toHaveProperty('disabled', false);
 	await fireEvent.click(once);
 	expect(decideScriptApproval).toHaveBeenCalledTimes(2);
+});
+
+const entry: SnippetApproval = {
+	kind: 'text', title: 'Review', alias: 'review', source: 'Review {{arguments}}',
+	previousSource: null, defaultArguments: null, chats: 0, schedules: 0,
+	automatic: 'off', filtered: false, removedGroups: [],
+};
+
+it('folds the full new text snippet and exposes hidden characters in every field', async () => {
+	await showApproval(false, false, {
+		...entry, title: 'Rev\u202Eiew', alias: 'rev\u200Biew', defaultArguments: 'a\u{E0061}b',
+		source: 'One\n\tTwo\u2800\u115F\u3164\uFFA0\uFE0F\u00A0\u007F',
+	});
+	expect(screen.getByText('Create text snippet “Rev\\u202Eiew” (/s rev\\u200Biew)?')).toBeTruthy();
+	expect(screen.getByText('Default arguments · a\\uDB40\\uDC61b')).toBeTruthy();
+	expect(screen.getByText(/Automatic is off/)).toBeTruthy();
+	const summary = screen.getByText('Text');
+	expect(summary.closest('details')?.open).toBe(false);
+	await fireEvent.click(summary);
+	expect(document.querySelector('pre')?.textContent).toBe(
+		'One\n\tTwo\\u2800\\u115F\\u3164\\uFFA0\\uFE0F\\u00A0\\u007F',
+	);
+	expect(screen.queryByText('Workflow source')).toBeNull();
+	expect(screen.queryByText(/old version/)).toBeNull();
+	expect(screen.queryByText('Allow for this session')).toBeNull();
+});
+
+it.each([
+	'สรุปให้สั้น', 'हिन्दी में', 'שָׁלוֹם', 're\u0301sume\u0301', '要点　まとめ', String.raw`"\n".join(x) + "\d" + "C:\new"`,
+])('shows visible text as it will be saved: %s', async (source) => {
+	await showApproval(false, false, { ...entry, source });
+	expect(document.querySelector('pre')?.textContent).toBe(source);
+});
+
+it.each([
+	['a\\u200Bb', 'a\\\\u200Bb'], ['a\u200Bb', 'a\\u200Bb'], ['a\\\u200Bb', 'a\\\\\\u200Bb'], ['a\\\\u200Bb', 'a\\\\\\\\u200Bb'],
+])('tells written and real hidden characters apart: %j', async (source, shown) => {
+	await showApproval(false, false, { ...entry, source });
+	expect(document.querySelector('pre')?.textContent).toBe(shown);
+});
+
+it('shows usage, automatic limits, removed groups and a hidden-only script change', async () => {
+	await showApproval(false, false, {
+		...entry, kind: 'script', previousSource: 'a\\u200Bb', source: 'a\u200Bb',
+		chats: 3, schedules: 1, automatic: 'selected-projects', filtered: true, removedGroups: ['m\u202D'],
+	});
+	expect(screen.getByText('Update script snippet “Review” (/s review)?')).toBeTruthy();
+	expect(screen.getByText(/Used by 3 chats and 1 schedule\./)).toBeTruthy();
+	expect(screen.getByText(/with their own permissions/)).toBeTruthy();
+	expect(screen.getByText(/selected projects, limited to certain agents or tags/)).toBeTruthy();
+	expect(screen.getByText('Removes group “m\\u202D”.')).toBeTruthy();
+	expect(screen.getByText('The old version is not kept.')).toBeTruthy();
+	const diff = await screen.findByRole('group', { name: 'Proposed changes' });
+	expect(diff.textContent).toContain('a\\\\u200Bb');
+	expect(diff.textContent).toContain('a\\u200Bb');
+});
+
+it('shows both versions when the comparison cannot load', async () => {
+	failDiff.mockReturnValueOnce(true);
+	await showApproval(false, false, { ...entry, previousSource: 'Deleted line', source: 'Replacement' });
+	expect(await screen.findByText('Deleted line')).toBeTruthy();
+	expect(screen.getByText('Replacement')).toBeTruthy();
+});
+
+it('explains the next text delivery without claiming an immediate resend', async () => {
+	await showApproval(false, false, { ...entry, alias: null, chats: 1, previousSource: 'Previous' });
+	expect(screen.getByText('Update text snippet “Review”?')).toBeTruthy();
+	expect(screen.getByText('Used by 1 chat. Chats get the new text when Garcon next sends this snippet.')).toBeTruthy();
+	expect(screen.queryByText(/Automatic/)).toBeNull();
+	const diff = await screen.findByRole('group', { name: 'Proposed changes' });
+	const warning = screen.getByText('The old version is not kept.');
+	expect(diff.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

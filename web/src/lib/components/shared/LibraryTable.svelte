@@ -19,7 +19,7 @@
 		<ScrollArea
 			class="min-h-0 flex-1 overflow-hidden"
 			scrollbarYClasses="w-1.5"
-			viewportAttributes={bodySlot ? { 'data-slot': bodySlot } : {}}
+			viewportAttributes={bodySlot ? { 'data-table-body': bodySlot } : {}}
 		>
 			{@render children()}
 		</ScrollArea>

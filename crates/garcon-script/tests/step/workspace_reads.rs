@@ -604,6 +604,8 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
     );
     for source in [
         "return start_child_chat({'prompt': 'hello'})",
+        "return update_snippet('review', 'new')",
+        "return update_snippet('review', 'new', 'before')",
         "return start_child_chat(options={'prompt': 'hello'})",
         "return start_child_chat('hello', 'title')",
         "return start_child_chat('hello', prompt='other')",
@@ -711,6 +713,25 @@ fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
     answer["schedule_id"] = json!("other");
     remember(&mut script, &call, answer);
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+}
+
+#[test]
+fn snippet_changes_require_the_revision_by_keyword() {
+    let mut script = request("return update_snippet('review', 'new', expected_revision='before')");
+    let call = next(&script);
+    assert_eq!(
+        json!(call),
+        json!({"kind":"update_snippet","ref":"review","content":"new","expected_revision":"before"})
+    );
+    remember(
+        &mut script,
+        &call,
+        json!({"kind":"update_snippet","id":"id","title":"Review","alias":"review","revision":"after"}),
+    );
+    done(
+        &script,
+        json!({"id":"id","title":"Review","alias":"review","revision":"after"}),
+    );
 }
 
 #[test]
@@ -853,7 +874,7 @@ fn richer_list_answers_project_to_python_shapes() {
         },
         {
             "id":"22222222-2222-4222-8222-222222222222","title":"Text note",
-            "scope":{"type":"global"},"kind":"prompt","is_default":true
+            "scope":{"type":"global"},"kind":"text","is_default":true
         }
     ]);
     remember(

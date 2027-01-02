@@ -41,7 +41,7 @@ garcon-cli --runtime controller stop <chat-id>
 
 ### 通过执行器网关恢复聊天 {#resuming-through-an-executor-gateway}
 
-两个恢复命令都需要一个范围内的聊天，获取快照需要**聊天元数据**和**读取对话记录**权限，执行 Run 则需要**启动和恢复聊天**权限。
+两个恢复命令都需要一个范围内的聊天，获取快照需要**聊天元数据和片段**和**读取对话记录**权限，执行 Run 则需要**启动和恢复聊天**权限。
 
 - `resume-async` 继承已保存的权限，包括 `manualBypass` 和 `bypassPermissions`。加上 `--allow-steer` 时，只有当 Run 处于忙碌状态（返回 409 `SESSION_BUSY`）时才会转为引导（Steer）。引导还需要**控制运行中的聊天**权限。被拒绝的操作会结束本次尝试。
 - 同一个智能体的 `resume` 绝不会进行引导。要在保存为上述任一跳过权限检查模式的聊天上启动新轮次，请用 `--permissions` 选择一个受支持的模式。

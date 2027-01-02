@@ -33,7 +33,7 @@ impl PreambleService {
         get_chat: impl Fn(&str) -> Option<Project>,
     ) -> Result<ExpandPreambleResponse> {
         let request: ExpandPreambleRequest = serde_json::from_value(input)
-            .map_err(|_| invalid("Invalid prompt expansion request"))?;
+            .map_err(|_| invalid("Invalid snippet expansion request"))?;
         let allowed = match &request.context {
             Context::Cli {
                 chat_id,
@@ -42,11 +42,11 @@ impl PreambleService {
             _ => cli_origin.is_none(),
         };
         if !allowed {
-            return Err(invalid("Invalid prompt expansion request").into());
+            return Err(invalid("Invalid snippet expansion request").into());
         }
         let name = &request.id;
         if name.contains(':') || split_preamble_reference(name).is_none() {
-            return Err(invalid("Expected a prompt alias or UUID").into());
+            return Err(invalid("Expected a snippet alias or UUID").into());
         }
         let entry = self
             .store
@@ -54,10 +54,10 @@ impl PreambleService {
             .ok_or_else(|| PreambleDomainError::unknown_reference(name))?;
         let prompt = &entry.definition;
         if entry.is_script() {
-            return Err(invalid("Scripts cannot be expanded as prompts").into());
+            return Err(invalid("Only text snippets can be expanded").into());
         }
         if prompt.unavailable() {
-            return Err(invalid("This prompt is unavailable").into());
+            return Err(invalid("This snippet is unavailable").into());
         }
         let arguments = match &request.arguments {
             SnippetArgumentsInput::Default if !snippet_template_uses_arguments(&prompt.content) => {
@@ -71,7 +71,7 @@ impl PreambleService {
             {
                 value
             }
-            _ => return Err(invalid("Prompt arguments are too long").into()),
+            _ => return Err(invalid("Snippet arguments are too long").into()),
         };
         let template = &prompt.content;
         let (project, path) = self

@@ -11,7 +11,7 @@ Choose **New > Text snippet** or **New > Script snippet**. Give the entry a titl
 
 An **Alias** is optional. It is the short name used with `/s`, `;;`, and the scissors button. Aliases are unique across the whole library. An entry without an alias can always be found by its title. If you clear a built-in script snippet's alias, it stays empty after restarts and updates.
 
-Use **Edit NAME** to change an entry and **Delete NAME** to remove it from the library. Deleting a built-in entry or changing its title or Python source can be reversed with **Restore built-in snippets**. Changing an alias does not stop built-in updates.
+Click a row or **... > Edit** to edit it, and choose **Delete** to remove it from the library. Deleting a built-in entry or changing its title or Python source can be reversed with **Restore built-in snippets**. Changing an alias does not stop built-in updates.
 
 ## Insert by hand {#insert-by-hand}
 
@@ -19,7 +19,7 @@ Type `/s alias` in any case, or open **Add to message** with `;;` or the scissor
 
 A text snippet becomes editable text in your draft. Review the expanded text before sending it. A script snippet appears above the draft and joins the chat's selection when you send the message. Entries without aliases are offered by title. Script snippets are not offered in scheduled prompts or Shell, where **Add a snippet** inserts a text snippet only.
 
-`{{arguments}}` is filled with your input or the saved default. Any words after an alias are kept. A picked snippet works in every chat, regardless of its automatic project, agent, or tag settings.
+`{{arguments}}` is filled with your input or the saved default. Any words after an alias are kept.
 
 ## Use snippets automatically {#use-snippets-automatically}
 
@@ -57,6 +57,7 @@ Garcon ships these script snippets, switched off by default:
 | `garcon-amp` | `amp` | Consult Oracle, Finder, Librarian, and Reporter in separate child chats. |
 | `garcon-manager` | `manager` | Lead a team of persistent child chats. |
 | `garcon-workflow` | `workflow` | Write, save, and start workflows. |
+| `garcon-snippets` | `snippets` | Write, check and save snippets. |
 
 Built-in entries follow the installed version. A shipped alias appears only if another entry does not already use it; otherwise the entry has no alias and is found by title. Garcon never renames a user entry to resolve a conflict.
 

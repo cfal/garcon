@@ -51,6 +51,7 @@ impl Fixture {
                                 (Key::Schedules, Value::Ask),
                                 (Key::RunChildChats, start_chat),
                                 (Key::PreambleData, start_chat),
+                                (Key::Snippets, start_chat),
                                 (Key::DeleteChildChat, Value::Ask),
                                 (Key::ReadChats, Value::Deny),
                             ]
@@ -93,6 +94,7 @@ impl Fixture {
             exact_digest: [1; 32],
             session_scope_digest: Some([2; 32]),
             presentation: ScriptApprovalPresentation {
+                snippet: None,
                 workflow: None,
                 summary: "Synthetic proposal".into(),
                 details: vec!["Target: synthetic fixture".into()],
@@ -458,6 +460,7 @@ async fn invalid_approval_presentation_is_refused_before_occupying_capacity() {
     ] {
         let mut op = Fixture::operation(Key::Schedules);
         op.presentation = ScriptApprovalPresentation {
+            snippet: None,
             workflow: None,
             summary: summary.into(),
             details,
@@ -733,4 +736,33 @@ async fn telegram_sends_once_per_open_card_and_skips_a_quick_decision() {
             assert!(sent.is_empty());
         })
         .await;
+}
+
+#[test]
+fn snippet_texts_fit_the_card() {
+    use garcon_contract::script_permissions::{SnippetApproval, SnippetAutomatic, SnippetKind};
+    let fits = |source: &str, previous: Option<&str>, arguments: Option<&str>| {
+        let mut op = Fixture::operation(Key::Snippets);
+        op.session_scope_digest = None;
+        op.presentation.snippet = Some(Box::new(SnippetApproval {
+            kind: SnippetKind::Text,
+            title: "Test".into(),
+            alias: None,
+            source: source.into(),
+            previous_source: previous.map(Into::into),
+            default_arguments: arguments.map(Into::into),
+            automatic: SnippetAutomatic::Off,
+            filtered: false,
+            chats: 1,
+            schedules: 0,
+            removed_groups: vec![],
+        }));
+        op.bounded()
+    };
+    let (full, over) = ("x".repeat(65536), "x".repeat(65537));
+    assert!(fits(&full, Some(&full), None));
+    assert!(fits(&full, None, Some(&full)));
+    assert!(!fits(&over, None, None));
+    assert!(!fits("x", Some(&over), None));
+    assert!(!fits("x", None, Some(&over)));
 }

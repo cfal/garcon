@@ -57,7 +57,7 @@ pub async fn run_chat_status(
     let names = status_selection(selection, signal)?;
     let text = if command.json {
         serde_json::to_value(&snapshot).and_then(|mut value| {
-            value["promptsAndScripts"] = json!(names);
+            value["snippets"] = json!(names);
             serde_json::to_string_pretty(&value)
         })
     } else {

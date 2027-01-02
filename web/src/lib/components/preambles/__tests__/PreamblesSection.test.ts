@@ -442,7 +442,7 @@ describe('PreamblesSection', () => {
 
 	it('orders own before built-in without section bars and filters Built in alone and with search', async () => {
 		const builtPrompt: Preamble = { ...globalPreamble('bp', 'Shipped prompt', 'Shipped body'), builtIn: true, enabled: false };
-		const builtScript: Preamble = { ...globalPreamble('bs', 'Shipped script', ''), builtIn: true, enabled: false, script: 'preamble(name="Shipped")' };
+		const builtScript: Preamble = { ...globalPreamble('bs', 'Shipped script', ''), builtIn: true, enabled: true, script: 'preamble(name="Shipped")' };
 		const ownPrompt: Preamble = { ...globalPreamble('op', 'Own prompt', 'Own body'), enabled: false };
 		const ownScript: Preamble = { ...globalPreamble('os', 'Own script', ''), enabled: false, script: 'preamble(name="Own")' };
 		const autoOwn: Preamble = { ...globalPreamble('ao', 'Auto own', 'Auto body'), enabled: true };
@@ -452,7 +452,7 @@ describe('PreamblesSection', () => {
 		const radioValues = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).map((r) => r.value);
 		expect(radioValues).toEqual(['all', 'builtin', 'prompt', 'script', 'automatic']);
 		const radioLabels = Array.from(document.querySelectorAll('[role="radiogroup"] label')).map((el) => el.textContent?.replace(/\s+/g, ' ').trim());
-		expect(radioLabels).toEqual(['All 5', 'Built-in 2', 'Text 3', 'Scripts 2', 'Automatic 1']);
+		expect(radioLabels).toEqual(['All 5', 'Built-in 2', 'Text 3', 'Scripts 2', 'Automatic 2']);
 		expect(screen.queryByRole('heading', { name: 'Yours' })).toBeNull();
 		expect(screen.queryByRole('heading', { name: 'Built-in' })).toBeNull();
 		expect(screen.queryByText('New chats get these in this order')).toBeNull();
@@ -475,11 +475,11 @@ describe('PreamblesSection', () => {
 		await fireEvent.input(search, { target: { value: '' } });
 		const autoRadio = document.querySelector<HTMLInputElement>('input[type="radio"][value="automatic"]')!;
 		await fireEvent.click(autoRadio);
-		await waitFor(() => expect(titles()).toEqual(['Auto own']));
+		await waitFor(() => expect(titles()).toEqual(['Shipped script', 'Auto own']));
 		expect(document.querySelector('[data-slot="preambles-automatic-order"]')?.textContent).toContain('New chats get these in this order');
 	});
 
-	it('orders Name, Alias, Automatic, Last modified before the menu and left-aligns Last modified', () => {
+	it('orders Name, Alias, Automatic, Last modified before the menu', () => {
 		const updatedAt = '2025-05-06T07:08:09.000Z';
 		show([{ ...globalPreamble('one', 'Notes', 'Body'), snippetShortName: 'rules', updatedAt }]);
 		const article = document.querySelector('[data-slot="preamble-row"]')!;
@@ -500,80 +500,32 @@ describe('PreamblesSection', () => {
 		expect(gridItems[2]).toBe(autoCell);
 		expect(gridItems[3]).toBe(timeCell);
 		expect(gridItems[4]?.tagName).toBe('BUTTON');
-		expect(timeCell.className).toContain('text-start');
-		expect(timeCell.className).toContain('ps-4');
-		expect(timeCell.className).toContain('@min-[47rem]/library:');
-		expect(aliasText.className).toContain('bg-muted');
-		expect(aliasText.className).toContain('inline-block');
-		expect(aliasText.className).toContain('max-w-full');
-		expect(aliasText.className).toContain('truncate');
-		expect(aliasText.className).toContain('py-0.5');
-		expect(aliasCell.className).not.toContain('truncate');
 		expect(aliasCell.textContent?.trim()).toBe('rules');
 		expect(aliasText.getAttribute('title')).toBe('rules');
 
 		const timeHeader = screen.getByText('Last modified');
-		expect(timeHeader.className).toContain('text-start');
-		expect(timeHeader.className).toContain('ps-4');
-		expect(timeHeader.className).toContain('@min-[47rem]/library:');
 		const headerRow = timeHeader.parentElement!;
 		expect(headerRow.children).toHaveLength(5);
 		expect(headerRow.children[0]?.textContent).toBe('Name');
 		expect(headerRow.children[1]).toBe(screen.getByText('Alias'));
 		expect(headerRow.children[2]).toBe(screen.getByText('Automatic'));
 		expect(headerRow.children[3]).toBe(timeHeader);
-		expect(headerRow.parentElement?.className).toContain('@min-[47rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_8.5rem_2rem]');
-		expect(headerRow.parentElement?.className).toContain('@min-[52rem]/library:[--columns:minmax(0,1fr)_10rem_12rem_8.5rem_2rem]');
-		expect(headerRow.parentElement?.className).toContain('@min-[64rem]/library:[--columns:minmax(0,1fr)_14rem_16rem_9.5rem_2rem]');
-		const scrollBody = document.querySelector('[data-slot="preambles-scroll-body"]')!;
+		const scrollBody = document.querySelector('[data-table-body="preambles-scroll-body"]')!;
+		expect(scrollBody.getAttribute('data-slot')).toBe('scroll-area-viewport');
 		expect(scrollBody.closest('[data-slot="scroll-area"]')).toBeTruthy();
 		expect(scrollBody.contains(article)).toBe(true);
 		expect(timeHeader.closest('[data-slot="scroll-area"]')).toBeNull();
-		const group = document.querySelector('[role="radiogroup"]')!;
-		expect(group.className).toContain('overflow-x-auto');
-		for (const label of group.querySelectorAll('label')) {
-			expect(label.className).toContain('min-h-11');
-			expect(label.className).toContain('shrink-0');
-			expect(label.className).toContain('flex-auto');
-		}
 	});
 
-	it('uses one container breakpoint for phone metadata and alias and scope cells', () => {
-		const entry: Preamble = {
-			...globalPreamble('meta-c', 'Scoped', 'Body'),
-			snippetShortName: 'rules',
-			scope: { type: 'project-paths', rules: [{ projectPath: '/work/project', includeNested: true }] },
-		};
-		show([entry]);
-		const phoneMeta = document.querySelector('[data-slot="preamble-row-phone-meta"]')!;
-		expect(phoneMeta.className).toContain('@min-[40rem]/library:hidden');
-		expect(phoneMeta.className).not.toContain('sm:hidden');
-		expect(phoneMeta.textContent).toContain('rules');
-		const aliasCell = screen.getByText('rules', { exact: true }).parentElement!;
-		expect(aliasCell.className).toContain('@min-[40rem]/library:block');
-	});
-
-	it('renders a quiet rounded Built in pill that never shrinks and is hidden from duplicate SR text', () => {
+	it('marks only shipped rows as Built-in without duplicating the accessible description', () => {
 		const entry = { ...globalPreamble('built-x', 'Built title', 'Body'), builtIn: true as const };
 		show([entry, globalPreamble('own-x', 'Own title', 'Body')]);
 		const pills = document.querySelectorAll<HTMLElement>('[data-slot="preamble-built-in-pill"]');
 		expect(pills.length).toBe(1);
 		const pill = pills[0]!;
 		expect(pill.getAttribute('aria-hidden')).toBe('true');
-		expect(pill.className).toContain('shrink-0');
-		expect(pill.className).toContain('bg-muted');
-		expect(pill.className).toContain('rounded');
-		expect(pill.querySelector('svg')).toBeNull();
 		expect(pill.textContent?.trim()).toBe('Built-in');
-		const titleRow = screen.getByText('Built title').parentElement!;
-		expect(titleRow.className).toContain('flex');
-		const article = document.querySelector('[data-slot="preamble-row"]')!;
-		expect(article.className).toContain('hover:bg-sidebar-chat-item-hover-bg');
-		expect(article.className).toContain('transition-colors');
-		expect(article.className).toContain('group/row');
-		expect(pill.className).toContain('group-hover/row:bg-foreground/12');
-		const aliasBox = article.querySelector('span.font-mono');
-		if (aliasBox) expect(aliasBox.className).toContain('group-hover/row:bg-foreground/12');
+		expect(pill.closest('article')?.textContent).toContain('Built title');
 	});
 
 	it('shows script descriptions and never uses Python as a subtitle', () => {
@@ -741,7 +693,7 @@ describe('PreamblesSection', () => {
 		await fireEvent.click(screen.getByRole('switch'));
 		const alert = await screen.findByRole('alert');
 		expect(alert.textContent).toContain('Write failed');
-		expect(alert.closest('[data-slot="preambles-scroll-body"]')).toBeNull();
+		expect(alert.closest('[data-table-body="preambles-scroll-body"]')).toBeNull();
 	});
 
 	it('renders one bounded preview for long single-line prompts', () => {

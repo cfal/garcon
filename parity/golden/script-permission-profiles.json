@@ -90,6 +90,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "allow"
+                },
                 "workflows": {
                   "value": "allow"
                 },
@@ -143,6 +146,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "snippets": {
                   "value": "allow"
                 },
                 "workflows": {
@@ -226,6 +232,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "allow"
+                },
                 "workflows": {
                   "value": "allow"
                 },
@@ -279,6 +288,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "snippets": {
                   "value": "allow"
                 },
                 "workflows": {
@@ -1076,6 +1088,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "ask"
+                },
                 "workflows": {
                   "value": "ask"
                 },
@@ -1130,6 +1145,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "snippets": {
+                  "value": "ask"
                 },
                 "workflows": {
                   "value": "ask"
@@ -1306,6 +1324,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "ask"
+                },
                 "workflows": {
                   "value": "ask"
                 },
@@ -1360,6 +1381,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "snippets": {
+                  "value": "ask"
                 },
                 "workflows": {
                   "value": "ask"
@@ -1491,6 +1515,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "allow"
+                },
                 "workflows": {
                   "value": "allow"
                 },
@@ -1544,6 +1571,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "snippets": {
                   "value": "allow"
                 },
                 "workflows": {
@@ -1721,6 +1751,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -1774,6 +1807,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -1951,6 +1987,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "allow"
+                },
                 "workflows": {
                   "value": "allow"
                 },
@@ -2004,6 +2043,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "snippets": {
                   "value": "allow"
                 },
                 "workflows": {
@@ -2181,6 +2223,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -2234,6 +2279,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -2493,6 +2541,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -2546,6 +2597,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -2681,6 +2735,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -2738,6 +2795,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -2821,6 +2881,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -2878,6 +2941,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -2987,6 +3053,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -3040,6 +3109,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -3123,6 +3195,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -3176,6 +3251,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -3594,6 +3672,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "ask"
+                },
                 "workflows": {
                   "value": "ask"
                 },
@@ -3648,6 +3729,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "snippets": {
+                  "value": "ask"
                 },
                 "workflows": {
                   "value": "ask"
@@ -3730,6 +3814,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -3783,6 +3870,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -4387,6 +4477,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -4594,7 +4702,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0
                 ]
               ],
@@ -4779,7 +4887,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   0,
                   0
                 ]
@@ -5006,6 +5114,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "snippets": {
+                  "value": "deny"
+                },
                 "workflows": {
                   "value": "deny"
                 },
@@ -5059,6 +5170,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "snippets": {
                   "value": "deny"
                 },
                 "workflows": {
@@ -5168,6 +5282,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "snippets": {
+                  "value": "ask"
+                },
                 "workflows": {
                   "value": "ask"
                 },
@@ -5222,6 +5339,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "snippets": {
+                  "value": "ask"
                 },
                 "workflows": {
                   "value": "ask"
@@ -5679,6 +5799,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -5886,7 +6024,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0
                 ]
               ],
@@ -6071,7 +6209,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   0,
                   0
                 ]

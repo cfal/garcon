@@ -116,6 +116,7 @@ enum ScriptOperationFamily {
     ManageChats,
     ReadSchedules,
     ManageWorkflows,
+    Snippets,
     ManageSchedules,
     ExportChat,
     ForkChat,
@@ -168,6 +169,11 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ListSchedules(_)
             | ScriptCall::GetSchedule(_)
             | ScriptCall::ScheduleHistory(_) => Self::ReadSchedules,
+            ScriptCall::GetSnippet { .. }
+            | ScriptCall::CheckScript { .. }
+            | ScriptCall::CreateTextSnippet { .. }
+            | ScriptCall::CreateScriptSnippet { .. }
+            | ScriptCall::UpdateSnippet { .. } => Self::Snippets,
             ScriptCall::CreateSavedWorkflow(_)
             | ScriptCall::UpdateSavedWorkflow(_)
             | ScriptCall::DeleteSavedWorkflow(_) => Self::ManageWorkflows,

@@ -128,6 +128,7 @@ impl WorkflowRunService {
             ScriptApprovalPresentation {
                 summary: format!("{verb} workflow {}", run.summary.name),
                 details,
+                snippet: None,
                 workflow: None,
             },
         ))

@@ -103,7 +103,7 @@ Use only one block per message, at most 25 blocks until the next user message. N
 - member_status(labels) shows phase, waiting messages and pending_requests.
 - roster() lists the team with chat IDs and checks it against the real chats; roster(removed=True) adds removed members. Call it first after a compaction or when unsure. describe_member(label, description) changes only the roster, not the assignment.
 - remove_member(label) archives an idle member and keeps its transcript; restore_member(label) brings it back. A working member must end or be stopped first with stop_child_chat(chat_id), which also pauses its queued messages.
-- fork_member(label, source, description="...") copies the history and settings of a member or of any other chat ID into a new chat that waits for work; send the assignment with message_member in the next block. The fork keeps the prompts, scripts and script permissions of its source. It is not a child: it cannot report, so watch it, and only the roster knows it. Pass allow_handoff_fork=True only when a copied transcript in a new native session is acceptable. Stop a fork with stop_chat(chat_id).
+- fork_member(label, source, description="...") copies the history and settings of a member or of any other chat ID into a new chat that waits for work; send the assignment with message_member in the next block. The fork keeps the source chat’s snippets and script permissions. It is not a child: it cannot report, so watch it, and only the roster knows it. Pass allow_handoff_fork=True only when a copied transcript in a new native session is acceptable. Stop a fork with stop_chat(chat_id).
 - manager_guide() returns this text.
 
 ~~~python

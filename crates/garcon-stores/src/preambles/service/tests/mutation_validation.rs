@@ -102,6 +102,10 @@ fn entry(index: u64, input: &Value) -> Preamble {
 #[derive(Default)]
 struct Writer {
     refuse: Cell<bool>,
+    uncertain: Cell<bool>,
+    hold: Cell<bool>,
+    started: tokio::sync::Notify,
+    release: tokio::sync::Notify,
     disk: JsonFileStore,
 }
 
@@ -118,7 +122,18 @@ impl AtomicBytesWriter for Writer {
                 "Synthetic pre-rename refusal".into(),
             ));
         }
-        self.disk.write_bytes(path, bytes).await
+        if self.hold.replace(false) {
+            self.started.notify_one();
+            self.release.notified().await;
+        }
+        self.disk.write_bytes(path, bytes).await?;
+        if self.uncertain.get() && path.ends_with("preambles.json") {
+            return Err(AtomicWriteFailure::new(
+                true,
+                "Synthetic flush failure".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -726,6 +741,269 @@ async fn reports_a_revision_conflict_before_comparing_a_stale_reorder_with_the_c
                 409,
             );
             assert_eq!(f.service.store.snapshot().revision, 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn snippet_updates_are_bound_to_one_entry_and_rechecked_at_commit() {
+    LocalSet::new()
+        .run_until(async {
+            use garcon_contract::script::ScriptCall;
+            let f = Fixture::unique_ids().await;
+            let service = f.service;
+            let mut input = global("First", "original");
+            input["snippetShortName"] = json!("first");
+            service.create(0, &input).await.unwrap();
+            let entry = service.store.get_snippet("first").unwrap();
+            let call = ScriptCall::UpdateSnippet {
+                reference: "first".into(),
+                content: "changed".into(),
+                expected_revision: entry.receipt.revision,
+            };
+            f.writer.hold.set(true);
+            let other = global("Other", "another");
+            let (_, plan) = tokio::join!(service.create(1, &other), async {
+                f.writer.started.notified().await;
+                f.writer.release.notify_one();
+                service.plan_snippet(&call).unwrap()
+            });
+            assert!(service.save_snippet(plan.clone(), || false).await.is_err());
+            assert_eq!(service.store.revision(), 2);
+            service.save_snippet(plan.clone(), || true).await.unwrap();
+            let changed = service.store.get_snippet("first").unwrap();
+            assert!(changed.automatic);
+            assert_eq!(changed.content, "changed");
+            assert!(service.save_snippet(plan, || true).await.is_err());
+            assert!(service.plan_snippet(&call).is_err());
+            let before = service.store.entry("first").unwrap();
+            input["content"] = json!("changed");
+            input["enabled"] = json!(false);
+            service.update(3, uuid(1), &input).await.unwrap();
+            let after = service.store.entry("first").unwrap();
+            assert_eq!(before.updated_at, after.updated_at);
+            assert_ne!(
+                changed.receipt.revision,
+                service.store.get_snippet("first").unwrap().receipt.revision
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn snippet_creation_checks_aliases_and_keeps_the_kind_and_defaults() {
+    LocalSet::new()
+        .run_until(async {
+            use garcon_contract::script::ScriptCall;
+            use garcon_contract::script_permissions::SnippetKind;
+            let f = Fixture::unique_ids().await;
+            let service = f.service;
+            let text = ScriptCall::CreateTextSnippet {
+                title: "Notes".into(),
+                text: "Review {{arguments}}".into(),
+                default_arguments: Some("edits".into()),
+                alias: Some("notes".into()),
+            };
+            let script = ScriptCall::CreateScriptSnippet {
+                source: "preamble(name='Test', groups={'default': {'guidance': 'Read'}})".into(),
+                title: None,
+                alias: Some("test".into()),
+            };
+            for (text, args, reason) in [
+                ("Read", "x".repeat(32_001), "Default arguments"),
+                ("界".repeat(12_000).as_str(), "x".repeat(32_000), "browser"),
+            ] {
+                let error = service
+                    .plan_snippet(&ScriptCall::CreateTextSnippet {
+                        title: "Notes".into(),
+                        text: text.into(),
+                        default_arguments: Some(args),
+                        alias: None,
+                    })
+                    .err()
+                    .unwrap();
+                assert!(error.to_string().contains(reason), "{error}");
+            }
+            let first = service.plan_snippet(&text).unwrap();
+            let competing = service.plan_snippet(&text).unwrap();
+            f.clock.set(1_735_862_400_000);
+            let saved = service.save_snippet(first, || true).await.unwrap();
+            let created = &service.store.snapshot().preambles[0];
+            assert_eq!(created.created_at, "2025-01-03T00:00:00.000Z");
+            assert_eq!(created.updated_at, created.created_at);
+            assert_eq!(saved, service.store.get_snippet("notes").unwrap().receipt);
+            assert!(service.plan_snippet(&text).is_err());
+            assert!(service.save_snippet(competing, || true).await.is_err());
+            let change = service.plan_snippet(&script).unwrap();
+            service.save_snippet(change, || true).await.unwrap();
+            let entry = service.store.get_snippet("test").unwrap();
+            assert_eq!(entry.receipt.title, "Test");
+            assert_eq!(entry.kind, SnippetKind::Script);
+            assert!(!entry.automatic);
+            assert!(entry.groups.contains_key("default"));
+            use crate::preambles::store::data::DataChange;
+            use garcon_contract::script::ScriptValue;
+            let key = entry.receipt.id;
+            service
+                .store
+                .preamble_data(
+                    key.clone(),
+                    DataChange::Write {
+                        key: "saved".into(),
+                        expected: None,
+                        value: Some(ScriptValue::Bool(true)),
+                        chat_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let change = service
+                .plan_snippet(&ScriptCall::UpdateSnippet {
+                    reference: key.clone(),
+                    content: entry.content.replace("Read", "Review"),
+                    expected_revision: entry.receipt.revision,
+                })
+                .unwrap();
+            service.save_snippet(change, || true).await.unwrap();
+            assert_eq!(
+                service.store.preamble_values(&key).await.unwrap()["saved"],
+                ScriptValue::Bool(true)
+            );
+            let update = ScriptCall::UpdateSnippet {
+                reference: "notes".into(),
+                content: "New".into(),
+                expected_revision: saved.revision,
+            };
+            let change = service.plan_snippet(&update).unwrap();
+            f.clock.set(1_735_948_800_000);
+            let receipt = service.save_snippet(change, || true).await.unwrap();
+            assert_eq!(
+                service.store.snapshot().preambles[0].updated_at,
+                "2025-01-04T00:00:00.000Z"
+            );
+            assert_eq!(
+                receipt,
+                service.store.get_snippet(&saved.id).unwrap().receipt
+            );
+            let entry = service.store.get_snippet(&saved.id).unwrap();
+            assert_eq!(entry.default_arguments.as_deref(), Some("edits"));
+            assert_eq!(entry.kind, SnippetKind::Text);
+            assert_eq!(entry.receipt.alias.as_deref(), Some("notes"));
+            assert!(!entry.automatic);
+            assert_eq!(service.store.snapshot().preambles[0].id, saved.id);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn snippet_save_reports_uncertainty_after_the_catalog_rename() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::unique_ids().await;
+            let call = garcon_contract::script::ScriptCall::CreateTextSnippet {
+                title: "Notes".into(),
+                text: "Read".into(),
+                default_arguments: None,
+                alias: Some("notes".into()),
+            };
+            let change = f.service.plan_snippet(&call).unwrap();
+            let earlier = f.service.plan_snippet(&call).unwrap();
+            f.writer.uncertain.set(true);
+            let error = f.service.save_snippet(change, || true).await.unwrap_err();
+            assert!(error.snippet_save_unknown(), "{error}");
+            let refused = f.service.save_snippet(earlier, || true).await.unwrap_err();
+            assert!(!refused.snippet_save_unknown(), "{refused}");
+            assert!(refused.to_string().contains("Restart Garcon"), "{refused}");
+            assert!(f.service.store.get_snippet("notes").is_ok());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn script_cannot_replace_a_body_that_only_exists_on_disk() {
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::unique_ids().await;
+            f.service
+                .create(0, &global("Note", "original"))
+                .await
+                .unwrap();
+            let path = f
+                .root
+                .path()
+                .join("preambles")
+                .join(id(1))
+                .join("content.txt");
+            let original = "x".repeat(300_000);
+            tokio::fs::write(&path, &original).await.unwrap();
+            Rc::get_mut(&mut f.service).unwrap().store =
+                PreambleStore::open(f.root.path()).await.unwrap();
+            let entry = f.service.store.get_snippet(&id(1)).unwrap();
+            assert!(entry.error.is_some());
+            let call = garcon_contract::script::ScriptCall::UpdateSnippet {
+                reference: id(1),
+                content: "replacement".into(),
+                expected_revision: entry.receipt.revision,
+            };
+            let error = f.service.plan_snippet(&call).err().unwrap();
+            assert!(
+                error.to_string().contains("Repair it in the editor"),
+                "{error}"
+            );
+            assert_eq!(tokio::fs::read_to_string(path).await.unwrap(), original);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn snippet_preflight_checks_the_catalog_and_never_turns_text_into_all_calls() {
+    use garcon_contract::preambles::{SCRIPT_PREAMBLE_ID, SCRIPT_PREAMBLE_MARKER};
+    use garcon_contract::script::ScriptCall;
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::unique_ids().await;
+            let mut rows = (1..=200)
+                .map(|i| {
+                    let mut row = entry(i, &global("Test", "Before"));
+                    row.definition.enabled = false;
+                    row
+                })
+                .collect::<Vec<_>>();
+            rows[0].id = SCRIPT_PREAMBLE_ID.into();
+            let path = f.root.path().join("preambles.json");
+            tokio::fs::write(
+                &path,
+                json!({"version":1,"revision":1,"preambles":rows}).to_string(),
+            )
+            .await
+            .unwrap();
+            let service = Rc::get_mut(&mut f.service).unwrap();
+            service.store = PreambleStore::open(f.root.path()).await.unwrap();
+            let call = ScriptCall::CreateTextSnippet {
+                title: "New".into(),
+                text: "New".into(),
+                alias: None,
+                default_arguments: None,
+            };
+            let error = service.plan_snippet(&call).err().unwrap();
+            assert!(error.to_string().contains("200"), "{error}");
+            let entry = service.store.get_snippet(SCRIPT_PREAMBLE_ID).unwrap();
+            let change = ScriptCall::UpdateSnippet {
+                reference: SCRIPT_PREAMBLE_ID.into(),
+                expected_revision: entry.receipt.revision,
+                content: SCRIPT_PREAMBLE_MARKER.into(),
+            };
+            assert!(service.plan_snippet(&change).is_err());
+            let other = tempfile::tempdir().unwrap();
+            tokio::fs::write(other.path().join("snippets.json"), "broken")
+                .await
+                .unwrap();
+            service.store = PreambleStore::open(other.path()).await.unwrap();
+            let reason = service.store.snapshot().read_only_reason.unwrap();
+            assert_eq!(
+                service.plan_snippet(&call).err().unwrap().to_string(),
+                reason
+            );
         })
         .await;
 }

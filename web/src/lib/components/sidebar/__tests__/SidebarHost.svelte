@@ -70,6 +70,7 @@
 		onNewChat?: () => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
 		onShowWorkflows?: () => void;
+		onShowUsage?: () => void;
 		workflowControls?: SidebarWorkflowControls;
 		projection?: SidebarChatListProjection;
 		onMarkChatsRead?: (chatIds: readonly string[]) => Promise<void> | void;
@@ -109,6 +110,7 @@
 		onNewChat = () => {},
 		onNewProjectChat = () => {},
 		onShowWorkflows = () => {},
+		onShowUsage = () => {},
 		workflowControls,
 		projection: projectionOverride,
 		onMarkChatsRead = () => Promise.resolve(),
@@ -382,7 +384,7 @@
 	onShowScheduledPrompts={() => {}}
 	onShowPreambles={() => {}}
 	{onShowWorkflows}
-	onShowUsage={() => {}}
+	{onShowUsage}
 	onShowSettings={() => {}}
 	newWindowEdges={workspaceSplitAdmissions()}
 />

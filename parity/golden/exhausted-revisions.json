@@ -55,7 +55,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble revision limit reached",
+            "error": "Snippet revision limit reached",
             "errorCode": "PREAMBLE_REVISION_EXHAUSTED",
             "retryable": false,
             "success": false
@@ -81,7 +81,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble revision limit reached",
+            "error": "Snippet revision limit reached",
             "errorCode": "PREAMBLE_REVISION_EXHAUSTED",
             "retryable": false,
             "success": false
@@ -107,7 +107,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble revision limit reached",
+            "error": "Snippet revision limit reached",
             "errorCode": "PREAMBLE_REVISION_EXHAUSTED",
             "retryable": false,
             "success": false
@@ -133,7 +133,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble revision limit reached",
+            "error": "Snippet revision limit reached",
             "errorCode": "PREAMBLE_REVISION_EXHAUSTED",
             "retryable": false,
             "success": false
@@ -159,7 +159,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preambles changed in another client; refresh and try again",
+            "error": "Snippets changed in another client; refresh and try again",
             "errorCode": "PREAMBLE_REVISION_CONFLICT",
             "retryable": true,
             "success": false

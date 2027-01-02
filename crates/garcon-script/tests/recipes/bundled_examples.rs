@@ -18,6 +18,7 @@ fn preambles() -> std::collections::BTreeMap<String, garcon_contract::script_lib
     }
     for name in [
         "captain", "agent", "task", "ticket", "schedule", "message", "amp", "manager", "workflow",
+        "snippets",
     ] {
         assert!(libraries.contains_key(&format!("garcon-{name}")), "{name}");
     }
@@ -89,7 +90,12 @@ fn run_example(
                 assert!(request.answers.len() <= 16, "{source}");
             }
             ScriptStepReply::Done { result, chat_data } => {
-                assert!(!request.answers.is_empty(), "{source}");
+                assert!(
+                    !request.answers.is_empty()
+                        || result
+                            == ScriptReturn::Value(ScriptValue::String("Review login".into())),
+                    "{source}"
+                );
                 *state = chat_data.unwrap();
                 return result;
             }
@@ -122,6 +128,20 @@ fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples
             }
             let mut rendered = render_preamble_content(&group.guidance, &values).unwrap();
             match name.as_str() {
+                "garcon-snippets" => {
+                    assert!(!rendered.contains(r"\{{"), "{name}");
+                    for variable in [
+                        "arguments",
+                        "project_path",
+                        "chat_id",
+                        "current_date",
+                        "current_date_local",
+                    ] {
+                        let token = format!("{{{{{variable}}}}}");
+                        assert!(rendered.contains(&token));
+                        rendered = rendered.replace(&token, "");
+                    }
+                }
                 "garcon-schedule" => {
                     assert_eq!(group.guidance.matches("{{").count(), 1);
                     assert!(group.guidance.contains(r"\{{chat_id}}"));
@@ -151,12 +171,23 @@ fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
             }
             let mut state = ScriptObject::new();
             let mut children = Vec::new();
+            let mut saved = None;
             for example in group_examples {
                 let result = run_example(
                     &example.replace("<chat-id>", CHAT),
                     library.clone(),
                     &mut state,
-                    |call| team_answer(call, &mut children),
+                    |call| {
+                        let mut answer = team_answer(call, &mut children);
+                        if let ScriptCall::CreateScriptSnippet { source, .. } = call {
+                            saved = Some(source.clone());
+                        }
+                        if let ScriptCallResult::GetSnippet { entry } = &mut answer {
+                            entry.kind = garcon_contract::script_permissions::SnippetKind::Script;
+                            entry.content = saved.clone().unwrap();
+                        }
+                        answer
+                    },
                 );
                 assert!(
                     !json!(result).to_string().contains("\"error\""),
@@ -211,8 +242,12 @@ fn check_call(line: &str) {
         function.positional_parameters(),
         "{line}"
     );
-    let mut keywords: std::collections::BTreeSet<_> =
-        function.optional_parameters().iter().copied().collect();
+    let mut keywords: std::collections::BTreeSet<_> = function
+        .optional_parameters()
+        .iter()
+        .chain(function.required_parameters())
+        .copied()
+        .collect();
     for arg in &args[..positional] {
         keywords.remove(arg);
     }

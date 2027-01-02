@@ -130,6 +130,11 @@ impl StoreError {
             .is_some()
     }
 
+    pub fn snippet_save_unknown(&self) -> bool {
+        matches!(self, Self::Join(_))
+            || matches!(self, Self::Preamble(error) if error.code == garcon_contract::preambles::PreambleErrorCode::CATALOG_SAVE_UNKNOWN)
+    }
+
     pub fn preamble_committed_unknown(&self) -> bool {
         self.find::<PreambleCatalogCommittedUnknownError>()
             .is_some()

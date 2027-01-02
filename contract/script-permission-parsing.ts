@@ -21,6 +21,7 @@ import {
 	type ScriptActivity,
 	type ScriptActivityPhase,
 	type ScriptApprovalPresentation,
+	type SnippetApproval,
 	type WorkflowApproval,
 	type ScriptPermissionKey,
 	type ScriptPermissionValue,
@@ -216,8 +217,22 @@ function isWorkflowApproval(value: unknown): value is WorkflowApproval {
 		(step.mode === null || isPermissionMode(step.mode)));
 }
 
+function isSnippetApproval(value: unknown, encoder: TextEncoder): value is SnippetApproval {
+	const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+	const source = (v: unknown) => typeof v === 'string' && encoder.encode(v).length <= 64 * 1024;
+	return isRecord(value) && hasOnly(value, ['kind', 'title', 'alias', 'source', 'previousSource',
+		'defaultArguments', 'automatic', 'filtered', 'chats', 'schedules', 'removedGroups']) &&
+		(value.kind === 'text' || value.kind === 'script') && nonemptyString(value.title) &&
+		(value.alias === null || nonemptyString(value.alias)) && source(value.source) &&
+		(value.previousSource === null || source(value.previousSource)) &&
+		(value.defaultArguments == null || (value.previousSource === null && source(value.defaultArguments))) &&
+		(value.automatic === 'off' || value.automatic === 'all-projects' || value.automatic === 'selected-projects') &&
+		typeof value.filtered === 'boolean' && count(value.chats) && count(value.schedules) &&
+		Array.isArray(value.removedGroups) && value.removedGroups.every(nonemptyString);
+}
+
 function parseOperation(value: unknown, allowEscapes = false): ScriptApprovalPresentation | null {
-	if (!isRecord(value) || !hasOnly(value, ['summary', 'details', 'workflow'])) return null;
+	if (!isRecord(value) || !hasOnly(value, ['summary', 'details', 'workflow', 'snippet'])) return null;
 	const limit = allowEscapes ? maxOperationBytes * 6 : maxOperationBytes;
 	const { summary, details } = value;
 	if (!nonemptyString(summary) || summary.length > limit || !Array.isArray(details) ||
@@ -228,6 +243,10 @@ function parseOperation(value: unknown, allowEscapes = false): ScriptApprovalPre
 		if (typeof line !== 'string' || line.length > limit) return null;
 		bytes += encoder.encode(line).length;
 		if (bytes > limit) return null;
+	}
+	if (Object.hasOwn(value, 'snippet')) {
+		if (Object.hasOwn(value, 'workflow') || !isSnippetApproval(value.snippet, encoder)) return null;
+		return { summary, details: [...details], snippet: value.snippet };
 	}
 	if (Object.hasOwn(value, 'workflow')) {
 		if (!isWorkflowApproval(value.workflow) ||
@@ -252,7 +271,7 @@ function parseApproval(value: unknown): PendingScriptApproval | null {
 	const time = Date.parse(requestedAt);
 	if (!Number.isFinite(time) || new Date(time).toISOString() !== requestedAt) return null;
 	const operation = parseOperation(value.operation, !allowsSession);
-	if (!operation || (operation.workflow && allowsSession)) return null;
+	if (!operation || ((operation.workflow || operation.snippet) && allowsSession)) return null;
 	if (Object.hasOwn(value, 'toolId')) {
 		if (!isScriptToolId(value.toolId)) return null;
 		return { approvalId, allowsSession, automaticTurn, requestedAt, operation, toolId: value.toolId };
@@ -286,7 +305,7 @@ function parseGrants(value: unknown): ScriptSessionGrant[] | null {
 		const { grantId } = candidate;
 		if (!nonemptyString(grantId) || ids.has(grantId)) return null;
 		const operation = parseOperation(candidate.operation);
-		if (!operation || operation.workflow) return null;
+		if (!operation || operation.workflow || operation.snippet) return null;
 		ids.add(grantId);
 		grants.push({ grantId, operation });
 	}

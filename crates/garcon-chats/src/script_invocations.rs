@@ -1135,7 +1135,7 @@ impl ScriptInvocations {
                             ScriptErrorPhase::Limit,
                             "PREAMBLE_DATA_LIMIT",
                             &format!(
-                                "Data for preamble {:?} exceeds the remaining share of 128 KiB.",
+                                "Data for snippet {:?} exceeds the remaining share of 128 KiB.",
                                 snapshot.access.title
                             ),
                         ))
@@ -1168,7 +1168,7 @@ impl ScriptInvocations {
             libraries: origin.libraries.as_deref().ok_or_else(|| diagnostic(
                 ScriptErrorPhase::Compile,
                 "PREAMBLE_UNAVAILABLE",
-                "A selected script preamble is unavailable or conflicts with another selection. Review this chat's preambles.",
+                "A selected script snippet is unavailable or conflicts with another selection. Review this chat's snippets.",
             ))?.to_vec(),
             version: SCRIPT_VERSION,
             source: source.to_owned(),
@@ -1552,7 +1552,7 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
         name,
         Some("get_preamble_data" | "set_preamble_data" | "delete_preamble_data")
     ) {
-        return "Preamble data functions work only inside a script preamble.".into();
+        return "Stored data functions work only inside a script snippet.".into();
     }
     const UNAVAILABLE: &str = "Use the functions and methods in your instructions instead.";
     const TYPES: &str =
@@ -1810,7 +1810,7 @@ fn step_failure(
             error
         }
         (ScriptErrorCode::InvalidArgument, Some(ScriptFailureDetail::MissingPreambleKey { key })) => diagnostic(
-            Phase::Runtime, "PREAMBLE_DATA_MISSING", &format!("Preamble key {key:?} is missing. Supply a default."),
+            Phase::Runtime, "PREAMBLE_DATA_MISSING", &format!("Snippet key {key:?} is missing. Supply a default."),
         ),
         (ScriptErrorCode::InvalidArgument, _) => invalid(
             "A call has an invalid argument. Check the names, order and types of the arguments in your instructions.".into(),
@@ -1924,7 +1924,7 @@ fn step_failure(
         ),
     };
     if let (Some(id), Some(number)) = (library_id, line) {
-        error.message = format!("{} Preamble {id}.py:{number}.", error.message);
+        error.message = format!("{} Snippet {id}.py:{number}.", error.message);
     }
     error.line = line;
     error

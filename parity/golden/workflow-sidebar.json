@@ -850,6 +850,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -1030,7 +1048,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0
                 ]
               ],
@@ -1317,7 +1335,7 @@
                   "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
                   2,
                   "garcon-workflows/5 monty-1.7.0",
-                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid11}}\",\"evaluatorVersion\":\"garcon-workflows/5 monty-1.7.0\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:316b8b51ea73ce6abd0538fb31f540e16e92b03494efbe9efe4c570f1e825d11\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
+                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid12}}\",\"evaluatorVersion\":\"garcon-workflows/5 monty-1.7.0\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:316b8b51ea73ce6abd0538fb31f540e16e92b03494efbe9efe4c570f1e825d11\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
                   1,
                   56,
                   0,
@@ -1580,7 +1598,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   3,
                   "{{launch-saved.body.run.runId}}"
                 ]
@@ -2177,6 +2195,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -2357,7 +2393,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid11}}",
+                  "{{uuid12}}",
                   0
                 ]
               ],
@@ -2644,7 +2680,7 @@
                   "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
                   2,
                   "garcon-workflows/5 monty-1.7.0",
-                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid11}}\",\"evaluatorVersion\":\"garcon-workflows/5 monty-1.7.0\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:316b8b51ea73ce6abd0538fb31f540e16e92b03494efbe9efe4c570f1e825d11\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
+                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid12}}\",\"evaluatorVersion\":\"garcon-workflows/5 monty-1.7.0\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:316b8b51ea73ce6abd0538fb31f540e16e92b03494efbe9efe4c570f1e825d11\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
                   1,
                   56,
                   0,
@@ -2907,7 +2943,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   3,
                   "{{launch-saved.body.run.runId}}"
                 ]

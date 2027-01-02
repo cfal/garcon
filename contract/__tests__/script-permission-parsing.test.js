@@ -21,7 +21,7 @@ test('presets are complete, Privileged asks before answering requests and Standa
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(16);
+	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(17);
 	expect(Object.keys(scriptPreset('privileged'))).toEqual([...SCRIPT_PERMISSION_KEYS]);
 	expect(Object.values(scriptPreset('off')).every((choice) => choice === 'deny')).toBe(true);
 	expect(scriptPreset('privileged').answer_requests).toBe('ask');
@@ -111,6 +111,23 @@ test('preserves exact controller identity, rule constraints, and resolved operat
 		effective: policy(false, () => denied),
 	};
 	expect(parseChatScriptPolicySnapshot(off)).toEqual(off);
+});
+
+test('snippet changes require a complete single-use approval', () => {
+	const snippet = {
+		kind: 'script', title: 'Review', alias: null, source: 'after', previousSource: 'before',
+		automatic: 'all-projects', filtered: false, chats: 2, schedules: 1, removedGroups: ['member'],
+	};
+	const approval = { ...snapshot.approval, operation: { ...operation, snippet } };
+	const read = (change) => parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, ...change } });
+	expect(read({})?.approval).toEqual(approval);
+	expect(read({ allowsSession: true })).toBeNull();
+	const create = { ...snippet, kind: 'text', previousSource: null, defaultArguments: 'é'.repeat(32768) };
+	expect(read({ operation: { ...operation, snippet: create } })).not.toBeNull();
+	expect(read({ operation: { ...operation, snippet: { ...create, defaultArguments: '界'.repeat(32000) } } })).toBeNull();
+	for (const invalid of [{ defaultArguments: 'unchanged' }, { chats: -1 }, { previousSource: 1 }, { source: 'é'.repeat(32769) }, { removedGroups: [1] }]) {
+		expect(read({ operation: { ...operation, snippet: { ...snippet, ...invalid } } })).toBeNull();
+	}
 });
 
 test('workflow plans survive a policy snapshot only as complete single-use approvals', () => {

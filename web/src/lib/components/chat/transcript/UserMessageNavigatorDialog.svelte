@@ -69,7 +69,7 @@
 <Dialog.Root open={controller.open} onOpenChange={handleOpenChange}>
 	<Dialog.Content
 		layout="phone-sheet"
-		class="flex flex-col gap-0 overflow-hidden max-sm:border-0 p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),44rem)] sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-2xl sm:rounded-lg"
+		class="flex flex-col gap-0 overflow-hidden p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),44rem)] sm:max-w-2xl sm:rounded-lg"
 		showCloseButton={true}
 	>
 		<Dialog.Header class="shrink-0 border-b border-border px-5 py-4 sm:px-6">

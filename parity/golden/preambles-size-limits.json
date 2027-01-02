@@ -7,7 +7,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -32,8 +32,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 123753,
-          "sha256": "cf60330e80cb5b315e115791778792eaaa17314e65c81e6f18b4be5d74cac8e5"
+          "length": 129080,
+          "sha256": "3bbc068118e2840a4babc715d8ea875fecd414aeb61e5535a4c70ad4da28ce24"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -55,7 +55,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -81,7 +81,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -107,7 +107,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -133,7 +133,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -159,7 +159,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Preamble is invalid",
+            "error": "Snippet is invalid",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -184,8 +184,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 125872,
-          "sha256": "2df20935284637f31841f686eed0a06c3fa5918550cc93b5de6e3ebf967eb265"
+          "length": 131199,
+          "sha256": "4be3069b26c618ab32da8941b102eaf54f5c3b72538b76803f371db6a0f429d0"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -206,8 +206,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 126429,
-          "sha256": "4a3392112816840434c64c1e4093fa94fd6b863cbbd14b91b930a2333d6a795b"
+          "length": 131756,
+          "sha256": "d25145ade7682bb789f3832406f36cd3576763ac58d382f9a790ec9dfef7b87e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -228,8 +228,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 126822,
-          "sha256": "3573b600ccfd2533981d7fb44dba2dc8404582fa40de23d599cd9955799ef4e8"
+          "length": 132149,
+          "sha256": "a123b35b2e27203d470b9fde1deb6d81bc990c81660016e0c053338a4365fd3e"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -250,8 +250,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 127098,
-          "sha256": "5ac8d8b5b9fed1a5abb8d4ba209e65275127a50897b8e86136501bee57405024"
+          "length": 132425,
+          "sha256": "da9f4fca50f7b0c87e445369d4d9a4bf093f0e52c9d02126f65c4a79c80451cd"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -272,8 +272,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 110483,
-          "sha256": "cd8f7654315fba12e5ce27ba51c8a43cf40eb98c8c1933841f87893d61c8ba8f"
+          "length": 115818,
+          "sha256": "55a52db9e1b6f270f09ed1623e72bcc05b268d3b46500b2332c3da188276060f"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -295,7 +295,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Combined matching preambles contain a reserved separator at the global scope",
+            "error": "Combined matching snippets contain a reserved separator at the global scope",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -320,8 +320,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 110700,
-          "sha256": "c7e550f93cb3f8c8d5af55ea0ea3a041d680cc0c88873e7d59d719cd6666049a"
+          "length": 116035,
+          "sha256": "eed3bf2e21c6ff5e1775004c7088d58d52700b9a608581b022d00811339a2c0c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -343,7 +343,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Combined matching preambles contain a reserved separator at {{projectDir}}",
+            "error": "Combined matching snippets contain a reserved separator at {{projectDir}}",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -368,8 +368,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 110701,
-          "sha256": "07b914c105e624a9979d20b6b700d98d4ddcf04b75a5e84f77bce69a1465057f"
+          "length": 116036,
+          "sha256": "3a569df015522c758a7e4f7d9ba49cceaa7db6baed178d9b94477a26732bce06"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -390,8 +390,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 142906,
-          "sha256": "9b8c68a3f862c4ebc72b5d7c2046dd7a24101ea4a224f111ff96bd5928e36af7"
+          "length": 148241,
+          "sha256": "7ea9ac55742f752a083303d7e201df6f08a312d0257dd31c144c4d19486a2952"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -413,7 +413,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Combined matching preambles exceed the maximum length at the global scope",
+            "error": "Combined matching snippets exceed the maximum length at the global scope",
             "errorCode": "PREAMBLE_COMBINED_LIMIT_EXCEEDED",
             "retryable": false,
             "success": false
@@ -439,7 +439,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Combined matching preambles exceed the maximum length at the global scope",
+            "error": "Combined matching snippets exceed the maximum length at the global scope",
             "errorCode": "PREAMBLE_COMBINED_LIMIT_EXCEEDED",
             "retryable": false,
             "success": false
@@ -464,8 +464,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 170255,
-          "sha256": "e6177a41a960d29fc6e1703b0cf03b4c248308ad6335df85e8815ba3d5c5f8db"
+          "length": 175601,
+          "sha256": "ba95cb33948fe83b5a4803d3a3998e67add40108a8e19ade0614a5d2e2fec27d"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2838,6 +2838,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid16}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -3347,7 +3365,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid16}}",
+                  "{{uuid17}}",
                   0
                 ]
               ],
@@ -3532,7 +3550,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid18}}",
                   0,
                   0
                 ]

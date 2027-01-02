@@ -419,8 +419,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122863,
-          "sha256": "fb1a1d4a6fdfb3399a946c7782f4b1cf3ae53e4e8a47dd7701b9345afe3df724"
+          "length": 128190,
+          "sha256": "86ce91cc465077f3f799f8991ebaa3a3dd8235b1acd709de51e9bbb1403fa1b0"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -441,8 +441,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122835,
-          "sha256": "ed2bab7e21909eb342ae0bb44279a067ea96c1d9021cb3a00f0c366105d12171"
+          "length": 128162,
+          "sha256": "93f6976d3bb48291df845074a2c1bd6ce847eb11c15f10493c0bf102d3f59fcc"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2468,7 +2468,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "123379",
+          "content-length": "128806",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2505,8 +2505,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122835,
-          "sha256": "ed2bab7e21909eb342ae0bb44279a067ea96c1d9021cb3a00f0c366105d12171"
+          "length": 128162,
+          "sha256": "93f6976d3bb48291df845074a2c1bd6ce847eb11c15f10493c0bf102d3f59fcc"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2567,8 +2567,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 122835,
-          "sha256": "ed2bab7e21909eb342ae0bb44279a067ea96c1d9021cb3a00f0c366105d12171"
+          "length": 128162,
+          "sha256": "93f6976d3bb48291df845074a2c1bd6ce847eb11c15f10493c0bf102d3f59fcc"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -4511,7 +4511,7 @@
           "workspace/agent-data/shell": "0700",
           "workspace/agent-data/shell/sessions-v1": "0700",
           "workspace/preambles": "0700",
-          "workspace/preambles/{{uuid11}}": "0700",
+          "workspace/preambles/{{uuid12}}": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700"
         },
@@ -4776,6 +4776,24 @@
                     "type": "global"
                   },
                   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "snippetShortName": "snippets",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "garcon-snippets",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid11}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "tagFilter": {
                     "mode": "any",
                     "tags": []
@@ -4788,7 +4806,7 @@
                   "createdAt": "{{timestamp}}",
                   "defaultArguments": "",
                   "enabled": false,
-                  "id": "{{uuid11}}",
+                  "id": "{{uuid12}}",
                   "kind": "text",
                   "scope": {
                     "type": "global"
@@ -4808,7 +4826,7 @@
               "version": 5
             }
           },
-          "workspace/preambles/{{uuid11}}/content.txt": {
+          "workspace/preambles/{{uuid12}}/content.txt": {
             "kind": "text",
             "mode": "0600",
             "value": "Snippet ü 雪 😀 {{1}}"
@@ -5132,7 +5150,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid12}}",
+                  "{{uuid13}}",
                   0,
                   0
                 ]

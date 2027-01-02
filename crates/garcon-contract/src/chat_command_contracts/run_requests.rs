@@ -368,7 +368,7 @@ mod tests {
         for (fields, refusal) in [
             (
                 json!({"addPreambleIds":["invalid"]}),
-                "addPreambleIds contains an invalid preamble ID",
+                "addPreambleIds contains an invalid snippet ID",
             ),
             (json!({"apiProviderId":"provider"}), ROUTING_WITHOUT_MODEL),
             (

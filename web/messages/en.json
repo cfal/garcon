@@ -459,6 +459,51 @@
 	"script_grants_revoke_named": "Revoke {operation}",
 	"script_grants_error": "Could not revoke this session approval.",
 	"script_approval_automatic_turn": "Garcon treats this turn as automatic.",
+	"script_approval_snippet_create_text": "Create text snippet “{title}”{alias}?",
+	"script_approval_snippet_create_script": "Create script snippet “{title}”{alias}?",
+	"script_approval_snippet_update_text": "Update text snippet “{title}”{alias}?",
+	"script_approval_snippet_update_script": "Update script snippet “{title}”{alias}?",
+	"script_approval_snippet_manual": "Automatic is off. No chat uses it until someone selects it.",
+	"script_approval_snippet_chats": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} chat",
+				"countPlural=other": "{count} chats"
+			}
+		}
+	],
+	"script_approval_snippet_schedules": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} schedule",
+				"countPlural=other": "{count} schedules"
+			}
+		}
+	],
+	"script_approval_snippet_usage": "Used by {usage}.",
+	"script_approval_snippet_next": "Chats run the new code from their next script on, with their own permissions.",
+	"script_approval_snippet_delivery": "Chats get the new text when Garcon next sends this snippet.",
+	"script_approval_snippet_all": "Automatic for new chats in all projects.",
+	"script_approval_snippet_selected": "Automatic for new chats in selected projects.",
+	"script_approval_snippet_all_filtered": "Automatic for new chats in all projects, limited to certain agents or tags.",
+	"script_approval_snippet_selected_filtered": "Automatic for new chats in selected projects, limited to certain agents or tags.",
+	"script_approval_snippet_removed": "Removes group “{name}”.",
+	"script_approval_snippet_replaced": "The old version is not kept.",
+	"script_approval_snippet_changes": "Proposed changes",
 	"script_approval_title": "Script approval required",
 	"script_approval_allow_session": "Allow for this session",
 	"script_approval_changed": "This script approval could not be confirmed.",
@@ -2111,6 +2156,7 @@
 	"preamble_selection_status_missing": "Deleted or unavailable",
 	"preamble_selection_summary_unavailable": "Automatic snippets unavailable",
 	"preamble_selection_unavailable_count": "{count} selected but unavailable",
+	"preambles_all_filter": "All",
 	"preambles_last_modified": "Last modified",
 	"preambles_updated_label": "Automatic snippets updated",
 	"preambles_yours": "Yours",
@@ -3771,10 +3817,11 @@
 	"script_permissions_group_child_chats": "Child chats",
 	"script_permissions_group_any_chat": "Any chat",
 	"script_permissions_group_this_chat": "This chat",
-	"script_permissions_value_hint": "Ask requires someone to answer. Deny blocks the operation. Allow skips approval for snippet changes only when the agent runs tools in Bypass Permissions.",
+	"script_permissions_value_hint": "Ask requires someone to answer. Deny blocks the operation. Allow saves snippets without approval. For changes to stored script data, Allow skips approval only when the agent runs tools in Bypass Permissions.",
 	"script_permissions_always_allowed_hint": "Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.",
 	"script_permissions_ceiling_off_notice": "Script is Off for this executor or launch limit, so these choices have no effect until it is turned on.",
 	"script_permissions_rule_run_child_chats": "Start, resume and stop child chats",
+	"script_permissions_rule_snippets": "Snippets",
 	"script_permissions_rule_preamble_data": "Change stored script data across chats",
 	"script_permissions_rule_archive_child_chat": "Archive child chats",
 	"script_permissions_rule_delete_child_chat": "Delete child chats",
@@ -4227,7 +4274,6 @@
 	"prompts_expanded_too_long": "Expanded text is too long.",
 	"prompts_automatic_place": "New chats · {place}",
 	"prompts_edit_marked": "Edit “{title}”",
-	"prompts_in_this_chat_badge": "Automatic",
 	"prompts_arguments_too_long": "Arguments cannot exceed 32,000 characters.",
 	"prompts_search": "Search",
 	"prompts_this_chat_count": "Automatic · {count}",

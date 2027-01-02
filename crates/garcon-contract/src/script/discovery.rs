@@ -300,7 +300,7 @@ impl ScriptListPreamblesResult {
         self.items.len() <= 100
             && self.items.iter().all(|item| {
                 !item.id.is_empty()
-                    && matches!(item.kind.as_str(), "prompt" | "script")
+                    && matches!(item.kind.as_str(), "text" | "script")
                     && item
                         .alias
                         .as_deref()
@@ -556,6 +556,46 @@ impl ScriptListModelsResult {
             })
             && script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES)
     }
+}
+
+pub type SnippetGroups = std::collections::BTreeMap<String, Vec<String>>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnippetReceipt {
+    pub id: String,
+    pub title: String,
+    pub alias: Option<String>,
+    pub revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnippetEntry {
+    #[serde(flatten)]
+    pub receipt: SnippetReceipt,
+    pub kind: crate::script_permissions::SnippetKind,
+    pub content: String,
+    pub default_arguments: Option<String>,
+    pub groups: SnippetGroups,
+    pub automatic: bool,
+    pub built_in: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ScriptCheck {
+    Valid {
+        ok: bool,
+        bytes: usize,
+        name: String,
+        groups: SnippetGroups,
+    },
+    Invalid {
+        ok: bool,
+        error: String,
+        line: Option<usize>,
+    },
 }
 
 #[cfg(test)]
