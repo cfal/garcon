@@ -36,19 +36,20 @@ export function buildPlan(files: readonly PlannedFile[], forced?: string): CiPla
   };
 }
 
-function git(root: string, args: readonly string[], accepted: readonly (number | null)[] = [0]): string {
+function git(root: string, ...args: string[]): string {
   const { status, stdout, stderr } = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
-  if (!accepted.includes(status)) throw new Error(`git ${args.join(' ')} failed (${status}): ${stderr}`);
+  const failed = args[0] === 'grep' ? stderr || (status !== 0 && status !== 1) : status !== 0;
+  if (failed) throw new Error(`git ${args.join(' ')} failed (${status}): ${stderr}`);
   return stdout;
 }
 
 export function changedFiles(root: string, base: string, head?: string): PlannedFile[] {
-  const paths = (args: readonly string[], accepted?: readonly number[]) => git(root, args, accepted).split('\0').filter(Boolean);
+  const paths = (...args: string[]) => git(root, ...args).split('\0').filter(Boolean);
   const diff = ['diff', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', base];
-  const changed = head ? paths([...diff, head, '--'])
-    : [...paths([...diff, '--']), ...paths(['ls-files', '--others', '--exclude-standard', '-z'])];
+  const changed = head ? paths(...diff, head, '--')
+    : [...paths(...diff, '--'), ...paths('ls-files', '--others', '--exclude-standard', '-z')];
   const marked = (source: readonly string[], revision: readonly string[]) =>
-    paths(['grep', ...source, '--no-color', '-lzE', MACOS_MARKER, ...revision, '--', 'crates/*.rs'], [0, 1])
+    paths('grep', ...source, '--no-color', '-lzE', MACOS_MARKER, ...revision, '--', 'crates/*.rs')
       .map(path => path.slice(path.indexOf(':') + 1));
   const macos = new Set([...marked([], [base]), ...head ? marked([], [head]) : marked(['--untracked'], [])]);
   return [...new Set(changed)].sort().map(path => {
@@ -105,7 +106,8 @@ export function fastCommands(root: string, changed: readonly string[]): { comman
   if (touches(/^(?:contract|integration-tests)\//)) commands.push('bun run --cwd integration-tests typecheck');
   if (touches(/^docs\/website\//)) commands.push('bun run --cwd docs/website check');
   if (touches(/^(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml)$/)) commands.push('cargo fmt --all --check', 'cargo check --locked --workspace');
-  const crates = [...new Set(existing.flatMap(path => /^crates\/([\w-]+)\//.exec(path)?.[1] ?? []))];
+  const crates = [...new Set(changed.flatMap(path => /^crates\/([\w-]+)\//.exec(path)?.[1] ?? []))]
+    .filter(name => existsSync(join(root, 'crates', name, 'Cargo.toml')));
   if (crates.length) commands.push('cargo build --locked -p garcon-monty-worker --example garcon-eval-test-host');
   for (const name of limit(crates, 2)) {
     commands.push(`cargo fmt --check -p ${name}`, `cargo clippy --locked --all-targets -p ${name} -- -D warnings`, `cargo test --locked -p ${name}`);
@@ -131,21 +133,22 @@ async function runFast(root: string, { files }: CiPlan): Promise<void> {
 }
 
 function githubPlan(root: string): CiPlan {
-  const { GITHUB_EVENT_NAME, CI_PLAN_FULL } = process.env;
+  const { GITHUB_EVENT_NAME, GITHUB_SHA, CI_PLAN_FULL } = process.env;
   if (GITHUB_EVENT_NAME !== 'pull_request') return buildPlan([], `${GITHUB_EVENT_NAME} event`);
-  git(root, ['rev-parse', '--verify', 'HEAD^2']);
+  git(root, 'rev-parse', '--verify', 'HEAD^2');
+  if (git(root, 'rev-parse', 'HEAD').trim() !== GITHUB_SHA) throw new Error(`The checkout is not the tested commit ${GITHUB_SHA}`);
   return buildPlan(changedFiles(root, 'HEAD^1', 'HEAD'), CI_PLAN_FULL === 'true' ? 'full-ci label' : undefined);
 }
 
 if (import.meta.main) {
   const mode = process.argv[2];
-  const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
+  const root = git(process.cwd(), 'rev-parse', '--show-toplevel').trim();
   if (mode === '--github') {
     const plan = githubPlan(root);
     appendFileSync(process.env.GITHUB_STEP_SUMMARY!, summary(plan));
     appendFileSync(process.env.GITHUB_OUTPUT!, githubOutput(plan));
   } else {
-    const plan = buildPlan(changedFiles(root, git(root, ['merge-base', 'origin/main', 'HEAD']).trim()));
+    const plan = buildPlan(changedFiles(root, git(root, 'merge-base', 'origin/main', 'HEAD').trim()));
     console.log(summary(plan));
     if (mode === '--fast') await runFast(root, plan);
     else for (const { path, classes } of plan.files) console.log(`${path}: ${classes.join(', ')}`);

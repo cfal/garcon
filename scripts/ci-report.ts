@@ -9,6 +9,7 @@ export interface Job {
 }
 
 const time = Date.parse;
+const revisionOf = (run: Run) => `${run.pull_requests[0]?.number} ${run.head_sha}`;
 const ran = (job: Job) => Boolean(job.runner_id && job.completed_at);
 const waited = (job: Job) => Math.max(0, time(job.started_at) - time(job.created_at));
 const took = (job: Job) => Math.max(0, time(job.completed_at!) - time(job.started_at));
@@ -20,7 +21,7 @@ const spread = (values: number[]) => {
 
 export function renderReport(runs: Run[], jobsByRun: Map<number, Job[]>, required: string[]): string {
   const jobsOf = (run: Run) => jobsByRun.get(run.id)!.filter(job => job.run_attempt === 1 || !job.completed_at || time(job.completed_at) >= time(job.created_at));
-  const revisions = [...Map.groupBy(runs, run => `${run.pull_requests[0]?.number} ${run.head_sha}`).values()];
+  const revisions = [...Map.groupBy(runs, revisionOf).values()];
   const last: string[] = [], first: number[] = [], all: number[] = [];
   for (const group of revisions) {
     const start = Math.min(...group.map(run => time(run.created_at)));
@@ -67,12 +68,14 @@ if (import.meta.main) {
   const { values } = parseArgs({ options: { count: { type: 'string', default: '50' } } });
   const required = (await gh<{ context: string }>('rules/branches/main', '.[] | select(.type == "required_status_checks").parameters.required_status_checks[] | {context}')).map(check => check.context);
   const runs: Run[] = [];
-  const revisions = () => new Set(runs.map(run => run.head_sha));
+  const revisions = () => new Set(runs.map(revisionOf));
   for (let page = 1; page <= 25 && revisions().size <= Number(values.count); page++) {
-    runs.push(...await gh<Run>(`actions/runs?event=pull_request&per_page=100&page=${page}`, '.workflow_runs[] | {id, head_sha, created_at, pull_requests}'));
+    const batch = await gh<Run>(`actions/runs?event=pull_request&per_page=100&page=${page}`, '.workflow_runs[] | {id, head_sha, created_at, pull_requests}');
+    if (!batch.length) break;
+    runs.push(...batch);
   }
   const wanted = new Set([...revisions()].slice(0, Number(values.count)));
-  const selected = runs.filter(run => wanted.has(run.head_sha));
+  const selected = runs.filter(run => wanted.has(revisionOf(run)));
   const jobs = new Map<number, Job[]>();
   const queue = [...selected];
   await Promise.all(Array.from({ length: 8 }, async () => {

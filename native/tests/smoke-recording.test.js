@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const tool = `#!/bin/sh
 case "$*" in
-  *pkill*) touch stopped; exit ;;
+  *pkill*) [ "$MODE" = stuck ] && exit 1; touch stopped; exit ;;
   pull*) cp device.mp4 "$3"; exit ;;
   *screenrecord*) file=device.mp4 ;;
   *) for file; do :; done ;;
@@ -30,7 +30,7 @@ function record(platform, mode) {
   try {
     for (const name of mode === 'missing' ? [] : ['ffmpeg', 'adb', 'xcrun']) writeFileSync(join(cwd, name), tool, { mode: 0o755 });
     const { exitCode, stderr } = Bun.spawnSync([process.execPath, '-e', smoke], {
-      cwd, stderr: 'pipe', timeout: 10_000,
+      cwd, stderr: 'pipe', timeout: 5_000,
       env: {
         PATH: mode === 'missing' ? cwd : `${cwd}:${process.env.PATH}`, PLATFORM: platform, MODE: mode, DISPLAY: ':1',
         GARCON_NATIVE_RECORD_DIR: join(cwd, 'clips'), GITHUB_RUN_ATTEMPT: '2',
@@ -55,9 +55,11 @@ test.skipIf(process.platform === 'win32').each([
   }
 });
 
-test.skipIf(process.platform === 'win32').each(['early', 'missing', 'unfinished'])('a recording that is %s neither fails the smoke test nor leaves a file', mode => {
-  const { exitCode, stderr, clips } = record('linux', mode);
+test.skipIf(process.platform === 'win32').each([
+  ['early', 'linux'], ['missing', 'linux'], ['unfinished', 'linux'], ['stuck', 'android'],
+])('a recorder that is %s does not fail or delay the smoke test and leaves no file', (mode, platform) => {
+  const { exitCode, stderr, clips } = record(platform, mode);
   expect(exitCode, stderr).toBe(0);
-  expect(stderr).toContain('No linux recording');
+  expect(stderr).toContain(`No ${platform} recording`);
   expect(clips).toEqual([]);
 });

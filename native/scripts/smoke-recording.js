@@ -18,35 +18,38 @@ function run(...command) {
 }
 
 async function stop(recorder, platform, file) {
-  if (recorder.exitCode !== null) throw new Error(`recorder exited early with ${recorder.exitCode}`);
-  if (platform === 'android') run('adb', 'shell', 'pkill', '-INT', 'screenrecord');
-  else recorder.kill('SIGINT');
   const timer = setTimeout(() => recorder.kill('SIGKILL'), 8_000);
-  await recorder.exited;
-  clearTimeout(timer);
-  if (recorder.signalCode === 'SIGKILL') throw new Error('recorder did not stop');
-  if (platform === 'android') run('adb', 'pull', deviceFile, file);
-  if (!readFileSync(file).includes('moov')) throw new Error('recording is unfinished');
+  try {
+    if (recorder.exitCode !== null) throw new Error(`recorder exited early with ${recorder.exitCode}`);
+    if (platform === 'android') run('adb', 'shell', 'pkill', '-INT', 'screenrecord');
+    else recorder.kill('SIGINT');
+    await recorder.exited;
+    if (platform === 'android') run('adb', 'pull', deviceFile, file);
+    if (!readFileSync(file).includes('moov')) throw new Error('recording is unfinished');
+  } finally {
+    clearTimeout(timer);
+    recorder.kill('SIGKILL');
+  }
 }
 
 export function recordSmoke(platform, device) {
   const directory = process.env.GARCON_NATIVE_RECORD_DIR;
   if (!directory) return { async [Symbol.asyncDispose]() {} };
   const file = join(directory, `native-${platform}-${process.env.GITHUB_RUN_ATTEMPT}.mp4`);
-  const discard = error => {
-    console.warn(`No ${platform} recording: ${error.message}`);
-    rmSync(file, { force: true });
-  };
+  const warn = error => console.warn(`No ${platform} recording: ${error.message}`);
   let recorder;
   try {
     mkdirSync(directory, { recursive: true });
     recorder = Bun.spawn(recorderCommand(platform, file, device), { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' });
   } catch (error) {
-    discard(error);
+    warn(error);
   }
   return {
     async [Symbol.asyncDispose]() {
-      if (recorder) await stop(recorder, platform, file).catch(discard);
+      await (recorder && stop(recorder, platform, file).catch(error => {
+        warn(error);
+        rmSync(file, { force: true });
+      }));
     },
   };
 }

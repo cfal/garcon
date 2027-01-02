@@ -178,6 +178,12 @@ test('a local plan covers committed, staged, unstaged and untracked files', () =
     { path: 'docs/staged.md', classes: ['no-check'] },
     { path: 'web/old.ts', classes: ['web'] },
   ]);
+  git('add', '.');
+  git('commit', '-qm', 'rest');
+  expect(changedFiles(cwd, 'HEAD^', 'HEAD')).toContainEqual({ path: 'crates/a/src/untracked.rs', classes: ['rust', 'macos'] });
+  const blob = git('rev-parse', 'HEAD:crates/a/src/untracked.rs');
+  rmSync(join(cwd, '.git/objects', blob.slice(0, 2), blob.slice(2)));
+  expect(() => changedFiles(cwd, 'HEAD^', 'HEAD')).toThrow(blob);
 }));
 
 test('a pull request plans the merge delta, and a plan without both parents fails', () => repository((cwd, git, write) => {
@@ -186,7 +192,7 @@ test('a pull request plans the merge delta, and a plan without both parents fail
     const result = spawnSync('bun', [join(root, 'scripts/ci-plan.ts'), '--github'], {
       cwd, encoding: 'utf8',
       env: {
-        ...process.env, GITHUB_EVENT_NAME: 'pull_request', CI_PLAN_FULL: 'false',
+        ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: git('rev-parse', 'HEAD'), CI_PLAN_FULL: 'false',
         GITHUB_OUTPUT: join(cwd, '.git/output'), GITHUB_STEP_SUMMARY: join(cwd, '.git/summary'), ...env,
       },
     });
@@ -206,6 +212,7 @@ test('a pull request plans the merge delta, and a plan without both parents fail
     status: 0,
     output: expect.stringMatching(/^skip=,server_matrix,live_providers,rust_tests,rust_lint,linux_dist,darwin_dist,macos_smoke,windows_smoke,\nscenarios={"scenarios":\[{"id":"chat-send","reason":"`web\/old\.ts`"}/),
   });
+  expect(plan({ GITHUB_SHA: git('rev-parse', 'HEAD^2') })).toMatchObject({ status: 1, output: '' });
   expect(plan({ CI_PLAN_FULL: 'true' }).output).toStartWith('skip=,,\n');
   expect(plan({ GITHUB_EVENT_NAME: 'push' }).output).toStartWith('skip=,,\n');
 }));
@@ -230,15 +237,19 @@ test('fast commands cover the touched areas and nearby tests', () => repository(
     'bun test --cwd integration-tests --max-concurrency=1 --timeout=120000 ./tests/chromium/a.test.ts',
   ]);
   const many = (path: string) => Array.from({ length: 7 }, (_, index) => path.replace('*', String(index)));
+  for (const name of ['a', 'b', 'c']) write(`crates/${name}/Cargo.toml`);
   const limited = commands(...many('scripts/*.test.ts'), ...many('integration-tests/tests/sacs/*.test.ts'), ...['a', 'b', 'c'].map(name => `crates/${name}/src/lib.rs`));
   expect(limited.commands.join().match(/scripts\/\d\.test\.ts/g)).toHaveLength(7);
   expect(limited.commands).toContain('cargo test --locked -p b');
   expect(limited.omitted).toEqual(['c', 'integration-tests/tests/sacs/6.test.ts']);
+  expect(fastCommands(cwd, ['crates/c/src/deleted.rs', 'crates/gone/Cargo.toml']).commands.at(-1)).toBe('cargo test --locked -p c');
 }));
 
-test('the fast command stops at the first failure', () => repository((cwd, _, write) => {
+test('the fast command covers committed work and stops at the first failure', () => repository((cwd, git, write) => {
   write('package.json', JSON.stringify({ scripts: { 'typecheck:server': 'exit 23' } }));
   write('scripts/a.test.ts');
+  git('add', '.');
+  git('commit', '-qm', 'topic');
   const result = spawnSync('bun', [join(root, 'scripts/ci-plan.ts'), '--fast'], { cwd, encoding: 'utf8' });
   expect(result.status).toBe(23);
   expect(result.stdout).not.toContain('$ bun test');
