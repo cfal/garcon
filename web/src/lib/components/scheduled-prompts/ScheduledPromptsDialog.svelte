@@ -32,6 +32,8 @@
 	import LibraryFilter from '../shared/LibraryFilter.svelte';
 	import LibraryHeader from '../shared/LibraryHeader.svelte';
 	import LibraryTable from '../shared/LibraryTable.svelte';
+	import SortHeader from '../shared/SortHeader.svelte';
+	import { createScheduleSort } from './schedule-sort';
 	import * as m from '$lib/paraglide/messages.js';
 	import ScheduledPromptEditorScreen from './ScheduledPromptEditorScreen.svelte';
 	import ScheduledPromptLockedScreen from './ScheduledPromptLockedScreen.svelte';
@@ -107,6 +109,10 @@
 	);
 	const visible = $derived(views.filter((view) => matchesScheduledPrompt(view, query, filter)));
 	const filtered = $derived(Boolean(query.trim()) || filter !== 'all');
+	const sSort = createScheduleSort();
+	let titleWidths = $state<Record<string, number>>({});
+	const appliedSort = $derived($sSort && (titleWidths[$sSort.key] ?? 0) > 0 ? $sSort : null);
+	const sortedViews = $derived(sSort.sort(visible, appliedSort));
 	const next = $derived(
 		views
 			.filter(({ prompt }) => prompt.enabled)
@@ -220,11 +226,11 @@
 			working = false;
 		}
 	}
-	function toggle(prompt: ScheduledPrompt): void {
+	function toggle(prompt: ScheduledPrompt): Promise<void> | undefined {
 		if (prompts.isWorkflowPrompt(prompt.id)) show(screenFor(prompt));
 		else {
 			toggling = prompt.id;
-			void change(
+			return change(
 				() => prompts.setEnabled(prompt.id, !prompt.enabled),
 				m.scheduled_prompts_toggle_error,
 			).finally(() => {
@@ -310,16 +316,49 @@
 				/>
 				<LibraryTable
 					bodySlot="scheduled-prompts-scroll-body"
-					columns="[--columns:minmax(0,1fr)_3rem_1.75rem] @min-[40rem]/library:[--columns:minmax(0,1fr)_24%_25%_3.5rem_2rem] @min-[60rem]/library:[--columns:minmax(0,1fr)_19%_19%_19%_4rem_2rem]"
+					columns="[--columns:minmax(0,1fr)_4.5rem_1.75rem] @min-[40rem]/library:[--columns:minmax(0,1fr)_24%_25%_4.5rem_2rem] @min-[60rem]/library:[--columns:minmax(0,1fr)_19%_19%_19%_4.5rem_2rem]"
 				>
 					{#snippet head()}
-						<span>{m.filetree_name()}</span>
-						<span class="hidden @min-[60rem]/library:block">{m.scheduled_prompts_goes_to()}</span>
-						<span class="hidden @min-[40rem]/library:block">{m.scheduled_prompts_next_run()}</span>
-						<span class="hidden @min-[40rem]/library:block"
-							>{m.scheduled_prompts_last_run_label()}</span
-						>
-						<span class="text-center">{m.scheduled_prompts_active()}</span>
+						<SortHeader
+							sortKey="name"
+							label={m.filetree_name()}
+							sort={appliedSort}
+							bind:width={titleWidths.name}
+							onToggle={sSort.toggle}
+						/>
+						<SortHeader
+							sortKey="target"
+							label={m.scheduled_prompts_goes_to()}
+							sort={appliedSort}
+							bind:width={titleWidths.target}
+							class="hidden @min-[60rem]/library:block"
+							onToggle={sSort.toggle}
+						/>
+						<SortHeader
+							sortKey="nextRun"
+							label={m.scheduled_prompts_next_run()}
+							sort={appliedSort}
+							bind:width={titleWidths.nextRun}
+							class="hidden @min-[40rem]/library:block"
+							onToggle={sSort.toggle}
+						/>
+						<SortHeader
+							sortKey="lastRun"
+							label={m.scheduled_prompts_last_run_label()}
+							sort={appliedSort}
+							bind:width={titleWidths.lastRun}
+							class="hidden @min-[40rem]/library:block"
+							onToggle={sSort.toggle}
+						/>
+						<SortHeader
+							sortKey="active"
+							label={m.scheduled_prompts_active()}
+							sort={appliedSort}
+							bind:width={titleWidths.active}
+							align="center"
+							class="text-center"
+							onToggle={sSort.toggle}
+						/>
 						<span></span>
 					{/snippet}
 					{#if listError}<p
@@ -357,7 +396,7 @@
 					{:else if prompts.hasLoaded && visible.length === 0}
 						<p class="p-4 text-sm text-muted-foreground">{m.scheduled_prompts_no_matches()}</p>
 					{/if}
-					{#each visible as view, index (view.prompt.id)}
+					{#each sortedViews as view, index (view.prompt.id)}
 						<svelte:boundary>
 							<ScheduledPromptRow
 								{view}
@@ -365,10 +404,10 @@
 								{disabled}
 								toggling={toggling === view.prompt.id}
 								focal={focusPromptId === view.prompt.id}
-								canMoveUp={!filtered && index > 0}
-								canMoveDown={!filtered && index < visible.length - 1}
+								canMoveUp={!filtered && !appliedSort && index > 0}
+								canMoveDown={!filtered && !appliedSort && index < sortedViews.length - 1}
 								onOpen={() => show(screenFor(view.prompt))}
-								onToggle={() => toggle(view.prompt)}
+								onToggle={() => void sSort.keepFocus(() => toggle(view.prompt))}
 								onRuns={() => show({ kind: 'runs', prompt: view.prompt })}
 								onRemove={() => (removing = view.prompt)}
 								onMove={(direction) =>

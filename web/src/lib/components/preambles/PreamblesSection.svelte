@@ -19,6 +19,8 @@
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import Plus from '@lucide/svelte/icons/plus';
 	import LibraryTable from '../shared/LibraryTable.svelte';
+	import SortHeader from '../shared/SortHeader.svelte';
+	import { createPreambleSort } from './preamble-sort';
 	import LibraryFilter from '../shared/LibraryFilter.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Code from '@lucide/svelte/icons/code';
@@ -79,6 +81,10 @@
 	const filtered = $derived(Boolean(query.trim()) || filter !== 'all');
 	let importer = $state<HTMLInputElement>();
 	const visiblePreambles = $derived(matches[filter]);
+	const pSort = createPreambleSort(() => preambles.snapshot);
+	let titleWidths = $state<Record<string, number>>({});
+	const appliedSort = $derived($pSort && (titleWidths[$pSort.key] ?? 0) > 0 ? $pSort : null);
+	const sortedPreambles = $derived(pSort.sort(visiblePreambles, appliedSort));
 	const formIsStale = $derived.by(() => {
 		if (form.kind !== 'edit') return false;
 		const { preamble } = form;
@@ -385,12 +391,41 @@
 			{/if}
 			<LibraryTable
 				bodySlot="preambles-scroll-body"
-				columns="[--columns:minmax(0,1fr)_4.25rem_1.5rem] @min-[40rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_2rem] @min-[47rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_8.5rem_2rem] @min-[52rem]/library:[--columns:minmax(0,1fr)_10rem_12rem_8.5rem_2rem] @min-[64rem]/library:[--columns:minmax(0,1fr)_14rem_16rem_9.5rem_2rem]"
+				columns="[--columns:minmax(0,1fr)_5.5rem_1.5rem] @min-[40rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_2rem] @min-[47rem]/library:[--columns:minmax(0,1fr)_7rem_10rem_9.5rem_2rem] @min-[52rem]/library:[--columns:minmax(0,1fr)_10rem_12rem_10rem_2rem] @min-[64rem]/library:[--columns:minmax(0,1fr)_14rem_16rem_10.5rem_2rem]"
 			>
-				{#snippet head()}<span>{m.filetree_name()}</span><span class="hidden @min-[40rem]/library:block"
-						>{m.preambles_snippet_short_name_label()}</span
-					><span class="text-end">{m.preambles_new_chats()}</span
-					><span class="hidden truncate ps-4 text-start @min-[47rem]/library:block @min-[64rem]/library:ps-6">{m.preambles_last_modified()}</span><span></span>
+				{#snippet head()}
+					<SortHeader
+						sortKey="name"
+						label={m.filetree_name()}
+						sort={appliedSort}
+						bind:width={titleWidths.name}
+						onToggle={pSort.toggle}
+					/>
+					<SortHeader
+						sortKey="alias"
+						label={m.preambles_snippet_short_name_label()}
+						sort={appliedSort}
+						bind:width={titleWidths.alias}
+						class="hidden @min-[40rem]/library:block"
+						onToggle={pSort.toggle}
+					/>
+					<SortHeader
+						sortKey="automatic"
+						label={m.preambles_new_chats()}
+						sort={appliedSort}
+						bind:width={titleWidths.automatic}
+						align="end"
+						onToggle={pSort.toggle}
+					/>
+					<SortHeader
+						sortKey="updatedAt"
+						label={m.preambles_last_modified()}
+						sort={appliedSort}
+						bind:width={titleWidths.updatedAt}
+						class="hidden ps-4 text-start @min-[47rem]/library:block @min-[64rem]/library:ps-6"
+						onToggle={pSort.toggle}
+					/>
+					<span></span>
 				{/snippet}
 				{#if !preambles.hasLoaded && !preambles.error}<p class="flex gap-2 p-4 text-sm">
 						<Loader2 class="size-4 animate-spin" />{m.preambles_loading()}
@@ -400,16 +435,16 @@
 					>
 						{filtered ? m.preambles_no_matches() : m.preambles_empty()}
 					</p>{/if}
-				{#if filter === 'automatic' && visiblePreambles.length}
+				{#if filter === 'automatic' && visiblePreambles.length && !appliedSort}
 					<p data-slot="preambles-automatic-order" class="px-4 pt-3 pb-4 text-xs text-muted-foreground sm:px-5">{m.preambles_order()}</p>
 				{/if}
-				{#each visiblePreambles as preamble, index (preamble.id)}
+				{#each sortedPreambles as preamble, index (preamble.id)}
 					<svelte:boundary>
 						<PreambleRow
 							{preamble}
-							reorder={filter === 'automatic' && !query.trim()}
+							reorder={filter === 'automatic' && !query.trim() && !appliedSort}
 							canMoveUp={index > 0}
-							canMoveDown={index + 1 < visiblePreambles.length}
+							canMoveDown={index + 1 < sortedPreambles.length}
 							textError={preambles.snapshot?.textErrors?.[preamble.id]}
 							scriptError={preambles.snapshot?.scriptErrors?.[preamble.id]}
 							busy={catalogMutationBusy}
@@ -418,7 +453,8 @@
 							onOpenStorage={() => openEdit(preamble, true)}
 							onRemove={() => openRemove(preamble)}
 							onMove={(direction) => void move(preamble, direction)}
-							onEnabledChange={(enabled) => void setEnabled(preamble, enabled)}
+							onEnabledChange={(enabled) =>
+								void pSort.keepFocus(() => setEnabled(preamble, enabled))}
 						/>
 						{#snippet failed()}
 							<div class="rounded-md border border-destructive/50 p-3 text-sm text-destructive">

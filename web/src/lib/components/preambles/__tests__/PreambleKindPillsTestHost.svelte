@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
-	import { setLocalSettings, setPreambles } from '$lib/context';
+	import { setLocalSettings, setMinuteClock, setPreambles } from '$lib/context';
 	import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+	import { MinuteClockStore } from '$lib/stores/minute-clock.svelte.js';
 	import { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
 	import type { PreamblesSnapshot } from '$shared/preambles';
 	import PreambleNoticeRow from '../../chat/transcript/rows/PreambleNoticeRow.svelte';
@@ -16,7 +17,12 @@
 	setPreambles(store);
 	const localSettings = createLocalSettingsStore();
 	setLocalSettings(localSettings);
-	onDestroy(() => localSettings.destroy());
+	const clock = new MinuteClockStore();
+	setMinuteClock(clock);
+	onDestroy(() => {
+		clock.destroy();
+		localSettings.destroy();
+	});
 	const noop = () => {};
 </script>
 

@@ -2,7 +2,8 @@ import * as refinementApi from '$lib/api/prompt-refinement.js';
 import { EditorView } from '@codemirror/view';
 import { tick } from 'svelte';
 import * as client from '$lib/api/client.js';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client';
 import type { PreamblesStore, PreamblesStoreDeps } from '$lib/preambles/preambles-store.svelte';
@@ -16,6 +17,18 @@ import {
 import { DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID } from '$shared/agents';
 import PreamblesSectionTestHost from './PreamblesSectionTestHost.svelte';
 import { globalPreamble } from './preamble-fixtures.js';
+
+const nativeClientWidth = Object.getOwnPropertyDescriptor(
+	HTMLElement.prototype,
+	'clientWidth',
+)!.get!;
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+	configurable: true,
+	get(this: HTMLElement) {
+		if (!this.hasAttribute('data-sort-key')) return nativeClientWidth.call(this);
+		return 120;
+	},
+});
 
 function show(entries: Preamble[], deps: PreamblesStoreDeps = {}, revision = 1) {
 	render(PreamblesSectionTestHost, { snapshot: { revision, preambles: entries }, deps });
@@ -487,7 +500,8 @@ describe('PreamblesSection', () => {
 		expect(time).toBeTruthy();
 		expect(time.getAttribute('datetime')).toBe(updatedAt);
 		expect(time.getAttribute('title')?.length).toBeGreaterThan(0);
-		expect(time.textContent).toContain('2025');
+		expect(time.textContent?.trim()).toBeTruthy();
+		expect(time.getAttribute('title')).toContain('2025');
 
 		const gridItems = Array.from(article.children).filter((el) => !el.classList.contains('sr-only'));
 		const aliasText = screen.getByText('rules', { exact: true });
@@ -503,18 +517,127 @@ describe('PreamblesSection', () => {
 		expect(aliasCell.textContent?.trim()).toBe('rules');
 		expect(aliasText.getAttribute('title')).toBe('rules');
 
-		const timeHeader = screen.getByText('Last modified');
+		const timeHeader = document.querySelector('[data-sort-key="updatedAt"]')!;
 		const headerRow = timeHeader.parentElement!;
 		expect(headerRow.children).toHaveLength(5);
-		expect(headerRow.children[0]?.textContent).toBe('Name');
-		expect(headerRow.children[1]).toBe(screen.getByText('Alias'));
-		expect(headerRow.children[2]).toBe(screen.getByText('Automatic'));
+		expect(headerRow.children[0]?.getAttribute('data-sort-key')).toBe('name');
+		expect(headerRow.children[1]?.getAttribute('data-sort-key')).toBe('alias');
+		expect(headerRow.children[2]?.getAttribute('data-sort-key')).toBe('automatic');
 		expect(headerRow.children[3]).toBe(timeHeader);
 		const scrollBody = document.querySelector('[data-table-body="preambles-scroll-body"]')!;
 		expect(scrollBody.getAttribute('data-slot')).toBe('scroll-area-viewport');
 		expect(scrollBody.closest('[data-slot="scroll-area"]')).toBeTruthy();
 		expect(scrollBody.contains(article)).toBe(true);
 		expect(timeHeader.closest('[data-slot="scroll-area"]')).toBeNull();
+	});
+
+	it('sorts by clicking column titles, keeps missing values last and restores own order on third click', async () => {
+		localStorage.removeItem(LOCAL_STORAGE_KEYS.preamblesSort);
+		const now = Date.now();
+		const entries = [
+			{
+				...globalPreamble('p1', 'Zebra', 'Body'),
+				enabled: true,
+				snippetShortName: 'zeta',
+				updatedAt: new Date(now - 5 * 86_400_000).toISOString(),
+			},
+			{
+				...globalPreamble('p2', 'Alpha', 'Body'),
+				enabled: false,
+				updatedAt: new Date(now - 2 * 3_600_000).toISOString(),
+			},
+			{
+				...globalPreamble('p3', 'beta', 'Body'),
+				enabled: true,
+				snippetShortName: 'alpha',
+				updatedAt: new Date(now - 20 * 60_000).toISOString(),
+			},
+		];
+		show(entries);
+
+		const titles = () =>
+			Array.from(document.querySelectorAll('[data-slot="preamble-row-title"]')).map(
+				(el) => el.textContent,
+			);
+		const clickHeader = async (key: string) => {
+			const btn = document.querySelector<HTMLButtonElement>(`[data-sort-key="${key}"] button`)!;
+			expect(btn).toBeTruthy();
+			await fireEvent.click(btn);
+		};
+		await waitFor(() => expect(titles()).toEqual(['Zebra', 'Alpha', 'beta']));
+		expect(
+			Array.from(document.querySelectorAll('[data-slot="sort-header"]')).map(
+				(el) => el.textContent,
+			),
+		).toEqual(['Name', 'Alias', 'Automatic', 'Last modified']);
+
+		await clickHeader('name');
+		await waitFor(() => expect(titles()).toEqual(['Alpha', 'beta', 'Zebra']));
+		expect(
+			document.querySelector('[data-sort-key="name"] button')?.getAttribute('aria-pressed'),
+		).toBe('true');
+		expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.preamblesSort) ?? 'null')).toEqual({
+			key: 'name',
+			direction: 'asc',
+		});
+
+		await clickHeader('name');
+		await waitFor(() => expect(titles()).toEqual(['Zebra', 'beta', 'Alpha']));
+		await clickHeader('name');
+		await waitFor(() => expect(titles()).toEqual(['Zebra', 'Alpha', 'beta']));
+		expect(
+			document.querySelector('[data-sort-key="name"] button')?.getAttribute('aria-pressed'),
+		).toBe('false');
+
+		await clickHeader('alias');
+		await waitFor(() => expect(titles()).toEqual(['beta', 'Zebra', 'Alpha']));
+		await clickHeader('alias');
+		await waitFor(() => expect(titles()).toEqual(['Zebra', 'beta', 'Alpha']));
+
+		await clickHeader('updatedAt');
+		await waitFor(() => expect(titles()).toEqual(['beta', 'Alpha', 'Zebra']));
+		const firstTime = document.querySelector('[data-slot="preamble-row"] time')!;
+		expect(firstTime.getAttribute('datetime')).toBe(entries[2]!.updatedAt);
+		expect(firstTime.textContent).toBe('20 minutes ago');
+		expect(firstTime.getAttribute('title')?.length).toBeGreaterThan(0);
+
+		cleanup();
+		localStorage.setItem(LOCAL_STORAGE_KEYS.preamblesSort, '{"key":"unknown","direction":"asc"}');
+		show(entries);
+		await waitFor(() => expect(titles()).toEqual(['Zebra', 'Alpha', 'beta']));
+	});
+
+	it('sorts Automatic by the switch state with error entries off and equal values in own order', async () => {
+		localStorage.removeItem(LOCAL_STORAGE_KEYS.preamblesSort);
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 1,
+				preambles: [
+					{ ...globalPreamble('broken', 'Broken', 'Text'), enabled: true },
+					{ ...globalPreamble('off', 'Off', 'Text'), enabled: false },
+					{ ...globalPreamble('on', 'On', 'Text'), enabled: true },
+				],
+				textErrors: { broken: 'Missing content.txt' },
+			},
+		});
+		const titles = () =>
+			Array.from(document.querySelectorAll('[data-slot="preamble-row-title"]')).map(
+				(el) => el.textContent,
+			);
+		await waitFor(() => expect(titles()).toEqual(['Broken', 'Off', 'On']));
+		const automaticBtn = document.querySelector('[data-sort-key="automatic"] button')!;
+
+		await fireEvent.click(automaticBtn);
+		await waitFor(() => expect(titles()).toEqual(['On', 'Broken', 'Off']));
+		expect(screen.getAllByRole('switch').map((el) => el.getAttribute('aria-checked'))).toEqual([
+			'true',
+			'false',
+			'false',
+		]);
+
+		await fireEvent.click(automaticBtn);
+		await waitFor(() => expect(titles()).toEqual(['Broken', 'Off', 'On']));
+		localStorage.removeItem(LOCAL_STORAGE_KEYS.preamblesSort);
 	});
 
 	it('marks only shipped rows as Built-in without duplicating the accessible description', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { expect as browserExpect } from 'playwright/test';
 import en from '../../../web/messages/en.json';
 import es from '../../../web/messages/es.json';
 import ja from '../../../web/messages/ja.json';
@@ -880,7 +881,7 @@ describe('Chromium preambles', () => {
         const headRow = table.querySelector(':scope > .row') as HTMLElement;
         const box = article.querySelector('span.font-mono') as HTMLElement;
         const boxRect = box.getBoundingClientRect();
-        const headSpans = Array.from(headRow.children).map((el) => el as HTMLElement).filter((el) => el.getBoundingClientRect().width > 0 && el.textContent?.trim());
+        const headSpans = Array.from(headRow.children).map((el) => (el.querySelector('span.truncate') ?? el) as HTMLElement).filter((el) => el.getBoundingClientRect().width > 0);
         const nameBtn = article.querySelector(':scope > button') as HTMLElement;
         const headersFit = headSpans.every((h) => h.scrollWidth <= h.clientWidth + 1);
         return {
@@ -1121,7 +1122,8 @@ describe('Chromium preambles', () => {
             if (!span) return { text, ok: false, why: 'missing header' };
             const r = span.getBoundingClientRect();
             if (r.width === 0) return { text, ok: false, why: 'hidden header' };
-            return { text, ok: span.scrollWidth <= span.clientWidth + 1, scrollW: span.scrollWidth, clientW: span.clientWidth };
+            const word = (span.querySelector('button span.truncate') ?? span) as HTMLElement;
+            return { text, ok: word.scrollWidth <= word.clientWidth + 1, scrollW: word.scrollWidth, clientW: word.clientWidth };
           });
           const pills = Array.from(dlg.querySelectorAll('[data-slot="preamble-built-in-pill"]')) as HTMLElement[];
           const builtRow = pills[0]?.closest('[data-slot="preamble-row"]') as HTMLElement;
@@ -1143,6 +1145,302 @@ describe('Chromium preambles', () => {
         expect(result.longAliasOk, lang).toBe(true);
       }
       fixture.assertNoBrowserErrors();
+    });
+  });
+  test('sorts with arrows, fixed titles and row height, Enter, Move rules, memory and narrow widths', async () => {
+    await withChromiumFixture('library-column-sort', async (fixture) => {
+      const { page, integration } = fixture;
+      const { client } = integration;
+      let catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+      const seeds = [
+        { title: 'Zebra', snippetShortName: 'zeta', enabled: true },
+        { title: 'Alpha', enabled: true },
+        { title: 'beta', snippetShortName: 'alpha', enabled: false },
+        { title: 'gamma', snippetShortName: 'beta', enabled: true },
+      ];
+      for (const seed of seeds) {
+        const res = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+          expectedRevision: catalog.revision,
+          preamble: { content: `Body for ${seed.title}`, scope: { type: 'global' }, ...seed },
+        });
+        catalog = res.snapshot;
+      }
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const { dialog: manager } = await openPreambles(page, integration.garcon.baseUrl);
+      const ownRows = manager.locator(
+        '[data-slot="preamble-row"]:not(:has([data-slot="preamble-built-in-pill"]))',
+      );
+      const ownTitles = ownRows.locator('[data-slot="preamble-row-title"]');
+      const headerBtn = (key: string) => manager.locator(`[data-sort-key="${key}"] button`);
+      await browserExpect(ownRows).toHaveCount(4);
+      const ownOrder = await ownTitles.allTextContents();
+
+      const headerBox = await manager.locator('.library-table > .row').boundingBox();
+      expect(headerBox!.height).toBeGreaterThanOrEqual(30);
+      expect(headerBox!.height).toBeLessThanOrEqual(34);
+
+      const nameLabel = headerBtn('name').locator('span.truncate');
+      const before = await nameLabel.boundingBox();
+      await headerBtn('name').focus();
+      await browserExpect(headerBtn('name').locator('svg')).toHaveCSS('opacity', '1');
+      const focused = await nameLabel.boundingBox();
+      expect(focused!.x).toBeCloseTo(before!.x, 0);
+      expect(focused!.width).toBeCloseTo(before!.width, 0);
+
+      await page.keyboard.press('Enter');
+      await browserExpect(headerBtn('name')).toHaveAttribute('aria-pressed', 'true');
+      const afterSort = await nameLabel.boundingBox();
+      expect(afterSort!.x).toBeCloseTo(before!.x, 0);
+      expect(afterSort!.y).toBeCloseTo(before!.y, 0);
+
+      await headerBtn('name').click();
+      await headerBtn('name').click();
+      await browserExpect(headerBtn('name')).toHaveAttribute('aria-pressed', 'false');
+
+      await manager.locator('input[type="radio"][value="automatic"]').check({ force: true });
+      const orderNote = manager.locator('[data-slot="preambles-automatic-order"]');
+      const menu = page.getByRole('menu');
+      const moveUp = page.getByRole('menuitem', { name: 'Move up', exact: true });
+      await browserExpect(orderNote).toBeVisible();
+      await manager.getByRole('button', { name: 'More actions for Zebra', exact: true }).click();
+      await browserExpect(moveUp).toBeVisible();
+      await page.keyboard.press('Escape');
+      await browserExpect(menu).toBeHidden();
+
+      await headerBtn('name').click();
+      await browserExpect(orderNote).toHaveCount(0);
+      await manager.getByRole('button', { name: 'More actions for Zebra', exact: true }).click();
+      await browserExpect(moveUp).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await browserExpect(menu).toBeHidden();
+
+      await headerBtn('name').click();
+      await headerBtn('name').click();
+      await browserExpect(headerBtn('name')).toHaveAttribute('aria-pressed', 'false');
+      await browserExpect(orderNote).toBeVisible();
+      await manager.getByRole('button', { name: 'More actions for Zebra', exact: true }).click();
+      await browserExpect(moveUp).toBeVisible();
+      await page.keyboard.press('Escape');
+      await browserExpect(menu).toBeHidden();
+
+      await manager.locator('input[type="radio"][value="all"]').check({ force: true });
+      await headerBtn('name').click();
+      await browserExpect(headerBtn('name')).toHaveAttribute('aria-pressed', 'true');
+      const rememberedOrder = await ownTitles.allTextContents();
+      await openPreambles(page, integration.garcon.baseUrl);
+      await browserExpect(headerBtn('name')).toHaveAttribute('aria-pressed', 'true');
+      await browserExpect(ownTitles).toHaveText(rememberedOrder);
+
+      await headerBtn('alias').click();
+      await browserExpect(headerBtn('alias')).toHaveAttribute('aria-pressed', 'true');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await browserExpect(ownTitles).toHaveText(ownOrder);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('preambles-sort-v1') ?? 'null'))).toEqual({
+        key: 'alias',
+        direction: 'asc',
+      });
+      await browserExpect(page.locator('[data-slot="sort-header"] button:visible')).toHaveCount(2);
+      const heights = await page
+        .locator('[data-slot="sort-header"] button:visible')
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+      expect(heights.every((h) => h >= 32)).toBe(true);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await browserExpect(headerBtn('alias')).toHaveAttribute('aria-pressed', 'true');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await browserExpect(ownTitles).toHaveText(ownOrder);
+
+      await headerBtn('automatic').click();
+      await browserExpect(headerBtn('automatic')).toHaveAttribute('aria-pressed', 'true');
+      const beforeJump = await ownTitles.allTextContents();
+      const zRow = ownRows.filter({ has: page.getByText('Zebra', { exact: true }) });
+      const zSwitch = zRow.getByRole('switch');
+      await zRow.getByRole('button', { name: 'More actions for Zebra', exact: true }).focus();
+      await page.keyboard.press('Shift+Tab');
+      await browserExpect(zSwitch).toBeFocused();
+      await page.keyboard.press('Space');
+      await browserExpect(zSwitch).toHaveAttribute('aria-checked', 'false');
+      await browserExpect
+        .poll(async () => (await ownTitles.allTextContents()).indexOf('Zebra') - beforeJump.indexOf('Zebra'))
+        .toBeGreaterThanOrEqual(2);
+      await browserExpect(zSwitch).toBeFocused();
+
+      const aRow = ownRows.filter({ has: page.getByText('Alpha', { exact: true }) });
+      const aSwitch = aRow.getByRole('switch');
+      await aSwitch.click();
+      await browserExpect(aSwitch).toHaveAttribute('aria-checked', 'false');
+      await browserExpect
+        .poll(() => page.evaluate(() => document.activeElement === document.body))
+        .toBe(true);
+      fixture.assertNoBrowserErrors();
+    });
+  });
+
+  test('centres Scheduled Active title over its switch with arrows and uncut words in all languages', async () => {
+    const labels = { en, es, ja, vi, 'zh-CN': zhCN, 'zh-TW': zhTW };
+    await withChromiumFixture('scheduled-active-title-center', async ({ page, integration }) => {
+      const { client } = integration;
+      const agent = integration.directAgents.openAi;
+      const tomorrow = new Date(Date.now() + 86_400_000);
+      tomorrow.setUTCSeconds(0, 0);
+      await client.createScheduledPrompt({
+        expectedRevision: (await client.getScheduledPrompts()).revision,
+        scheduledPrompt: {
+          name: 'Center check schedule',
+          schedule: { type: 'once', runAtUtc: tomorrow.toISOString() },
+          target: {
+            type: 'new-chat', executorId: client.executorId, agentId: agent.agentId,
+            projectPath: integration.executionDirs.project, model: agent.provider.model,
+            apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
+            modelProtocol: agent.provider.protocol, permissionMode: 'default', thinkingMode: 'none',
+            agentSettingsById: { [agent.agentId]: agent.agentSettings }, tags: [], preambleChoice: { mode: 'defaults' },
+          },
+          prompt: 'Check center alignment.',
+        },
+      });
+      const measureCenters = (dlg: Locator) => dlg.evaluate((d) => {
+        const label = d.querySelector('[data-sort-key="active"] button span.truncate') as HTMLElement;
+        const sw = d.querySelector('[data-slot="scheduled-prompt-row"] [role="switch"]') as HTMLElement;
+        const lr = label.getBoundingClientRect();
+        const sr = sw.getBoundingClientRect();
+        return {
+          deltaCenter: Math.abs(lr.left + lr.width / 2 - (sr.left + sr.width / 2)),
+          labelW: lr.width,
+          labelLeft: lr.left,
+          fits: label.scrollWidth <= label.clientWidth + 1,
+        };
+      });
+
+      for (const [lang, m] of Object.entries(labels)) {
+        await page.setViewportSize({ width: 1440, height: 844 });
+        if (lang !== 'en') await page.evaluate((l) => localStorage.setItem('pref_language', l), lang);
+        await page.goto(integration.garcon.baseUrl);
+        const more = page.getByRole('button', { name: m.sidebar_actions_more, exact: true }).first();
+        await more.click();
+        await page.getByRole('menuitem', { name: m.sidebar_actions_scheduled_prompts, exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: m.scheduled_prompts_title, exact: true });
+        await browserExpect(dialog.locator('[data-slot="scheduled-prompt-row"]').first()).toBeVisible();
+        const activeBtn = dialog.locator('[data-sort-key="active"] button');
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 844 });
+          await dialog.locator('[data-sort-key="name"] button').focus();
+          await browserExpect(activeBtn.locator('svg')).toHaveCSS('opacity', '0');
+          await browserExpect.poll(async () => (await measureCenters(dialog)).deltaCenter).toBeLessThanOrEqual(1.5);
+          const b = await measureCenters(dialog);
+          expect(b.deltaCenter).toBeLessThanOrEqual(1.5);
+          expect(b.fits, `${lang} ${width} label fits`).toBe(true);
+          await activeBtn.focus();
+          await browserExpect(activeBtn.locator('svg')).toHaveCSS('opacity', '1');
+          await browserExpect.poll(async () => (await measureCenters(dialog)).deltaCenter).toBeLessThanOrEqual(1.5);
+          const a = await measureCenters(dialog);
+          expect(Math.abs(a.labelLeft - b.labelLeft)).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(a.labelW - b.labelW)).toBeLessThanOrEqual(0.5);
+          expect(a.fits, `${lang} ${width} label fits with arrow`).toBe(true);
+        }
+      }
+    });
+  });
+
+  test('applies Scheduled sort only while its Goes to title is visible and remembers choice', async () => {
+    await withChromiumFixture('scheduled-goes-to-title-visibility', async ({ page, integration }) => {
+      const { client } = integration;
+      const agent = integration.directAgents.openAi;
+      const nextBase = Date.now() + 86_400_000;
+      for (const [dir, title, days] of [
+        ['zeta-dir', 'Goes Zeta', 2],
+        ['alpha-dir', 'Goes Alpha', 4],
+        ['mid-dir', 'Goes Mid', 1],
+      ] as const) {
+        const runAt = new Date(nextBase + (days - 1) * 86_400_000);
+        runAt.setUTCSeconds(0, 0);
+        await mkdir(join(integration.executionDirs.project, dir), { recursive: true });
+        await client.createScheduledPrompt({
+          expectedRevision: (await client.getScheduledPrompts()).revision,
+          scheduledPrompt: {
+            name: title,
+            schedule: { type: 'once', runAtUtc: runAt.toISOString() },
+            target: {
+              type: 'new-chat', executorId: client.executorId, agentId: agent.agentId,
+              projectPath: join(integration.executionDirs.project, dir), model: agent.provider.model,
+              apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
+              modelProtocol: agent.provider.protocol, permissionMode: 'default', thinkingMode: 'none',
+              agentSettingsById: { [agent.agentId]: agent.agentSettings }, tags: [], preambleChoice: { mode: 'defaults' },
+            },
+            prompt: 'Order by Goes to.',
+          },
+        });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(integration.garcon.baseUrl);
+      const openScheduled = async () => {
+        if (await page.evaluate(() => matchMedia('(max-width: 768px)').matches)) {
+          await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
+        }
+        await page.getByRole('button', { name: 'More actions', exact: true }).first().click();
+        await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true });
+        await dialog.locator('[data-slot="scheduled-prompt-row"]').first().waitFor({ state: 'visible' });
+        return dialog;
+      };
+
+      const ownOrder = ['Goes Zeta', 'Goes Alpha', 'Goes Mid'];
+      const targetOrder = ['Goes Alpha', 'Goes Mid', 'Goes Zeta'];
+      const storedTarget = { key: 'target', direction: 'asc' };
+
+      let dialog = await openScheduled();
+      const titles = dialog.locator(
+        '[data-slot="scheduled-prompt-row"] button[id^="scheduled-prompt-"] span.truncate.text-sm.font-medium',
+      );
+      const targetHeader = dialog.locator('[data-sort-key="target"]');
+      await browserExpect(titles).toHaveText(ownOrder);
+
+      await dialog.locator('[data-sort-key="target"] button').click();
+      await browserExpect(titles).toHaveText(targetOrder);
+      expect(await targetHeader.evaluate((el) => el.clientWidth)).toBeGreaterThan(0);
+
+      await page.setViewportSize({ width: 820, height: 1000 });
+      await browserExpect.poll(() => targetHeader.evaluate((el) => el.clientWidth)).toBe(0);
+      await browserExpect(titles).toHaveText(ownOrder);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scheduled-prompts-sort-v1') ?? 'null'))).toEqual(storedTarget);
+
+      const midRow = dialog.locator('[data-slot="scheduled-prompt-row"]').nth(1);
+      await midRow.locator('button').last().click();
+      const moveTop = page.getByRole('menuitem', { name: 'Move to top' });
+      await browserExpect(moveTop).toBeVisible();
+      expect(await moveTop.getAttribute('data-disabled')).toBeNull();
+      await page.keyboard.press('Escape');
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await browserExpect(titles).toHaveText(targetOrder);
+
+      await page.setViewportSize({ width: 600, height: 900 });
+      await page.evaluate(() => {
+        const raw = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
+        localStorage.setItem('pref_local_settings', JSON.stringify({ ...raw, uiZoom: '80' }));
+      });
+      await page.goto(integration.garcon.baseUrl);
+      dialog = await openScheduled();
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ui-scale').trim())).toBe('0.8');
+      const targetRectW = await dialog.locator('[data-sort-key="target"]').evaluate((el) => el.getBoundingClientRect().width);
+      expect(targetRectW).toBe(0);
+      await browserExpect(dialog.locator('[data-slot="scheduled-prompt-row"] button[id^="scheduled-prompt-"] span.truncate.text-sm.font-medium')).toHaveText(ownOrder);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scheduled-prompts-sort-v1') ?? 'null'))).toEqual(storedTarget);
+
+      const nextRunBtn = dialog.locator('[data-sort-key="nextRun"] button');
+      await browserExpect(nextRunBtn).toBeVisible();
+      expect(await dialog.locator('[data-sort-key="nextRun"]').evaluate((el) => el.clientWidth)).toBeGreaterThan(0);
+      const nextCells = dialog.locator('[data-slot="scheduled-prompt-next-run"]');
+      expect(new Set(await nextCells.allTextContents()).size).toBe(3);
+      await nextRunBtn.click();
+      await browserExpect(nextRunBtn).toHaveAttribute('aria-pressed', 'true');
+      await browserExpect(
+        dialog.locator('[data-slot="scheduled-prompt-row"] button[id^="scheduled-prompt-"] span.truncate.text-sm.font-medium'),
+      ).toHaveText(['Goes Mid', 'Goes Zeta', 'Goes Alpha']);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scheduled-prompts-sort-v1') ?? 'null'))).toEqual({
+        key: 'nextRun',
+        direction: 'asc',
+      });
     });
   });
 });

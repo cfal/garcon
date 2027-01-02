@@ -15,6 +15,7 @@ import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatListEntry } from '$shared/chat-list';
 import type {
 	ScheduledPrompt,
+	ScheduledPromptRunLogEntry,
 	ScheduledPromptsDetails,
 	ScheduledPromptsMutationResponse,
 } from '$shared/scheduled-prompts';
@@ -25,8 +26,21 @@ import {
 } from '$lib/scheduling/scheduled-prompts-store.svelte';
 
 import { expandPreamble } from '$lib/api/preambles';
+import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import type { Preamble } from '$shared/preambles';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
+
+const nativeClientWidth = Object.getOwnPropertyDescriptor(
+	HTMLElement.prototype,
+	'clientWidth',
+)!.get!;
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+	configurable: true,
+	get(this: HTMLElement) {
+		if (!this.hasAttribute('data-sort-key')) return nativeClientWidth.call(this);
+		return 120;
+	},
+});
 
 vi.mock('$lib/api/preambles', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('$lib/api/preambles')>();
@@ -254,6 +268,112 @@ function renderEditor(prompt: ScheduledPrompt, mutations: ScheduledPromptsStoreD
 	});
 	return screen.findByRole('textbox', { name: 'Prompt' });
 }
+
+it('sorts scheduled prompts by clicking titles, keeps missing values last and disables Move while sorted', async () => {
+	localStorage.removeItem(LOCAL_STORAGE_KEYS.scheduledPromptsSort);
+	const base = existingSchedule();
+	const mk = (id: string, name: string, enabled: boolean, nextRunAt: string): ScheduledPrompt => ({
+		...base,
+		id,
+		name,
+		enabled,
+		schedule: { type: 'once', nextRunAt },
+		createdAt: '2029-01-01T00:00:00.000Z',
+		updatedAt: '2029-01-01T00:00:00.000Z',
+	});
+	const list = [
+		mk('s-one', 'One', true, '2099-01-03T00:00:00.000Z'),
+		mk('s-two', 'Two', false, '2099-01-02T00:00:00.000Z'),
+		mk('s-three', 'Three', true, '2099-01-02T00:00:00.000Z'),
+		mk('s-four', 'Four', true, '2099-01-04T00:00:00.000Z'),
+	];
+	const runLog: ScheduledPromptRunLogEntry[] = [
+		{
+			at: '2098-12-29T00:00:00.000Z',
+			scheduledPromptId: 's-one',
+			promptLabel: 'One',
+			outcome: 'created-chat',
+			chatId: null,
+			message: '',
+		},
+		{
+			at: '2098-12-30T00:00:00.000Z',
+			scheduledPromptId: 's-two',
+			promptLabel: 'Two',
+			outcome: 'created-chat',
+			chatId: null,
+			message: '',
+		},
+		{
+			at: '2098-12-31T00:00:00.000Z',
+			scheduledPromptId: 's-four',
+			promptLabel: 'Four',
+			outcome: 'created-chat',
+			chatId: null,
+			message: '',
+		},
+	];
+	prompts = new ScheduledPromptsStore({
+		get: async () => ({ snapshot: { revision: 1, prompts: list, runLog }, workflowPromptIds: [] }),
+	});
+	prompts.applySnapshot({ revision: 1, prompts: list, runLog });
+	render(ScheduledPromptEditorHost, { request: null, onClose: vi.fn() });
+
+	const rows = () => Array.from(document.querySelectorAll('[data-slot="scheduled-prompt-row"]'));
+	const ids = () =>
+		rows().map(
+			(el) =>
+				el.querySelector('button[id^="scheduled-prompt-"]')?.id.replace('scheduled-prompt-', '') ??
+				'',
+		);
+	const triggerOf = (rowIndex: number) => {
+		const buttons = Array.from(rows()[rowIndex]!.querySelectorAll('button'));
+		return buttons[buttons.length - 1]!;
+	};
+	const checkMove = async (disabled: boolean) => {
+		await fireEvent.click(triggerOf(1));
+		const top = await screen.findByRole('menuitem', { name: 'Move to top' });
+		const bottom = screen.getByRole('menuitem', { name: 'Move to bottom' });
+		expect(top.hasAttribute('data-disabled')).toBe(disabled);
+		expect(bottom.hasAttribute('data-disabled')).toBe(disabled);
+		await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+	};
+
+	await waitFor(() => expect(ids()).toHaveLength(4));
+	expect(ids()).toEqual(['s-one', 's-two', 's-three', 's-four']);
+	await checkMove(false);
+
+	const clickHeader = async (key: string) => {
+		await fireEvent.click(document.querySelector(`[data-sort-key="${key}"] button`)!);
+	};
+
+	await clickHeader('nextRun');
+	await waitFor(() => expect(ids()).toEqual(['s-three', 's-one', 's-four', 's-two']));
+	await clickHeader('nextRun');
+	await waitFor(() => expect(ids()).toEqual(['s-four', 's-one', 's-three', 's-two']));
+	await clickHeader('nextRun');
+	await waitFor(() => expect(ids()).toEqual(['s-one', 's-two', 's-three', 's-four']));
+
+	await clickHeader('lastRun');
+	await waitFor(() => expect(ids()).toEqual(['s-four', 's-two', 's-one', 's-three']));
+	expect(
+		JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.scheduledPromptsSort) ?? 'null'),
+	).toEqual({ key: 'lastRun', direction: 'desc' });
+
+	const time = rows()[0]!.querySelector('time');
+	expect(time?.getAttribute('datetime')).toBe('2098-12-31T00:00:00.000Z');
+	expect(time?.textContent?.trim()).toBe('1 day ago');
+	expect(time?.getAttribute('title')?.length).toBeGreaterThan(0);
+	await checkMove(true);
+
+	await clickHeader('lastRun');
+	await clickHeader('lastRun');
+	await waitFor(() => expect(ids()).toEqual(['s-one', 's-two', 's-three', 's-four']));
+	expect(localStorage.getItem(LOCAL_STORAGE_KEYS.scheduledPromptsSort)).toBeNull();
+	await checkMove(false);
+	localStorage.removeItem(LOCAL_STORAGE_KEYS.scheduledPromptsSort);
+});
 
 it('preserves the draft on pause and blocks stale edits after another client changes the task', async () => {
 	const prompt = existingSchedule();

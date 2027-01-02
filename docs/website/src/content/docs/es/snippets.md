@@ -27,6 +27,8 @@ Activa **Activar automáticamente en chats nuevos** en los ajustes de una entrad
 
 Los chats nuevos reciben fragmentos automáticos en el orden de la biblioteca. Abre **Fragmentos automáticos** para revisar o cambiar la selección de un chat en curso. Los cambios se aplican con el siguiente mensaje, incluidos los mensajes en cola y dirigidos. La transcripción marca la entrega como **Enviado al agente**; las filas anteriores no se reescriben. Quita un fragmento del chat para detener futuras entregas sin eliminarlo de la biblioteca.
 
+Haz clic en el título de una columna para ordenar la lista: cada clic cambia la dirección y un tercer clic vuelve al orden de la biblioteca. Ordenar solo cambia la vista, nunca el orden guardado para chats nuevos; Mover no está disponible mientras esté ordenada. **Última modificación** muestra fechas relativas como «hace 5 días».
+
 ## Variables de texto {#text-variables}
 
 | Variable | Significado |

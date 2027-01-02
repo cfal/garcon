@@ -3048,6 +3048,7 @@
 	"shared_view_back_to_app": "Volver a la aplicación",
 	"shared_view_loading": "Cargando conversación compartida…",
 	"shared_view_via_app": "Compartido con Garcon",
+	"sort_by_column": "Ordenar por {column}",
 	"status_loading": "Cargando…",
 	"snippets_menu_description": "Añade un fragmento de texto o adjunta un fragmento de script",
 	"snippets_palette_context_hint": "Establece una ruta de proyecto para añadir fragmentos",

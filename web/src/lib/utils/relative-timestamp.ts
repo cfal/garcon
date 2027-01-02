@@ -9,6 +9,7 @@ const formatters = perFormatLocale((locale) => ({
 	dateTime: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
 	relative: new Intl.RelativeTimeFormat(locale, { numeric: 'always', style: 'narrow' }),
 	now: new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' }),
+	relativeLong: new Intl.RelativeTimeFormat(locale, { numeric: 'always', style: 'long' }),
 }));
 
 const SECOND_MS = 1_000;
@@ -32,34 +33,40 @@ const RELATIVE_TIME_BUCKETS: RelativeTimeBucket[] = [
 	{ maxMs: Number.POSITIVE_INFINITY, divisorMs: YEAR_MS, unit: 'year' },
 ];
 
-function formatRelativeLabel(timestamp: Date, currentTime: Date): string {
+function formatRelative(
+	timestamp: Date,
+	currentTime: Date,
+	long: boolean,
+	justNow: string,
+): string {
 	const elapsedMs = currentTime.getTime() - timestamp.getTime();
+	if (long && elapsedMs <= 0) return justNow;
 	const absoluteElapsedMs = Math.abs(elapsedMs);
-
 	if (absoluteElapsedMs < MINUTE_MS) {
-		return formatters().now.format(0, 'second');
+		return long ? justNow : formatters().now.format(0, 'second');
 	}
-
 	const bucket =
 		RELATIVE_TIME_BUCKETS.find((candidate) => absoluteElapsedMs < candidate.maxMs) ??
 		RELATIVE_TIME_BUCKETS[RELATIVE_TIME_BUCKETS.length - 1]!;
-	const count = Math.max(1, Math.floor(absoluteElapsedMs / bucket.divisorMs));
+	const raw = Math.floor(absoluteElapsedMs / bucket.divisorMs);
+	const count = Math.max(1, bucket.unit === 'month' ? Math.min(11, raw) : raw);
 	const signedCount = elapsedMs < 0 ? count : -count;
-
-	return formatters().relative.format(signedCount, bucket.unit);
+	return long
+		? formatters().relativeLong.format(signedCount, bucket.unit)
+		: formatters().relative.format(signedCount, bucket.unit);
 }
 
 export function formatRelativeTimestamp(
 	timestamp: string | null | undefined,
 	currentTime: Date,
+	opts?: { long?: boolean; justNow?: string },
 ): RelativeTimestamp | null {
 	if (!timestamp) return null;
-
 	const parsed = new Date(timestamp);
 	if (Number.isNaN(parsed.getTime())) return null;
-
+	const long = opts?.long ?? false;
 	return {
-		label: formatRelativeLabel(parsed, currentTime),
+		label: formatRelative(parsed, currentTime, long, opts?.justNow ?? ''),
 		tooltip: formatters().dateTime.format(parsed),
 	};
 }

@@ -27,6 +27,8 @@ Turn on **Automatic in new chats** in an entry's settings. Choose where it appli
 
 New chats receive automatic snippets in library order. Open **Automatic snippets** to review or change a running chat's selection. Changes take effect with the next message, including queued and steered input. The transcript marks delivery as **Sent to the agent**; earlier rows are not rewritten. Remove a snippet from a chat to stop future delivery without deleting it from the library.
 
+Click a column title to sort the list: each click switches direction and a third click returns to library order. Sorting only changes the view and never the saved order for new chats; manual Move actions are unavailable while sorted. **Last modified** shows relative dates such as "5 days ago".
+
 ## Text variables {#text-variables}
 
 | Variable | Meaning |

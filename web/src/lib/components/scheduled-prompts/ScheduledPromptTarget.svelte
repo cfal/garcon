@@ -2,7 +2,7 @@
 	import { scheduledPromptExecutorId } from '$lib/scheduling/scheduled-prompt-executor.js';
 	import { getExecutors, getModelCatalog } from '$lib/context';
 	import type { ScheduledPromptView } from './scheduled-prompt-view';
-	import { shortProjectPath } from './scheduled-prompt-view';
+	import { scheduledPromptTargetLabel } from './scheduled-prompt-view';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Folder from '@lucide/svelte/icons/folder';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
@@ -25,11 +25,7 @@
 		if (target.type === 'published-workflow') return Workflow;
 		return missing ? CircleAlert : MessageSquare;
 	});
-	const label = $derived.by(() => {
-		if (target.type === 'new-chat') return shortProjectPath(target.projectPath);
-		if (target.type === 'published-workflow') return m.scheduled_prompts_workflow_badge();
-		return view.chat?.title ?? m.scheduled_prompts_chat_gone();
-	});
+	const label = $derived(scheduledPromptTargetLabel(view));
 	const more = $derived.by(() => {
 		if (target.type === 'new-chat') {
 			const agent = catalog.forExecutor(target.executorId).getAgentLabel(target.agentId);

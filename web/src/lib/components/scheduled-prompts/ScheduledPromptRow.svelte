@@ -10,6 +10,7 @@
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import { scheduledInstantLabel, scheduledRunOutcomeLabel } from '$lib/scheduling/schedule-labels';
+	import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 	import { QUIET_BADGE_PILL_CLASS } from '$lib/components/shared/pill-class';
 	import type { ScheduledPromptMoveDirection } from '$lib/scheduling/scheduled-prompts-store.svelte';
 
@@ -74,6 +75,14 @@
 	const uid = $props.id();
 
 	const { prompt, title, lastRun, byWorkflow } = $derived(view);
+	const lastRunTime = $derived(
+		lastRun
+			? formatRelativeTimestamp(lastRun.at, currentTime, {
+					long: true,
+					justNow: m.filetree_just_now(),
+				})
+			: null,
+	);
 	const { schedule, target, enabled } = $derived(prompt);
 	const locked = $derived(byWorkflow || target.type === 'published-workflow');
 	const openLabel = $derived(
@@ -178,8 +187,10 @@
 					<span class="block truncate text-foreground underline-offset-2 group-hover:underline"
 						>{scheduledRunOutcomeLabel(lastRun.outcome)}</span
 					>
-					<span class="block truncate text-muted-foreground"
-						>{scheduledInstantLabel(lastRun.at, currentTime)}</span
+					<time
+						class="block truncate text-muted-foreground"
+						datetime={lastRun.at}
+						title={lastRunTime?.tooltip}>{lastRunTime?.label}</time
 					>
 				</span>
 			</button>
