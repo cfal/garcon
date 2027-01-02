@@ -231,14 +231,14 @@ async function storedScriptResults(client: GarconTestClient, chatId: string) {
     .filter((result) => result !== null);
 }
 
-async function chatRowApproval(client: GarconTestClient, chatId: string, afterApprovalId?: string) {
+async function chatRowApproval(client: GarconTestClient, chatId: string, afterApprovalId?: string, timeoutMs?: number) {
   const pending = await waitForApproval(async () => {
     const snapshot = await readPolicy(client, chatId);
     return {
       ...snapshot,
       approval: snapshot.approval && snapshot.approval.approvalId !== afterApprovalId ? snapshot.approval : null,
     };
-  });
+  }, timeoutMs);
   expect(pending.operation.summary).toBe('Append a display-only transcript row');
   return pending;
 }
@@ -309,20 +309,36 @@ test('approval at call 60 resumes once and all 64 effects survive a restart', as
       '        add_row(str(i))',
       'return i',
     ].join('\n');
+    const rows = Array.from({ length: 64 }, (_, index) => String(index));
     const result = await run(source, async () => {
-      const { approvalId } = await chatRowApproval(client, chatId);
-      expect(await rowBodies(client, chatId)).toHaveLength(59);
+      const { approvalId } = await chatRowApproval(client, chatId, undefined, 30_000);
+      expect(await rowBodies(client, chatId)).toEqual(rows.slice(0, 59));
       await client.post(`${chatPolicyPath}/decision`, { chatId, approvalId, decision: 'allow-once' });
     });
     expect(result).toMatchObject({ status: 'ok', value: 63 });
     expect(result.effects).toHaveLength(64);
+    expect(result.effects).toMatchObject(rows.map((_, callIndex) => ({
+      kind: 'workspace', operation: callIndex === 59 ? 'add_chat_row' : 'add_row', callIndex, status: 'accepted',
+    })));
+    const ownRows = rows.filter(index => index !== '59');
     expect(await rowBodies(client, target)).toEqual(['Approved']);
-    expect(await rowBodies(client, chatId)).toHaveLength(63);
-    expect(await run('for i in range(65): chat_id()')).toMatchObject({
+    expect(await rowBodies(client, chatId)).toEqual(ownRows);
+    const overflow = await run([
+      'for i in range(63): chat_id()',
+      'add_row("Last permitted")',
+      'add_row("Over budget")',
+    ].join('\n'));
+    expect(overflow).toMatchObject({
       status: 'error', error: { message: 'A script can make at most 64 calls. Split the work into several blocks.' },
+      effects: [{ callIndex: 63, status: 'accepted' }],
     });
     await fixture.restartGarcon();
-    expect((await storedScriptResults(fixture.client, chatId))[0]).toMatchObject({ status: 'ok', effectCount: 64 });
+    expect(await rowBodies(fixture.client, target)).toEqual(['Approved']);
+    expect(await rowBodies(fixture.client, chatId)).toEqual([...ownRows, 'Last permitted']);
+    expect(await storedScriptResults(fixture.client, chatId)).toMatchObject([
+      { status: 'ok', effectCount: 64 },
+      { status: 'error', effectCount: 1 },
+    ]);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
 }, 60_000);
 
