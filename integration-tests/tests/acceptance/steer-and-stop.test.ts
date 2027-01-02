@@ -47,5 +47,5 @@ journey('steer-and-stop', async (fixture, show) => {
 }, async run => {
   const environment = await startScriptedCodexTestEnvironment();
   held = environment.model.scriptHeldTurn([codexAssistantMessage('Review complete.')]);
-  await runScriptedProvider(environment, options => run(options).finally(() => held.release()));
+  await runScriptedProvider(environment, run);
 });

@@ -5,16 +5,17 @@ import { openChat, transcript } from './chat.js';
 import { reviewPause } from './clip.js';
 import { journey } from './journey.js';
 
-interface ScriptedProvider extends ChromiumFixtureOptions {
+interface ScriptedProvider<Reply> extends ChromiumFixtureOptions {
   model: {
+    scriptTurn(replies: Reply[]): void;
     assertSettled(): void;
     requests(): readonly { lastUserText: string; userTexts: readonly string[]; body: Record<string, unknown> }[];
   };
   dispose(): void | Promise<void>;
 }
 
-export async function runScriptedProvider(
-  { model, dispose, ...options }: ScriptedProvider,
+export async function runScriptedProvider<Reply>(
+  { model, dispose, ...options }: ScriptedProvider<Reply>,
   run: (options: ChromiumFixtureOptions) => Promise<void>,
 ) {
   try {
@@ -25,10 +26,11 @@ export async function runScriptedProvider(
   }
 }
 
-export function providerJourney(
+export function providerJourney<Reply>(
   id: string,
   request: (input: { chatId: string; projectPath: string; command: string }) => StartChatCommandRequest,
-  setup: (intro: string, answer: string) => Promise<ScriptedProvider>,
+  start: () => ScriptedProvider<Reply> | Promise<ScriptedProvider<Reply>>,
+  reply: (text: string) => Reply,
 ) {
   const command = 'Help me prepare a launch checklist.';
   const intro = 'Start with a test of the release build.';
@@ -52,7 +54,8 @@ export function providerJourney(
       await transcript(fixture, chatId, [command, question], [intro, answer]);
     });
   }, async run => {
-    const environment = await setup(intro, answer);
+    const environment = await start();
+    for (const text of [intro, answer]) environment.model.scriptTurn([reply(text)]);
     await runScriptedProvider(environment, async options => {
       await run(options);
       const requests = environment.model.requests();

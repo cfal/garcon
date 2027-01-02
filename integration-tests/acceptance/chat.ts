@@ -17,6 +17,11 @@ export async function seed(fixture: ChromiumFixture, content: string): Promise<s
   return chatId;
 }
 
+export function holdReply({ integration }: Pick<ChromiumFixture, 'integration'>, prompt: string) {
+  const held = integration.fakeProviders.openAi.holdNext({ lastUserText: prompt });
+  return Object.assign(held, { [Symbol.dispose]: () => held.releaseEcho() });
+}
+
 export async function openChat({ page, integration }: ChromiumFixture, chatId: string) {
   await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
   const composer = page.getByPlaceholder('Reply...', { exact: true }).describe('Reply');
