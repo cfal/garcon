@@ -9,17 +9,17 @@ Install the dependencies with `bun run setup` and `bun run setup:integration`, t
 - `bun run ci:plan` shows which checks CI will run for your change, why, and which UI journeys it will record.
 - `bun run ci:fast` type-checks, lints and tests the touched areas and stops at the first failure. It covers up to two crates and six test files and names what it left out.
 
-Both compare the working tree with the merge base on `origin/main`. `bun run ci:report` shows which jobs took the time in the last 50 pull request revisions.
+Both compare the working tree with the merge base on `origin/main`. `bun run ci:report` shows how long the last 50 pull request revisions waited for their required checks, and which jobs took the time.
 
 ## How the plan works
 
-CI compares the tested merge commit with its first parent. The first matching entry in `PATH_RULES` classifies a file, `ADDING_RULES` add its other consumers, and the checks of all files add up. macOS-specific Rust is recognized by path or content. A file without a rule runs everything, as do pushes to `main` and tags.
+CI compares the tested merge commit with its first parent. The first class that `owns` a file decides its checks, every class that lists it under `also` adds its own, and the checks of all files add up. macOS-specific Rust is recognized by path or content. A file without an owner runs everything, as do pushes to `main` and tags.
 
 A job is skipped only when the plan excludes it. The required checks fail when planning or a build they need fails, so a broken plan never lets a pull request through. `server-tests` and `change-guards` always run.
 
 The **`full-ci`** label runs everything from the next push on. Adding a label does not start a run by itself.
 
-When another check starts to read a file, add a rule and a case in [ci-plan.test.ts](../scripts/__tests__/ci-plan.test.ts). These tests also follow the imports of every lane and name missing rules.
+When another check starts to read a file, list it there and add a case in [ci-plan.test.ts](../scripts/__tests__/ci-plan.test.ts). These tests also follow the imports of every lane and name missing entries.
 
 ## UI evidence
 

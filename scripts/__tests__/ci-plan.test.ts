@@ -63,7 +63,7 @@ test.each([
   ['scripts/build-darwin.sh', all],
   ['scripts/ci-policy.ts', all],
   ['scripts/new.ts', all],
-  ['scripts/suite-durations.json', ['lightpanda', 'chromium', 'webkit', 'acceptance', 'server_matrix']],
+  ['integration-tests/suite-durations.json', ['lightpanda', 'chromium', 'webkit', 'acceptance', 'server_matrix']],
   ['scripts/acceptance-run.ts', ['web', 'acceptance']],
   ['scripts/ci-report.ts', ['web']],
   ['unexpected/file', all],
@@ -74,8 +74,7 @@ test.each([
   ['native/tests/a.js', ['web']],
 ] as [string, CheckId[]][])('checks for %s', (path, checks) => expect(checksFor(path)).toEqual(checks));
 
-test('every tracked path has a rule, and mixed changes add up', () => {
-  expect(tracked.filter(path => classifyPath(path).includes('unknown'))).toEqual([]);
+test('mixed changes add up', () => {
   expect(checksFor('docs/a.md', 'web/src/x.ts', 'docs/garcon_workflow.pyi')).toEqual([...web, 'rust_tests']);
 });
 

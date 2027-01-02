@@ -2,13 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { selectScenarios, type ScenarioSelection } from '../integration-tests/acceptance/catalog.ts';
-import {
-  ADDING_RULES, CHECK_IDS, CLASSES, INTEGRATION_CHECKS, MACOS_MARKER, PATH_RULES, type ChangeClass, type CheckId,
-} from './ci-policy.ts';
+import { CHECK_IDS, CLASSES, INTEGRATION_CHECKS, MACOS_MARKER, type CheckId } from './ci-policy.ts';
 
 export interface PlannedFile {
   path: string;
-  classes: ChangeClass[];
+  classes: string[];
 }
 
 export interface CiPlan {
@@ -17,22 +15,20 @@ export interface CiPlan {
   acceptance: ScenarioSelection;
 }
 
-const [pathRules, addingRules] = [PATH_RULES, ADDING_RULES]
-  .map(rules => rules.map(([glob, name]) => ({ glob: new Bun.Glob(glob), name })));
-const classNames = Object.keys(CLASSES) as ChangeClass[];
-const requires = (name: ChangeClass, check: CheckId) => (CLASSES[name].checks as readonly CheckId[]).includes(check);
+const compile = (globs: readonly string[] = []) => globs.map(glob => new Bun.Glob(glob));
+const classes = Object.entries(CLASSES).map(([name, { owns, also, ...rest }]) => ({ name, ...rest, owns: compile(owns), also: compile(also) }));
 
-export function classifyPath(path: string): ChangeClass[] {
-  const base = pathRules!.find(({ glob }) => glob.match(path))?.name ?? 'unknown';
-  return [...new Set([base, ...addingRules!.filter(({ glob }) => glob.match(path)).map(({ name }) => name)])];
+export function classifyPath(path: string): string[] {
+  const owner = classes.find(({ owns }) => owns.some(glob => glob.match(path)))?.name ?? 'everything';
+  return classes.filter(({ name, also }) => name === owner || also.some(glob => glob.match(path))).map(({ name }) => name);
 }
 
 export function buildPlan(files: readonly PlannedFile[], forced?: string): CiPlan {
-  const reasons = Object.fromEntries(CHECK_IDS.map(check => [check, forced ? [forced] : classNames.flatMap(name => {
-    const count = requires(name, check) ? files.filter(file => file.classes.includes(name)).length : 0;
-    return count ? [`${CLASSES[name].reason} (${count} file${count === 1 ? '' : 's'})`] : [];
+  const reasons = Object.fromEntries(CHECK_IDS.map(check => [check, forced ? [forced] : classes.flatMap(({ name, checks, reason }) => {
+    const count = checks.includes(check) ? files.filter(file => file.classes.includes(name)).length : 0;
+    return count ? [`${reason} (${count} file${count === 1 ? '' : 's'})`] : [];
   })])) as Record<CheckId, string[]>;
-  const visible = files.filter(({ classes }) => classes.some(name => requires(name, 'acceptance')));
+  const visible = files.filter(file => file.classes.some(name => CLASSES[name]!.checks.includes('acceptance')));
   return {
     files,
     reasons,

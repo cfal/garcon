@@ -115,3 +115,16 @@ test('CLI fails on an empty glob instead of reporting success', async () => {
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr).toContain('No test files selected');
 });
+
+test('measured times spread the slow files and balance the Chromium shards', async () => {
+  const names = ['a', 'b', 'c', 'd'];
+  expect([1, 2].map(index => selectTestFiles(names, { index, total: 2 }, { a: 10, b: 90, c: 10, d: 10 }))).toEqual([['b'], ['a', 'c', 'd']]);
+
+  const cwd = resolve(import.meta.dir, '../../integration-tests');
+  const { files: durations } = await Bun.file(join(cwd, 'suite-durations.json')).json();
+  const files = [...new Bun.Glob('tests/chromium/*.test.ts').scanSync({ cwd })];
+  const shards = [1, 2, 3].map(index => selectTestFiles(files, { index, total: 3 }));
+  expect(shards.flat().sort()).toEqual(files.sort());
+  const loads = shards.map(shard => shard.reduce((total, file) => total + (durations[file] ?? 5_000), 0));
+  expect(Math.max(...loads)).toBeLessThan(Math.min(...loads) * 1.1);
+});

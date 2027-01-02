@@ -1,87 +1,85 @@
-interface Run {
-  id: number;
-  head_sha: string;
-  created_at: string;
+import { parseArgs } from 'node:util';
+
+export interface Run {
+  id: number; head_sha: string; created_at: string; pull_requests: { number: number }[];
+}
+export interface Job {
+  name: string; workflow_name: string; run_attempt: number; conclusion: string | null; runner_id: number | null;
+  created_at: string; started_at: string; completed_at: string | null;
 }
 
-interface Job {
-  name: string;
-  conclusion: string | null;
-  run_attempt: number;
-  runner_name: string | null;
-  created_at: string;
-  started_at: string;
-  completed_at: string | null;
-}
+const time = Date.parse;
+const ran = (job: Job) => Boolean(job.runner_id && job.completed_at);
+const waited = (job: Job) => Math.max(0, time(job.started_at) - time(job.created_at));
+const took = (job: Job) => Math.max(0, time(job.completed_at!) - time(job.started_at));
+const minutes = (ms: number) => (ms / 60_000).toFixed(1);
+const spread = (values: number[]) => {
+  const sorted = values.toSorted((a, b) => a - b);
+  return sorted.length ? [0.5, 0.9].map(q => minutes(sorted[Math.ceil(q * sorted.length) - 1])).join(' / ') : '-';
+};
 
-interface JobTotals {
-  waits: number[];
-  times: number[];
-  failed: number;
-  reruns: number;
-  last: number;
-}
-
-const minutes = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from)) / 60_000;
-const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
-
-function quantile(values: number[], share: number): string {
-  const sorted = [...values].sort((left, right) => left - right);
-  return (sorted[Math.ceil(sorted.length * share) - 1] ?? 0).toFixed(1);
-}
-
-export function renderCiReport(revisions: { trigger: string; jobs: Job[] }[]): string {
-  const totals = new Map<string, JobTotals>();
-  const elapsed: number[] = [];
-  const runner: number[] = [];
-  for (const { trigger, jobs } of revisions) {
-    const ran = jobs.filter(job => job.runner_name && job.completed_at && job.completed_at >= job.created_at)
-      .sort((left, right) => left.completed_at!.localeCompare(right.completed_at!));
-    if (!ran.length) continue;
-    elapsed.push(minutes(trigger, ran.at(-1)!.completed_at!));
-    runner.push(sum(ran.map(job => minutes(job.started_at, job.completed_at!))));
-    for (const job of ran) {
-      const entry = totals.get(job.name) ?? { waits: [], times: [], failed: 0, reruns: 0, last: 0 };
-      totals.set(job.name, entry);
-      entry.waits.push(minutes(job.created_at, job.started_at));
-      entry.times.push(minutes(job.started_at, job.completed_at!));
-      if (job.conclusion === 'failure') entry.failed++;
-      if (job.run_attempt > 1) entry.reruns++;
-      if (job === ran.at(-1)) entry.last++;
-    }
+export function renderReport(runs: Run[], jobsByRun: Map<number, Job[]>, required: string[]): string {
+  const jobsOf = (run: Run) => jobsByRun.get(run.id)!.filter(job => job.run_attempt === 1 || !job.completed_at || time(job.completed_at) >= time(job.created_at));
+  const revisions = [...Map.groupBy(runs, run => `${run.pull_requests[0]?.number} ${run.head_sha}`).values()];
+  const last: string[] = [], first: number[] = [], all: number[] = [];
+  for (const group of revisions) {
+    const start = Math.min(...group.map(run => time(run.created_at)));
+    const jobs = group.toSorted((a, b) => time(a.created_at) - time(b.created_at))
+      .flatMap(run => jobsOf(run).toSorted((a, b) => a.run_attempt - b.run_attempt));
+    const finish = (candidates: Job[]) => {
+      const checks = required.map(name => candidates.findLast(job => job.name === name));
+      if (!checks.every(job => job?.conclusion === 'success' || job?.conclusion === 'skipped')) return;
+      return checks.filter(job => job!.conclusion !== 'skipped').sort((a, b) => time(a!.completed_at!) - time(b!.completed_at!)).at(-1);
+    };
+    const attempt = finish(jobs.filter(job => job.run_attempt === 1)), final = finish(jobs);
+    if (attempt) first.push(time(attempt.completed_at!) - start);
+    if (final) { all.push(time(final.completed_at!) - start); last.push(final.name); }
   }
+  const jobs = runs.flatMap(jobsOf);
+  const rows = [...Map.groupBy(jobs, job => `${job.workflow_name} | ${job.name}`)].map(([name, group]) => {
+    const executed = group.filter(ran), total = executed.reduce((sum, job) => sum + took(job), 0);
+    const count = (conclusion: string) => group.filter(job => job.conclusion === conclusion).length;
+    return { total, row: [
+      name, executed.length, group.filter(job => job.run_attempt > 1).length, count('failure') + count('timed_out'), count('cancelled'),
+      spread(executed.map(waited)), spread(executed.map(took)), minutes(total), last.filter(job => job === group[0].name).length,
+    ] };
+  }).filter(({ total }) => total > 0).sort((a, b) => b.total - a.total);
   return [
-    `Revisions: ${elapsed.length}. All times in minutes.`,
-    `Until the last job finished: median ${quantile(elapsed, 0.5)}, P90 ${quantile(elapsed, 0.9)}.`,
-    `Runner time: median ${quantile(runner, 0.5)}, P90 ${quantile(runner, 0.9)}.`,
-    '',
-    '| Job | Jobs | Total | Median run | Median wait | P90 wait | Failed | Reruns | Finished last |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-    ...[...totals].sort(([, left], [, right]) => sum(right.times) - sum(left.times)).map(([name, job]) =>
-      `| ${[name, job.times.length, sum(job.times).toFixed(0), quantile(job.times, 0.5), quantile(job.waits, 0.5),
-        quantile(job.waits, 0.9), job.failed, job.reruns, job.last].join(' | ')} |`),
+    `# CI report: ${revisions.length} pull request revisions, ${runs.length} runs`, '',
+    'Minutes from the first trigger until every required check passed (median / P90):',
+    `- on the first attempt: ${spread(first)} (${first.length} revisions)`,
+    `- including retries: ${spread(all)} (${all.length} revisions)`, '',
+    `Runner minutes: ${minutes(rows.reduce((sum, { total }) => sum + total, 0))}, of which retries ${minutes(
+      jobs.filter(job => ran(job) && job.run_attempt > 1).reduce((sum, job) => sum + took(job), 0))}`, '',
+    '| Workflow | Job | Ran | Retries | Failed | Cancelled | Waiting for a runner | Running | Total | Finished last |', '|---|---|---|---|---|---|---|---|---|---|',
+    ...rows.map(({ row }) => `| ${row.join(' | ')} |`), '',
   ].join('\n');
 }
 
-async function api(path: string) {
-  return JSON.parse(await Bun.$`gh api --paginate --slurp ${`repos/{owner}/{repo}/actions/runs${path}`}`.text()).flat();
+async function gh<T>(endpoint: string, jq: string, ...flags: string[]): Promise<T[]> {
+  const proc = Bun.spawn(['gh', 'api', '--method', 'GET', ...flags, `repos/{owner}/{repo}/${endpoint}`, '--jq', jq], { stderr: 'inherit' });
+  const text = await new Response(proc.stdout).text();
+  if (await proc.exited) throw new Error(`gh api failed for ${endpoint}`);
+  return text.split('\n').filter(Boolean).map(line => JSON.parse(line));
 }
 
 if (import.meta.main) {
-  const count = Number(process.argv[2] ?? 50);
-  const revisions = new Map<string, Run[]>();
-  for (let page = 1; revisions.size <= count && page <= 25; page++) {
-    const path = `repos/{owner}/{repo}/actions/runs?event=pull_request&per_page=100&page=${page}`;
-    const { workflow_runs }: { workflow_runs: Run[] } = await Bun.$`gh api ${path}`.json();
-    for (const run of workflow_runs) revisions.set(run.head_sha, [...revisions.get(run.head_sha) ?? [], run]);
+  const { values } = parseArgs({ options: { count: { type: 'string', default: '50' } } });
+  const required = (await gh<{ context: string }>('rules/branches/main', '.[] | select(.type == "required_status_checks").parameters.required_status_checks[] | {context}')).map(check => check.context);
+  const runs: Run[] = [];
+  const revisions = () => new Set(runs.map(run => run.head_sha));
+  for (let page = 1; page <= 25 && revisions().size <= Number(values.count); page++) {
+    runs.push(...await gh<Run>(`actions/runs?event=pull_request&per_page=100&page=${page}`, '.workflow_runs[] | {id, head_sha, created_at, pull_requests}'));
   }
-  const measured = [];
-  for (const runs of [...revisions.values()].slice(0, count)) {
-    const pages = await Promise.all(runs.map(run => api(`/${run.id}/jobs?filter=all&per_page=100`)));
-    measured.push({
-      trigger: runs.map(run => run.created_at).sort()[0]!,
-      jobs: pages.flat().flatMap((page: { jobs: Job[] }) => page.jobs),
-    });
-  }
-  console.log(renderCiReport(measured));
+  const wanted = new Set([...revisions()].slice(0, Number(values.count)));
+  const selected = runs.filter(run => wanted.has(run.head_sha));
+  const jobs = new Map<number, Job[]>();
+  const queue = [...selected];
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let run = queue.shift(); run; run = queue.shift()) {
+      jobs.set(run.id, await gh<Job>(`actions/runs/${run.id}/jobs?filter=all&per_page=100`,
+        '.jobs[] | {name, workflow_name, run_attempt, conclusion, runner_id, created_at, started_at, completed_at}', '--paginate'));
+    }
+  }));
+  console.log(renderReport(selected, jobs, required));
 }
