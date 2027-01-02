@@ -86,7 +86,9 @@ async function exerciseLauncher(device, family) {
             field.value = '';
           };
           field.addEventListener('keydown', (event) => {
-            if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'v') return;
+            if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            if (event.key === 'Enter') show('steer-status', 'Steer leaked to the page');
+            if (event.key.toLowerCase() !== 'v') return;
             event.preventDefault();
             show('paste-status', 'Paste requested');
             host.keyboard.paste();
