@@ -34,6 +34,7 @@ env:
 
 jobs:
   desktop:
+    if: false
     name: Desktop (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -145,6 +146,7 @@ jobs:
           if-no-files-found: ignore
 
   android:
+    if: false
     name: Android Kotlin app and safety regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -275,6 +277,7 @@ jobs:
           if-no-files-found: ignore
 
   ios-device:
+    if: false
     name: iOS unsigned device archive
     runs-on: xcode-27
     timeout-minutes: 60

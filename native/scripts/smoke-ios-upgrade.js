@@ -31,6 +31,14 @@ export function servePages(hasScenes, label, device) {
   let phase;
   let pages;
   let screenshots = 0;
+  const held = new Set();
+  const hold = page => {
+    const key = `${label} ${phase} ${page}`;
+    if (held.has(key)) return false;
+    held.add(key);
+    console.log('HOLD ' + key);
+    return true;
+  };
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     idleTimeout: 0,
@@ -60,6 +68,7 @@ export function servePages(hasScenes, label, device) {
       if (phase === 'Seed') headers.set('Set-Cookie', 'upgrade=preserved; Path=/mount/; Max-Age=86400; HttpOnly');
       else if (!request.headers.get('cookie')?.includes('upgrade=preserved')) return new Response('Lost cookie', { status: 403 });
       pages.add(route);
+      if (hold(route)) return new Promise(() => {});
       return new Response(`<meta name="viewport" content="width=device-width"><body style="background:rgb(${routeColors[route].join(',')})">
         <script>
           if ('${phase}' === 'Seed') localStorage.setItem('upgrade', 'preserved');
@@ -80,10 +89,11 @@ export function servePages(hasScenes, label, device) {
     },
   });
   const writtenServer = Bun.serve({
-    hostname: '127.0.0.1', port: 0,
+    hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     fetch(request) {
       if (new URL(request.url).pathname !== '/written/') return new Response(null, { status: 404 });
       pages.add('written');
+      if (hold('written')) return new Promise(() => {});
       return new Response(`<meta name="viewport" content="width=device-width">
         <button onclick="window.__GARCON_NATIVE__.requestServerChooser()">${phase} written</button>`, {
         headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
@@ -133,6 +143,7 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         if (step === 'Seed') seedPair = checkSeedScenes(await readSceneRecords(device), oneUrl, twoUrl);
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
       }
+      console.log(`LOADS ${label} ${step} ${loads}`);
       if (step !== 'Rollback') checkLoads(step, twoWindows, loads);
     }
   } finally {

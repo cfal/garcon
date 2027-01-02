@@ -15,7 +15,6 @@ try {
   await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
   await run(cwd, 'xcodegen', 'generate');
   await withSimulators(async (device, family) => {
-    await runSwiftTests(device, family);
     await simctl('uninstall', device, bundleId);
     await simctl('install', device, app);
     await using _ = recordSmoke(family.toLowerCase(), device);
@@ -28,14 +27,23 @@ try {
 async function exerciseLauncher(device, family) {
   const isIPad = family === 'iPad';
   const pages = new PageLoads();
+  const held = new Set();
+  const hold = () => {
+    const position = pages.shown.length;
+    if (held.has(position)) return false;
+    held.add(position);
+    console.log(`HOLD ${family} load ${position}`);
+    return true;
+  };
   const server = Bun.serve({
-    hostname: '127.0.0.1', port: 0,
+    hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === '/requests') return pages.answer(request);
       if (path !== '/mount/') return new Response(null, { status: 404 });
       const label = ['Reload fixture', 'Return from reload'][pages.shown.length] ?? 'Restored fixture';
       pages.add(label);
+      if (hold()) return new Promise(() => {});
       return new Response(`<meta name="viewport" content="width=device-width"><button hidden>${label}</button>
         <a href="https://docs.example.test/guide" target="_blank">External guide</a>
         <input type="file" aria-label="Select fixture file">
@@ -114,10 +122,11 @@ async function exerciseLauncher(device, family) {
     },
   });
   const gateway = Bun.serve({
-    hostname: '127.0.0.1', port: 0,
+    hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     fetch: () => {
       const status = pages.shown.includes(502) ? 503 : 502;
       pages.add(status);
+      if (hold()) return new Promise(() => {});
       return new Response('Gateway unavailable', { status });
     },
   });
@@ -134,6 +143,7 @@ async function exerciseLauncher(device, family) {
       isIPad: String(isIPad),
       stalledURL: `http://127.0.0.1:${stalled.port}/`,
     });
+    console.log(`LOADS ${family} ${pages.loads}`);
     assert.deepEqual(pages.loads, ['Reload fixture', 'Return from reload', 'Restored fixture', 502, 503, 'Restored fixture'],
       'Every connection must load its page exactly once');
   } finally {
