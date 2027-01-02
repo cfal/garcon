@@ -7,6 +7,18 @@ import type { WsConnection } from '$lib/ws/connection.svelte.js';
 import PreamblesSectionTestHost from './PreamblesSectionTestHost.svelte';
 import { PreambleDataFake, dataEntry } from './preamble-data-fake.js';
 
+const nativeClientWidth = Object.getOwnPropertyDescriptor(
+	HTMLElement.prototype,
+	'clientWidth',
+)!.get!;
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+	configurable: true,
+	get(this: HTMLElement) {
+		if (!this.hasAttribute('data-sort-key')) return nativeClientWidth.call(this);
+		return 120;
+	},
+});
+
 vi.mock('$lib/chat/actions/chat-navigation.js', () => ({ gotoChat: vi.fn() }));
 
 const chat = chatEntry('chat-1', { title: 'Synthetic chat' });

@@ -9,6 +9,8 @@ Los prompts programados conservan la configuración de ejecución futura en el c
 
 Abre **Más acciones > Prompts programados**. Elige el destino, el prompt, la temporización única o recurrente y qué hacer si un chat existente está ocupado. Verifica el ejecutor mostrado en el formulario y en la lista antes de guardar. Al guardar, el editor sigue abierto. Usa la flecha para volver a la lista o abre **Ejecuciones** para consultar el historial del prompt.
 
+En la lista de programaciones, haz clic en **Nombre**, **Destino**, **Próxima ejecución**, **Última ejecución** o **Activas** para ordenar (un tercer clic vuelve al orden guardado). Ordenar nunca cambia el orden guardado; reordenar no está disponible mientras esté ordenada. **Última ejecución** muestra horas relativas como «hace 3 horas».
+
 Para un prompt diferido en un chat establecido, usa:
 
 ```text

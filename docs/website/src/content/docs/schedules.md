@@ -9,6 +9,8 @@ Scheduled prompts retain future execution configuration on the controller. They 
 
 Open **More actions > Scheduled prompts**. Choose the target, prompt, one-off or recurring timing, and what to do if an existing chat is busy. Verify the executor shown in the form and list before saving. Save keeps the editor open. Use the back arrow to return to the list or open **Runs** to inspect this prompt’s history.
 
+In the schedule list, click **Name**, **Goes to**, **Next run**, **Last run** or **Active** to sort (a third click returns to the saved order). Sorting never changes the saved order; reordering is unavailable while sorted. **Last run** shows relative times such as "3 hours ago".
+
 For a delayed prompt in an established chat, use:
 
 ```text

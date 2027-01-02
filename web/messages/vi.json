@@ -2575,6 +2575,7 @@
 	"shared_view_back_to_app": "Quay lại ứng dụng",
 	"shared_view_loading": "Đang tải cuộc trò chuyện được chia sẻ...",
 	"shared_view_via_app": "Được chia sẻ qua Garcon",
+	"sort_by_column": "Sắp xếp theo {column}",
 	"status_loading": "Đang tải...",
 	"snippets_menu_description": "Thêm đoạn mẫu văn bản hoặc đính kèm đoạn mẫu script",
 	"snippets_palette_context_hint": "Đặt đường dẫn dự án để thêm đoạn mẫu",

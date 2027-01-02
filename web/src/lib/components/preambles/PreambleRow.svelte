@@ -11,7 +11,8 @@
 	import { PREAMBLE_FILE_CONTEXT_SEPARATOR, type Preamble } from '$shared/preambles';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import * as m from '$lib/paraglide/messages.js';
-	import { formatNearbyDate, formatScheduledInstant } from '$lib/scheduling/local-schedule';
+	import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
+	import { getMinuteClock } from '$lib/context';
 	import {
 		firstContentLine,
 		isManualOnly,
@@ -53,6 +54,7 @@
 	}: Props = $props();
 
 	const descriptionId = $props.id();
+	const clock = getMinuteClock();
 	const active = $derived(preamble.enabled && !textError && !scriptError);
 
 	const scope = $derived(
@@ -74,8 +76,12 @@
 	const first = $derived(
 		script ? scriptDescription(preamble.script ?? '') : firstContentLine(preamble.content),
 	);
-	const modifiedDate = $derived(formatNearbyDate(preamble.updatedAt));
-	const modifiedTitle = $derived(formatScheduledInstant(preamble.updatedAt));
+	const modified = $derived(
+		formatRelativeTimestamp(preamble.updatedAt, clock.currentTime, {
+			long: true,
+			justNow: m.filetree_just_now(),
+		}),
+	);
 	const phoneDetails = $derived(
 		[
 			preamble.snippetShortName,
@@ -135,7 +141,7 @@
 			/>{/if}
 	</div>
 	<span class="hidden min-w-0 truncate ps-4 text-start text-xs text-muted-foreground @min-[47rem]/library:block @min-[64rem]/library:ps-6"
-		><time datetime={preamble.updatedAt} title={modifiedTitle}>{modifiedDate}</time></span
+		><time datetime={preamble.updatedAt} title={modified?.tooltip}>{modified?.label}</time></span
 	>
 	<DropdownMenu>
 		<DropdownMenuTrigger

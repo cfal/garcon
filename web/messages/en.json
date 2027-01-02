@@ -2673,6 +2673,7 @@
 	"shared_view_back_to_app": "Back to app",
 	"shared_view_loading": "Loading shared conversation...",
 	"shared_view_via_app": "Shared via Garcon",
+	"sort_by_column": "Sort by {column}",
 	"status_loading": "Loading...",
 	"snippets_menu_description": "Add a text snippet or attach a script snippet",
 	"snippets_palette_context_hint": "Set a project path to add snippets",

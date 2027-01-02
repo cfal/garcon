@@ -2575,6 +2575,7 @@
 	"shared_view_back_to_app": "返回應用程式",
 	"shared_view_loading": "正在載入分享的對話…",
 	"shared_view_via_app": "透過 Garcon 分享",
+	"sort_by_column": "依{column}排序",
 	"status_loading": "正在載入…",
 	"snippets_menu_description": "新增文字片段或附加腳本片段",
 	"snippets_palette_context_hint": "設定專案路徑以新增片段",

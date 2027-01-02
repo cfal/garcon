@@ -9,6 +9,8 @@ Prompt theo lịch giữ cấu hình thực thi tương lai trên bộ điều k
 
 Mở **Thao tác khác > Prompt theo lịch**. Chọn đích, prompt, chế độ chạy một lần hay lặp lại, và việc cần làm nếu cuộc trò chuyện hiện có đang bận. Hãy kiểm tra trình thực thi hiển thị trong biểu mẫu và danh sách trước khi lưu. Sau khi lưu, trình soạn vẫn mở. Dùng mũi tên để quay lại danh sách hoặc mở **Các lần chạy** để xem lịch sử của prompt.
 
+Trong danh sách lịch chạy, nhấp vào **Tên**, **Gửi tới**, **Lần chạy tới**, **Lần chạy trước** hoặc **Đang bật** để sắp xếp (lần nhấp thứ ba quay lại thứ tự đã lưu). Sắp xếp không đổi thứ tự đã lưu; không thể đổi thứ tự thủ công khi đang sắp xếp. **Lần chạy trước** hiển thị thời gian tương đối như "3 giờ trước".
+
 Để gửi prompt trì hoãn trong một cuộc trò chuyện đã tồn tại, hãy dùng:
 
 ```text

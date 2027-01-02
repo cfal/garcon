@@ -27,6 +27,8 @@ Bật **Bật tự động trong các chat mới** trong cài đặt của một
 
 Các chat mới nhận đoạn mẫu tự động theo thứ tự trong thư viện. Mở **Đoạn mẫu tự động** để xem hoặc thay đổi lựa chọn của một chat đang chạy. Thay đổi có hiệu lực với tin nhắn tiếp theo, kể cả tin nhắn xếp hàng và tin nhắn điều khiển. Bản ghi đánh dấu việc gửi là **Đã gửi cho agent**; các hàng trước đó không bị viết lại. Xóa một đoạn mẫu khỏi chat để ngừng gửi trong tương lai mà không xóa nó khỏi thư viện.
 
+Nhấp vào tiêu đề cột để sắp xếp danh sách: mỗi lần bấm đổi chiều và lần thứ ba quay lại thứ tự thư viện. Sắp xếp chỉ thay đổi cách hiển thị, không đổi thứ tự đã lưu cho chat mới; không thể di chuyển thủ công khi đang sắp xếp. **Lần sửa cuối** hiển thị ngày tương đối như "5 ngày trước".
+
 ## Biến văn bản {#text-variables}
 
 | Biến | Ý nghĩa |

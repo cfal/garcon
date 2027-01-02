@@ -27,6 +27,13 @@ export function shortProjectPath(path: string): string {
 	return path.split(/[\\/]/u).filter(Boolean).slice(-2).join('/') || path;
 }
 
+export function scheduledPromptTargetLabel(view: ScheduledPromptView): string {
+	const target = view.prompt.target;
+	if (target.type === 'new-chat') return shortProjectPath(target.projectPath);
+	if (target.type === 'published-workflow') return m.scheduled_prompts_workflow_badge();
+	return view.chat?.title ?? m.scheduled_prompts_chat_gone();
+}
+
 export function scheduledPromptName(prompt: ScheduledPrompt): string {
 	return prompt.name ?? scheduledPromptTitle(prompt.prompt);
 }
