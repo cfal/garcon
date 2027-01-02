@@ -22,9 +22,8 @@ journey('snippets', async (fixture, show) => {
     await page.getByRole('button', { name: 'Save', exact: true }).describe('Save').click();
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to snippets' }).describe('Back to snippets').click();
-    const table = dialog.locator('[data-slot="preambles-scroll-body"]');
-    await expect(table.getByRole('switch', { name: 'Exclude ' + workflow + ' from defaults' })).toBeChecked();
-    const summary = table.locator('[data-slot="preamble-row"]').filter({ hasText: 'Summary' });
+    await expect(dialog.getByRole('switch', { name: 'Exclude ' + workflow + ' from defaults' })).toBeChecked();
+    const summary = dialog.locator('[data-slot="preamble-row"]').filter({ hasText: 'Summary' });
     await expect(summary.getByText('summary', { exact: true })).toBeVisible();
     await dialog.describe('Snippets').press('Escape');
     const library = await client.get<PreamblesSnapshot>('/api/v1/preambles');
