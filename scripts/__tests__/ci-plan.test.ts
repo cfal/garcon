@@ -237,6 +237,11 @@ test('fast commands cover the touched areas and nearby tests', () => repository(
     'bun test --cwd integration-tests --max-concurrency=1 --timeout=120000 ./tests/chromium/a.test.ts',
   ]);
   const many = (path: string) => Array.from({ length: 7 }, (_, index) => path.replace('*', String(index)));
+  write('integration-tests/tests/server/cli.test.ts', "import '../../support/ipc-cli-probe.js';");
+  expect(fastCommands(cwd, ['integration-tests/tests/server/cli.test.ts']).commands.slice(-2)).toEqual([
+    'cargo build --locked --release -p garcon-cli --example ipc-restart-probe',
+    `GARCON_TEST_RUST_CLI_PROBE=${Bun.$.escape(join(cwd, 'target/release/examples/ipc-restart-probe'))} bun test --cwd integration-tests --max-concurrency=1 --timeout=120000 ./tests/server/cli.test.ts`,
+  ]);
   for (const name of ['a', 'b', 'c']) write(`crates/${name}/Cargo.toml`);
   const limited = commands(...many('scripts/*.test.ts'), ...many('integration-tests/tests/sacs/*.test.ts'), ...['a', 'b', 'c'].map(name => `crates/${name}/src/lib.rs`));
   expect(limited.commands.join().match(/scripts\/\d\.test\.ts/g)).toHaveLength(7);
