@@ -163,7 +163,7 @@ pub(super) fn watch_control(result: ScriptResultEnvelope) -> Option<ScriptWatchC
 
 #[cfg(test)]
 mod tests {
-    use crate::script::{ScriptObject, ScriptReturn, ScriptValue};
+    use crate::script::{ScriptObject, ScriptValue};
 
     use super::{super::history::stored_watch, *};
 
@@ -188,6 +188,14 @@ mod tests {
         ]))
     }
 
+    fn watch_frame(object: ScriptObject) -> String {
+        let payload = serde_json::json!({
+            "requestViewId": VIEW, "requestOrdinal": 72, "status": "ok",
+            "effects": [], "chatDataStatus": "unchanged", "value": object
+        });
+        format!("<garcon-script-result>\n{payload}\n</garcon-script-result>")
+    }
+
     fn frame(members: Vec<ScriptValue>) -> String {
         let object = ScriptObject::from([
             (
@@ -196,14 +204,7 @@ mod tests {
             ),
             ("turns".into(), ScriptValue::Array(members)),
         ]);
-        ScriptResultEnvelope::success(
-            VIEW.into(),
-            72,
-            ScriptReturn::Value(ScriptValue::Object(object)),
-            ScriptChatDataStatus::Unchanged,
-        )
-        .to_control_input()
-        .unwrap()
+        watch_frame(object)
     }
 
     #[test]
@@ -258,28 +259,14 @@ mod tests {
                     ScriptValue::Array(vec![member(0, "completed")]),
                 ),
             ]);
-            let control = ScriptResultEnvelope::success(
-                VIEW.into(),
-                72,
-                ScriptReturn::Value(ScriptValue::Object(object)),
-                ScriptChatDataStatus::Unchanged,
-            )
-            .to_control_input()
-            .unwrap();
+            let control = watch_frame(object);
             assert!(stored_watch(&control).is_none(), "{watch_id}");
         }
         let no_turns = ScriptObject::from([(
             "watch_id".into(),
             ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
         )]);
-        let no_turns = ScriptResultEnvelope::success(
-            VIEW.into(),
-            72,
-            ScriptReturn::Value(ScriptValue::Object(no_turns)),
-            ScriptChatDataStatus::Unchanged,
-        )
-        .to_control_input()
-        .unwrap();
+        let no_turns = watch_frame(no_turns);
         assert!(stored_watch(&no_turns).is_none());
 
         let mut extra = match member(0, "completed") {

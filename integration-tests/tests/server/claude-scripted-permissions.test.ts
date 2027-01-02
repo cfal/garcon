@@ -1,5 +1,5 @@
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
-import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, setExecutorScriptRules, waitForApproval, workflowDecision } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, withScriptRow, resultFromModelInput, setExecutorScriptRules, waitForApproval, workflowDecision } from '../../support/garcon-script.js';
 import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
@@ -203,10 +203,10 @@ describe('scripted Claude permissions', () => {
       const request = openAi.holdNext({ lastUserText: source });
       const resumed = runCli(fixture, ['resume', caller, '--model', fixture.directAgents.openAi.provider.model, source]);
       await request.received;
-      const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
       expect(request.releaseText(source)).toBe(true);
       await workflowDecision(client, caller, undefined, 'deny')();
-      expect(resultFromModelInput((await receipt.received).lastUserText)).toMatchObject({
+      expect(await withScriptRow(client, caller, resultFromModelInput((await receipt.received).lastUserText))).toMatchObject({
         status: 'error', error: { code: 'USER_DENIED' }, effects: [],
       });
       const cursor = client.markEvents();

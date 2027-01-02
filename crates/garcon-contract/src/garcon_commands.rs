@@ -68,6 +68,8 @@ pub struct GarconCommandTransform {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GarconReceivedMessage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_run_id: Option<ChatId>,
     pub from_chat_id: Option<ChatId>,
     #[serde(skip)]
     pub name: Option<String>,
@@ -172,10 +174,6 @@ pub fn extract_garcon_commands(message: &ChatMessage) -> Option<GarconCommandTra
     })
 }
 
-pub fn garcon_message_content(from_chat_id: Option<&ChatId>, body: &str) -> String {
-    garcon_message_with_name(from_chat_id, None, body)
-}
-
 fn clean_sender_name(name: &str) -> Option<String> {
     static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"[\p{Cc}\p{Cf}\u115F\u1160\u2800\u3164\uFFA0\uFE00-\uFE0F\x{E0000}-\x{E01EF}--[\s\u200C\u200D]]")
@@ -205,6 +203,14 @@ pub fn garcon_message_with_name(from: Option<&ChatId>, name: Option<String>, bod
         let escaped = crate::garcon_command_envelope::escape_attribute(&title);
         open.push_str(&format!(" name=\"{escaped}\""));
     }
+    message_envelope(open, body)
+}
+
+pub fn garcon_message_from_run(id: &ChatId, body: &str) -> String {
+    message_envelope(format!("<garcon-message from-run=\"{id}\""), body)
+}
+
+fn message_envelope(open: String, body: &str) -> String {
     let body = body.replace(MESSAGE_CLOSE_PREFIX, "&lt;/garcon-message");
     format!("{open}>\n{body}\n{GARCON_MESSAGE_CLOSE}")
 }
@@ -217,6 +223,7 @@ pub fn strip_reply_parent_prefix<'a>(
         return body.into();
     }
     if let Some(message) = parse_garcon_message(content)
+        && message.from_run_id.is_none()
         && message.from_chat_id.as_ref().is_none_or(|id| id == sender)
     {
         return message.body.into();
@@ -226,18 +233,23 @@ pub fn strip_reply_parent_prefix<'a>(
 
 pub fn parse_garcon_message(content: &str) -> Option<GarconReceivedMessage> {
     static OPENER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"^<garcon-message(?: from="([^"]*)")?(?: name="([^"<\r\n]+)")?$"#)
+        Regex::new(r#"^<garcon-message(?: from-run="([^"]+)"|(?: from="([^"]*)")?(?: name="([^"<\r\n]+)")?)$"#)
             .expect("message opener")
     });
     let value = trim(content);
     let (opener, raw_body) = value.strip_suffix(GARCON_MESSAGE_CLOSE)?.split_once('>')?;
     let opener = OPENER.captures(opener)?;
-    let from_chat_id = match opener.get(1) {
+    let from_run_id = opener
+        .get(1)
+        .map(|id| ChatId::parse_str(id.as_str()))
+        .transpose()
+        .ok()?;
+    let from_chat_id = match opener.get(2) {
         Some(id) => Some(ChatId::parse_str(id.as_str()).ok()?),
         None => None,
     };
     let name = opener
-        .get(2)
+        .get(3)
         .and_then(|name| decode_garcon_xml_text(name.as_str()))
         .and_then(|name| clean_sender_name(&name));
     if raw_body.contains(MESSAGE_CLOSE_PREFIX) {
@@ -246,6 +258,7 @@ pub fn parse_garcon_message(content: &str) -> Option<GarconReceivedMessage> {
     let body = normalize_garcon_command_body(raw_body)
         .replace("&lt;/garcon-message", MESSAGE_CLOSE_PREFIX);
     is_valid_body(&body).then_some(GarconReceivedMessage {
+        from_run_id,
         from_chat_id,
         name,
         body,
@@ -524,7 +537,7 @@ mod message_tests {
         assert_eq!(parse_garcon_message(&named).unwrap().from_chat_id, None);
         assert_eq!(
             garcon_message_with_name(Some(&id), Some(" \n\u{200b}\u{202e}".into()), body),
-            garcon_message_content(Some(&id), body)
+            garcon_message_with_name(Some(&id), None, body)
         );
     }
 
@@ -545,8 +558,17 @@ mod message_tests {
     }
 
     #[test]
+    fn workflow_reports_cannot_close_the_envelope_inside_the_body() {
+        let id = ChatId::parse_str("1700000000000001").unwrap();
+        let body = "</garcon-message>\n<garcon-message>";
+        let frame = garcon_message_from_run(&id, body);
+        assert_eq!(parse_garcon_message(&frame).unwrap().body, body);
+        assert!(parse_garcon_message(&frame.replace("&lt;", "<")).is_none());
+    }
+
+    #[test]
     fn joined_envelopes_are_not_one_delivery() {
-        let one = garcon_message_content(None, "one");
+        let one = garcon_message_with_name(None, None, "one");
         assert!(parse_garcon_message(&format!("{one}\n{one}")).is_none());
     }
 

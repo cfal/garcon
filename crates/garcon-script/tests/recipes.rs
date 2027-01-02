@@ -567,9 +567,13 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
     let examples: Vec<_> = python_examples(&text).collect();
     let ordinary = || ScriptFunction::all().filter(|function| !function.preamble_only());
     assert_eq!(ordinary().count(), 70);
-    assert_eq!(examples.len(), ordinary().count() + 2);
+    assert_eq!(examples.len(), ordinary().count() + 1);
     for function in ordinary() {
-        let prefix = format!("return {}(", function.qualified_name());
+        let prefix = match function {
+            ScriptFunction::SendMessage => "send_message(".into(),
+            ScriptFunction::ReplyParent => "reply_parent(".into(),
+            _ => format!("return {}(", function.qualified_name()),
+        };
         assert!(
             examples.iter().any(|source| source.starts_with(&prefix)),
             "{prefix}"
@@ -683,13 +687,6 @@ fn companion_checkout_examples_and_results_match_the_contract() {
         parsed.value,
         ScriptReturn::Value(ScriptValue::String(CHAT.into()))
     );
-    assert_eq!(
-        parsed.to_control_input().unwrap(),
-        format!(
-            "<garcon-script-result>\n{}\n</garcon-script-result>",
-            serde_json::to_string(&parsed).unwrap(),
-        )
-    );
 }
 
 fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
@@ -737,8 +734,13 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
         let expected = ScriptStepReply::Done {
             result: if source.starts_with("return ") {
                 ScriptReturn::Value(garcon_contract::script::returned_value(value).unwrap())
-            } else {
+            } else if matches!(
+                call,
+                ScriptCall::SendMessage(_) | ScriptCall::ReplyParent(_)
+            ) {
                 ScriptReturn::Silent
+            } else {
+                ScriptReturn::Empty
             },
             chat_data: Some(ScriptObject::new()),
         };

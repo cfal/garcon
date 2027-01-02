@@ -641,14 +641,18 @@ fn withholding_redacts_presented_script_evidence() {
             "requestOrdinal": 2,
             "status": "error",
             "returnKind": "silent",
-            "effectCount": 0,
+            "effectCount": 1,
+            "effects": [{"kind":"workspace","operation":"add_row","callIndex":0,"status":"accepted"}],
+            "message": "private error",
             "code": "SYNTAX",
             "denialCause": "executor-limit",
             "executorId": "remote-1"
         },
         "isError": true
     }));
-    assert!(result["content"].get("executorId").is_none());
+    for field in ["executorId", "message", "effects"] {
+        assert!(result["content"].get(field).is_none());
+    }
     assert_eq!(result["content"]["code"], "SYNTAX");
     let permission = withhold_execution_context(json!({
         "type": "permission-request",

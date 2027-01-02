@@ -107,9 +107,9 @@ fn run(source: &str) -> Event {
 #[test]
 fn returns() {
     for (source, silent, value) in [
-        ("pass", true, json!(null)),
+        ("pass", false, json!(null)),
         ("if True: return", true, json!(null)),
-        ("return None", false, json!(null)),
+        ("return None", true, json!(null)),
         (
             "return [None, (1, 2), {'a': (None,)}]",
             false,
@@ -132,6 +132,7 @@ fn returns() {
             Event::Finished {
                 output: Box::new(PassOutput::Interactive {
                     silent,
+                    fallthrough: source == "pass",
                     value,
                     chat_data: Some(json!({}))
                 })
@@ -611,6 +612,7 @@ fn script() {
         Event::Finished {
             output: Box::new(PassOutput::Interactive {
                 silent: false,
+                fallthrough: false,
                 value: json!([]),
                 chat_data: Some(json!({"seen":true}))
             })
@@ -1697,6 +1699,7 @@ fn library_helpers_are_private_and_bound_to_their_own_file() {
         Event::Finished {
             output: Box::new(PassOutput::Interactive {
                 silent: false,
+                fallthrough: false,
                 value: json!([1, 2, 3]),
                 chat_data: None
             })

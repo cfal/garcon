@@ -618,6 +618,7 @@ mod tests {
         ]))));
         assert!(!done(ScriptReturn::Value(ScriptValue::Null)));
         assert!(done(ScriptReturn::Null));
+        assert!(done(ScriptReturn::Empty));
     }
 
     #[test]

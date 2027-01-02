@@ -108,6 +108,12 @@ pub struct ScheduledPromptCreationOutcomeUnknownError {
     cause: Box<dyn std::error::Error>,
 }
 
+impl ScheduledPromptCreationOutcomeUnknownError {
+    pub fn new(schedule_id: String, cause: Box<dyn std::error::Error>) -> Self {
+        Self { schedule_id, cause }
+    }
+}
+
 pub struct ScheduledPromptChat {
     pub executor_id: Option<String>,
     pub selection: ScheduledPromptExecutionSelection,
@@ -818,11 +824,9 @@ impl ScheduledPromptScheduler {
                 .downcast_ref::<ScheduledPromptWriteError>()
                 .is_some_and(|failure| failure.renamed)
             {
-                return Err(ScheduledPromptCreationOutcomeUnknownError {
-                    schedule_id: prompt.id,
-                    cause: error,
-                }
-                .into());
+                return Err(
+                    ScheduledPromptCreationOutcomeUnknownError::new(prompt.id, error).into(),
+                );
             }
             return Err(error);
         }
@@ -833,10 +837,10 @@ impl ScheduledPromptScheduler {
                 .remove(&prompt.id, self.deps.store.revision())
                 .await
             {
-                return Err(ScheduledPromptCreationOutcomeUnknownError {
-                    schedule_id: prompt.id,
-                    cause: rollback_error.into(),
-                }
+                return Err(ScheduledPromptCreationOutcomeUnknownError::new(
+                    prompt.id,
+                    rollback_error.into(),
+                )
                 .into());
             }
             return Err(error);

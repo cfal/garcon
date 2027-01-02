@@ -261,7 +261,11 @@ async fn transcript_trace(steps: &Value, inserted: bool) -> Value {
         result.push(match step[0].as_str().unwrap() {
             "hasMatching" => outcome(transcript.has_matching(CHAT, content, &options).await),
             "register" => outcome(transcript.register(CHAT, content, &options).await),
-            "registerQueued" => outcome(transcript.register_queued(CHAT, content, &options)),
+            "registerQueued" => outcome(
+                transcript
+                    .register_queued_with_view(CHAT, content, &options, None)
+                    .map(|result| result.inserted),
+            ),
             "discard" => outcome(transcript.discard(CHAT, step[1].as_str())),
             method => panic!("unexpected transcript action {method}"),
         });

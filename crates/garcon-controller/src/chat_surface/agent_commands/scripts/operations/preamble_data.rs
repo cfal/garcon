@@ -187,6 +187,7 @@ impl Operations {
         Ok(ScriptHostOutcome {
             answer,
             effect: Some(ScriptEffect::Workspace {
+                target_id: Some(id.to_owned()),
                 run_id: None,
                 call_index: request.index,
                 operation: request.call.function(),

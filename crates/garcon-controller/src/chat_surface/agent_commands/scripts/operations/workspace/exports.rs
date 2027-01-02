@@ -237,7 +237,7 @@ impl Operations {
                 answer,
                 disclosure: Some(disclosure),
                 after_result,
-                effect: Some(workspace_effect(index, function, status)),
+                effect: Some(workspace_effect(index, function, status, None)),
             });
         }
         let read = authority.run_read(request.index, current, |disclose| async move {

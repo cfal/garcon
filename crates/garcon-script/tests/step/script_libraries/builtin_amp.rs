@@ -186,7 +186,7 @@ fn combined_review_fits_one_block() {
     assert!(matches!(
         &script.reply,
         ScriptStepReply::Done {
-            result: ScriptReturn::Silent,
+            result: ScriptReturn::Empty,
             ..
         }
     ));
@@ -206,9 +206,7 @@ fn guidance_changes_only_the_shared_oracle_and_reset_restores_defaults() {
         .unwrap()
         .0;
     let mut script = amp_with_data(
-        &format!(
-            "{example}\namp_save('default-profile', 'default')\namp_reset('profile:medium')\nreturn amp_settings()"
-        ),
+        example,
         json!({
             "default-profile":"medium","profile:medium":{"finder":["inherit"]}
         }),
@@ -218,6 +216,16 @@ fn guidance_changes_only_the_shared_oracle_and_reset_restores_defaults() {
         json!({"kind":"set_preamble_data","id":PANEL,"key":"profile:medium","value":{"oracle":["fable"],"finder":["inherit"]}}),
         json!({"kind":"preamble_data"}),
     );
+    assert!(matches!(
+        script.reply,
+        ScriptStepReply::Done {
+            result: ScriptReturn::Silent,
+            ..
+        }
+    ));
+    script.change(|request| {
+        request.source=format!("{}\namp_save('default-profile', 'default')\namp_reset('profile:medium')\nreturn amp_settings()", example.strip_suffix("\nreturn").unwrap());
+    });
     record(
         &mut script,
         json!({"kind":"set_preamble_data","id":PANEL,"key":"default-profile","value":"default"}),

@@ -80,12 +80,16 @@ pub enum ScriptEffect {
     },
     Workspace {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         run_id: Option<ChatId>,
         call_index: u32,
         status: ScriptEffectStatus,
         operation: crate::script::ScriptFunction,
     },
     TicketWrite {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<String>,
         call_index: u32,
         status: ScriptEffectStatus,
         #[serde(
@@ -148,6 +152,39 @@ impl From<InterAgentMessageResult> for ScriptMessageEffect {
 }
 
 impl ScriptEffect {
+    pub(super) fn operation_name(&self) -> &str {
+        match self {
+            Self::StartChat { .. } => "start_chat",
+            Self::StartChildChat { .. } => "start_child_chat",
+            Self::ResumeChat { .. } => "resume_chat",
+            Self::ResumeChildChat { .. } => "resume_child_chat",
+            Self::StopChat { .. } => "stop_chat",
+            Self::StopChildChat { .. } => "stop_child_chat",
+            Self::DeleteChildChat { .. } => "delete_child_chat",
+            Self::SendMessage { .. } => "send_message",
+            Self::Workspace { operation, .. } => operation.qualified_name(),
+            Self::TicketWrite { operation, .. } => operation.as_deref().unwrap_or("ticket_write"),
+        }
+    }
+
+    pub(super) fn target(&self) -> Option<&str> {
+        match self {
+            Self::StartChat { chat_id, .. } | Self::StartChildChat { chat_id, .. } => {
+                chat_id.as_deref()
+            }
+            Self::ResumeChat { chat_id, .. }
+            | Self::ResumeChildChat { chat_id, .. }
+            | Self::StopChat { chat_id, .. }
+            | Self::StopChildChat { chat_id, .. }
+            | Self::DeleteChildChat { chat_id, .. } => Some(chat_id.as_str()),
+            Self::Workspace {
+                target_id, run_id, ..
+            } => target_id.as_deref().or(run_id.as_deref()),
+            Self::TicketWrite { receipt, .. } => receipt.as_ref().map(|r| r.ticket_id.as_str()),
+            Self::SendMessage { .. } => None,
+        }
+    }
+
     pub fn status(&self) -> ScriptEffectStatus {
         match self {
             Self::StartChat { status, .. }
@@ -185,15 +222,20 @@ impl ScriptEffect {
             return false;
         }
         let status = self.status();
-        let reference_ok = |value: &Option<String>| {
-            value
-                .as_ref()
-                .is_none_or(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+        let reference_ok = |value: &Option<String>, limit| {
+            value.as_ref().is_none_or(|s| {
+                !s.is_empty() && s.len() <= limit && !s.chars().any(char::is_control)
+            })
         };
         let turn_ok = |value: &Option<String>| value.as_deref().is_none_or(is_command_uuid);
         match self {
-            Self::Workspace { operation, .. } => {
-                matches!(status, Accepted | Rejected | Unknown)
+            Self::Workspace {
+                operation,
+                target_id,
+                ..
+            } => {
+                reference_ok(target_id, 256)
+                    && matches!(status, Accepted | Rejected | Unknown)
                     && matches!(
                         operation,
                         Function::SetPreambleData
@@ -246,7 +288,7 @@ impl ScriptEffect {
                 ..
             } => {
                 status != Partial
-                    && reference_ok(reference)
+                    && reference_ok(reference, 128)
                     && turn_ok(turn_id)
                     && (status != Accepted || chat_id.is_some() && turn_id.is_some())
                     && (chat_id.is_some() || turn_id.is_none())
@@ -295,12 +337,16 @@ impl ScriptEffect {
                     }
             }
             Self::TicketWrite {
+                operation,
                 idempotency_key,
                 receipt,
                 ..
             } => {
                 matches!(status, Accepted | Rejected | Unknown)
-                    && reference_ok(idempotency_key)
+                    && operation.as_deref().is_none_or(|name| {
+                        matches!(Function::from_qualified_name(name), Some(f @ Function::Ticket(_)) if f.changes_state(false))
+                    })
+                    && reference_ok(idempotency_key, 128)
                     && (status != Accepted || receipt.is_some())
                     && receipt.as_ref().is_none_or(|receipt| {
                         super::is_token(&receipt.store_id)

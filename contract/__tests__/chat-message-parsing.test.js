@@ -125,6 +125,17 @@ describe('Garcon Script message contracts', () => {
       denialCause: 'executor-limit', executorId: 'local',
     };
     expect(parseGarconScriptResultContent(content)).toEqual(content);
+    const detailed = { ...content, effectCount: 1, message: 'Private error',
+      effects: [{ kind: 'workspace', operation: 'add_row', callIndex: 0, status: 'accepted' }] };
+    expect(parseGarconScriptResultContent(detailed)).toEqual(detailed);
+    for (const invalid of [{ ...detailed, effectCount: 2 }, { ...detailed, effects: [{}] }]) {
+      const expected = { ...invalid };
+      delete expected.effects;
+      expect(parseGarconScriptResultContent(invalid)).toEqual(expected);
+    }
+    for (const invalid of [{ ...detailed, message: 'é'.repeat(513) }, { ...detailed, status: 'ok', message: 'bad' }]) {
+      expect(parseGarconScriptResultContent(invalid)).toBeNull();
+    }
     const message = new ToolResultMessage(timestamp, toolId, content, true);
     expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
     const unknown = { ...content, status: 'unknown', denialCause: undefined };

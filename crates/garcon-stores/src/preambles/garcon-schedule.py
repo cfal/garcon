@@ -1,8 +1,8 @@
-GUIDE = r"""# Garcon Schedule
+GUIDE = r'''# Garcon Schedule
 
-Use create_schedule only when the user requested a future or recurring prompt for the current chat. Choose after or at for the first run. With every alone, the first run follows one interval. Durations use ordered whole d, h and m components, from one minute up to 365 days for the first delay and 3,650 days for recurrence. Absolute times need a timezone and seconds of 00. end_at is inclusive and requires every. busy defaults to "queue". Use "skip" to avoid accumulating runs while the chat is busy. The body is optional and \{{chat_id}} expands to this chat's ID.
+Use create_schedule only when the user requested a future or recurring prompt for the current chat. Choose after or at for the first run. With every alone, the first run follows one interval. Durations use ordered whole d, h and m components, from one minute up to 365 days for the first delay and 3,650 days for recurrence. For at and end_at use a future date and time with a time zone and seconds of 00, such as 2030-01-01T09:00:00Z. end_at is inclusive and requires every. busy defaults to "queue". Use "skip" to avoid accumulating runs while the chat is busy. The body is optional and \{{chat_id}} expands to this chat's ID.
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.
 
 ## Calls
 
@@ -16,7 +16,7 @@ delete_schedule(schedule_id, expected_revision=)
 schedule_history(schedule_id=, limit=)
 
 ~~~python
-return create_schedule(after="15m", body="Check whether the build finished.")
+return create_schedule(after="15m", body=r"""Check whether the build finished.""")
 ~~~
 
 ~~~python
@@ -36,7 +36,7 @@ return create_schedule(
 )
 ~~~
 
-After an unknown write outcome, inspect current schedules before retrying. schedule_history reports dispatch outcomes, not proof that the prompted work completed."""
+After an unknown write outcome, inspect current schedules before retrying. schedule_history reports dispatch outcomes, not proof that the prompted work completed.'''
 
 
 preamble(

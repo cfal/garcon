@@ -12,7 +12,7 @@ import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claud
 import { executionBackend } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import {
-  acceptedEffectTurnId, completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords,
+  acceptedEffectTurnId, completeScript, directScriptRunner, prepareScriptWorkspace, withScriptRow, resultFromModelInput, scriptKeywords,
   setExecutorScriptRules, waitForApproval, workflowDecision,
 } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -485,7 +485,7 @@ test('a default child can reply to a bypass parent without approval', async () =
     const response = await withTimeout(receipt.requested, 30_000, () => 'Missing delegation result');
     const acknowledged = client.markEvents();
     receipt.release();
-    const child = accepted(resultFromModelInput(response.lastUserText));
+    const child = accepted(await withScriptRow(client, parent, resultFromModelInput(response.lastUserText)));
     await client.waitForTurnTerminal(parent, undefined, { afterIndex: acknowledged });
     await client.waitForTurnTerminal(child.chat_id, child.turnId);
     expect((await client.getChatSnapshot(child.chat_id)).chat.permissionMode).toBe('default');
@@ -551,7 +551,7 @@ test('a CLI turn needs approval to send work to a chat with more permissions', a
       const request = openAi.holdNext({ lastUserText: source });
       const resumed = runCli(fixture, ['resume', caller, '--model', agent.provider.model, '--permissions', 'bypassPermissions', source]);
       await withTimeout(request.received, 15_000, () => 'Missing unattended request');
-      const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
       expect(request.releaseText(source)).toBe(true);
       if (decision) {
         await workflowDecision(client, caller, card => {
@@ -645,7 +645,7 @@ test('ordinary Ask cannot deliver after the sender loses permission to give work
     await client.post(`${route}/decision`, { chatId: caller, approvalId: approval.approvalId, decision: 'allow-once' });
     const answer = await withTimeout(receipt.requested, 30_000, () => 'Missing refusal');
     receipt.release();
-    expect(resultFromModelInput(answer.lastUserText)).toMatchObject({ error: { code: 'DELIVERY_REFUSED' }, effects: [] });
+    expect(await withScriptRow(client, caller, resultFromModelInput(answer.lastUserText))).toMatchObject({ error: { code: 'DELIVERY_REFUSED' }, effects: [] });
   });
 }, 90_000);
 

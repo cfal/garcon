@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { parseChatId } from '../../../contract/chat-id.js';
 import { type ChatMessage, type UserMessage } from '../../../contract/chat-types.js';
+import { codexLedgerProbe } from '../../support/codex-ledger-probe.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
@@ -88,64 +89,113 @@ test('a child report reaches an idle parent with its title, color and collapsed 
   }, { prepareControllerWorkspace });
 }, 60_000);
 
-test('a styled child report steers a running parent with its title, color and collapsed state', async () => {
+test('a busy parent receives serial reports in order and concurrent reports once each', async () => {
+  await withIntegrationFixture('script-queued-reports', async fixture => {
+    await busyReports(fixture, false);
+    await busyReports(fixture, true);
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
+async function busyReports(fixture: IntegrationFixture, simultaneous: boolean) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  const parent = fixture.newChatId();
+  const run = directScriptRunner(fixture, parent, 'assign reports');
+  const tasks = ['first', 'second', 'third'];
+  const children = tasks.map(lastUserText => openAi.holdNext({ lastUserText }));
+  const started = await run('return [start_child_chat(prompt=p) for p in ["first", "second", "third"]]');
+  const ids = (started.value as { chat_id: string }[]).map(child => child.chat_id);
+  await Promise.all(children.map(child => child.received));
+  const held = openAi.holdNext({ lastUserText: 'Keep working' });
+  await client.runDirectChat({ chatId: parent, content: 'Keep working', agent: fixture.directAgents.openAi });
+  await held.received;
+  async function submit(child: (typeof children)[number]) {
+    const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result status="ok">') });
+    expect(child.releaseText('<garcon-script>\n' + styledReport + '\n</garcon-script>')).toBe(true);
+    const input = await withTimeout(receipt.received, 15_000, () => 'Missing queued receipt');
+    expect(resultFromModelInput(input.lastUserText).value).toEqual({ delivery: 'queued' });
+    receipt.releaseText('Recorded');
+  }
+  if (simultaneous) await Promise.all(children.map(submit));
+  else for (const child of children) await submit(child);
+  const reports = parentReports(client, parent);
+  expect(await reports()).toEqual([]);
+  const pending = ids.map(id => openAi.waitForRequest({ lastUserText: findings(id) }, { timeoutMs: 15_000 }));
+  expect(held.releaseText('Finished')).toBe(true);
+  await Promise.all(pending);
+  const rows = await reports();
+  const ordered = (texts: string[]) => simultaneous ? texts.sort() : texts;
+  const expected = ordered(ids.map(findings));
+  expect(ordered(rows.map(row => row.content))).toEqual(expected);
+  const deliveries = openAi.requests().map(request => request.lastUserText).filter(text => ids.some(id => text === findings(id)));
+  expect(ordered(deliveries)).toEqual(expected);
+  for (const row of rows) expect(row.presentation).toMatchObject(custom);
+}
+
+test('a parent receives a styled report once whether steering succeeds or is refused', async () => {
   const environment = await startScriptedCodexTestEnvironment();
   const { model } = environment;
+  const probe = codexLedgerProbe(environment);
   try {
     await withIntegrationFixture('codex-script-styled-report', async fixture => {
-      const { client, directAgents: { openAi: target }, fakeProviders: { openAi } } = fixture;
-      const chatId = fixture.newChatId();
-      const childPrompt = 'Synthetic child task';
-      const child = openAi.holdNext({ lastUserText: childPrompt });
-      const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-      model.scriptTurn([codexAssistantMessage([
-        '<garcon-script>',
-        `child = start_child_chat(${scriptKeywords({
-          prompt: childPrompt, agent_id: target.agentId, provider_id: target.provider.providerId,
-          model: target.provider.model, permission_mode: 'default',
-        })})`,
-        'return child',
-        '</garcon-script>',
-      ].join('\n'))]);
-      const receipt = model.scriptHeldStreamTurn([codexAssistantMessage('Before report')]);
-      const steered = model.scriptHeldTurn([codexAssistantMessage('Report acknowledged')]);
-      try {
-        const afterIndex = client.markEvents();
-        const started = await client.startChat(liveCodexStartRequest({
-          chatId, projectPath: fixture.executionDirs.project,
-          command: 'Start the child', permissionMode: 'bypassPermissions',
-        }));
-        if (!started.turnId) throw new Error('Missing parent turn ID');
-        await withTimeout(child.received, 15_000, () => 'Missing child request');
-        const launchRequest = await withTimeout(receipt.requested, 15_000, () => 'Missing launch receipt');
-        const launch = resultFromModelInput(launchRequest.lastUserText).value as { chat_id: string };
-        expect(child.releaseText(`<garcon-script>\n${styledReport}\n</garcon-script>`)).toBe(true);
-        const received = await withTimeout(report.received, 15_000, () => 'Missing report receipt');
-        expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-          status: 'ok', value: { delivery: 'steered' },
-        });
-        expect(resultFromModelInput(received.lastUserText).value).not.toHaveProperty('turn_id');
-        const input = await withTimeout(steered.requested, 15_000, () => 'Missing steered parent request');
-        expect(input.lastUserText).toContain(findings(launch.chat_id));
-        const acknowledged = client.markEvents();
-        expect(report.releaseText('Synthetic receipt acknowledged.')).toBe(true);
-        steered.release();
-        receipt.release();
-        expect((await client.waitForTurnTerminal(launch.chat_id, undefined, { afterIndex: acknowledged })).type).toBe('agent-run-finished');
-        expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
-        expect(await parentReports(client, chatId)()).toMatchObject([{
-          content: findings(launch.chat_id), presentation: { ...custom, replyFrom: parseChatId(launch.chat_id) },
-        }]);
-        model.assertSettled();
-      } finally {
-        child.releaseText('Synthetic cleanup');
-        report.releaseText('Synthetic cleanup');
-        receipt.release();
-        steered.release();
+      for (const refused of [false, true]) {
+        const { client, directAgents: { openAi: target }, fakeProviders: { openAi } } = fixture;
+        const chatId = fixture.newChatId();
+        const childPrompt = 'Synthetic child task';
+        const child = openAi.holdNext({ lastUserText: childPrompt });
+        const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
+        model.scriptTurn([codexAssistantMessage([
+          '<garcon-script>',
+          `child = start_child_chat(${scriptKeywords({
+            prompt: childPrompt, agent_id: target.agentId, provider_id: target.provider.providerId,
+            model: target.provider.model, permission_mode: 'default',
+          })})`,
+          'return child',
+          '</garcon-script>',
+        ].join('\n'))]);
+        const receipt = model.scriptHeldStreamTurn([codexAssistantMessage('Before report')]);
+        const steered = model.scriptHeldTurn([codexAssistantMessage('Report acknowledged')]);
+        try {
+          if (refused) await probe.refuseSteers();
+          const afterIndex = client.markEvents();
+          const started = await client.startChat(liveCodexStartRequest({
+            chatId, projectPath: fixture.executionDirs.project,
+            command: 'Start the child', permissionMode: 'bypassPermissions',
+          }));
+          if (!started.turnId) throw new Error('Missing parent turn ID');
+          await withTimeout(child.received, 15_000, () => 'Missing child request');
+          const launchRequest = await withTimeout(receipt.requested, 15_000, () => 'Missing launch receipt');
+          const launch = resultFromModelInput(launchRequest.lastUserText).value as { chat_id: string };
+          expect(child.releaseText(`<garcon-script>\n${styledReport}\n</garcon-script>`)).toBe(true);
+          const received = await withTimeout(report.received, 15_000, () => 'Missing report receipt');
+          expect(resultFromModelInput(received.lastUserText)).toMatchObject({
+            status: 'ok', value: { delivery: refused ? 'queued' : 'steered' },
+          });
+          if (refused) {
+            expect(await parentReports(client, chatId)()).toHaveLength(1);
+            receipt.release();
+          }
+          const input = await withTimeout(steered.requested, 15_000, () => 'Missing steered parent request');
+          expect(input.lastUserText.split(findings(launch.chat_id))).toHaveLength(2);
+          const acknowledged = client.markEvents();
+          expect(report.releaseText('Synthetic receipt acknowledged.')).toBe(true);
+          steered.release();
+          if (!refused) receipt.release();
+          expect((await client.waitForTurnTerminal(launch.chat_id, undefined, { afterIndex: acknowledged })).type).toBe('agent-run-finished');
+          expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: acknowledged })).type).toBe('agent-run-finished');
+          expect(await parentReports(client, chatId)()).toMatchObject([{
+            content: findings(launch.chat_id), presentation: { ...custom, replyFrom: parseChatId(launch.chat_id) },
+          }]);
+          expect(model.requests().filter(request => request.lastUserText.includes(findings(launch.chat_id)))).toHaveLength(1);
+          model.assertSettled();
+        } finally {
+          child.releaseText('Synthetic cleanup');
+          report.releaseText('Synthetic cleanup');
+          receipt.release();
+          steered.release();
+        }
       }
     }, {
-      serverEnvironment: environment.serverEnvironment,
-      prepareWorkspace: environment.prepareWorkspace,
+      ...probe.options,
       prepareControllerWorkspace,
     });
   } finally {

@@ -168,7 +168,12 @@ impl Operations {
         };
         Ok(ScriptHostOutcome {
             answer,
-            effect: Some(workspace_effect(index, request.call.function(), status)),
+            effect: Some(workspace_effect(
+                index,
+                request.call.function(),
+                status,
+                other.then(|| chat.to_string()),
+            )),
             disclosure: Some(disclosure),
             after_result: None,
         })

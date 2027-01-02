@@ -99,7 +99,7 @@ mod tests {
             "return add_row(",
             "return chat_id()",
             "chat_data['checked']",
-            "return send_message",
+            "~~~python\nsend_message(",
             "return list_child_chats",
             "return start_child_chat",
             "return resume_child_chat",

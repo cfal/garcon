@@ -406,9 +406,8 @@ workflow(name="Admission only", run=run)`;
       if (mode === 'privileged') {
         expect(result).toMatchObject({ status: 'ok', returnKind: 'value', effectCount: 0 });
         expect(requests).toHaveLength(2);
-        expect(resultFromModelInput(claudeModelInputText(requests[1]))).toMatchObject({
-          requestViewId: result?.requestViewId, requestOrdinal: result?.requestOrdinal,
-          status: 'ok', value: receipt.chat_id, effects: [],
+        expect(resultFromModelInput(claudeModelInputText(requests[1]))).toEqual({
+          status: 'ok', value: receipt.chat_id,
         });
       } else {
         expect(result).toMatchObject({

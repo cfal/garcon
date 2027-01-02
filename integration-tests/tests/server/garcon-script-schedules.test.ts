@@ -28,8 +28,9 @@ function scheduleChat(fixture: IntegrationFixture) {
       revision, schedule_id: scheduleId ?? expect.any(String),
       ...(operation === 'create_schedule' ? { next_run_at: future } : {}),
     });
-    expect(result.effects).toEqual([{ kind: 'workspace', operation, callIndex: 0, status: 'accepted' }]);
-    return (result.value as { schedule_id: string }).schedule_id;
+    const targetId = (result.value as { schedule_id: string }).schedule_id;
+    expect(result.effects).toEqual([{ kind: 'workspace', operation, targetId, callIndex: 0, status: 'accepted' }]);
+    return targetId;
   }
 
   async function read(operation: string, options: ScheduleArguments | undefined, value: object) {
@@ -56,7 +57,7 @@ test('a scheduled prompt in an existing chat can ask for approval', async () => 
     const at = new Date(Math.ceil((Date.now() + 15_000) / 60_000) * 60_000).toISOString();
     expect(await call('create_schedule', { at, body: 'Synthetic scheduled review' })).toMatchObject({ status: 'ok' });
     await openAi.waitForRequest(match, { timeoutMs: 90_000 });
-    const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    const receipt = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
     expect(scheduled.releaseText('<garcon-script>\nreturn rename_chat("Reviewed")\n</garcon-script>')).toBe(true);
     await workflowDecision(client, chatId, undefined, 'deny')();
     const result = await withTimeout(receipt.received, 15_000, () => 'Missing schedule decision');
@@ -149,8 +150,8 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
 
     const relative = await owner.call('create_schedule', { every: '1h' });
     expect(relative.status).toBe('ok');
-    expect(relative.effects).toEqual([{ kind: 'workspace', operation: 'create_schedule', callIndex: 0, status: 'accepted' }]);
     const receipt = relative.value as { schedule_id: string, next_run_at: string, revision: number };
+    expect(relative.effects).toEqual([{ kind: 'workspace', operation: 'create_schedule', targetId: receipt.schedule_id, callIndex: 0, status: 'accepted' }]);
     expect(receipt.revision).toBe(6);
     expect(typeof receipt.schedule_id).toBe('string');
     expect(typeof receipt.next_run_at).toBe('string');

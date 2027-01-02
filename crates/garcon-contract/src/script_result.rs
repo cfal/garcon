@@ -11,7 +11,9 @@ use crate::{
     script_permissions::DenialCause,
 };
 
+mod agent;
 mod effects;
+pub use agent::parse_agent_result;
 pub mod history;
 mod watch;
 pub use effects::{
@@ -25,7 +27,8 @@ pub use watch::{
 const OPEN: &str = "<garcon-script-result>";
 const CLOSE: &str = "</garcon-script-result>";
 pub const SCRIPT_EFFECT_BYTES: usize = 257 << 10;
-const MAX_ENVELOPE_BYTES: usize = 6 * (SCRIPT_MAX_VALUE_BYTES + SCRIPT_EFFECT_BYTES) + (8 << 10);
+const MAX_HISTORICAL_RESULT_BYTES: usize =
+    6 * (SCRIPT_MAX_VALUE_BYTES + SCRIPT_EFFECT_BYTES) + (8 << 10);
 pub(crate) const MAX_SAFE_ORDINAL: u64 = 9_007_199_254_740_991;
 pub const MAX_SCRIPT_DIAGNOSTIC_BYTES: usize = 1024;
 
@@ -146,14 +149,16 @@ fn serialize_return<S: Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     match result {
-        ScriptReturn::Silent | ScriptReturn::Null => serializer.serialize_none(),
+        ScriptReturn::Silent | ScriptReturn::Empty | ScriptReturn::Null => {
+            serializer.serialize_none()
+        }
         ScriptReturn::Value(value) => value.serialize(serializer),
     }
 }
 
 fn deserialize_return<'de, D: Deserializer<'de>>(d: D) -> Result<ScriptReturn, D::Error> {
     Ok(Option::<NullableValue>::deserialize(d)?
-        .map_or(ScriptReturn::Null, |NullableValue(value)| {
+        .map_or(ScriptReturn::Empty, |NullableValue(value)| {
             ScriptReturn::Value(value)
         }))
 }
@@ -219,20 +224,7 @@ impl ScriptResultEnvelope {
         {
             return false;
         }
-        if self.effects.len() > SCRIPT_MAX_CALLS
-            || !self.effects.iter().all(ScriptEffect::is_valid)
-            || !self
-                .effects
-                .windows(2)
-                .all(|pair| pair[0].index() < pair[1].index())
-            || !script_fits_encoded(&self.effects, SCRIPT_EFFECT_BYTES)
-            || self.effects.iter().any(|effect| {
-                (!matches!(effect.status(), ScriptEffectStatus::Accepted)
-                    && self.status == ScriptResultStatus::Ok)
-                    || (effect.status() == ScriptEffectStatus::Unknown
-                        && self.status != ScriptResultStatus::Unknown)
-            })
-        {
+        if !valid_effects(&self.effects, self.status) {
             return false;
         }
         match (self.status, &self.error, &self.value) {
@@ -262,18 +254,11 @@ impl ScriptResultEnvelope {
         }
     }
 
-    pub fn to_control_input(&self) -> Option<String> {
-        if !self.is_valid() || (self.status == ScriptResultStatus::Ok && is_silent(&self.value)) {
-            return None;
-        }
-        encode_frame(OPEN, CLOSE, self, MAX_ENVELOPE_BYTES)
-    }
-
     pub fn return_kind(&self) -> ScriptReturnKind {
         match &self.value {
             ScriptReturn::Silent => ScriptReturnKind::Silent,
-            ScriptReturn::Null => ScriptReturnKind::NoValue,
-            ScriptReturn::Value(_) => ScriptReturnKind::Value,
+            ScriptReturn::Empty => ScriptReturnKind::NoValue,
+            ScriptReturn::Null | ScriptReturn::Value(_) => ScriptReturnKind::Value,
         }
     }
 
@@ -292,33 +277,11 @@ impl ScriptResultEnvelope {
         })
     }
 
-    pub fn result_content(
-        &self,
-        denial_cause: Option<DenialCause>,
-        executor_id: Option<&str>,
-    ) -> Option<ScriptResultContent> {
-        let control = self.result_control()?;
-        let denial_cause = denial_cause.filter(|_| control.status == ScriptResultStatus::Error);
-        Some(ScriptResultContent {
-            kind: ScriptResultContentKind::GarconScriptResult,
-            request_view_id: control.request_view_id,
-            request_ordinal: control.request_ordinal,
-            status: control.status,
-            return_kind: control.return_kind,
-            effect_count: control.effect_count,
-            code: control.code,
-            line: control.line,
-            denial_cause,
-            executor_id: executor_id.map(str::to_owned),
-        })
-    }
-
     pub fn stored_outcome(
         &self,
         invocation_id: &str,
         denial_cause: Option<DenialCause>,
         executor_id: Option<&str>,
-        native_result_input: bool,
     ) -> Option<ScriptOutcomeStored> {
         let control = self.result_control()?;
         Some(ScriptOutcomeStored {
@@ -328,11 +291,13 @@ impl ScriptResultEnvelope {
             status: control.status,
             return_kind: control.return_kind,
             effect_count: control.effect_count,
+            effects: self.effects.clone(),
+            message: self.error.as_ref().map(|error| error.message.clone()),
             code: control.code,
             line: control.line,
             denial_cause: denial_cause.filter(|_| control.status == ScriptResultStatus::Error),
             executor_id: executor_id.map(str::to_owned),
-            native_result_input,
+            native_result_input: false,
         })
     }
 }
@@ -388,6 +353,10 @@ pub struct ScriptResultContent {
     pub status: ScriptResultStatus,
     pub return_kind: ScriptReturnKind,
     pub effect_count: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<ScriptEffect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -396,6 +365,44 @@ pub struct ScriptResultContent {
     pub denial_cause: Option<DenialCause>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executor_id: Option<String>,
+}
+
+fn valid_effects(effects: &[ScriptEffect], status: ScriptResultStatus) -> bool {
+    effects.len() <= SCRIPT_MAX_CALLS
+        && effects.iter().all(ScriptEffect::is_valid)
+        && effects
+            .windows(2)
+            .all(|pair| pair[0].index() < pair[1].index())
+        && script_fits_encoded(&effects, SCRIPT_EFFECT_BYTES)
+        && effects.iter().all(|effect| match status {
+            ScriptResultStatus::Ok => effect.status() == ScriptEffectStatus::Accepted,
+            ScriptResultStatus::Error => effect.status() != ScriptEffectStatus::Unknown,
+            ScriptResultStatus::Unknown => true,
+        })
+}
+
+fn private_details(
+    raw: &serde_json::Map<String, Value>,
+    status: ScriptResultStatus,
+    count: u32,
+) -> (Vec<ScriptEffect>, Option<String>) {
+    let effects = raw
+        .get("effects")
+        .and_then(|value| garcon_js::json::from_str(&garcon_js::json::stringify(value)).ok())
+        .filter(|effects: &Vec<ScriptEffect>| {
+            effects.len() == count as usize && valid_effects(effects, status)
+        })
+        .unwrap_or_default();
+    let message = raw
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|text| {
+            status != ScriptResultStatus::Ok
+                && !text.is_empty()
+                && text.len() <= MAX_SCRIPT_DIAGNOSTIC_BYTES
+        })
+        .map(str::to_owned);
+    (effects, message)
 }
 
 pub fn parse_script_result_content(value: &Value) -> Option<ScriptResultContent> {
@@ -412,6 +419,8 @@ pub fn parse_script_result_content(value: &Value) -> Option<ScriptResultContent>
                 | "status"
                 | "returnKind"
                 | "effectCount"
+                | "effects"
+                | "message"
                 | "code"
                 | "line"
                 | "denialCause"
@@ -429,6 +438,7 @@ pub fn parse_script_result_content(value: &Value) -> Option<ScriptResultContent>
     let status = parse_status(raw.get("status")?)?;
     let return_kind = ScriptReturnKind::parse(raw.get("returnKind")?.as_str()?)?;
     let effect_count = parse_count(raw.get("effectCount")?)?;
+    let (effects, message) = private_details(raw, status, effect_count);
     let code = match raw.get("code") {
         None => None,
         Some(value) => Some(parse_token(value)?),
@@ -458,6 +468,8 @@ pub fn parse_script_result_content(value: &Value) -> Option<ScriptResultContent>
         status,
         return_kind,
         effect_count,
+        effects,
+        message,
         code,
         line,
         denial_cause,
@@ -569,6 +581,8 @@ pub struct ScriptOutcomeStored {
     pub status: ScriptResultStatus,
     pub return_kind: ScriptReturnKind,
     pub effect_count: u32,
+    pub effects: Vec<ScriptEffect>,
+    pub message: Option<String>,
     pub code: Option<String>,
     pub line: Option<u32>,
     pub denial_cause: Option<DenialCause>,
@@ -605,6 +619,12 @@ impl ScriptOutcomeStored {
             "effectCount".into(),
             Value::Number(self.effect_count.into()),
         );
+        if !self.effects.is_empty() {
+            detail.insert("effects".into(), json!(self.effects));
+        }
+        if let Some(message) = &self.message {
+            detail.insert("message".into(), Value::String(message.clone()));
+        }
         if let Some(code) = &self.code {
             detail.insert("code".into(), Value::String(code.clone()));
         }
@@ -638,6 +658,8 @@ impl ScriptOutcomeStored {
                     | "status"
                     | "returnKind"
                     | "effectCount"
+                    | "effects"
+                    | "message"
                     | "code"
                     | "line"
                     | "denialCause"
@@ -669,6 +691,7 @@ impl ScriptOutcomeStored {
             Some(value) => ScriptReturnKind::parse(value.as_str()?)?,
         };
         let effect_count = parse_count(raw.get("effectCount")?)?;
+        let (effects, message) = private_details(raw, status, effect_count);
         let code = match raw.get("code") {
             None => None,
             Some(value) => Some(parse_token(value)?),
@@ -708,6 +731,8 @@ impl ScriptOutcomeStored {
             status,
             return_kind,
             effect_count,
+            effects,
+            message,
             code,
             line,
             denial_cause,
@@ -724,6 +749,12 @@ impl ScriptOutcomeStored {
             status: self.status,
             return_kind: self.return_kind,
             effect_count: self.effect_count,
+            effects: if redacted {
+                vec![]
+            } else {
+                self.effects.clone()
+            },
+            message: if redacted { None } else { self.message.clone() },
             code: self.code.clone(),
             line: self.line,
             denial_cause: self.denial_cause,
@@ -914,16 +945,6 @@ pub struct ScriptResultControl {
     pub line: Option<u32>,
 }
 
-fn encode_frame(open: &str, close: &str, value: &impl Serialize, max: usize) -> Option<String> {
-    let json = serde_json::to_string(value)
-        .ok()?
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('&', "\\u0026");
-    let text = format!("{open}\n{json}\n{close}");
-    (text.len() <= max).then_some(text)
-}
-
 fn decode_frame<T: serde::de::DeserializeOwned>(
     text: &str,
     open: &str,
@@ -941,7 +962,8 @@ fn decode_frame<T: serde::de::DeserializeOwned>(
 }
 
 pub fn parse_script_result_control(text: &str) -> Option<ScriptResultControl> {
-    let result: ScriptResultEnvelope = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
+    let result: ScriptResultEnvelope =
+        decode_frame(text, OPEN, CLOSE, MAX_HISTORICAL_RESULT_BYTES)?;
     if !result.is_valid() || (result.status == ScriptResultStatus::Ok && is_silent(&result.value)) {
         return None;
     }

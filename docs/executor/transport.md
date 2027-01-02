@@ -602,12 +602,21 @@ includes rows of type `error` and messages received from other chats by default;
 other diagnostics still require an explicit include. Stored histories remain
 importable.
 
+Protocol revision 150 changes the script step receipt for `reply_parent`.
+It contains only `delivery`, which can also be `queued`. A step distinguishes
+a silent return, a computed null and reaching the end of a block.
+
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds
-including controller acquisition, wire and worker waits. Cancellation,
-deadline expiry, lane loss and shutdown interrupt evaluation and reap the
-child. The caller supplies the worker instance it captured. The client rejects
+including controller acquisition, wire and worker waits. The controller retries
+only an undispatched step refused with `EXECUTOR_BUSY`, within that same deadline.
+The delay starts at 50 ms and doubles up to one second. Before each retry
+the controller checks that the script still belongs to the current chat owner
+and that it may still send the earlier answers.
+Cancellation, deadline expiry, lane loss and shutdown interrupt evaluation
+and reap the child. The caller supplies the worker instance it captured. The client rejects
 a mismatch before request encoding or Bulk acquisition. A reply is valid
 only for that worker and the Primary and Bulk sessions used to send it.
 The controller rejects replies with an unexpected profile, call index, state

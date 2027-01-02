@@ -48,6 +48,35 @@ const denied = {
   status: 'error', effects: [], error: { phase: 'host', callIndex: 0, code: 'PERMISSION_DENIED' },
 };
 
+test('script receipts and failure messages stay in the interactive history', async () => {
+  await withIntegrationFixture('script-private-results', async fixture => {
+    const chatId = fixture.newChatId();
+    const run = scriptRunner(fixture, chatId);
+    const secret = 'Synthetic private reason';
+    const source = 'add_row("Synthetic row")\nfail("Synthetic private " + "reason")';
+    expect(await run(source)).toMatchObject({ status: 'error', error: { message: secret } });
+    const rows = (await fixture.client.getMessages(chatId)).messages;
+    const result = rows.find(({ message }) => message.type === 'tool-result')?.message;
+    if (result?.type !== 'tool-result') throw new Error('Missing script result');
+    expect(parseGarconScriptResultContent(result.content)).toMatchObject({
+      message: secret, effects: [{ status: 'accepted', operation: 'add_row' }],
+    });
+    const window = await fixture.client.post('/api/v1/chats/read-window', {
+      chatId, limit: 100, includedCategories: ['tool-results'],
+    });
+    const redacted = JSON.stringify(window);
+    expect(redacted).toContain('garcon-script-result');
+    expect(redacted).not.toContain(secret);
+    expect(redacted).not.toContain('"effects"');
+    for (const operation of ['export_chat', 'export_handoff']) {
+      const report = await run(`return ${operation}(chat_id="${chatId}")["document"]`);
+      expect(report.status).toBe('ok');
+      expect(report.value).not.toContain(secret);
+      expect(report.value).not.toContain('add_row');
+    }
+  }, { prepareControllerWorkspace });
+});
+
 test('Python transcript filters, search order and paged projections', async () => {
   await withIntegrationFixture('script-transcripts', async fixture => {
     const { client } = fixture;
@@ -380,7 +409,7 @@ test('Python fork requires fork_chat and preserves history', async () => {
     expect(result.status).toBe('ok');
     const { chat_id: forkId } = result.value as { chat_id: string };
     expect(typeof forkId).toBe('string');
-    expect(result.effects).toEqual([{ kind: 'workspace', operation: 'fork_chat', callIndex: 0, status: 'accepted' }]);
+    expect(result.effects).toEqual([{ kind: 'workspace', operation: 'fork_chat', targetId: forkId, callIndex: 0, status: 'accepted' }]);
     expect([source, emitter]).not.toContain(forkId);
     const { sessions } = await client.listChats();
     expect(sessions.map(chat => chat.id).sort()).toEqual([source, emitter, forkId].sort());

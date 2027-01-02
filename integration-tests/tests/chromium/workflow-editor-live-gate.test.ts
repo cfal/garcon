@@ -543,7 +543,7 @@ workflow(name="Synthetic approval", run=run)`),
         },
       });
       const held = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.includes('Synthetic context request') });
-      const followUp = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      const followUp = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
       const run = await startWorkflowWithoutBypass(client, {
         source, inputs: {}, budget: {},
         target: { executorId: client.executorId, projectPath: executionDirs.project, agentId: agent.agentId },
@@ -692,7 +692,7 @@ workflow(name="Synthetic approval", run=run)`),
         { ...submission, kind: 'start-agent' },
         { kind: 'get_turn', status: 'completed', data: { receipt }, turn: { chatId, turnId: receipt.turnId, text: finalText } },
       ] : [{ ...submission, kind: existing ? 'resume_agent' : 'agent' }]);
-      bunExpect(fakeProviders.openAi.requests().filter(item => item.lastUserText.startsWith('<garcon-script-result>'))).toHaveLength(1);
+      bunExpect(fakeProviders.openAi.requests().filter(item => item.lastUserText.startsWith('<garcon-script-result'))).toHaveLength(1);
       bunExpect(settled.budget.launchesUsed).toBe(1);
       assertNoBrowserErrors();
     });

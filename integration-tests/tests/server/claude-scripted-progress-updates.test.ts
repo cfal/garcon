@@ -250,7 +250,7 @@ describe('scripted Claude progress updates', () => {
         const requests = model.requestsSince(requestStart);
         expect(requests).toHaveLength(3);
         expect(modelInput(requests)).not.toContain('<garcon-chat-id>');
-        expect(modelInput(requests)).not.toContain('<garcon-script-result>');
+        expect(modelInput(requests)).not.toContain('<garcon-script-result');
 
         const read = directScriptRunner(fixture, fixture.newChatId(), 'progress read');
         const isProgress = sample.rowType === 'assistant-progress';

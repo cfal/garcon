@@ -758,7 +758,15 @@ mod tests {
             request_ordinal: 2,
             status: garcon_contract::script_result::ScriptResultStatus::Error,
             return_kind: garcon_contract::script_result::ScriptReturnKind::Value,
-            effect_count: 0,
+            effect_count: 1,
+            effects: vec![garcon_contract::script_result::ScriptEffect::Workspace {
+                run_id: None,
+                target_id: None,
+                call_index: 0,
+                operation: garcon_contract::script::ScriptFunction::AddRow,
+                status: garcon_contract::script_result::ScriptEffectStatus::Accepted,
+            }],
+            message: Some("private error".into()),
             code: Some("SYNTAX".into()),
             line: Some(3),
             denial_cause: Some(garcon_contract::script_permissions::DenialCause::ExecutorLimit),
@@ -776,7 +784,9 @@ mod tests {
         assert_eq!(outcome_redacted["isError"], true);
         assert_eq!(outcome_redacted["content"]["type"], "garcon-script-result");
         assert_eq!(outcome_redacted["content"]["denialCause"], "executor-limit");
-        assert!(outcome_redacted["content"].get("executorId").is_none());
+        for field in ["executorId", "message", "effects"] {
+            assert!(outcome_redacted["content"].get(field).is_none());
+        }
         let outcome_interactive = serde_json::to_value(
             ledger_row_to_message_for(
                 "ledger",
@@ -787,6 +797,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome_interactive["content"]["executorId"], "remote-1");
+        assert_eq!(outcome_interactive["content"]["message"], "private error");
+        assert_eq!(
+            outcome_interactive["content"]["effects"][0]["operation"],
+            "add_row"
+        );
 
         let update = ScriptUpdateStored {
             invocation_id: Some(invocation.into()),
@@ -815,6 +830,8 @@ mod tests {
             status: garcon_contract::script_result::ScriptResultStatus::Ok,
             return_kind: garcon_contract::script_result::ScriptReturnKind::Value,
             effect_count: 0,
+            effects: vec![],
+            message: None,
             code: None,
             line: None,
             denial_cause: None,
@@ -1005,24 +1022,17 @@ mod tests {
         for control in [
             watch_control(view, 2, &[]),
             {
-                use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-                use garcon_contract::script_result::{ScriptChatDataStatus, ScriptResultEnvelope};
+                use garcon_contract::script::{ScriptObject, ScriptValue};
+
                 let no_turns = ScriptObject::from([(
                     "watch_id".into(),
                     ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
                 )]);
-                ScriptResultEnvelope::success(
-                    view.into(),
-                    2,
-                    ScriptReturn::Value(ScriptValue::Object(no_turns)),
-                    ScriptChatDataStatus::Unchanged,
-                )
-                .to_control_input()
-                .unwrap()
+                crate::tests::watch_frame(view, 2, no_turns)
             },
             {
-                use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-                use garcon_contract::script_result::{ScriptChatDataStatus, ScriptResultEnvelope};
+                use garcon_contract::script::{ScriptObject, ScriptValue};
+
                 let mut turns = watch_control_member_object();
                 turns.remove("best_effort");
                 let object = ScriptObject::from([
@@ -1035,14 +1045,7 @@ mod tests {
                         ScriptValue::Array(vec![ScriptValue::Object(turns)]),
                     ),
                 ]);
-                ScriptResultEnvelope::success(
-                    view.into(),
-                    2,
-                    ScriptReturn::Value(ScriptValue::Object(object)),
-                    ScriptChatDataStatus::Unchanged,
-                )
-                .to_control_input()
-                .unwrap()
+                crate::tests::watch_frame(view, 2, object)
             },
         ] {
             assert!(

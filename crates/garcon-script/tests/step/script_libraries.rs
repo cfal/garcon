@@ -455,7 +455,7 @@ fn fail_requires_one_nonblank_string_and_bounds_utf8() {
     super::assert_failed(&super::request("fail = 1"), ScriptErrorCode::Syntax);
     assert_eq!(
         failure_message(&request("fail('a' + 'é' * 512)", vec![])),
-        format!("a{}", "é".repeat(511))
+        format!("a{}…", "é".repeat(510))
     );
     assert_eq!(
         failure_message(&request("fail(' ' * 1024 + 'x')", vec![])),

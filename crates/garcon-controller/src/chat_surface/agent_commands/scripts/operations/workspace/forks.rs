@@ -239,7 +239,12 @@ impl Operations {
             answer,
             disclosure: Some(disclosure),
             after_result: None,
-            effect: Some(workspace_effect(index, ScriptFunction::ForkChat, status)),
+            effect: Some(workspace_effect(
+                index,
+                ScriptFunction::ForkChat,
+                status,
+                Some(target.to_string()),
+            )),
         })
     }
 }

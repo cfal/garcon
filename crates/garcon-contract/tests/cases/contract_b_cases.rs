@@ -99,8 +99,9 @@ fn garcon_commands_recordings() {
                         .map_err(|error| CaseError::undeliverable(error.to_string()))?,
                 )
             };
-            Ok(json!(garcon_message_content(
+            Ok(json!(garcon_message_with_name(
                 sender.as_ref(),
+                None,
                 required_text(function, args.get(1))?
             )))
         }
@@ -194,12 +195,12 @@ fn garcon_received_message_limits_utf8_bytes_and_preserves_replacement_character
     let padding = "\u{1f600}".repeat(GARCON_MESSAGE_BODY_MAX_BYTES / 4 - 1);
     let full = format!("{padding}\u{fffd}x");
     assert_eq!(
-        parse_garcon_message(&garcon_message_content(None, &full))
+        parse_garcon_message(&garcon_message_with_name(None, None, &full))
             .unwrap()
             .body,
         full
     );
-    assert!(parse_garcon_message(&garcon_message_content(None, &(full + "x"))).is_none());
+    assert!(parse_garcon_message(&garcon_message_with_name(None, None, &(full + "x"))).is_none());
 }
 
 #[test]

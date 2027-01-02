@@ -1047,7 +1047,7 @@ describe('ChatToolEventRenderer Garcon Script', () => {
 	it.each([
 		[{ status: 'ok', returnKind: 'value', effectCount: 0 }, 'Value returned'],
 		[{ status: 'ok', returnKind: 'silent', effectCount: 0 }, 'Ran silently'],
-		[{ status: 'ok', returnKind: 'none', effectCount: 0 }, 'Returned none'],
+		[{ status: 'ok', returnKind: 'none', effectCount: 0 }, 'No return value'],
 		[{ status: 'unknown', returnKind: 'silent', effectCount: 1 }, 'Script outcome unknown'],
 	])('renders inline script results for %j', (fields, label) => {
 		const { container } = render(ChatToolEventRenderer, {

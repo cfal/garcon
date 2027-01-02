@@ -1422,7 +1422,7 @@ impl ReportFixture {
         assert_eq!(rows.contains("Private result"), disclosed, "{case}");
         let resumed = f.provider.resumed.borrow();
         let input = resumed.last().unwrap();
-        assert!(input.starts_with(&format!("<garcon-message from=\"{id}\">\nWorkflow ")));
+        assert!(input.starts_with(&format!("<garcon-message from-run=\"{id}\">\nWorkflow ")));
         assert_eq!(input.contains("Private result"), disclosed, "{case}");
         assert_eq!(resumed.len(), count);
         assert_eq!(self.inputs.get(), 0);
@@ -1823,7 +1823,7 @@ async fn workflow_report_steers_once_and_retries_only_definite_refusals() {
                     assert!(rows.contains("Private result"));
                     assert_eq!(report.inputs.get(), 0);
                     let expected = format!(
-                        "<garcon-message from=\"{id}\">\nWorkflow completed. \"Synthetic sidebar\"\n\
+                        "<garcon-message from-run=\"{id}\">\nWorkflow completed. \"Synthetic sidebar\"\n\
                         \"Private result\"\n</garcon-message>"
                     );
                     let check_steer = || {

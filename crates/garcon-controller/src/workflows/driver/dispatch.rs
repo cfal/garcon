@@ -137,6 +137,8 @@ impl ManagedExecution for ManagedExecutionAdapter {
             status,
             return_kind: ScriptReturnKind::Silent,
             effect_count: 0,
+            effects: vec![],
+            message: None,
             code,
             line: None,
             denial_cause: None,

@@ -113,6 +113,7 @@ impl PassInput {
 pub enum PassOutput {
     Interactive {
         silent: bool,
+        fallthrough: bool,
         value: Value,
         chat_data: Option<Value>,
     },

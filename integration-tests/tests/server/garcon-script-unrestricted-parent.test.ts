@@ -86,7 +86,7 @@ test('a bypass parent follows start_child_chat when it starts another integratio
         const deliveries: unknown[] = [];
         for (let index = 0; index < 2; index++) {
           codex.model.scriptTurnMatching('reply acknowledged',
-            (request) => request.lastUserText.startsWith('<garcon-script-result>'),
+            (request) => request.lastUserText.startsWith('<garcon-script-result'),
             (request) => {
               deliveries.push(resultFromModelInput(request.lastUserText).value);
               return [codexAssistantMessage('Synthetic reply acknowledged.')];

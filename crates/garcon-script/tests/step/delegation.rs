@@ -125,7 +125,7 @@ fn mismatched_delegation_answers_fail_replay() {
     for (source, result) in [
         (
             "return reply_parent('hello')",
-            json!({"kind":"reply_parent","delivery":"queued"}),
+            json!({"kind":"reply_parent","delivery":"unknown"}),
         ),
         (
             "return resume_child_chat('1700000000000001','more')",

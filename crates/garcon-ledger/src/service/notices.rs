@@ -81,7 +81,20 @@ impl TranscriptLedgerService {
         view_id: &TranscriptViewId,
         input: TranscriptNoticeInput<'_>,
     ) -> LedgerResult<LedgerRow> {
-        self.append_internal_notice(chat_id, view_id, normalize_notice(input)?)
+        let received = matches!(
+            input.detail,
+            Some(TranscriptNoticeDetail::InterAgentMessageReceived {
+                from_run_id: None,
+                ..
+            })
+        );
+        let row = self.append_internal_notice(chat_id, view_id, normalize_notice(input)?)?;
+        if received {
+            for listener in self.input_commits.iter_live() {
+                listener(chat_id, view_id);
+            }
+        }
+        Ok(row)
     }
 
     pub fn append_script_outcome(

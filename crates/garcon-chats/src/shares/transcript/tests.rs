@@ -355,6 +355,8 @@ fn renders_script_denial_scope_turn_and_rule_separately() {
             status: ScriptResultStatus::Error,
             return_kind: ScriptReturnKind::Silent,
             effect_count: 0,
+            effects: vec![],
+            message: None,
             code: Some("DENIED".into()),
             line: None,
             denial_cause: Some(cause),

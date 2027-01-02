@@ -95,6 +95,7 @@ mod tests {
         let notices = Notices::default();
         let mut entry = StoredControlInputEntry {
             id: "entry".into(),
+            parent_reply: None,
             script_guard: None,
             input: StoredControlInput {
                 content: "input".into(),
@@ -142,8 +143,14 @@ mod tests {
                     TranscriptCommitWork::Complete(Ok(()))
                 }
             }));
-            append_control_receipt(&service, chat, &StoredControlInputEntry {
+            let inputs = Rc::new(std::cell::Cell::new(0));
+            let _subscription = service.subscribe_input_committed(Rc::new({
+                let inputs = inputs.clone();
+                move |_, _| inputs.set(inputs.get() + 1)
+            }));
+            let mut entry = StoredControlInputEntry {
                 id: "entry".into(),
+                parent_reply: None,
                 script_guard: None,
                 input: StoredControlInput {
                     content: "input".into(),
@@ -155,12 +162,27 @@ mod tests {
                         detail: Box::new(TranscriptNoticeDetail::ChatIdDisclosure),
                     }),
                 },
-            }).unwrap();
+            };
+            append_control_receipt(&service, chat, &entry).unwrap();
+            assert_eq!(inputs.get(), 0);
             assert!(seen.borrow().is_empty());
             let rows = store.replay_rows(chat, &view_id, 0, 1, 1).unwrap();
             assert_eq!(rows[0].at, "2026-11-28T12:34:56.000Z");
             tokio::task::yield_now().await;
             assert!(matches!(&*seen.borrow()[0], TranscriptCommitEvent::Rows { rows: published, .. } if published == &rows));
+            let receipt = entry.input.receipt.as_mut().unwrap();
+            *receipt.detail = TranscriptNoticeDetail::InterAgentMessageReceived {
+                from_chat_id: None,
+                from_run_id: Some(garcon_contract::chat_id::ChatId::parse_str("1700000000000002").unwrap()),
+            };
+            append_control_receipt(&service, chat, &entry).unwrap();
+            assert_eq!(inputs.get(), 0);
+            *entry.input.receipt.as_mut().unwrap().detail = TranscriptNoticeDetail::InterAgentMessageReceived {
+                from_chat_id: None,
+                from_run_id: None,
+            };
+            append_control_receipt(&service, chat, &entry).unwrap();
+            assert_eq!(inputs.get(), 1);
             drop((stop, pin));
             service.drain_managed_for_shutdown().await.unwrap();
         }).await;

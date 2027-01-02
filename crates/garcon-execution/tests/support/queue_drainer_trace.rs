@@ -214,12 +214,15 @@ impl QueueDispatchCallbacks for Fake {
         self.spec["shutdownAfterInstall"] == true && self.owner.has_attempt(CHAT)
     }
 
-    fn register_queued(
+    fn register_queued_with_view(
         &self,
         _: &str,
         content: &str,
         options: &RunAgentTurnOptions,
-    ) -> ExecutionOperationResult<bool> {
+        _: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
+    ) -> ExecutionOperationResult<
+        garcon_execution::accepted_input_transcript::QueuedInputTranscriptResult,
+    > {
         self.log(json!([
             "registered",
             self.locked.get(),
@@ -234,7 +237,12 @@ impl QueueDispatchCallbacks for Fake {
                 false,
             )));
         }
-        Ok(self.spec["duplicate"] != true)
+        Ok(
+            garcon_execution::accepted_input_transcript::QueuedInputTranscriptResult {
+                inserted: self.spec["duplicate"] != true,
+                view: None,
+            },
+        )
     }
 
     fn append_control_receipt(

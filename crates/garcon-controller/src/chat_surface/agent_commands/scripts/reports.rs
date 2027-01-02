@@ -2,6 +2,7 @@ use super::*;
 use crate::chat_surface::StartedChatSurface;
 use futures::{StreamExt, stream::FuturesUnordered};
 use garcon_base::log::{Logger, create_logger};
+use garcon_contract::garcon_commands::garcon_message_from_run;
 use garcon_contract::{
     chat_id::ChatId, transcript_notice_details::TranscriptNoticeDetail,
     workflows::WorkflowRunOrigin,
@@ -376,8 +377,7 @@ impl Ports {
             } else {
                 report_text(&header, if show { run.terminal } else { None })
             };
-            let content =
-                garcon_contract::garcon_commands::garcon_message_content(Some(&id), &text);
+            let content = garcon_message_from_run(&id, &text);
             if reservation.is_some() {
                 append(&text).ok()?;
             } else {
@@ -522,6 +522,29 @@ mod tests {
         assert!(wakes.should_wake("run", None));
         assert_eq!(visible_row("header", "private", false), "header");
         assert_eq!(visible_row("header", "private", true), "private");
+    }
+
+    #[test]
+    fn the_stub_shows_a_workflow_report_with_its_run_id() {
+        let id = ChatId::parse_str("1700000000000001").unwrap();
+        let header = report_header(RunStatus::Completed, "Review".into());
+        let text = report_text(
+            &header,
+            Some(RunTerminal::Completed {
+                result: serde_json::json!(42),
+            }),
+        );
+        let frame = garcon_message_from_run(&id, &text);
+        let received = garcon_contract::garcon_commands::parse_garcon_message(&frame).unwrap();
+        assert_eq!(received.from_chat_id, None);
+        assert_eq!(received.from_run_id, Some(id));
+        assert_eq!(received.body, text);
+        let example = frame
+            .lines()
+            .map(|line| format!("# {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(include_str!("../../../../../../docs/garcon_script.pyi").contains(&example));
     }
 
     #[test]

@@ -329,29 +329,18 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
         SteerInputDeliveryHost::is_shutting_down(self)
     }
 
-    fn register_queued(
-        &self,
-        chat: &str,
-        content: &str,
-        options: &RunAgentTurnOptions,
-    ) -> ExecutionOperationResult<bool> {
-        self.owner()?.input_transcript.register_queued(
-            chat,
-            content,
-            &UserInputAdmissionOptions::from_run_options(options, None),
-        )
-    }
-
     fn register_queued_with_view(
         &self,
         chat: &str,
         content: &str,
         options: &RunAgentTurnOptions,
+        presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
     ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
         self.owner()?.input_transcript.register_queued_with_view(
             chat,
             content,
             &UserInputAdmissionOptions::from_run_options(options, None),
+            presentation,
         )
     }
 

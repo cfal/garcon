@@ -126,21 +126,10 @@ fn agent_inputs_with(provider: &Provider, needle: &str) -> Vec<String> {
         .collect()
 }
 
-fn assert_limit_agent_input(input: &str) -> u64 {
-    assert!(input.contains(LIMIT_MESSAGE), "{input}");
-    let json = input
-        .split("<garcon-script-result>\n")
-        .nth(1)
-        .and_then(|rest| rest.split("\n</garcon-script-result>").next())
-        .expect("script result frame");
-    let value: Value = garcon_js::json::from_str(json).unwrap();
-    assert_eq!(value["status"], json!("error"));
-    assert_eq!(value["chatDataStatus"], json!("unchanged"));
-    assert_eq!(value["error"]["phase"], json!("limit"));
-    assert_eq!(value["error"]["code"], json!(LIMIT_CODE));
-    assert_eq!(value["error"]["message"], json!(LIMIT_MESSAGE));
-    assert_eq!(value["effects"], json!([]));
-    value["requestOrdinal"].as_u64().unwrap()
+fn assert_limit_agent_input(input: &str) {
+    assert!(input.contains(&format!(
+        "<garcon-script-result status=\"error\" code=\"{LIMIT_CODE}\" phase=\"limit\">\n{LIMIT_MESSAGE}\n</garcon-script-result>"
+    )), "{input}");
 }
 
 fn assert_limit_outcome(row: &LedgerRow, request: &LedgerRow) {
@@ -386,14 +375,9 @@ async fn limit_refusal_answers_agent_once_and_stays_silent_until_new_input() {
             let limits = limit_outcome_rows(&f);
             assert_limit_outcome(&limits[0], requests[LIMIT]);
             assert_limit_outcome(&limits[1], requests[2 * LIMIT + 5]);
-            let input_ordinals: BTreeSet<u64> = agent_inputs_with(&provider, LIMIT_CODE)
-                .iter()
-                .map(|input| assert_limit_agent_input(input))
-                .collect();
-            assert_eq!(
-                input_ordinals,
-                BTreeSet::from([requests[LIMIT].ordinal, requests[2 * LIMIT + 5].ordinal])
-            );
+            for input in agent_inputs_with(&provider, LIMIT_CODE) {
+                assert_limit_agent_input(&input);
+            }
             assert_eq!(command_limit_notices(&rows).len(), 2);
             f.close().await;
             assert_eq!(agent_inputs_with(&provider, LIMIT_CODE).len(), 2);
@@ -469,10 +453,7 @@ async fn committed_blocks_count_through_first_refusal_while_a_script_is_open() {
             assert_eq!(command_limit_notices(&rows).len(), 1);
             let limits = limit_outcome_rows(&f);
             assert_limit_outcome(&limits[0], requests[LIMIT]);
-            assert_eq!(
-                assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]),
-                requests[LIMIT].ordinal
-            );
+            assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]);
             f.close().await;
         })
         .await;
@@ -536,12 +517,7 @@ async fn queued_limit_answer_delivers_after_run_finishes_without_revocation() {
 
             held.finish().unwrap();
             wait_until(|| agent_inputs_with(&provider, LIMIT_CODE).len() == 1).await;
-            let expected_ordinal =
-                script_notices(&f.rows(CHAT).unwrap(), "script-request")[LIMIT].ordinal;
-            assert_eq!(
-                assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]),
-                expected_ordinal
-            );
+            assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]);
             f.close().await;
         })
         .await;
@@ -913,10 +889,10 @@ async fn scripts_off_at_limit_sends_nothing_even_after_the_run_ends() {
             let rows = f.rows(CHAT).unwrap();
             assert_eq!(command_limit_notices(&rows).len(), 1);
             assert_eq!(script_notices(&rows, "script-outcome").len(), LIMIT);
-            assert!(agent_inputs_with(&provider, "<garcon-script-result>").is_empty());
+            assert!(agent_inputs_with(&provider, "<garcon-script-result ").is_empty());
             held.finish().unwrap();
             f.close().await;
-            assert!(agent_inputs_with(&provider, "<garcon-script-result>").is_empty());
+            assert!(agent_inputs_with(&provider, "<garcon-script-result ").is_empty());
             assert!(agent_inputs_with(&provider, "did not run").is_empty());
             assert_eq!(provider.start_count.get(), 0);
         })

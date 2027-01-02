@@ -185,6 +185,16 @@ fn refused(index: u32) -> ScriptResultError {
     )
 }
 
+fn unknown_schedule(index: u32, id: &str) -> ScriptResultError {
+    workspace_error(
+        index,
+        "SCHEDULE_OUTCOME_UNKNOWN",
+        &format!(
+            "The change to schedule {id} could not be confirmed. Check list_schedules before trying again."
+        ),
+    )
+}
+
 fn recheck(authority: &Authorized) -> ExecutorResult<()> {
     authority.check()?;
     if authority
@@ -466,36 +476,58 @@ impl Operations {
                 check,
             )
             .await;
-        let (answer, status) = match result {
-            Ok(answer) => (Ok(answer), ScriptEffectStatus::Accepted),
-            Err(cause)
-                if cause.is::<ScheduledPromptDomainError>()
-                    || cause.is::<LockAborted>()
-                    || (matches!(change, Change::Create(_))
-                        && !cause.is::<ScheduledPromptCreationOutcomeUnknownError>())
-                    || (self.scheduled.script_revision() == revision_before
-                        && cause
-                            .downcast_ref::<ScheduledPromptWriteError>()
-                            .is_some_and(|failure| !failure.renamed)) =>
-            {
-                (Err(error()), ScriptEffectStatus::Rejected)
-            }
-            Err(_) => (
-                Err(workspace_error(
-                    index,
-                    "SCHEDULE_OUTCOME_UNKNOWN",
-                    "The schedule change could not be confirmed.",
-                )),
-                ScriptEffectStatus::Unknown,
-            ),
-        };
-        let disclosure = authority.take_disclosure(Rc::new(move || target.current(&chats)));
-        Ok(ScriptHostOutcome {
-            answer,
-            disclosure,
-            after_result: None,
-            effect: Some(workspace_effect(index, function, status)),
-        })
+        let mut outcome = schedule_result(
+            index,
+            function,
+            id.map(String::as_str),
+            self.scheduled.script_revision() != revision_before,
+            result,
+        );
+        outcome.disclosure = authority.take_disclosure(Rc::new(move || target.current(&chats)));
+        Ok(outcome)
+    }
+}
+
+fn schedule_result(
+    index: u32,
+    function: ScriptFunction,
+    id: Option<&str>,
+    revision_changed: bool,
+    result: ExecutorResult<ScriptCallResult>,
+) -> ScriptHostOutcome {
+    let target_id = match &result {
+        Ok(ScriptCallResult::CreateSchedule(created)) => Some(created.schedule_id.clone()),
+        Err(cause) if id.is_none() => cause
+            .downcast_ref::<ScheduledPromptCreationOutcomeUnknownError>()
+            .map(|error| error.schedule_id.clone()),
+        _ => id.map(str::to_owned),
+    };
+    let (answer, status) = match result {
+        Ok(answer) => (Ok(answer), ScriptEffectStatus::Accepted),
+        Err(cause)
+            if cause.is::<ScheduledPromptDomainError>()
+                || cause.is::<LockAborted>()
+                || (id.is_none() && !cause.is::<ScheduledPromptCreationOutcomeUnknownError>())
+                || (!revision_changed
+                    && cause
+                        .downcast_ref::<ScheduledPromptWriteError>()
+                        .is_some_and(|failure| !failure.renamed)) =>
+        {
+            (Err(refused(index)), ScriptEffectStatus::Rejected)
+        }
+        Err(_) => (
+            Err(unknown_schedule(
+                index,
+                target_id.as_deref().unwrap_or_default(),
+            )),
+            ScriptEffectStatus::Unknown,
+        ),
+    };
+    ScriptHostOutcome {
+        answer,
+        disclosure: None,
+        after_result: None,
+        effect: Some(workspace_effect(index, function, status, target_id)),
     }
 }
 
@@ -627,6 +659,30 @@ impl Change<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncertain_creation_identifies_the_schedule_in_the_error_and_effect() {
+        let cause = ScheduledPromptCreationOutcomeUnknownError::new(
+            "schedule-1".into(),
+            "sync failed".into(),
+        );
+        let function = ScriptFunction::CreateSchedule;
+        let outcome = schedule_result(2, function, None, true, Err(cause.into()));
+        let error = outcome.answer.unwrap_err();
+        assert_eq!(error.code, "SCHEDULE_OUTCOME_UNKNOWN");
+        assert!(error.message.contains("schedule-1"));
+        assert!(error.message.contains("list_schedules"));
+        assert_eq!(
+            outcome.effect,
+            Some(workspace_effect(
+                2,
+                function,
+                ScriptEffectStatus::Unknown,
+                Some("schedule-1".into())
+            ))
+        );
+    }
+
     fn target() -> Target {
         Target {
             chat: "123".into(),

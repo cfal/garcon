@@ -3754,7 +3754,7 @@
 	"script_tool_running": "Running",
 	"script_tool_waiting": "Waiting for approval",
 	"script_tool_returned": "Value returned",
-	"script_tool_none": "Returned none",
+	"script_tool_none": "No return value",
 	"script_tool_unknown_effects_warning": "Effects may have happened.",
 	"script_tool_count": "Count: {count}",
 	"script_tool_silent": "Ran silently",

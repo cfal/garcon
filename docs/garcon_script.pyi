@@ -51,6 +51,57 @@
 # Transcript notes are not sent to the agent. A script can read them with
 # read_chat(..., include=["diagnostics"]).
 
+# The calling agent receives the value of return 54 as JSON.
+# <garcon-script-result status="ok">
+# 54
+# </garcon-script-result>
+#
+# A computed None, for example return chat_data.get("missing"), gives JSON null.
+# <garcon-script-result status="ok">
+# null
+# </garcon-script-result>
+#
+# Without return, the result is empty. The calls were still carried out.
+# <garcon-script-result status="ok" />
+#
+# A bare return or return None sends nothing. So does falling through after
+# no calls or only send_message and reply_parent. If another block got BUSY,
+# even a silent block sends the empty result when it finishes.
+#
+# fail("Check the result.") on line 3 after add_row
+# <garcon-script-result status="error" code="SCRIPT_FAILED" line="3" phase="runtime">
+# Check the result.
+# Already done: 0 add_row: accepted
+# </garcon-script-result>
+#
+# While approval is pending the agent receives nothing. If a person refuses
+# the request, the calling agent receives an error.
+# <garcon-script-result status="error" code="USER_DENIED" function="create_schedule" call-index="0" phase="host">
+# The user denied the script operation
+# </garcon-script-result>
+#
+# <garcon-script-result status="error" code="BUSY" phase="host">
+# This garcon-script was ignored. An earlier garcon-script in this chat is still running. Do not send another one until its result has arrived. It will arrive by itself.
+# </garcon-script-result>
+#
+# <garcon-script-result status="error" code="COMMAND_LIMIT_REACHED" phase="limit">
+# Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Messages from other chats start a fresh limit. Workflow reports still arrive, but allow no further blocks.
+# </garcon-script-result>
+#
+# An unknown outcome needs checking before retrying.
+# <garcon-script-result status="unknown" code="DELIVERY_UNKNOWN" function="send_message" call-index="1" phase="host" chat-data-status="discarded">
+# A recipient may have received the message.
+# Already done: 0 start_child_chat 1796000000000001: accepted
+# Already done: 1 send_message 1796000000000002: unknown
+# </garcon-script-result>
+
+# A workflow reports to the agent in the starting chat. A question sends
+# nothing. Use get_child_workflow to read pending questions.
+# <garcon-message from-run="1700000000000001">
+# Workflow completed. "Review"
+# 42
+# </garcon-message>
+
 from typing import Callable, Literal, Mapping, NoReturn, NotRequired, Protocol, TypedDict, overload
 
 class PreambleGroup(TypedDict):
@@ -101,7 +152,7 @@ class ResumedTurn(ChatReceipt):
     delivery: Literal["started", "steered"]
 
 class ParentReply(TypedDict):
-    delivery: Literal["started", "steered"]
+    delivery: Literal["started", "steered", "queued"]
 
 class MessageReceipt(ChatReceipt):
     status: Literal["delivered", "queued"]
@@ -700,6 +751,7 @@ def get_preamble_data() -> dict[str, Value]: ...
 def get_preamble_data(key: str, *, default: Value = ...) -> Value: ...
 def set_preamble_data(key: str, value: Value) -> None: ...
 def delete_preamble_data(key: str) -> None: ...
+# Ends the block and sends the calling agent a SCRIPT_FAILED error.
 def fail(message: str) -> NoReturn: ...
 def chat_id() -> str: ...
 # First prompt in a new independent chat.
@@ -956,6 +1008,8 @@ class WorkflowModelInput(TypedDict):
 
 WorkflowInputs = Mapping[str, Value | WorkflowProjectInput | WorkflowModelInput]
 
+# The calling agent receives a report when the run ends or a step fails or stalls.
+# A question waits silently until someone answers it.
 @overload
 def start_child_workflow(
     *,
@@ -1079,7 +1133,7 @@ def read_chat(
 ) -> ChatWindow:
     """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted. Rows of type error and messages received from other chats are included by default; other diagnostics need include."""
     ...
-# This transcript note is not sent to the current chat’s agent.
+# add_row and add_chat_row show a row to people. Neither sends its body to the agent.
 def add_row(
     body: str,
     *,

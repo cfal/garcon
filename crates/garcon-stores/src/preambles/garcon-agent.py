@@ -1,8 +1,10 @@
-GUIDE = r"""# Garcon Agent
+GUIDE = r'''# Garcon Agent
 
 Use an independent chat for advice, review, implementation or testing that should not run as a direct child of this chat. Resume the existing chat for follow-up work on the same topic and agent. Keep coupled or same-file work together.
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.
+
+Start and resume prompts take up to 48 KiB of UTF-8. A title is one line of at most 120 characters.
 
 ## Calls
 
@@ -50,11 +52,11 @@ resume_chat keeps omitted settings and project_path. A permission_mode on resume
 ~~~python
 resume_chat(
     "1000000000000001",
-    "Address the review findings and rerun the focused tests.",
+    r"""Address the review findings and rerun the focused tests.""",
 )
 ~~~
 
-Acceptance is not completion, and completed output is evidence rather than verified success. After a lost or unknown result, inspect the chat and its existing turns before retrying so work is not submitted twice. When a call is refused, report the missing rule, scope or approval. Keep secrets out of prompts, titles and tags unless their transcript visibility is authorized."""
+Acceptance is not completion, and completed output is evidence rather than verified success. After a lost or unknown result, inspect the chat and its existing turns before retrying so work is not submitted twice. When a call is refused, report the missing rule, scope or approval. Keep secrets out of prompts, titles and tags unless their transcript visibility is authorized.'''
 
 
 preamble(

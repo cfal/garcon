@@ -114,17 +114,13 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     };
     const denyRead = async (turnId: string) => {
       expect(await client.waitForTurnTerminal(source, turnId)).toMatchObject({ type: 'agent-run-finished' });
-      const transcript = await client.getMessages(source);
-      const script = transcript.messages.findLast(({ message }) => message.type === 'garcon-script-tool-use');
-      if (!script) throw new Error('Expected the pending script request');
       const followUp = fakeProviders.openAi.holdNext({
-        matchesLastUserText: text => text.startsWith('<garcon-script-result>'),
+        matchesLastUserText: text => text.startsWith('<garcon-script-result'),
       });
       await deny.click();
       await expect(request).toHaveCount(0);
       const received = await withTimeout(followUp.received, 15_000, () => 'Missing denied Script follow-up');
       expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-        requestViewId: transcript.transcriptViewId, requestOrdinal: script.ordinal,
         status: 'error', error: { code: 'USER_DENIED' },
       });
       const cursor = client.markEvents();
@@ -196,6 +192,8 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     await expect.poll(approvalAnnouncements).toBe(1);
     const approval = (await readPolicy()).approval;
     expect(approval?.allowsSession).toBe(true);
+    await client.waitForTurnTerminal(source, grantedTurn);
+    const grantCursor = client.markEvents();
     const [decision] = await Promise.all([
       page.waitForResponse(response => response.request().method() === 'POST'
         && new URL(response.url()).pathname === `${chatPolicyPath}/decision`),
@@ -210,7 +208,7 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     await expect(okGroup).toBeVisible();
     await okGroup.click();
     await expect(feed.locator('[data-garcon-script-result="ok"]')).toBeVisible();
-    await client.waitForTurnTerminal(source, grantedTurn);
+    await client.waitForTurnTerminal(source, undefined, { afterIndex: grantCursor });
     const { sessionGrants } = await readPolicy();
     expect(sessionGrants).toHaveLength(1);
     const [grant] = sessionGrants;

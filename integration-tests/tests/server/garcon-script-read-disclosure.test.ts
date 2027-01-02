@@ -86,7 +86,7 @@ async function blockAtRename(fixture: IntegrationFixture, parent: string, code: 
 async function expectReadable(fixture: IntegrationFixture, parent: string, text: string, readable: boolean, after = 0) {
   const { client, fakeProviders: { openAi } } = fixture;
   const delivered = () => openAi.requests().slice(after).some(({ lastUserText }) =>
-    lastUserText.startsWith('<garcon-script-result>') && lastUserText.includes(text));
+    lastUserText.startsWith('<garcon-script-result') && lastUserText.includes(text));
   if (readable) await withTimeout((async () => { while (!delivered()) await Bun.sleep(25); })(), 15_000, () => 'Missing result');
   expect(delivered()).toBe(readable);
   if (!readable) expect(JSON.stringify((await client.getMessages(parent)).messages)).not.toContain(text);

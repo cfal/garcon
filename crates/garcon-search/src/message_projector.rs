@@ -459,7 +459,15 @@ mod tests {
                     request_ordinal: 2,
                     status: garcon_contract::script_result::ScriptResultStatus::Error,
                     return_kind: garcon_contract::script_result::ScriptReturnKind::Silent,
-                    effect_count: 0,
+                    effect_count: 1,
+                    effects: vec![garcon_contract::script_result::ScriptEffect::Workspace {
+                        run_id: None,
+                        target_id: None,
+                        call_index: 0,
+                        operation: garcon_contract::script::ScriptFunction::AddRow,
+                        status: garcon_contract::script_result::ScriptEffectStatus::Accepted,
+                    }],
+                    message: Some("private error".into()),
                     code: Some("SYNTAX".into()),
                     line: Some(2),
                     denial_cause: Some(

@@ -111,7 +111,7 @@ fn run_example(
     }
 }
 
-const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.";
+const BLOCK_GUIDANCE: &str = "End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.";
 
 #[test]
 fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples() {
@@ -125,16 +125,26 @@ fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples
     };
     for (name, parsed) in preambles() {
         for (role, group) in &parsed.groups {
-            let required = if group.exports.is_empty() {
-                BLOCK_GUIDANCE
-            } else {
-                BLOCK_GUIDANCE.split_once(". ").unwrap().1
-            };
-            if name != "garcon-amp" || !matches!(role.as_str(), "oracle" | "finder" | "librarian") {
-                assert!(group.guidance.contains(required), "{name}");
+            if matches!(
+                (name.as_str(), role.as_str()),
+                ("garcon-manager", "member") | ("garcon-amp", "reporter")
+            ) {
+                assert!(
+                    group
+                        .guidance
+                        .contains("Wait for the result before another block.")
+                );
+            } else if name != "garcon-amp"
+                || !matches!(role.as_str(), "oracle" | "finder" | "librarian")
+            {
+                assert!(group.guidance.contains(BLOCK_GUIDANCE), "{name}");
             }
             let mut rendered = render_preamble_content(&group.guidance, &values).unwrap();
             match name.as_str() {
+                "garcon-message" => {
+                    assert!(!rendered.contains("return send_message"));
+                    assert!(rendered.contains("chat_id()"));
+                }
                 "garcon-snippets" => {
                     assert!(!rendered.contains(r"\{{"), "{name}");
                     for variable in [
@@ -200,6 +210,9 @@ fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
                     !json!(result).to_string().contains("\"error\""),
                     "{example}: {result:?}"
                 );
+                if name == "garcon-manager" && group_name == "member" {
+                    assert_eq!(result, ScriptReturn::Silent);
+                }
                 examples += 1;
             }
         }

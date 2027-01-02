@@ -4394,7 +4394,7 @@
 	"script_tool_running": "En ejecución",
 	"script_tool_waiting": "Esperando aprobación",
 	"script_tool_returned": "Valor devuelto",
-	"script_tool_none": "Devolvió None",
+	"script_tool_none": "Sin valor de retorno",
 	"script_tool_unknown_effects_warning": "Es posible que se hayan producido efectos.",
 	"script_tool_count": "Cantidad: {count}",
 	"script_tool_silent": "Se ejecutó sin salida",

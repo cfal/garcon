@@ -37,6 +37,7 @@ struct Fake {
     pause: Cell<bool>,
     unavailable_on_step: Cell<Option<usize>>,
     step_timed_out: Cell<bool>,
+    busy_after: Cell<Option<(usize, AgentDeliveryOutcome)>>,
     stale: Cell<bool>,
     gate: Notify,
     signal: RefCell<Option<CancellationToken>>,
@@ -113,6 +114,16 @@ impl ScriptInvocationPorts for Fake {
             .push((origin.scope.executor_id.clone(), request));
         self.signal.replace(options.signal);
         self.next.notify_one();
+        if let Some((capacity, outcome)) = self.busy_after.get()
+            && self.requests.borrow().len() > capacity
+        {
+            return Err(AgentCallError::with_code(
+                outcome,
+                "Executor busy",
+                AgentIntegrationErrorCode::EXECUTOR_BUSY,
+            )
+            .into());
+        }
         if self.pause.get() {
             self.gate.notified().await;
         }
@@ -246,7 +257,7 @@ fn assert_failure(
     assert_eq!(result.chat_data_status, chat_data);
     assert_eq!(result.value, ScriptReturn::Silent);
     assert_eq!(result.result_control().unwrap().effect_count, 0);
-    assert!(result.to_control_input().is_some());
+    assert!(result.to_agent_input().is_some());
 }
 
 #[tokio::test]
@@ -370,7 +381,7 @@ async fn denied_chat_id_does_not_send_an_answer_or_dispatch_a_host_call() {
                 assert!(
                     !results[0]
                         .1
-                        .to_control_input()
+                        .to_agent_input()
                         .unwrap()
                         .contains(origin.ledger_key.chat_id())
                 );
@@ -550,6 +561,15 @@ async fn large_read_replay(over_budget: bool) {
 
 #[tokio::test]
 async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() {
+    check_revoked_answer(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn revocation_during_executor_backoff_prevents_resending_the_answer() {
+    check_revoked_answer(true).await;
+}
+
+async fn check_revoked_answer(busy: bool) {
     use garcon_contract::{
         chat_id::ChatId,
         script::{ScriptChatItem, ScriptChatListPage, ScriptChatReceipt, ScriptChildTarget},
@@ -603,6 +623,9 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             let scripts = ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
             assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_child_chats(limit=10); chat_data['child'] = roster['items'][0]['chat_id']; return stop_chat(chat_data['child'])")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            if busy {
+                ports.busy_after.set(Some((1, AgentDeliveryOutcome::NotDispatched)));
+            }
             ports.gate.notify_one();
             wait_for(&ports, || ports.requests.borrow().len() == 2).await;
             assert_eq!(ports.requests.borrow()[1].1.answers[0].outcome, ScriptOutcome::Success(answer));
@@ -613,6 +636,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 after_result: None,
             });
             current.set(false);
+            ports.busy_after.set(None);
             assert!(ports.is_current(&fixture.origin));
             assert!(!fixture.origin.lifetime.is_cancelled());
             ports.gate.notify_one();
@@ -620,7 +644,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             wait_for(&ports, || !ports.results.borrow().is_empty()).await;
             assert_failure(&ports, "PERMISSION_DENIED", ScriptErrorPhase::Host, ScriptResultStatus::Error, ScriptChatDataStatus::Discarded);
             assert_eq!(*ports.finished_with_current_disclosures.borrow(), [false]);
-            let result = ports.results.borrow()[0].1.to_control_input().unwrap();
+            let result = ports.results.borrow()[0].1.to_agent_input().unwrap();
             assert!(!result.contains(child.as_str()));
             assert!(!result.contains("Private fixture title"));
             assert_eq!(ports.calls.get(), 1);
@@ -628,6 +652,85 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             assert_eq!(ports.requests.borrow().len(), 2);
             assert!(!fixture.path.exists());
             fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn simultaneous_chats_retry_only_undispatched_busy_steps() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap();
+            let ports = Rc::new(Fake::default());
+            ports
+                .busy_after
+                .set(Some((8, AgentDeliveryOutcome::NotDispatched)));
+            ports.pause.set(true);
+            let scripts = ScriptInvocations::new(ports.clone());
+            for index in 0..12 {
+                let mut chat = origin("run");
+                chat.ledger_key = store
+                    .register_chat_key(&format!("17960000000000{index:02}"))
+                    .unwrap();
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+                assert!(scripts.enqueue(&chat, index + 1, "", Ok("return True")));
+            }
+            wait_for(&ports, || ports.requests.borrow().len() >= 12).await;
+            ports.busy_after.set(None);
+            ports.pause.set(false);
+            ports.gate.notify_waiters();
+            wait_for(&ports, || ports.results.borrow().len() == 12).await;
+            assert_eq!(ports.requests.borrow().len(), 16);
+            assert!(
+                ports
+                    .results
+                    .borrow()
+                    .iter()
+                    .all(|(_, result)| result.status == ScriptResultStatus::Ok)
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn busy_steps_respect_the_deadline_and_never_retry_uncertain_delivery() {
+    LocalSet::new()
+        .run_until(async {
+            for (outcome, code, attempts) in [
+                (AgentDeliveryOutcome::NotDispatched, "DEADLINE_EXCEEDED", 8),
+                (AgentDeliveryOutcome::Unknown, "STEP_UNAVAILABLE", 1),
+                (AgentDeliveryOutcome::Rejected, "STEP_UNAVAILABLE", 1),
+            ] {
+                let ports = Rc::new(Fake::default());
+                ports.busy_after.set(Some((0, outcome)));
+                let scripts = ScriptInvocations::new(ports.clone());
+                assert!(scripts.enqueue(&origin("run"), 1, "", Ok("return 1")));
+                wait_for(&ports, || !ports.requests.borrow().is_empty()).await;
+                if outcome == AgentDeliveryOutcome::NotDispatched {
+                    for (index, delay) in
+                        [50, 100, 200, 400, 800, 1000, 1000].into_iter().enumerate()
+                    {
+                        let before = Instant::now();
+                        wait_for(&ports, || ports.requests.borrow().len() == index + 2).await;
+                        assert_eq!(before.elapsed(), Duration::from_millis(delay));
+                    }
+                }
+                tokio::time::advance(STEP_TIMEOUT).await;
+                wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+                assert_eq!(
+                    ports.results.borrow()[0].1.error.as_ref().unwrap().code,
+                    code
+                );
+                assert_eq!(ports.requests.borrow().len(), attempts);
+            }
         })
         .await;
 }
@@ -818,7 +921,7 @@ fn full_run_of_max_recipient_message_receipts_fits_the_reserved_budget() {
         ScriptChatDataStatus::Unchanged,
     )
     .with_effects(effects);
-    assert!(result.to_control_input().is_some());
+    assert!(result.to_agent_input().is_some());
 }
 
 #[tokio::test]
@@ -1104,7 +1207,7 @@ async fn a_limit_reply_and_busy_do_not_wait_for_the_silent_script() {
             ports.gate.notify_one();
             scripts.tasks.close();
             scripts.drain().await;
-            assert_eq!(ports.results.borrow()[2].1.value, ScriptReturn::Null);
+            assert_eq!(ports.results.borrow()[2].1.value, ScriptReturn::Empty);
         })
         .await;
 }
@@ -1315,6 +1418,26 @@ async fn failure_discards_only_its_run_while_stop_discards_all_pending_legacy_wo
         .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn ownership_drift_during_executor_backoff_prevents_a_retry() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports
+                .busy_after
+                .set(Some((0, AgentDeliveryOutcome::NotDispatched)));
+            let scripts = ScriptInvocations::new(ports.clone());
+            assert!(scripts.enqueue(&origin("run"), 1, "", Ok("return 1")));
+            wait_for(&ports, || !ports.requests.borrow().is_empty()).await;
+            ports.stale.set(true);
+            let signal = ports.signal.take().unwrap();
+            signal.cancelled().await;
+            assert_eq!(ports.requests.borrow().len(), 1);
+            assert!(ports.results.borrow().is_empty());
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn ownership_drift_while_the_executor_waits_discards_the_reply() {
     LocalSet::new()
@@ -1412,7 +1535,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
             Phase::Compile,
             "SYNTAX",
-            "The script uses syntax that Garcon cannot run. Check the marked line for a typo or an unsupported construct.",
+            "The script uses syntax that Garcon cannot run. Check for an unclosed string, a typo or an unsupported construct near the marked line.",
             None,
             None,
         ),
@@ -1524,6 +1647,17 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             "A script can make at most 64 calls. Split the work into several blocks.",
             None,
             None,
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            Some(Detail::Arguments {
+                function: "create_schedule".into(),
+            }),
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "The arguments of `create_schedule` are invalid. For after and every use durations like \"15m\", \"2h\" or \"1d\", without seconds.",
+            Some("create_schedule"),
+            Some(2),
         ),
         (
             ScriptErrorCode::InvalidArgument,
@@ -1667,7 +1801,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
             Phase::Limit,
             "DEADLINE_EXCEEDED",
-            "The script ran out of time. Avoid long loops and split the work into smaller calls.",
+            "The script ran out of time. Earlier effects are kept. Use fewer calls, smaller pages and no long loops.",
             None,
             None,
         ),
@@ -2222,4 +2356,12 @@ async fn disclosure_withdrawn_after_the_last_guard_keeps_the_known_save() {
             fixture.close(&scripts).await;
         })
         .await;
+}
+
+#[test]
+fn stub_quotes_the_refusals_sent_before_execution() {
+    let stub = include_str!("../../../../docs/garcon_script.pyi");
+    for message in [command_limit_message(), open_script_message(None)] {
+        assert!(stub.contains(&message));
+    }
 }

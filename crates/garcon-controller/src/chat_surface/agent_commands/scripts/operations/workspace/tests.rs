@@ -602,7 +602,10 @@ async fn workspace_read_reports_an_expired_script_deadline() {
     };
     map_read_deadline_error(&mut error, authority.deadline);
     assert_eq!(error.code, "DEADLINE_EXCEEDED");
-    assert!(error.message.contains("deadline"));
+    assert_eq!(
+        error.message,
+        garcon_chats::script_invocations::SCRIPT_DEADLINE_MESSAGE
+    );
     let mut in_time = read_error(0);
     map_read_deadline_error(&mut in_time, Instant::now() + Duration::from_secs(60));
     assert_eq!(in_time.code, "WORKSPACE_READ_REFUSED");

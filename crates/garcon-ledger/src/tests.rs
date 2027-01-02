@@ -7,9 +7,21 @@ mod codec_attachments;
 mod codec_properties;
 mod storage;
 
+pub(crate) fn watch_frame(
+    view: &str,
+    ordinal: u64,
+    object: garcon_contract::script::ScriptObject,
+) -> String {
+    let payload = serde_json::json!({
+        "requestViewId": view, "requestOrdinal": ordinal, "status": "ok",
+        "effects": [], "chatDataStatus": "unchanged", "value": object
+    });
+    format!("<garcon-script-result>\n{payload}\n</garcon-script-result>")
+}
+
 pub(crate) fn watch_control(view: &str, ordinal: u64, members: &[(&str, Option<&str>)]) -> String {
-    use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-    use garcon_contract::script_result::{ScriptChatDataStatus, ScriptResultEnvelope};
+    use garcon_contract::script::{ScriptObject, ScriptValue};
+
     let turns = members
         .iter()
         .enumerate()
@@ -46,14 +58,7 @@ pub(crate) fn watch_control(view: &str, ordinal: u64, members: &[(&str, Option<&
         ),
         ("turns".into(), ScriptValue::Array(turns)),
     ]);
-    ScriptResultEnvelope::success(
-        view.into(),
-        ordinal,
-        ScriptReturn::Value(ScriptValue::Object(object)),
-        ScriptChatDataStatus::Unchanged,
-    )
-    .to_control_input()
-    .unwrap()
+    watch_frame(view, ordinal, object)
 }
 
 pub(crate) fn watch_result_detail(view: &str, ordinal: u64) -> Value {

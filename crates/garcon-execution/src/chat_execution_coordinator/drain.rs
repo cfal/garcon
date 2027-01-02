@@ -621,27 +621,34 @@ impl ChatExecutionCoordinator {
                 }
             }
         }
-        self.enqueue_checked_message(chat, input, guard.clone(), signal)
+        self.enqueue_checked_message(chat, input, guard.clone(), signal, None)
             .await?;
         Ok(ServerControlDisposition::Queued)
     }
 
-    async fn enqueue_checked_message(
+    pub async fn enqueue_checked_message(
         &self,
         chat: &str,
         input: &ServerControlInput,
         guard: crate::control_state::ScriptControlCheck,
         signal: ControlInputSignal<'_>,
+        presentation: Option<crate::control_state::ParentReply>,
     ) -> ExecutionOperationResult<()> {
         self.check_server_control(chat, signal)?;
         self.controls
             .enqueue_control_guarded(
                 chat,
                 input,
-                crate::chat_execution_control_operations::ControlAdmission::Checked(guard),
+                crate::chat_execution_control_operations::ControlAdmission::Checked(
+                    guard,
+                    presentation,
+                ),
             )
             .await?;
-        self.request_drain(chat, "checked message")?;
+        if let Err(error) = self.request_drain(chat, "checked message") {
+            self.logger
+                .error(&format!("queue: checked message drain error: {error}"));
+        }
         Ok(())
     }
 

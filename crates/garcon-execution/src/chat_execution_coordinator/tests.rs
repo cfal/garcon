@@ -26,17 +26,22 @@ impl garcon_base::log::Logger for DispatchLog {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScriptSteerReply {
+    EndsDuringCapture,
     BusyBeforeAdmission,
+    SnippetRefusal,
     BusyAfterAdmission,
     UnrelatedBusy,
     Accepted,
     Unknown,
     NotSteerable,
+    QueueFull,
+    InvalidInput,
 }
 
 struct DispatchPorts {
     log: Rc<DispatchLog>,
     steerable: Cell<bool>,
+    fail_drain: Cell<bool>,
     steer_reply: Cell<ScriptSteerReply>,
     during_capture: RefCell<Option<Box<dyn Fn()>>>,
 }
@@ -46,6 +51,7 @@ impl DispatchPorts {
         Self {
             log,
             steerable: Cell::new(true),
+            fail_drain: Cell::new(false),
             steer_reply: Cell::new(ScriptSteerReply::Accepted),
             during_capture: RefCell::new(None),
         }
@@ -63,7 +69,12 @@ impl ChatExecutionCoordinatorHost for DispatchPorts {
         )
     }
     fn can_dispatch(&self, _: &str) -> bool {
-        unreachable!()
+        assert!(self.fail_drain.get());
+        true
+    }
+    fn capture_queue_drain(&self, _: &str) -> ExecutionOperationResult<Option<QueueDrainLedger>> {
+        assert!(self.fail_drain.replace(false));
+        Err(std::io::Error::other("synthetic drain failure").into())
     }
     fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
         unreachable!()
@@ -125,13 +136,24 @@ impl AgentTurnRunnerPort for DispatchPorts {
         self.log.0.borrow_mut().push(format!("steer {content}"));
         Ok(match self.steer_reply.get() {
             ScriptSteerReply::BusyAfterAdmission => return Err(script_busy().into()),
-            ScriptSteerReply::BusyBeforeAdmission | ScriptSteerReply::UnrelatedBusy => {
+            ScriptSteerReply::EndsDuringCapture
+            | ScriptSteerReply::BusyBeforeAdmission
+            | ScriptSteerReply::SnippetRefusal
+            | ScriptSteerReply::UnrelatedBusy => {
                 unreachable!()
             }
             ScriptSteerReply::Accepted => AgentSteerResult::Accepted,
             ScriptSteerReply::Unknown => AgentSteerResult::Failed {
                 outcome: AgentSteerFailureOutcome::Unknown,
                 message: "Synthetic lost acknowledgement".into(),
+            },
+            ScriptSteerReply::InvalidInput => AgentSteerResult::Rejected {
+                reason: AgentSteerRejectionReason::InvalidInput,
+                message: "Invalid steering input".into(),
+            },
+            ScriptSteerReply::QueueFull => AgentSteerResult::Rejected {
+                reason: AgentSteerRejectionReason::ProviderRejected,
+                message: "Steering queue is full".into(),
             },
             ScriptSteerReply::NotSteerable => AgentSteerResult::Rejected {
                 reason: AgentSteerRejectionReason::TurnNotSteerable,
@@ -143,7 +165,7 @@ impl AgentTurnRunnerPort for DispatchPorts {
         Ok(true)
     }
     fn is_chat_running(&self, _: &str) -> bool {
-        true
+        !self.fail_drain.get()
     }
 }
 
@@ -176,6 +198,15 @@ impl AcceptedInputTranscriptPort for DispatchPorts {
             ScriptSteerReply::BusyBeforeAdmission | ScriptSteerReply::UnrelatedBusy
         ) {
             return Err(script_busy().into());
+        }
+        if self.steer_reply.get() == ScriptSteerReply::SnippetRefusal {
+            return Err(DomainError::new(
+                ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+                "Cannot combine snippets",
+                422,
+                false,
+            )
+            .into());
         }
         let mut log = self.log.0.borrow_mut();
         log.push(format!("admit {}", message.content));
@@ -548,6 +579,121 @@ async fn queue_inter_agent_message(fixture: &ScriptDelivery) {
         )
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn drain_start_failure_does_not_refuse_a_stored_reply() {
+    run_local(async {
+        let log = Rc::new(DispatchLog::default());
+        let (owner, ports) = dispatch_fixture_with_ports(
+            log,
+            || "reservation".into(),
+            Rc::new(InMemoryChatExecutionControlRepository::new(
+                "fixture".into(),
+            )),
+        );
+        ports.fail_drain.set(true);
+        let chat = "1700000000000001";
+        owner
+            .enqueue_checked_message(
+                chat,
+                &ServerControlInput {
+                    content: "Recorded".into(),
+                    transcript_view_id: "target-view".into(),
+                    created_at: "2026-07-01T00:00:00.000Z".into(),
+                    receipt: None,
+                },
+                ScriptControlCheck::new(|| true),
+                ControlInputSignal {
+                    token: &CancellationToken::new(),
+                    reason: &|| garcon_base::keyed_lock::LockAborted.into(),
+                },
+                Some(crate::control_state::ParentReply::Recorded),
+            )
+            .await
+            .unwrap();
+        assert!(!ports.fail_drain.get());
+        assert_eq!(
+            owner
+                .controls
+                .read(chat)
+                .await
+                .unwrap()
+                .control_entries
+                .len(),
+            1
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_waiting_parent_reply_allows_a_resume_with_sender_and_does_not_pause_on_stop() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let owner = &fixture.coordinator;
+        owner
+            .enqueue_checked_message(
+                &fixture.chat,
+                &ServerControlInput {
+                    content: "First".into(),
+                    transcript_view_id: "target-view".into(),
+                    created_at: "2026-07-01T00:00:00.000Z".into(),
+                    receipt: None,
+                },
+                fixture.active_guard(),
+                ControlInputSignal {
+                    token: &fixture.token,
+                    reason: &|| garcon_base::keyed_lock::LockAborted.into(),
+                },
+                Some(crate::control_state::ParentReply::Pending(
+                    garcon_contract::user_message_presentation::UserMessagePresentation::Collapsed,
+                )),
+            )
+            .await
+            .unwrap();
+        let view =
+            garcon_ledger::contracts::transcript_view_id("01010101-0101-4101-8101-010101010101")
+                .unwrap();
+        use garcon_contract::user_message_presentation::UserMessagePresentation;
+        let reply = UserMessagePresentation::ReplyFrom {
+            from_chat_id: ChatId::parse_str("1700000000000002").unwrap(),
+            presentation: None,
+            title: None,
+            collapsed: false,
+        };
+        let result = owner
+            .steer_script_message_locked(
+                garcon_chats::agent_resume_controller::AgentResumeRequest {
+                    source_chat_id: "1700000000000002",
+                    source_view_id: &view,
+                    chat_id: &fixture.chat,
+                    command: "Second",
+                    user_message_presentation: Some(reply),
+                    client_request_id: "request".into(),
+                    client_message_id: "message".into(),
+                },
+                "target-view",
+                1000.0,
+                fixture.active_guard(),
+                Box::new(|_| {}),
+            )
+            .await;
+        assert_eq!(result.unwrap(), "active-turn");
+        assert!(
+            owner
+                .stop(&fixture.chat)
+                .await
+                .unwrap()
+                .control
+                .pause
+                .is_none()
+        );
+        assert_eq!(fixture.control().await.control_entries.len(), 1);
+        owner.delete_chat_queue_file(&fixture.chat).await.unwrap();
+        assert!(fixture.control().await.control_entries.is_empty());
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -927,6 +1073,14 @@ async fn active_script_steer(
             },
         )
         .unwrap();
+    if reply == ScriptSteerReply::EndsDuringCapture {
+        let ownership = coordinator.ownership.clone();
+        let id = chat.clone();
+        let attempt = ownership.attempt(&id).unwrap();
+        ports.during_capture.replace(Some(Box::new(move || {
+            assert!(ownership.retire_attempt(&id, &attempt, None));
+        })));
+    }
     let view = transcript_view_id("01010101-0101-4101-8101-010101010101").unwrap();
     let _subscription = coordinator.on_input_accepted(move |_, turn| {
         assert_eq!(turn, Some("active-turn"));
@@ -957,11 +1111,46 @@ async fn active_script_steer(
 }
 
 #[tokio::test]
-async fn script_steer_only_reports_settings_busy_before_admission() {
+async fn turn_ending_during_capture_leaves_the_report_eligible_for_queueing() {
+    let log = Rc::new(DispatchLog::default());
+    let result = active_script_steer(
+        log.clone(),
+        ScriptSteerReply::EndsDuringCapture,
+        ScriptControlCheck::new(|| true),
+        || panic!("unexpected admission"),
+        None,
+    )
+    .await;
+    assert_eq!(result, Err(ScriptSteerFailure::Busy));
+    assert!(
+        !log.0
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("steer "))
+    );
+}
+
+#[tokio::test]
+async fn refused_steer_keeps_its_admitted_row() {
+    for reply in [ScriptSteerReply::NotSteerable, ScriptSteerReply::QueueFull] {
+        let log = Rc::new(DispatchLog::default());
+        let result =
+            active_script_steer(log, reply, ScriptControlCheck::new(|| true), || {}, None).await;
+        assert_eq!(result, Err(ScriptSteerFailure::Recorded));
+    }
+}
+
+#[tokio::test]
+async fn script_steer_classifies_failures_before_and_after_admission() {
     for (reply, expected) in [
         (
             ScriptSteerReply::BusyBeforeAdmission,
             ScriptSteerFailure::Busy,
+        ),
+        (ScriptSteerReply::InvalidInput, ScriptSteerFailure::Refused),
+        (
+            ScriptSteerReply::SnippetRefusal,
+            ScriptSteerFailure::Refused,
         ),
         (ScriptSteerReply::UnrelatedBusy, ScriptSteerFailure::Unknown),
         (
@@ -984,7 +1173,10 @@ async fn script_steer_only_reports_settings_busy_before_admission() {
                 .borrow()
                 .iter()
                 .any(|event| event.starts_with("steer ")),
-            reply == ScriptSteerReply::BusyAfterAdmission
+            matches!(
+                reply,
+                ScriptSteerReply::BusyAfterAdmission | ScriptSteerReply::InvalidInput
+            )
         );
     }
 }
@@ -1123,7 +1315,7 @@ async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatc
         None,
     )
     .await;
-    assert_eq!(result, Err(ScriptSteerFailure::Refused));
+    assert_eq!(result, Err(ScriptSteerFailure::Recorded));
     assert_eq!(
         log.0.borrow().as_slice(),
         [

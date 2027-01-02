@@ -301,7 +301,12 @@ impl Operations {
             answer,
             disclosure: Some(disclosure),
             after_result: None,
-            effect: Some(workspace_effect(index, function, status)),
+            effect: Some(workspace_effect(
+                index,
+                function,
+                status,
+                Some(chat.to_string()),
+            )),
         })
     }
 }

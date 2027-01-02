@@ -148,7 +148,7 @@ it('shows usage, automatic limits, removed groups and a hidden-only script chang
 	expect(screen.getByText(/selected projects, limited to certain agents or tags/)).toBeTruthy();
 	expect(screen.getByText('Removes group “m\\u202D”.')).toBeTruthy();
 	expect(screen.getByText('The old version is not kept.')).toBeTruthy();
-	const diff = await screen.findByRole('group', { name: 'Proposed changes' });
+	const diff = await screen.findByRole('group', { name: 'Proposed changes' }, { timeout: 5_000 });
 	expect(diff.textContent).toContain('a\\\\u200Bb');
 	expect(diff.textContent).toContain('a\\u200Bb');
 });

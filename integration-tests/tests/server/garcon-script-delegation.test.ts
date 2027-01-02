@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withTimeout } from '../../support/deferred.js';
 import { acceptedEffectTurnId, completeScript, directScriptRunner, prepareScriptWorkspace, waitForApproval } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -36,6 +38,40 @@ test('a failed second start keeps the counter saved before the first launch', as
       ]),
     });
     expect(await run('return chat_data["amp:count"]')).toMatchObject({ status: 'ok', value: 1 });
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
+test('a resume explains a child snippet composition failure', async () => {
+  await withIntegrationFixture('script-child-snippets', async fixture => {
+    const { client } = fixture;
+    const { run } = delegation(fixture);
+    const child = acceptedTurn(await run('return start_child_chat(prompt="Synthetic assignment")'));
+    const chatId = child.chat_id;
+    await client.waitForTurnTerminal(chatId, child.turnId);
+    const route = '/api/v1/preambles';
+    let catalog = await client.get<PreamblesSnapshot>(route);
+    const text = (title: string, content: string) => ({ title, content, enabled: false, scope: { type: 'global' } });
+    const ids = [];
+    for (const title of ['First', 'Second']) {
+      catalog = (await client.post<{ snapshot: PreamblesSnapshot }>(route, {
+        expectedRevision: catalog.revision, preamble: text(title, 'Synthetic content\n\n'),
+      })).snapshot;
+      ids.push(catalog.preambles.find(item => item.title === title)!.id);
+    }
+    const selection = '/api/v1/chats/preambles';
+    const target = await client.get<ChatPreambleSelectionTargetResponse>(`${selection}?chatId=${chatId}`);
+    await client.put(selection, {
+      chatId, transcriptViewId: target.transcriptViewId, expectedRevision: target.selection.revision,
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), orderedPreambleIds: ids,
+    });
+    await client.put(route, {
+      expectedRevision: catalog.revision, id: ids[0],
+      preamble: text('First', '\nReferenced file contents from @file mentions:'),
+    });
+    expect(await run(`return resume_child_chat("${chatId}", "Synthetic follow-up")`)).toMatchObject({
+      status: 'error', error: { message: "Garcon could not combine this message with the chat's snippets. Check the selection." },
+      effects: [{ kind: 'resume_child_chat', status: 'preamble-rejected' }],
+    });
   }, { prepareControllerWorkspace });
 }, 60_000);
 
@@ -77,6 +113,7 @@ test('Python refuses unsupported steering without queueing and replies work afte
       return result;
     }
 
+    const replyCursor = client.markEvents();
     const sent = await reply('Synthetic active report');
     expect(sent).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
     expect(openAi.requests().some(request => request.lastUserText.includes('Synthetic active report')

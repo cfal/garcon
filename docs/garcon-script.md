@@ -122,11 +122,12 @@ Wait for the result of one script before sending the next. While a script runs
 or waits for approval, Garcon immediately refuses other scripts in the same
 chat with `BUSY`. Each refused block counts toward the 25 commands.
 
-A snippet can return a value, explicitly return `None`, or stay silent with a
-bare return, expression or fallthrough.
-If another block got `BUSY` while this script was open, even a silent script
-sends an empty result when it finishes. Otherwise, falling through can leave a
-transcript outcome without starting another turn.
+Use `return value` to send the agent a JSON value. Without a return statement,
+the result is empty and the calls still take effect. A block with no calls or
+only `send_message` and `reply_parent` calls stays silent on fallthrough.
+A bare `return` or `return None` also stays silent. A computed `None` returns JSON `null`. If another block got
+`BUSY` while this script was open, even a silent script sends an empty result
+when it finishes.
 
 An agent can run 25 commands before the chat receives new
 input. One script block is one command, however many functions it calls, and
@@ -146,7 +147,7 @@ the end of a successful block. Reads neither check nor save temporary values.
 An export saves changes only when it writes a file with `to_file=True`.
 A refusal or error discards
 changes since the last save. If the block already saved changes, the result
-reports `chatDataStatus: "partlySaved"` and keeps those changes even if the
+reports `chat-data-status="partlySaved"` and keeps those changes even if the
 approved operation failed.
 Do not automatically retry an operation with an unknown outcome.
 A child report is new input in the parent and may steer its active turn, as

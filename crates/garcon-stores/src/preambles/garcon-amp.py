@@ -40,7 +40,7 @@ REPORTER_RULES = {"read_chats": "allow", "reply_parent": "allow"}
 
 GUIDE = r"""# Garcon-Amp
 
-Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.
 
 Act as the durable parent agent. Own investigation, decisions, implementation, verification, and user communication. Specialists provide fresh, bounded evidence or advice and never own implementation or delegate.
 
@@ -73,7 +73,7 @@ Risks: ...
 return [c1, c2]
 ~~~
 
-The request cannot contain three single quotes or opening or closing script tags. A successful start returns a receipt. A failed call returns a <garcon-script-result> whose effects list any specialist that did start, so inspect it before retrying.
+The request cannot contain three single quotes or opening or closing script tags. A successful start returns a receipt. On failure check the Already done lines for specialists that started before retrying.
 
 For one Oracle call, pass specs=["opus:high", "sol:high"]. Each starts one reviewer. Use inherit for the calling chat's agent, model and effort, alias or alias:effort, agent:model:effort, or pi:provider:model:effort and opencode:provider:model:variant. agy means antigravity. The effort default omits the effort. Garcon checks the agent, model and effort at each start.
 
@@ -83,6 +83,7 @@ Save across chats only when the user asks for a lasting preference. For "use fab
 
 ~~~python
 amp_save("profile:" + amp_settings()["default-profile"], {"oracle": ["fable"]})
+return
 ~~~
 
 Use amp_save("alias:fast", "codex:sample") to define an alias, amp_save("default-profile", "medium") to choose a shared profile and amp_reset("alias:fast") to delete a saved choice. A profile save changes only the named roles. Reset a profile to remove all its saved roles. Chat overrides still win.
@@ -276,7 +277,7 @@ Cite the exact repository, revision, file, and complete logical line range for e
 
 REPORTER = r"""# Reporter
 
-Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes.
 
 Extract goal-relevant evidence from the Garcon chats named in the request through read-only retrieval.
 
