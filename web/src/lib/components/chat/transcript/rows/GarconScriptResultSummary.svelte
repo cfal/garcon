@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { ScriptResultContent } from '$shared/chat-types';
@@ -9,8 +10,16 @@
 		scriptPermissionDenialPanelChatId,
 	} from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import { scriptResultStatusLabel } from '../script-command-status.js';
+	import type { ResolveChatReference } from '$lib/chat/transcript/chat-reference.js';
+	import { readableText } from '../visible-text.js';
+	import ScriptEffects from './ScriptEffects.svelte';
 
-	let { content }: { content: ScriptResultContent } = $props();
+	let { content, disclosureState, resolveChatReference, singleToolHeader = false }: {
+		content: ScriptResultContent;
+		singleToolHeader?: boolean;
+		disclosureState?: ConversationDisclosureStatePort;
+		resolveChatReference?: ResolveChatReference;
+	} = $props();
 
 	const navigation = hasScriptPermissionDenialNavigation()
 		? getScriptPermissionDenialNavigation()
@@ -19,7 +28,11 @@
 	let root = $state<HTMLDivElement | null>(null);
 	const panelChatId = $derived(scriptPermissionDenialPanelChatId(root));
 
-	const statusLabel = $derived(scriptResultStatusLabel(content));
+	const hasList = $derived(Boolean(content.effects?.length));
+	const showStatus = $derived(content.status === 'ok'
+		? !(hasList && content.returnKind === 'silent')
+		: !singleToolHeader);
+	const showCount = $derived(!hasList && (content.effectCount > 0 || (content.status === 'error' && !content.message)));
 
 	const denialLabel = $derived.by(() => {
 		const cause: DenialCause | undefined = content.denialCause;
@@ -75,8 +88,13 @@
 </script>
 
 <div bind:this={root} data-garcon-script-result={content.status} class="min-w-0 space-y-1">
-	<p class="text-xs font-medium text-foreground" data-script-result-status>{statusLabel}</p>
-	{#if content.status === 'unknown'}
+	{#if showStatus}
+		<p class="text-xs font-medium text-foreground" data-script-result-status>{scriptResultStatusLabel(content)}</p>
+	{/if}
+	{#if content.message}
+		<p class="wrap-anywhere whitespace-pre-wrap text-xs text-foreground">{readableText(content.message)}</p>
+	{/if}
+	{#if content.status === 'unknown' && !hasList}
 		<p class="text-xs text-muted-foreground">{m.script_tool_unknown_effects_warning()}</p>
 	{/if}
 	{#if denialLabel}
@@ -112,13 +130,16 @@
 			{m.settings_permissions_denial_rule_action()}
 		</Button>
 	{/if}
-	{#if content.code || content.line !== undefined || content.effectCount > 0 || content.status === 'error'}
+	{#if content.code || content.line !== undefined || showCount}
 		<ul class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
 			{#if content.code}<li class="wrap-anywhere font-mono">{content.code}</li>{/if}
 			{#if content.line !== undefined}<li>{m.script_tool_line({ line: content.line })}</li>{/if}
-			{#if content.effectCount > 0 || content.status === 'error'}
+			{#if showCount}
 				<li data-script-effects>{m.script_tool_effects({ count: content.effectCount })}</li>
 			{/if}
 		</ul>
+	{/if}
+	{#if content.effects?.length}
+		<ScriptEffects {disclosureState} effects={content.effects} unknown={content.status === 'unknown'} {resolveChatReference} />
 	{/if}
 </div>

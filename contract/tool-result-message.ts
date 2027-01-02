@@ -3,6 +3,7 @@ import { str } from './chat-message-coercion.js';
 import { isRecord } from './json.js';
 import type { DenialCause } from './script-permissions.js';
 
+export type { ScriptEffect } from './script-effect.js';
 export type ScriptResultStatus = 'ok' | 'error' | 'unknown';
 type ScriptReturnKind = 'silent' | 'value' | 'none' | 'historical';
 

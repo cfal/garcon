@@ -1,21 +1,7 @@
 import type { SnippetApproval } from '$shared/script-permissions';
 import { getLocale } from '$lib/paraglide/runtime.js';
 import * as m from '$lib/paraglide/messages.js';
-
-function marks(plain: string): RegExp {
-	const hidden = `(?![${plain}])[\\p{C}\\p{Z}\\p{DI}\\u2800]`;
-	return new RegExp(`(?<!\\\\)\\\\+(?=u[\\dA-F]{4}|${hidden})|${hidden}`, 'gu');
-}
-
-const LINE_MARKS = marks(' \\u3000');
-const SOURCE_MARKS = marks(' \\u3000\\n\\t');
-
-function visibleText(text: string, source = false): string {
-	return text.replace(source ? SOURCE_MARKS : LINE_MARKS, (c) => {
-		if (c.startsWith('\\')) return c + c;
-		return c.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')).join('');
-	});
-}
+import { visibleText } from './visible-text.js';
 
 export function snippetPresentation(entry: SnippetApproval) {
 	const create = entry.previousSource === null;

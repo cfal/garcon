@@ -760,6 +760,11 @@ describe('SharedChatPage', () => {
 				line: 2,
 				denialCause: 'rule',
 				executorId: 'private-executor',
+				message: 'private-error',
+				effects: [{
+					kind: 'workspace', operation: 'create_schedule', targetId: 'private-schedule',
+					status: 'accepted', callIndex: 0,
+				}],
 			}),
 		];
 		shared.page.end = 2;
@@ -785,6 +790,8 @@ describe('SharedChatPage', () => {
 		expect(card?.className).toContain('border-status-error-border');
 		expect(container.textContent).not.toContain('private-secret');
 		expect(container.textContent).not.toContain('private-executor');
+		expect(container.textContent).not.toContain('private-error');
+		expect(container.textContent).not.toContain('private-schedule');
 		expect(screen.queryByRole('button', { name: 'Load request' })).toBeNull();
 		for (const row of container.querySelectorAll('.chat-message')) {
 			expect(row.textContent?.trim()).not.toBe('');

@@ -116,7 +116,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
   {
     id: 'scripts',
     title: 'Let an agent work with helpers',
-    expectation: 'A helper reports while the agent is busy. Its report should appear once, under its name, after the agent answers.',
+    expectation: 'A helper reports once, after the agent answers. Each script should show what it did, even one that fails.',
     areas: [
       'script', 'agent-command', 'inter-agent', 'garcon-task', 'garcon-command', 'garcon-agent-result',
       'user-message-presentation', 'delegated', 'delegation', 'monty-worker', 'eval-(?:client|protocol)',

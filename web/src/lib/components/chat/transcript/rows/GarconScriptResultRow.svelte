@@ -1,17 +1,22 @@
 <script lang="ts">
+	import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { ScriptResultContent } from '$shared/chat-types';
+	import type { ResolveChatReference } from '$lib/chat/transcript/chat-reference.js';
 	import type { ScriptRequestLoadStatus } from '$lib/chat/transcript/script-request-pages.js';
 	import ChatEventCard from './ChatEventCard.svelte';
 	import GarconScriptResultSummary from './GarconScriptResultSummary.svelte';
 
 	let {
 		content,
+		disclosureState, resolveChatReference,
 		renderedViewId,
 		onLoadRequest,
 	}: {
 		content: ScriptResultContent;
+		disclosureState?: ConversationDisclosureStatePort;
+		resolveChatReference?: ResolveChatReference;
 		renderedViewId: string | null;
 		onLoadRequest?: () => Promise<ScriptRequestLoadStatus>;
 	} = $props();
@@ -48,7 +53,7 @@
 <ChatEventCard {variant} compact>
 	{#snippet body()}
 		<div class="min-w-0 space-y-1.5" data-garcon-script-orphan-result={content.status}>
-			<GarconScriptResultSummary {content} />
+			<GarconScriptResultSummary {disclosureState} {content} {resolveChatReference} />
 			<div class="flex flex-wrap items-center gap-2">
 				{#if viewMatches}
 					<Button

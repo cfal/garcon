@@ -53,6 +53,7 @@
 		scriptActivityState?: ScriptActivityState;
 		scriptRequestViewId?: string | null;
 		scriptRequestOrdinal?: number;
+		singleToolHeader?: boolean;
 		showScriptStatus?: boolean;
 	}
 
@@ -73,6 +74,7 @@
 		scriptActivityState = SCRIPT_ACTIVITY_UNAVAILABLE,
 		scriptRequestViewId,
 		scriptRequestOrdinal,
+		singleToolHeader,
 		showScriptStatus = true,
 	}: ToolRendererProps = $props();
 
@@ -201,7 +203,8 @@
 {#if mode === 'input' && toolMessage.type === 'bash-tool-use'}
 	<ChatBashToolEvent command={toolMessage.command} anchorId={inputAnchorId} />
 {:else if mode === 'input' && toolMessage.type === 'garcon-script-tool-use'}
-	<ChatGarconScriptToolEvent
+	<ChatGarconScriptToolEvent {disclosureState}
+		{resolveChatReference}
 		{toolMessage}
 		label={inlineLabel ?? toolName}
 		anchorId={inputAnchorId}
@@ -210,7 +213,7 @@
 		activityState={scriptActivityState}
 		requestViewId={scriptRequestViewId}
 		requestOrdinal={scriptRequestOrdinal}
-		showStatus={showScriptStatus}
+		{singleToolHeader} showStatus={showScriptStatus}
 	/>
 {:else if displayConfig && displayConfig.mode !== 'hidden' && displayConfig.mode !== 'special'}
 	<div id={displayAnchorId} class="scroll-mt-16">

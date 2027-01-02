@@ -58,9 +58,8 @@ function sharedMessage(message: ChatMessage): ChatMessage {
 	return new GarconScriptToolUseMessage(message.timestamp, message.toolId, source, message.kind);
 }
 
-function withoutExecutor(result: ScriptResultContent): ScriptResultContent {
-	if (result.executorId === undefined) return result;
-	const { executorId: _executorId, ...safe } = result;
+function sharedScriptResult(result: ScriptResultContent): ScriptResultContent {
+	const { executorId: _executorId, message: _message, effects: _effects, ...safe } = result;
 	return safe;
 }
 
@@ -84,7 +83,7 @@ export function projectSharedMessages(entries: SharedMessageEntry[], frozenMessa
 		if (message.type === 'tool-result') {
 			const scriptResult = parseGarconScriptResultContent(message.content);
 			if (scriptResult) {
-				const result = withoutExecutor(scriptResult);
+				const result = sharedScriptResult(scriptResult);
 				rendered.push({
 					kind: 'script-result',
 					index: entry.index,

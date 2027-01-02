@@ -56,6 +56,7 @@
 		canForkAtMessageNow?: boolean;
 		itemState?: ConversationFeedItemState;
 		acquireTransientActivity?: (close: () => void) => () => void;
+		singleToolHeader?: boolean;
 		scriptActivityState?: ScriptActivityState;
 		onLoadScriptRequest?: (target: ScriptRequestTarget) => Promise<ScriptRequestLoadStatus>;
 	}
@@ -76,6 +77,7 @@
 		canForkAtMessageNow = true,
 		itemState,
 		acquireTransientActivity,
+		singleToolHeader,
 		scriptActivityState,
 		onLoadScriptRequest,
 	}: Props = $props();
@@ -163,7 +165,7 @@
 				: undefined}
 			{acquireTransientActivity}
 			{scriptUpdates}
-			{scriptActivityState}
+			{singleToolHeader} {scriptActivityState}
 			{scriptRequestViewId}
 			{scriptRequestOrdinal}
 			{onLoadScriptRequest}

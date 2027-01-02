@@ -92,6 +92,14 @@ describe('conversation virtual feed model', () => {
 			.not.toBe(approval?.key);
 	});
 
+	it('only a single grouped tool can rely on the group header for its status', () => {
+		const first = bashItem(1);
+		const options = { combineToolUseMessages: true, expandedToolMemberIds: new Set([first.id]) };
+		expect(build([first], options).items[2]).toMatchObject({ singleToolHeader: true });
+		expect(build([first, bashItem(2)], options).items[2]).not.toHaveProperty('singleToolHeader');
+		expect(build([first], { combineToolUseMessages: false }).items[1]).not.toHaveProperty('singleToolHeader');
+	});
+
 	it('builds and expands a tool run larger than the engine argument limit', () => {
 		const items = Array.from({ length: 150_000 }, (_, i) => bashItem(i + 1));
 		const grouped = build(items, { combineToolUseMessages: true });

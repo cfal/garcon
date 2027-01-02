@@ -14,6 +14,7 @@
 		linkClass?: string;
 		titleClass?: string;
 		idClass?: string;
+		hideId?: boolean;
 		inertTooltipPolicy?: 'informative' | 'always';
 	}
 	const INLINE_LABEL_SEPARATOR = ' ';
@@ -27,6 +28,7 @@
 		class: className = '',
 		linkClass = '',
 		titleClass = '',
+		hideId = false,
 		idClass = 'text-muted-foreground/80',
 		inertTooltipPolicy = 'informative',
 	}: Props = $props();
@@ -63,7 +65,7 @@
 			{@render idSuffix()}
 		{/if}
 	{:else if title}
-		<span class={titleClass}>{title}</span>{@render idSuffix()}
+		<span class={titleClass}>{title}</span>{#if !hideId}{@render idSuffix()}{/if}
 	{:else}
 		<span class={titleClass}>{chatId}</span>
 	{/if}

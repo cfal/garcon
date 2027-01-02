@@ -97,6 +97,7 @@
 		) => void;
 		acquireTransientActivity?: (close: () => void) => () => void;
 		scriptUpdates?: readonly GarconScriptUpdateMessage[];
+		singleToolHeader?: boolean;
 		scriptActivityState?: ScriptActivityState;
 		scriptRequestViewId?: string | null;
 		scriptRequestOrdinal?: number;
@@ -129,6 +130,7 @@
 		onPermissionDraftChange,
 		acquireTransientActivity,
 		scriptUpdates,
+		singleToolHeader,
 		scriptActivityState,
 		scriptRequestViewId,
 		scriptRequestOrdinal,
@@ -486,12 +488,13 @@
 							{disclosureState}
 							{acquireTransientActivity}
 							{scriptUpdates}
-							{scriptActivityState}
+							{singleToolHeader} {scriptActivityState}
 							{scriptRequestViewId}
 							{scriptRequestOrdinal}
 						/>
 					{:else if orphanScriptResult && asToolResult}
-						<GarconScriptResultRow
+						<GarconScriptResultRow {disclosureState}
+							{resolveChatReference}
 							content={orphanScriptResult}
 							renderedViewId={scriptRequestViewId ?? null}
 							onLoadRequest={onLoadScriptRequest
@@ -520,10 +523,6 @@
 							{resolveChatReference}
 							{disclosureState}
 							{acquireTransientActivity}
-							{scriptUpdates}
-							{scriptActivityState}
-							{scriptRequestViewId}
-							{scriptRequestOrdinal}
 						/>
 					{:else if asThinking}
 						<ChatEventCard variant="thinking" compact>
