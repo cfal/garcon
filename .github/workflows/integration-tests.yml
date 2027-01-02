@@ -1069,8 +1069,11 @@ jobs:
             (.scenarios | map(.id) | sort) == ($selected | sort) and
             all(.scenarios[]; .result == "passed" and .clip == (.id + ".webm"))
           ' report.json
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' > "$RUNNER_TEMP/artifacts"
+          list_artifacts() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' > "$RUNNER_TEMP/artifacts"
+          }
+          list_artifacts || { sleep 5; list_artifacts; } || { sleep 15; list_artifacts; }
           verify_upload() {
             local artifact
             artifact=$(jq -er --arg step "$1" '.[$step] | select(.outcome == "success") | .outputs["artifact-id"]' <<< "$STEPS")

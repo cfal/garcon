@@ -1335,6 +1335,17 @@ test('acceptance requires every selected result, file and current upload receipt
         'gh() { printf "%s\\n" "$ARTIFACTS"; }').exitCode;
     };
     expect(check()).toBe(0);
+    for (const [failures, exitCode] of [[2, 0], [3, 1]]) {
+      writeFileSync(join(cwd, 'calls'), '0');
+      expect(execute(verify, { SCENARIOS, STEPS: JSON.stringify(steps), ARTIFACTS: artifacts, FAILURES: String(failures) }, `
+        sleep() { :; }
+        gh() {
+          local calls=$(<calls)
+          echo $((calls + 1)) > calls
+          if (( calls < FAILURES )); then echo unavailable; return 1; fi
+          printf "%s\\n" "$ARTIFACTS"
+        }`).exitCode, failures + ' failed calls').toBe(exitCode);
+    }
     for (const id of ['record', 'clips', 'clip1', 'clip6', 'bundle']) {
       for (const outcome of ['failure', 'skipped']) {
         expect(check({ [id]: { ...steps[id], outcome } })).not.toBe(0);

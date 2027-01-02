@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { reportError } from '../../integration-tests/acceptance/report.js';
-import { renderAcceptanceReport } from '../acceptance-report.js';
+import { throwingRejectionOf } from '../../integration-tests/support/promise-assertions.js';
+import { listArtifacts, renderAcceptanceReport } from '../acceptance-report.js';
 import type { AcceptanceResult } from '../../integration-tests/acceptance/report.js';
 
 test('only the failed assertion and operation reach the published report', () => {
@@ -87,4 +88,13 @@ test('mentions and repository references render as inert code', () => {
   expect(html.split('<code>' + unsafe + '</code>')).toHaveLength(3);
   expect(html).toContain('<code>&lt;/code&gt;@name</code>');
   expect(html).not.toMatch(/<hr|href="[^"]*EXAMPLE/);
+});
+
+test('a brief GitHub error does not lose the artifact list', async () => {
+  const artifact = { id: 7, name: 'acceptance-chat-send-abcdef0-1.webm', expired: false };
+  const answers = (failures: number) => () => failures-- > 0
+    ? { exitCode: 1, stdout: Buffer.from('unavailable') }
+    : { exitCode: 0, stdout: Buffer.from(JSON.stringify([{ artifacts: [artifact] }, { artifacts: [] }])) };
+  expect(await listArtifacts(answers(2), [0, 0])).toEqual([artifact]);
+  expect(await throwingRejectionOf(listArtifacts(answers(3), [0, 0]))).toThrow('Could not list acceptance artifacts');
 });

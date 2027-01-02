@@ -674,6 +674,10 @@ export const scenarios: readonly AcceptanceScenario[] = [
         ],
         message: 'The fork stays with Claude. Cross-agent handoff needs a separate check.',
       },
+      {
+        paths: ['crates/garcon-agent-{codex,opencode}/src/**/*fork*.rs'],
+        message: 'The fork stays with Claude. Verify Codex and OpenCode forks separately.',
+      },
     ],
     paths: [
       'integration-tests/acceptance/native-chat.ts',

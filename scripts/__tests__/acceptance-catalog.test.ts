@@ -311,6 +311,7 @@ test('partial coverage names the missing domain across UI and server paths', () 
     ['crates/garcon-agent-opencode/src/runtime/turn_permissions.rs', 'OpenCode'],
     ['crates/garcon-agent-codex/src/app_server/approvals/registry.rs', 'Codex approvals'],
     ['crates/garcon-agent-codex/src/app_server/converter.rs', 'Tool rendering uses Claude'],
+    ['crates/garcon-agent-codex/src/forking.rs', 'Codex and OpenCode forks'],
     ['crates/garcon-execution/src/session_commands/delete.rs', 'delete'],
     ['crates/garcon-http/src/routes/chat_export.rs', 'export'],
     ['crates/garcon-ledger/src/clear.rs', 'clear'],

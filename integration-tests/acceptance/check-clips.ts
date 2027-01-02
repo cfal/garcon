@@ -24,7 +24,10 @@ try {
   };
   await record(2500);
   await assert.rejects(check, /Blank recorded frame/);
-  const content = '<h1>Release checklist</h1><p>Confirm the new settings.</p>';
+  await page.setContent('<p style="position:fixed;top:0;right:0;margin:4px">Click Send</p><i style="position:fixed;top:50%;left:50%;width:9px;height:9px;background:black"></i>');
+  await record(2500);
+  await assert.rejects(check, /Blank recorded frame/);
+  const content = '<h1 style="background:#147d75;color:white">Release checklist</h1><p>Confirm the new settings.</p>';
   await page.setContent(content);
   const recordBlankFor = async (before: number, during: number, after: number) => {
     await page.screencast.start({ path, size });

@@ -12,9 +12,11 @@ journey('fork-handoff', async (fixture, show) => {
   const selected = page.locator('[data-conversation-panel-composer-anchor="true"]');
   await show(async () => {
     await composer.fill('/fork ');
-    const response = page.waitForResponse('**/api/v1/chats/fork');
-    await page.getByRole('button', { name: 'Send message', exact: true }).describe('Fork').click();
-    const fork = await (await response).json() as ForkChatResponse;
+    const [response] = await Promise.all([
+      page.waitForResponse('**/api/v1/chats/fork'),
+      page.getByRole('button', { name: 'Send message', exact: true }).describe('Fork').click(),
+    ]);
+    const fork = await response.json() as ForkChatResponse;
     const child = fork.chat.id;
     expect(child).not.toBe(chatId);
     await expect(selected).toHaveAttribute('data-conversation-panel-chat-id', child);
