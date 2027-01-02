@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { resolve } from 'node:path';
-import { laneDurations, laneForTestPattern, parseTestArguments, readSuiteDurations, selectTestFiles } from './suite-shards.ts';
+import { parseTestArguments, selectTestFiles } from './suite-shards.ts';
 
 export { parseTestArguments, selectTestFiles };
 
@@ -10,9 +10,7 @@ if (import.meta.main) {
   if (!pattern) throw new Error('A test glob is required.');
   const { shard, testArgs } = parseTestArguments(Bun.argv.slice(3));
   const files = [...new Bun.Glob(pattern).scanSync({ cwd: process.cwd(), onlyFiles: true })];
-  const lane = laneForTestPattern(pattern);
-  const durations = lane ? laneDurations(readSuiteDurations(), lane) : undefined;
-  const selected = selectTestFiles(files, shard, durations);
+  const selected = selectTestFiles(files, shard);
   if (shard) console.log(`Test shard ${shard.index}/${shard.total}: ${selected.length} of ${files.length} files`);
 
   for (const file of selected) {

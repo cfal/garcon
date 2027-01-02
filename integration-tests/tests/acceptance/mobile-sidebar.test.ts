@@ -1,10 +1,11 @@
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
 journey('mobile-sidebar', async (fixture, show) => {
-  const { page, integration: { client } } = fixture;
+  const { page } = fixture;
   await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'recent' });
   const chats = [];
   for (const place of [
@@ -13,9 +14,7 @@ journey('mobile-sidebar', async (fixture, show) => {
     'Beach', 'Park', 'Lighthouse', 'Museum', 'Pier', 'Old town', 'Cliffs', 'River',
   ]) {
     const content = place + ' walking tour';
-    const { chatId, turnId } = await seed(fixture, content);
-    await client.waitForTurnTerminal(chatId, turnId);
-    chats.push({ chatId, content });
+    chats.push({ chatId: await seed(fixture, content), content });
   }
   const target = chats[0];
   await openChat(fixture, chats.at(-1)!.chatId);

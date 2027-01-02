@@ -1,5 +1,6 @@
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { rename } from 'node:fs/promises';
@@ -10,10 +11,8 @@ journey('git-changes', async (fixture, show) => {
   const project = fixture.integration.executionDirs.project;
   await initializeFixtureRepository(project);
   await rename(join(project, 'example.txt'), join(project, 'guide.txt'));
-  const { page, integration: { client } } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-  await client.waitForTurnTerminal(chatId, turnId);
-  await openChat(fixture, chatId);
+  const { page } = fixture;
+  await openChat(fixture, await seed(fixture, 'Review the project notes.'));
   await collapseCanonicalFilesWindow(page);
   await clickWorkspaceWindowAddAction(page, 'Open Workbench');
   const git = page.locator('[data-workspace-surface-id="singleton:git"]');

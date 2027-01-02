@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { runScriptedProvider } from '../../acceptance/provider.js';
 import { openChat } from '../../acceptance/chat.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';

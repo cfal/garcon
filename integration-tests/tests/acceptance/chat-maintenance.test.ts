@@ -7,7 +7,6 @@ import { answer, nativeHistory, openNativeChat, prompt } from '../../acceptance/
 journey('chat-maintenance', async (fixture, show) => {
   const { page, integration: { client } } = fixture;
   const other = await seed(fixture, 'Pack a raincoat.');
-  await client.waitForTurnTerminal(other.chatId, other.turnId);
   const { chatId, original, path } = await openNativeChat(fixture);
   const updated = 'The trail now starts at the south gate.';
   const history = await Bun.file(path).text();
@@ -34,7 +33,7 @@ journey('chat-maintenance', async (fixture, show) => {
     await expect.poll(archived).toBe(true);
     const settings = Bun.file(join(fixture.integration.dirs.workspace, 'project-settings.json'));
     await expect.poll(async () => (await settings.json()).archivedChatIds).toContain(chatId);
-    await openChat(fixture, other.chatId);
+    await openChat(fixture, other);
     await expect(page.locator('[data-chat-row-id]').getByText('Pack a raincoat.', { exact: true })).toBeInViewport();
     await page.getByRole('button', { name: 'Search chats...', exact: true }).describe('Search chats').click();
     await page.getByPlaceholder('Search chats...', { exact: true }).describe('Archived chats').fill('is:archived');

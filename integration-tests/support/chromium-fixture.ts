@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
@@ -259,12 +259,10 @@ export async function withChromiumFixture<T>(
       SCENARIO_TIMEOUT_MS,
       () => `Chromium scenario ${testName} timed out while ${phase}.`,
     );
-    await finishRecording(fixture);
     fixture.assertNoBrowserErrors();
     return result;
   } catch (error) {
     failure = error;
-    await finishRecording(fixture).catch(console.error);
     const artifact = await withTimeout(
       writeDiagnostics(testName, fixture, error, diagnostics),
       DIAGNOSTIC_TIMEOUT_MS,
@@ -282,63 +280,4 @@ export async function withChromiumFixture<T>(
       console.error(disposeError);
     }
   }
-}
-
-const recordings = new WeakMap<ChromiumFixture, () => Promise<void>>();
-const finished = new WeakSet<ChromiumFixture>();
-
-async function finishRecording(fixture: ChromiumFixture): Promise<void> {
-  finished.add(fixture);
-  const finish = recordings.get(fixture);
-  recordings.delete(fixture);
-  await finish?.();
-}
-
-export async function showRecordingActions(fixture: ChromiumFixture): Promise<void> {
-  if (!recordings.has(fixture)) return;
-  await fixture.page.screencast.showActions({
-    cursor: 'pointer',
-    duration: 950,
-    style: {
-      highlight: 'outline: 2px solid #147d75',
-      title: 'font-size: 18px; max-width: 90vw; white-space: normal; overflow-wrap: anywhere',
-    },
-  });
-}
-
-export async function recordChromiumActions(
-  fixture: ChromiumFixture,
-  recording: { path: string; title: string; expectation: string; validated: () => void },
-  run: () => Promise<void>,
-): Promise<void> {
-  const { page, browser } = fixture;
-  const size = page.viewportSize();
-  if (!size || finished.has(fixture) || recordings.has(fixture)) throw new Error('Invalid recording lifecycle');
-  const cast = page.screencast;
-  const started = performance.now();
-  const start = cast.start({ path: recording.path, size });
-  recordings.set(fixture, async () => {
-    const elapsed = performance.now() - started;
-    try {
-      try {
-        await withTimeout(start.then(() => cast.stop()), 30_000, () => 'Timed out stopping recorded video');
-      } finally {
-        await withTimeout(Promise.all([cast.hideActions(), cast.hideOverlays()]), 3000,
-          () => 'Timed out removing recording overlays');
-      }
-      const { validateClip } = await import('../acceptance/clip.js');
-      await validateClip(browser, recording.path, size, elapsed);
-      recording.validated();
-    } catch (error) {
-      await withTimeout(rm(recording.path, { force: true }), 3000,
-        () => 'Timed out removing invalid recording').catch(console.error);
-      throw error;
-    }
-  });
-  await start;
-  if (finished.has(fixture)) return;
-  await showRecordingActions(fixture);
-  await cast.showChapter(recording.title, { description: recording.expectation, duration: 3500 });
-  await run();
-  await Bun.sleep(3000);
 }

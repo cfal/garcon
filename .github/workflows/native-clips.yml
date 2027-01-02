@@ -9,71 +9,29 @@ permissions:
   actions: read
   pull-requests: write
 
-concurrency:
-  group: native-clips-${{ github.event.workflow_run.pull_requests[0].number || github.run_id }}
-
 jobs:
   native-clip-comment:
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.path == '.github/workflows/native-app.yml' &&
-      github.event.workflow_run.conclusion != 'cancelled' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.pull_requests[0].number &&
-      github.event.workflow_run.actor.login != 'dependabot[bot]'
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - name: Update native recording comment
+      - name: Link the recordings of the current commit
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          SOURCE_RUN: ${{ github.event.workflow_run.id }}
-        shell: bash
+          PR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
         run: |
           repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/$SOURCE_RUN"
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN"
+          if [[ "$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)" != "$PR_HEAD_SHA" ]]; then exit 0; fi
+          clips=$(gh api --paginate "$repo/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] |
+            select(.name | endswith(".mp4")) | "- [\(.name)](\(env.RUN_URL)/artifacts/\(.id))"' | sort)
+          if [[ -z "$clips" ]]; then exit 0; fi
           marker='<!-- garcon-native-recordings -->'
-          jobs=$(gh api "$run/jobs?per_page=100" --jq '.jobs')
-          artifacts=$(gh api "$run/artifacts?per_page=100" --paginate --jq '.artifacts' | jq -s 'add')
-          row() {
-            local label=$1 job=$2 platform=$3 entry result id clip
-            entry=$(jq --arg job "$job" 'map(select(.name == $job))[0] // {}' <<<"$jobs")
-            result=$(jq -r '.conclusion // "unavailable"' <<<"$entry")
-            clip="No desktop recording"
-            if [[ -n "$platform" ]]; then
-              id=$(jq -r --arg prefix "native-$platform-$HEAD_SHA-" --argjson job "$entry" '
-                map(select($job.started_at and (.name | startswith($prefix)) and .expired == false and
-                  .created_at >= $job.started_at and .created_at <= $job.completed_at)) |
-                max_by(.created_at).id // empty' <<<"$artifacts")
-              clip="No clip available"
-              if [[ -n "$id" ]]; then clip="[Watch]($url/artifacts/$id)"; fi
-            fi
-            printf '| %s | %s | %s |\n' "$label" "$result" "$clip"
-          }
-          body=$(
-            echo "$marker"
-            echo "### [Native app checks]($url) for $HEAD_SHA"
-            echo
-            echo '| Platform | Job result | Recording |'
-            echo '| --- | --- | --- |'
-            row Linux 'Desktop (x86_64-unknown-linux-gnu)' linux
-            row Android 'Android Kotlin app and safety regressions' android
-            row iPhone 'iOS unsigned simulator app' iphone
-            row iPad 'iOS unsigned simulator app' ipad
-            row 'macOS (Apple Silicon)' 'Desktop (aarch64-apple-darwin)' ''
-            row 'macOS (Intel)' 'Desktop (x86_64-apple-darwin)' ''
-            row Windows 'Desktop (x86_64-pc-windows-msvc)' ''
-          )
-          comments="$repo/issues/$PR_NUMBER/comments"
-          previous=$(gh api --paginate "$comments?per_page=100" | jq -sr --arg marker "$marker" 'add | map(select(.user.login == "github-actions[bot]" and ((.body // "") | startswith($marker))))[0].id // empty')
-          current=$(gh api "$repo/pulls/$PR_NUMBER")
-          if ! jq -e --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" '
-            .state == "open" and .head.sha == $sha and .head.repo.full_name == $repo and
-            .user.login != "dependabot[bot]"' <<<"$current" >/dev/null; then exit 0; fi
-          if [[ -n "$previous" ]]; then
-            gh api --method PATCH "$repo/issues/comments/$previous" -f body="$body" --silent
-          else
-            gh api --method POST "$comments" -f body="$body" --silent
-          fi
+          comment=$(gh api --paginate "$repo/issues/$PR_NUMBER/comments?per_page=100" --jq ".[] |
+            select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          target=(--method POST "$repo/issues/$PR_NUMBER/comments")
+          if [[ -n "$comment" ]]; then target=(--method PATCH "$repo/issues/comments/$comment"); fi
+          gh api --silent "${target[@]}" -f body="$marker"$'\n'"Native app recordings of $PR_HEAD_SHA, numbered by attempt:"$'\n\n'"$clips"

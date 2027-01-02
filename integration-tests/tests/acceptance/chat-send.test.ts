@@ -1,14 +1,14 @@
 import { expect } from 'bun:test';
 import { expect as visible } from 'playwright/test';
 import { journey } from '../../acceptance/journey.js';
-import { openChat, seed, transcript } from '../../acceptance/chat.js';
+import { openChat, start, transcript } from '../../acceptance/chat.js';
 
 journey('chat-send', async (fixture, show) => {
   const { page, integration: { client, fakeProviders } } = fixture;
   const prompts = ['Plan a day at the coast.'];
   const replies = ['Start with a walk along the shore.'];
   const first = fakeProviders.openAi.holdNext({ lastUserText: prompts[0] });
-  const started = seed(fixture, prompts[0]);
+  const started = start(fixture, prompts[0]);
   try {
     await Promise.all([started, first.received]);
     first.releaseText(replies[0]);

@@ -2,7 +2,8 @@ import { expect } from 'playwright/test';
 import type { StartChatCommandRequest } from '../../contract/chat-command-contracts.js';
 import type { ChromiumFixtureOptions } from '../support/chromium-fixture.js';
 import { openChat, transcript } from './chat.js';
-import { journey, reviewPause } from './journey.js';
+import { reviewPause } from './clip.js';
+import { journey } from './journey.js';
 
 interface ScriptedProvider extends ChromiumFixtureOptions {
   model: {
@@ -16,20 +17,11 @@ export async function runScriptedProvider(
   { model, dispose, ...options }: ScriptedProvider,
   run: (options: ChromiumFixtureOptions) => Promise<void>,
 ) {
-  let failed = false;
   try {
     await run(options);
     model.assertSettled();
-  } catch (error) {
-    failed = true;
-    throw error;
   } finally {
-    try {
-      await dispose();
-    } catch (error) {
-      if (!failed) throw error;
-      console.error(error);
-    }
+    await dispose();
   }
 }
 

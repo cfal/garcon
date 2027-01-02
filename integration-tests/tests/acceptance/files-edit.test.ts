@@ -11,10 +11,8 @@ journey('files-edit', async (fixture, show) => {
   const invalid = join(project, 'archive.txt');
   const bytes = Buffer.from([0xff, 0x41, 0xfe]);
   await writeFile(invalid, bytes);
-  const { page, integration: { client } } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-  await client.waitForTurnTerminal(chatId, turnId);
-  await openChat(fixture, chatId);
+  const { page } = fixture;
+  await openChat(fixture, await seed(fixture, 'Review the project notes.'));
   const entry = (name: string) => page.locator('[data-file-tree-entry-text]').filter({ hasText: name }).describe(name);
   const surface = page.locator('[data-workspace-surface-id^="file:"][aria-hidden="false"]');
   const source = surface.locator('.cm-content').describe('Notes');

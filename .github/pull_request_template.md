@@ -4,7 +4,7 @@ What changed and why?
 
 ## Expected visible result
 
-What should a reviewer see? Link the current UI acceptance clip or name the scenario and explain any gap.
+What should a reviewer see in the recorded clips? Name what they do not show.
 
 ## Remaining manual checks
 

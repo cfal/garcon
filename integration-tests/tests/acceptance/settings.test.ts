@@ -1,6 +1,7 @@
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 
 journey('settings', async ({ page, integration }, show) => {
   await page.goto(integration.garcon.baseUrl);

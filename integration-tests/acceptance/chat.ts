@@ -1,14 +1,20 @@
 import { expect } from 'bun:test';
-import { expect as visible } from 'playwright/test';
+import { expect as visible, type Locator, type Page } from 'playwright/test';
 import type { ChromiumFixture } from '../support/chromium-fixture.js';
 import { assistantContents, userContents } from '../support/chat-assertions.js';
 
-export async function seed({ integration }: ChromiumFixture, content: string) {
+export async function start({ integration }: ChromiumFixture, content: string) {
   const chatId = integration.newChatId();
   const turn = await integration.client.startDirectChat({
     chatId, content, projectPath: integration.executionDirs.project, agent: integration.directAgents.openAi,
   });
   return { chatId, turnId: turn.turnId };
+}
+
+export async function seed(fixture: ChromiumFixture, content: string): Promise<string> {
+  const { chatId, turnId } = await start(fixture, content);
+  await fixture.integration.client.waitForTurnTerminal(chatId, turnId);
+  return chatId;
 }
 
 export async function openChat({ page, integration }: ChromiumFixture, chatId: string) {
@@ -20,7 +26,7 @@ export async function openChat({ page, integration }: ChromiumFixture, chatId: s
 
 export async function transcript(
   { integration, page }: ChromiumFixture, chatId: string, prompts: string[], replies: string[],
-  scope: import('playwright').Locator | typeof page = page,
+  scope: Locator | Page = page,
 ) {
   const { messages } = await integration.client.getMessages(chatId);
   expect(userContents(messages)).toEqual(prompts);

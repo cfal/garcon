@@ -1,8 +1,8 @@
 import { ChatMessagesMessage, parseServerWsMessage } from '../../../contract/ws-events.js';
 import { expect } from 'playwright/test';
-import { showRecordingActions } from '../../support/chromium-fixture.js';
+import { highlightActions } from '../../acceptance/clip.js';
 import { journey } from '../../acceptance/journey.js';
-import { openChat, seed } from '../../acceptance/chat.js';
+import { openChat, start } from '../../acceptance/chat.js';
 
 journey('chat-switching', async (fixture, show) => {
   const { page, integration: { client, fakeProviders } } = fixture;
@@ -11,9 +11,9 @@ journey('chat-switching', async (fixture, show) => {
   const plan = 'Plan the kitchen.';
   const kitchenReply = fakeProviders.openAi.holdNext({ lastUserText: plan });
   try {
-    const a = await seed(fixture, prompt);
+    const a = await start(fixture, prompt);
     await held.received;
-    const b = await seed(fixture, plan);
+    const b = await start(fixture, plan);
     await kitchenReply.received;
     kitchenReply.releaseText(['Lighting', 'Flooring', 'Storage', 'Paint', 'Fixtures', 'Appliances', 'Windows', 'Shelving']
       .map(area => `## ${area}\n\nCompare materials and prices. Measure the available space before ordering.`)
@@ -76,7 +76,7 @@ journey('chat-switching', async (fixture, show) => {
       await select(b.chatId);
       await select(a.chatId);
       await check(a.chatId, flowers);
-      await showRecordingActions(fixture);
+      await highlightActions(page);
       await select(b.chatId);
       await check(b.chatId, kitchen);
     });

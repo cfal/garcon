@@ -1,5 +1,6 @@
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 import { join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -11,9 +12,7 @@ journey('remote-executor', async (fixture, show) => {
   const local = join(fixture.integration.dirs.project, 'notes.txt');
   await writeFile(local, 'Local copy');
   const { page, integration: { client } } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-  await client.waitForTurnTerminal(chatId, turnId);
-  await openChat(fixture, chatId);
+  await openChat(fixture, await seed(fixture, 'Review the project notes.'));
   const entry = (name: string) => page.locator('[data-file-tree-entry-text]').filter({ hasText: name }).describe(name);
   const surface = page.locator('[data-workspace-surface-id^="file:"][aria-hidden="false"]');
   const source = surface.locator('.cm-content').describe('Notes');

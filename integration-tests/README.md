@@ -98,7 +98,7 @@ Await IO before asserting on it. Bun 1.4.2's pending `.resolves`/`.rejects` matc
 
 ## Executor Parity
 
-`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI runs four shards each for Local and controller-dials and three for executor-dials, assigned longest-first from per-file durations in `scripts/suite-durations.json` with the lane median for unmeasured suites. Refresh those durations from a successful main run with `bun scripts/refresh-suite-durations.ts --run <run-id>`. SACS runs separately in all three modes. The Server Tests workflow typechecks the entire integration suite, including browser tests. No live credentials are needed.
+`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI runs four shards each for Local and controller-dials and three for executor-dials. SACS runs separately in all three modes. The Server Tests workflow typechecks the entire integration suite, including browser tests. Shards are balanced by `scripts/suite-durations.json`, which lists the suites that take 10 seconds or longer. Refresh it from a successful Integration Tests run with `bun scripts/refresh-suite-durations.ts RUN_ID`. No live credentials are needed.
 
 ```bash
 GARCON_TEST_EXECUTION_BACKEND=remote-controller-dials bun run --cwd integration-tests test:server:lane
@@ -195,7 +195,7 @@ Keep the configured single-test concurrency. The suites exercise process lifecyc
 
 When a proxy is set in your environment, Bun tests still reach `127.0.0.1`, `localhost` and `::1` directly. Cargo tests do too, through a default `NO_PROXY`; if you set your own, include those addresses in it.
 
-CI splits Chromium files across three runners by measured duration in `scripts/suite-durations.json` (unmeasured files get the median; refresh with `bun scripts/refresh-suite-durations.ts --run <run-id>`), retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
+CI splits Chromium files across three runners by duration, retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
 
 The separate WebKit CI lane installs Playwright WebKit with its system dependencies and runs a focused desktop/touch-viewport smoke. Install it locally with `bunx playwright install --with-deps webkit` from `integration-tests/`. This checks another browser engine on Linux, not native Safari, iOS, or macOS. Chromium remains the full rendered-geometry lane.
 
@@ -205,33 +205,16 @@ Transcript inventory supports direct `test`/`it`/`describe` registrations, `each
 
 ## UI acceptance
 
-Install the root and integration dependencies, install Playwright Chromium from
-`integration-tests/` and run `bun run build` at the root. From the root, use
-`bun run acceptance --list` to find a journey.
+Journeys in `tests/acceptance/` show the main workflows in an isolated Chromium session with synthetic models. Pull requests that can change the UI record the matching ones as video clips. Install the root and integration dependencies and Playwright Chromium, run `bun run build`, then from the root:
 
 ```sh
-bun run acceptance --scenario chat-send --scenario queue-edit --record
+bun run acceptance --record --scenario chat-send --scenario queue-edit
 bun run acceptance --all
 ```
 
-These Bun tests use isolated Chromium sessions and synthetic models. The catalog
-lists extra binaries per journey. Install Git and Node on PATH for scenarios that
-need them. The pinned provider CLIs come from the integration dependencies.
-OpenCode runs on Linux and uses ripgrep from the Codex package. The phone journey uses a
-390 × 844 Chromium viewport. Recording starts after setup and replaces the
-catalog's previous WebMs and `report.json` in `integration-tests/artifacts/acceptance/`.
-Without `--record`, the same checks run without video or review pauses.
+Without arguments the command lists the journeys. Without `--record` the same checks run without video and pauses. Clips land in `artifacts/acceptance/`. A clip that is too short or shows blank frames fails its journey.
 
-For a failure, check the Bun assertion and local Chromium diagnostics. The
-report includes only a safe error summary. Share only the intended clips and
-report. To exercise the video validator against good and damaged clips, run
-`bun integration-tests/acceptance/check-clips.ts` at the root. To add a journey, pair an entry in `acceptance/catalog.ts` with
-`tests/acceptance/<id>.test.ts`. Prepare data before `show`, then drive the UI
-and assert the observable result inside it. Use synthetic data and aim for a
-10–45 second clip. Map the relevant UI directories, contracts and server modules
-in `paths`. Declare extra tools in `binaries`. Check coverage from the root with
-`bun test scripts/__tests__/acceptance-catalog.test.ts`. Review the clip before
-sharing it. Describe the expected result and outstanding manual checks in the PR.
+To add a journey, pair an entry in `acceptance/catalog.ts` with `tests/acceptance/<id>.test.ts`. Prepare data before `show`, then drive the UI and assert the visible result inside it. Use synthetic data and aim for 10 to 45 seconds. The entry's `areas` are words that occur in the paths of the files it covers, such as `terminal` for `components/terminal/TerminalSurface.svelte` and `routes/terminals.rs`. Watch the clip before sharing it.
 
 ## Bombadil Exploration
 
@@ -265,20 +248,18 @@ Campaigns seed eight turns per chat and force authenticated A/B/A navigation,
 browser reload and measured transcript scroll movement before bounded random
 chat switching and nested scrolling. Additional campaigns exercise Send,
 Enter, held output, queue edit/removal, Stop and post-stop submission. The
-`active` campaign mixes chat switching, drafts in both chats, queue edits, a
-reload, Stop and resume while a turn is running, at 1440x900 and at a 390x844
-phone viewport without touch emulation. Only these controls are allowlisted;
-clicks and typing revalidate visibility, command ownership and hit testing at
-execution time. They invoke DOM clicks, not trusted pointer events. Typing and
-Enter use Bombadil's native actions; focus can change between observation and
-dispatch. Settings, terminals, files, Git, native-history reload, deletion and
-executor administration are not explored. Source composer coverage does not
-establish formatted-editor parity.
+`active` campaign keeps a turn running through chat switches, drafts, queue edits,
+a reload and Stop, and also runs in a 390x844 viewport. Only these
+controls are allowlisted; clicks revalidate visibility, command ownership and
+hit testing at execution time. They invoke DOM clicks, not trusted pointer
+events. Typing and Enter use Bombadil's native actions; focus can change between
+observation and dispatch. The other campaigns use a 1440x900 desktop viewport.
+Settings, terminals,
+files, Git, native-history reload, deletion and executor administration are not
+explored. Source composer coverage does not establish formatted-editor parity.
 
 The wrapper rejects violations, action failures, cancellation, missing or
-malformed traces, unfinished workflows and leaked processes. Browser startup has
-its own allowance, so a slow start never shortens the observation time. Exceeding
-either budget, or exiting early, fails the run without a retry. Canonical
+malformed traces, unfinished workflows and leaked processes. Canonical
 presentation rows, view identity, provider counts, correlated terminal outcomes,
 queue settlement and selected executor/project are independently checked after
 browser exit. Completion requires a healthy final browser observation, not an
@@ -299,41 +280,24 @@ for suppressing failures or changing heartbeat settings.
 Failures retain `trace/trace.jsonl`, screenshots, bounded output, a versioned
 manifest and synthetic fixture diagnostics under `artifacts/bombadil/`. Successful
 runs print capture/action counts and remove artifacts. Never upload private
-bootstrap files, browser profiles or arbitrary fixture directories.
+bootstrap files, browser profiles or arbitrary fixture directories. The manual
+and nightly workflow retains failed artifacts for seven days, runs serially,
+and is deliberately not a required PR check; test failures still fail the job.
 
-The nightly workflow, which can also be started by hand, prepares everything
-once, runs the contracts once and then the campaigns for each backend in turn. A
-failing backend fails the job without stopping the next one. The job summary
-lists states, actions, distinct transitions, violations and duration per
-campaign, with `n/a` where a failed run left no trace. Failed artifacts stay for
-seven days. The lane is deliberately not a required PR check.
-
-Replay is manual and best-effort, against an entirely new fixture. Download the
-failed artifact and select only the matching backend, campaign, viewport and
-instrumentation mode by its test title:
+Replay is manual and best-effort, against an entirely new fixture. Select only
+the matching campaign and instrumentation mode:
 
 ```bash
 cd integration-tests
 BOMBADIL_REPRODUCE=/absolute/path/to/retained/trace \
-  bun test --timeout=180000 --test-name-pattern='seeded navigation' tests/bombadil/campaigns.test.ts
+  bun test --test-name-pattern='seeded navigation' tests/bombadil/campaigns.test.ts
 ```
 
 Use the original revision, backend, production build and browser version.
-Ephemeral IDs and asynchronous timing can still diverge, so a passing replay never
-proves a fix. Do not use `fuzz`, automatic `shrink`, the upstream Action, or
-development-main binary-trace tools with this release.
-
-To turn a finding into a deterministic test:
-
-1. Use `run.json`, `fixture-diagnostics.json` and the actions in
-   `trace/trace.jsonl` to find the shortest sequence that breaks the property.
-   Replace every identifier and prompt with synthetic values.
-2. Put the smallest test in the suite that owns the behavior, as described in
-   [Choose The Test Layer](#choose-the-test-layer), with barriers instead of sleeps
-   or retries. Bombadil's DOM clicks do not prove trusted pointer behavior; use
-   Playwright for that.
-3. Confirm that the test fails on the unfixed code, then fix the product. Keep the
-   campaign.
+Ephemeral IDs and asynchronous timing can still diverge. Do not use `fuzz`,
+automatic `shrink`, the upstream Action, or development-main binary-trace tools
+with this release. Translate useful failures into deterministic regressions in
+the existing suites before promoting this exploratory lane to a PR gate.
 
 ## Provider Scope
 

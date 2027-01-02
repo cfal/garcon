@@ -1,14 +1,14 @@
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 
 const minute = 60_000;
 
 journey('schedules', async (fixture, show) => {
   const { page, integration: { client } } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-  await client.waitForTurnTerminal(chatId, turnId);
+  const chatId = await seed(fixture, 'Review the project notes.');
   await page.addInitScript(seedLocalSettings, { composerStatusBarAlwaysShowScheduledTasks: true });
   await openChat(fixture, chatId);
   const prompt = 'Prepare the weekly progress report.';

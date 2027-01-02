@@ -18,7 +18,6 @@ interface Job {
   id: number;
   name: string;
   conclusion: string | null;
-  steps?: { name: string; conclusion: string | null }[];
 }
 
 export interface RunAttempt {
@@ -64,21 +63,14 @@ export async function decideRerun(
     `repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`,
   ) as { jobs: Job[] };
   const unassigned: string[] = [];
-  const failed: Job[] = [];
+  const failed: string[] = [];
   for (const job of jobs) {
     if (ACCEPTED_CONCLUSIONS.has(job.conclusion ?? '')) continue;
     if (await neverGotRunner(repository, job, api)) unassigned.push(job.name);
-    else if (job.name !== SUMMARY_JOB) failed.push(job);
+    else if (job.name !== SUMMARY_JOB) failed.push(job.name);
   }
   if (!unassigned.length) return skip('no job was dropped for lack of a runner');
-  const failedSteps = failed[0]?.steps?.filter(step => !ACCEPTED_CONCLUSIONS.has(step.conclusion ?? ''));
-  const blockedSmoke = unassigned.includes('plan') && failed.length === 1
-    && failed[0]?.name === 'macos-smoke' && failed[0].conclusion === 'failure'
-    && failedSteps?.length === 1 && failedSteps[0]?.name === 'Require a successful plan'
-    && failedSteps[0].conclusion === 'failure';
-  if (failed.length && !blockedSmoke) {
-    return skip(`other jobs failed or were cancelled: ${failed.map(job => job.name).join(', ')}`);
-  }
+  if (failed.length) return skip(`other jobs failed or were cancelled: ${failed.join(', ')}`);
   if (!await isCurrent(repository, run, api)) return skip(`${run.head_sha} is no longer current`);
   return { rerun: true, reason: `no runner was available for ${unassigned.join(', ')}` };
 }

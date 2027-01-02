@@ -1,14 +1,14 @@
 import { expect } from 'bun:test';
 import { expect as visible } from 'playwright/test';
 import { journey } from '../../acceptance/journey.js';
-import { openChat, seed, transcript } from '../../acceptance/chat.js';
+import { openChat, start, transcript } from '../../acceptance/chat.js';
 
 journey('queue-edit', async (fixture, show) => {
   const { page, integration: { client, fakeProviders } } = fixture;
   const initial = 'Review the release notes.';
   const held = fakeProviders.openAi.holdNext({ lastUserText: initial });
   try {
-    const { chatId, turnId } = await seed(fixture, initial);
+    const { chatId, turnId } = await start(fixture, initial);
     await held.received;
     const composer = await openChat(fixture, chatId);
     const tray = page.locator('[data-queue-status-summary]');

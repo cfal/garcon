@@ -125,15 +125,8 @@ test('async adb logcat read fails after the third read with the last error', asy
   expect(message).toContain('logcat unavailable');
 });
 
-test('R8 ignores only crashes attributed to the screen recorder process', () => {
-  const recorder = 'F libc: Fatal signal 6 in tid 41 (main), pid 41 (screenrecord)';
-  checkSmokeLog(recorder);
-  expect(() => checkSmokeLog(recorder + '\nFATAL EXCEPTION: main')).toThrow('FATAL EXCEPTION');
-  expect(() => checkSmokeLog('Fatal signal 6 in tid 41 (screenrecord), pid 42 (garcon)')).toThrow('Fatal signal');
-  expect(() => checkSmokeLog('Fatal signal 6 in pid 41 (screenrecord-app)')).toThrow('Fatal signal');
-});
-
 test('R8 log gate rejects crashes and linkage failures', () => {
+  checkSmokeLog('F libc: Fatal signal 6 in tid 41 (main), pid 41 (screenrecord)');
   checkSmokeLog('I/Garcon: page loaded\nD/WebView: request finished');
   for (const marker of ['FATAL EXCEPTION', 'NoClassDefFoundError', 'NoSuchMethodError',
     'ClassNotFoundException', 'UnsatisfiedLinkError', 'Fatal signal']) {

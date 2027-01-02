@@ -1,6 +1,7 @@
 import { expect } from 'playwright/test';
-import { journey, reviewChapter } from '../../acceptance/journey.js';
-import { openChat, seed, transcript } from '../../acceptance/chat.js';
+import { reviewChapter } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
+import { openChat, start, transcript } from '../../acceptance/chat.js';
 
 journey('reconnect', async (fixture, show) => {
   const { page, context, integration: { client, fakeProviders } } = fixture;
@@ -20,7 +21,7 @@ journey('reconnect', async (fixture, show) => {
   const answer = 'The last ferry leaves at sunset.';
   const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
   try {
-    const { chatId, turnId } = await seed(fixture, prompt);
+    const { chatId, turnId } = await start(fixture, prompt);
     await held.received;
     const composer = await openChat(fixture, chatId);
     await expect.poll(() => sockets).toBe(1);

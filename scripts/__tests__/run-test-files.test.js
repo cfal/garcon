@@ -115,27 +115,3 @@ test('CLI fails on an empty glob instead of reporting success', async () => {
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr).toContain('No test files selected');
 });
-
-test('Chromium lane sharding uses the duration snapshot and keeps one process per file', async () => {
-  const names = ['alpha', 'beta', 'gamma', 'delta', 'epsilon'];
-  const source = `import { test } from 'bun:test';
-    test('weighted synthetic fixture', () => {
-      console.log('WEIGHTED_RECORD ' + JSON.stringify({ file: import.meta.file, pid: process.pid, shardArg: process.argv.filter(a => a.startsWith('--shard')) }));
-    });`;
-  const directory = await fixture(Object.fromEntries(names.map(name => [`tests/chromium/${name}.test.ts`, source])));
-  const results = [1, 2].map(index => run(directory, [`--shard=${index}/2`, '--max-concurrency=1'], 'tests/chromium/*.test.ts'));
-  const settled = await Promise.all(results);
-  const selected = settled.map(result => {
-    expect(result.exitCode, result.stderr).toBe(0);
-    const records = result.stdout.split('\n').filter(line => line.startsWith('WEIGHTED_RECORD '))
-      .map(line => JSON.parse(line.slice('WEIGHTED_RECORD '.length)));
-    for (const record of records) expect(record.shardArg).toEqual([]);
-    expect(new Set(records.map(record => record.pid)).size).toBe(records.length);
-    return records.map(record => record.file);
-  });
-  const all = selected.flat();
-  expect(all.length).toBe(names.length);
-  expect(new Set(all).size).toBe(names.length);
-  expect([...all].sort()).toEqual(names.map(name => `${name}.test.ts`).sort());
-  expect(selected.every(part => part.length >= 2)).toBe(true);
-});

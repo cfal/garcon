@@ -1,11 +1,11 @@
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { seed } from '../../acceptance/chat.js';
 
 journey('sign-in', async (fixture, show) => {
   const { page, integration } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the saved itinerary.');
-  await integration.client.waitForTurnTerminal(chatId, turnId);
+  const chatId = await seed(fixture, 'Review the saved itinerary.');
   const credentials = integration.garcon.credentials!;
   await page.addInitScript(() => {
     localStorage.setItem('garcon.logout-epoch', '1');

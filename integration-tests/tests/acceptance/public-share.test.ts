@@ -2,14 +2,14 @@ import { join } from 'node:path';
 import { AskUserQuestionToolUseMessage, BashToolUseMessage, ToolResultMessage } from '../../../contract/chat-types.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 import type { ShareChatResponse } from '../../../contract/share-types.js';
 
 journey('public-share', async (fixture, show) => {
-  const { page, integration: { client } } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-  await client.waitForTurnTerminal(chatId, turnId);
+  const { page } = fixture;
+  const chatId = await seed(fixture, 'Review the project notes.');
   const privateAnswer = 'private-example-value';
   const at = '2026-01-01T00:00:00.000Z';
   await fixture.integration.restartGarcon({

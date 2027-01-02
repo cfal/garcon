@@ -159,7 +159,7 @@ A task is not complete until:
 
 ### Recorded UI Acceptance
 
-For a UI-affecting change, including server changes, add or extend a journey that demonstrates the expected result. Pair `integration-tests/tests/acceptance/<id>.test.ts` with an entry in `integration-tests/acceptance/catalog.ts`. Map the UI and server domains in `paths` and declare extra binaries. Run `bun run acceptance --scenario <id> --record` and review the clip. Include the evidence and remaining manual checks in the PR.
+For a UI-affecting change, including server changes, add or extend a journey that shows the expected result: `integration-tests/tests/acceptance/<id>.test.ts` and its entry in `integration-tests/acceptance/catalog.ts`. Run `bun run acceptance --record --scenario <id>`, watch the clip and name the remaining manual checks in the PR.
 
 ### Pre-Merge Checks for Chat UX
 

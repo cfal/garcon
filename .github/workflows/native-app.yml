@@ -70,7 +70,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev build-essential libssl-dev libxdo-dev librsvg2-dev libayatana-appindicator3-dev patchelf xvfb xauth openbox webkit2gtk-driver xdotool openssl curl
+          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev build-essential libssl-dev libxdo-dev librsvg2-dev libayatana-appindicator3-dev patchelf xvfb xauth openbox webkit2gtk-driver xdotool openssl curl ffmpeg
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/src-tauri -> target
@@ -109,55 +109,20 @@ jobs:
       - name: Build Linux smoke executable
         if: runner.os == 'Linux'
         run: bun run tauri build --debug --no-bundle -- --locked
-      - name: Prepare Linux screen capture
-        timeout-minutes: 5
-        if: github.event_name == 'pull_request' && runner.os == 'Linux'
-        continue-on-error: true
-        shell: bash
-        run: |
-          if ! command -v ffmpeg; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
       - name: Smoke test native WebView
-        env: &recording-env
-          GARCON_NATIVE_RECORD_DIR: ${{ github.event_name == 'pull_request' && format('{0}/native-recordings', runner.temp) || '' }}
         if: runner.os == 'Linux'
+        env: &recording
+          GARCON_NATIVE_RECORD_DIR: ${{ github.event_name == 'pull_request' && format('{0}/native-clips', runner.temp) || '' }}
         run: xvfb-run -a bun scripts/smoke-x11.js
-      - &prepare-clips
-        name: Find completed native clips
-        id: clips
-        if: always() && github.event_name == 'pull_request' && (runner.os == 'Linux' || github.job == 'ios')
-        continue-on-error: true
-        shell: bash
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          cd "$RUNNER_TEMP"
-          for platform in linux iphone ipad android; do
-            clip="native-recordings/$platform.mp4"
-            if [[ -s "$clip" ]]; then
-              name="native-$platform-$HEAD_SHA-$GITHUB_RUN_ATTEMPT.mp4"
-              mv "$clip" "$name"
-              echo "$platform=$name" >> "$GITHUB_OUTPUT"
-            fi
-          done
       - name: Upload Linux recording
-        id: upload_linux
-        if: always() && steps.clips.outputs.linux != ''
+        if: always() && runner.os == 'Linux'
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.linux }}
+          path: ${{ runner.temp }}/native-clips/native-linux-*.mp4
           archive: false
+          if-no-files-found: ignore
           retention-days: 14
-      - name: Link Linux recording
-        if: always() && steps.upload_linux.outputs.artifact-url != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          CLIP_URL: ${{ steps.upload_linux.outputs.artifact-url }}
-        run: echo "[Linux recording]($CLIP_URL)" >> "$GITHUB_STEP_SUMMARY"
       - name: Validate preview packages
         run: bun run distribution preview '${{ matrix.target }}'
       - name: Upload desktop packages
@@ -212,7 +177,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Android instrumentation and R8 connection
-        env: *recording-env
+        env: *recording
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -223,23 +188,6 @@ jobs:
           disable-animations: true
           working-directory: native
           script: adb shell settings put global hide_error_dialogs 1 && adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS && android/gradlew -p android --no-daemon --init-script "$GITHUB_WORKSPACE/native/scripts/android-ci.init.gradle" :app:connectedDebugAndroidTest && bun scripts/android-r8-smoke.ts
-      - *prepare-clips
-      - name: Upload Android recording
-        id: upload_android
-        if: always() && steps.clips.outputs.android != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.android }}
-          archive: false
-          retention-days: 14
-      - name: Link Android recording
-        if: always() && steps.upload_android.outputs.artifact-url != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          CLIP_URL: ${{ steps.upload_android.outputs.artifact-url }}
-        run: echo "[Android recording]($CLIP_URL)" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -255,6 +203,15 @@ jobs:
             native/android/app/build/reports/
             native/android/app/build/outputs/androidTest-results/
           if-no-files-found: ignore
+      - name: Upload Android recording
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/native-clips/native-android-*.mp4
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 14
 
   ios:
     name: iOS unsigned simulator app
@@ -276,42 +233,27 @@ jobs:
       - name: Archive simulator app
         run: bun scripts/archive-ios.js
       - name: Run Swift and launcher tests in isolated simulators
-        env: *recording-env
+        env: *recording
         timeout-minutes: 45
         run: bun run test:ios-launch
-      - *prepare-clips
       - name: Upload iPhone recording
-        id: upload_iphone
-        if: always() && steps.clips.outputs.iphone != ''
+        if: always()
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.iphone }}
+          path: ${{ runner.temp }}/native-clips/native-iphone-*.mp4
           archive: false
+          if-no-files-found: ignore
           retention-days: 14
-      - name: Link iPhone recording
-        if: always() && steps.upload_iphone.outputs.artifact-url != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          CLIP_URL: ${{ steps.upload_iphone.outputs.artifact-url }}
-        run: echo "[iPhone recording]($CLIP_URL)" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad recording
-        id: upload_ipad
-        if: always() && steps.clips.outputs.ipad != ''
+        if: always()
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.ipad }}
+          path: ${{ runner.temp }}/native-clips/native-ipad-*.mp4
           archive: false
+          if-no-files-found: ignore
           retention-days: 14
-      - name: Link iPad recording
-        if: always() && steps.upload_ipad.outputs.artifact-url != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          CLIP_URL: ${{ steps.upload_ipad.outputs.artifact-url }}
-        run: echo "[iPad recording]($CLIP_URL)" >> "$GITHUB_STEP_SUMMARY"
       - name: Validate simulator archive
         run: bun run distribution preview ios-simulator
       - name: Upload simulator app

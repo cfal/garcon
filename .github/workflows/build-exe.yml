@@ -37,12 +37,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        if: github.event_name != 'pull_request'
-        with:
-          bun-version: 1.4.3
       - uses: ./.github/actions/ci-plan
-        if: github.event_name == 'pull_request'
         id: plan
       - name: Validate release versions
         id: version
@@ -225,34 +220,18 @@ jobs:
 
   build-check:
     name: build-exe
-    needs: [version, web, build-exe, darwin]
+    needs: [version, build-exe, darwin]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - env:
           VERSION: ${{ needs.version.result }}
-          WEB: ${{ needs.web.result }}
-          LINUX_SELECTED: ${{ needs.version.outputs.linux_dist }}
-          DARWIN_SELECTED: ${{ needs.version.outputs.darwin_dist }}
-          LINUX: ${{ needs.build-exe.result }}
-          DARWIN: ${{ needs.darwin.result }}
+          LINUX: ${{ needs.version.outputs.linux_dist }}/${{ needs.build-exe.result }}
+          DARWIN: ${{ needs.version.outputs.darwin_dist }}/${{ needs.darwin.result }}
         run: |
-          test "$VERSION" = success
-          check_build() {
-            expected=success
-            if [ "$2" = false ]; then expected=skipped; fi
-            if [ "$3" != "$expected" ]; then
-              echo "::error::$1 finished with $3, expected $expected"
-              exit 1
-            fi
-          }
-          check_build Linux "$LINUX_SELECTED" "$LINUX"
-          check_build Darwin "$DARWIN_SELECTED" "$DARWIN"
-          if [ "$LINUX_SELECTED/$DARWIN_SELECTED" = false/false ]; then
-            check_build Web false "$WEB"
-          else
-            check_build Web true "$WEB"
-          fi
+          [[ "$VERSION" == success ]]
+          [[ "$LINUX" == */success || "$LINUX" == false/skipped ]]
+          [[ "$DARWIN" == */success || "$DARWIN" == false/skipped ]]
 
   rust-dist:
     needs: [version, build-exe]

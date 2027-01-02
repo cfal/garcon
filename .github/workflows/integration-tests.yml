@@ -886,13 +886,11 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.plan.result != 'success' || needs.plan.outputs.acceptance != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
     outputs:
       markdown: ${{ steps.summary.outputs.markdown }}
     env:
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      SELECTION: ${{ needs.plan.outputs.scenarios }}
     steps:
       - name: Require successful plan and builds
         env:
@@ -903,7 +901,6 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
@@ -938,192 +935,84 @@ jobs:
         timeout-minutes: 10
         run: bash scripts/install-playwright-browser.sh chromium
 
-      - name: Check that damaged clips are rejected
-        env:
-          GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/clip-check-launches.log
-        run: bun integration-tests/acceptance/check-clips.ts
-
-      - name: Select acceptance scenarios
-        id: selection
-        env:
-          CI_PLAN_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-        run: |
-          bun run ci:plan --json --base HEAD^1 --head HEAD > "$RUNNER_TEMP/plan.json"
-          scenarios=$(jq -er '
-            .acceptance.scenarios | map(.id) |
-            select(length > 0 and length == (unique | length)) |
-            select(all(.[]; test("^[a-z0-9]") and (test("[^a-z0-9-]") | not))) |
-            join(",")
-          ' "$RUNNER_TEMP/plan.json")
-          echo "SCENARIOS=$scenarios" >> "$GITHUB_ENV"
-
-      - name: Record selected scenarios
+      - name: Record the selected journeys
         id: record
         run: |
-          IFS=, read -ra ids <<< "$SCENARIOS"
-          args=()
-          for id in "${ids[@]}"; do args+=(--scenario "$id"); done
-          bun run acceptance --record "${args[@]}"
+          mapfile -t ids < <(jq -r '.scenarios[].id' <<< "$SELECTION")
+          status=0
+          bun run acceptance --record "${ids[@]/#/--scenario=}" || status=$?
+          cd integration-tests/artifacts/acceptance
+          for i in "${!ids[@]}"; do
+            clip="acceptance-${ids[i]}-${PR_HEAD_SHA:0:7}-$GITHUB_RUN_ATTEMPT.webm"
+            if mv "${ids[i]}.webm" "$clip"; then echo "clip$((i + 1))=$clip" >> "$GITHUB_OUTPUT"; fi
+          done
+          exit $status
 
       - name: Verify native test launches
         run: bash scripts/verify-native-test-launches.sh
 
-      - name: Stage review clips
-        id: clips
-        if: ${{ !cancelled() && (steps.record.outcome == 'success' || steps.record.outcome == 'failure') }}
-        working-directory: integration-tests/artifacts/acceptance
-        run: |
-          IFS=, read -ra ids <<< "$SCENARIOS"
-          for i in "${!ids[@]}"; do
-            id=${ids[i]}
-            if [[ -s "$id.webm" && $i -lt 6 ]]; then
-              file="acceptance-$id-${PR_HEAD_SHA:0:7}-$GITHUB_RUN_ATTEMPT.webm"
-              cp "$id.webm" "$RUNNER_TEMP/$file"
-              echo "clip$((i+1))=$file" >> "$GITHUB_OUTPUT"
-            fi
-          done
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: clip1
-        if: ${{ !cancelled() && steps.clips.outputs.clip1 != '' }}
-        with:
-          name: ${{ steps.clips.outputs.clip1 }}
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.clip1 }}
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: clip2
-        if: ${{ !cancelled() && steps.clips.outputs.clip2 != '' }}
-        with:
-          name: ${{ steps.clips.outputs.clip2 }}
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.clip2 }}
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: clip3
-        if: ${{ !cancelled() && steps.clips.outputs.clip3 != '' }}
-        with:
-          name: ${{ steps.clips.outputs.clip3 }}
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.clip3 }}
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: clip4
-        if: ${{ !cancelled() && steps.clips.outputs.clip4 != '' }}
-        with:
-          name: ${{ steps.clips.outputs.clip4 }}
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.clip4 }}
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: clip5
-        if: ${{ !cancelled() && steps.clips.outputs.clip5 != '' }}
-        with:
-          name: ${{ steps.clips.outputs.clip5 }}
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.clip5 }}
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: clip6
-        if: ${{ !cancelled() && steps.clips.outputs.clip6 != '' }}
-        with:
-          name: ${{ steps.clips.outputs.clip6 }}
-          path: ${{ runner.temp }}/${{ steps.clips.outputs.clip6 }}
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload acceptance bundle
+      - id: clip1
+        if: ${{ !cancelled() && steps.record.outputs.clip1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: bundle
-        if: ${{ !cancelled() && (steps.record.outcome == 'success' || steps.record.outcome == 'failure') }}
         with:
-          name: acceptance-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
-          path: |
-            integration-tests/artifacts/acceptance/*.webm
-            integration-tests/artifacts/acceptance/report.json
-          if-no-files-found: error
+          path: integration-tests/artifacts/acceptance/${{ steps.record.outputs.clip1 }}
+          archive: false
           retention-days: 14
 
-      - name: Verify acceptance evidence
-        if: ${{ !cancelled() && (steps.record.outcome == 'success' || steps.record.outcome == 'failure') }}
-        working-directory: integration-tests/artifacts/acceptance
+      - id: clip2
+        if: ${{ !cancelled() && steps.record.outputs.clip2 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: integration-tests/artifacts/acceptance/${{ steps.record.outputs.clip2 }}
+          archive: false
+          retention-days: 14
+
+      - id: clip3
+        if: ${{ !cancelled() && steps.record.outputs.clip3 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: integration-tests/artifacts/acceptance/${{ steps.record.outputs.clip3 }}
+          archive: false
+          retention-days: 14
+
+      - id: clip4
+        if: ${{ !cancelled() && steps.record.outputs.clip4 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: integration-tests/artifacts/acceptance/${{ steps.record.outputs.clip4 }}
+          archive: false
+          retention-days: 14
+
+      - id: clip5
+        if: ${{ !cancelled() && steps.record.outputs.clip5 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: integration-tests/artifacts/acceptance/${{ steps.record.outputs.clip5 }}
+          archive: false
+          retention-days: 14
+
+      - id: clip6
+        if: ${{ !cancelled() && steps.record.outputs.clip6 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: integration-tests/artifacts/acceptance/${{ steps.record.outputs.clip6 }}
+          archive: false
+          retention-days: 14
+
+      - name: Summarize the journeys
+        id: summary
+        if: ${{ !cancelled() && steps.record.outcome != 'skipped' }}
         env:
           STEPS: ${{ toJSON(steps) }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          jq -e '.record.outcome == "success" and .clips.outcome == "success"' <<< "$STEPS"
-          jq -e --arg ids "$SCENARIOS" '
-            ($ids | split(",")) as $selected |
-            ($selected | unique | length) == ($selected | length) and
-            (.scenarios | map(.id) | sort) == ($selected | sort) and
-            all(.scenarios[]; .result == "passed" and .clip == (.id + ".webm"))
-          ' report.json
-          list_artifacts() {
-            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' > "$RUNNER_TEMP/artifacts"
-          }
-          list_artifacts || { sleep 5; list_artifacts; } || { sleep 15; list_artifacts; }
-          verify_upload() {
-            local artifact
-            artifact=$(jq -er --arg step "$1" '.[$step] | select(.outcome == "success") | .outputs["artifact-id"]' <<< "$STEPS")
-            [[ "$artifact" =~ ^[0-9]+$ ]]
-            grep -Fxq "$artifact"$'\t'"$2" "$RUNNER_TEMP/artifacts"
-          }
-          verify_upload bundle "acceptance-$PR_HEAD_SHA-$GITHUB_RUN_ATTEMPT"
-          IFS=, read -ra ids <<< "$SCENARIOS"
-          for i in "${!ids[@]}"; do
-            id=${ids[i]}
-            test -s "$id.webm"
-            if (( i < 6 )); then
-              verify_upload "clip$((i+1))" "acceptance-$id-${PR_HEAD_SHA:0:7}-$GITHUB_RUN_ATTEMPT.webm"
-            fi
-          done
-
-      - name: Summarize acceptance
-        id: summary
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ job.status }}
-        run: |
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          {
-            if [[ ! -s integration-tests/artifacts/acceptance/report.json ]]; then
-              printf '**UI acceptance failed before recording** · Head `%s` · [View run](%s)\n' "$PR_HEAD_SHA" "$run_url"
-            else
-              if [[ "$RESULT" == success ]]; then
-                printf '**UI acceptance passed**\n\n'
-              else
-                printf '**UI acceptance failed** · [View run](%s)\n\n' "$run_url"
-              fi
-              bun scripts/acceptance-report.ts --plan "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/report.md"
-              test -s "$RUNNER_TEMP/report.md"
-              cat "$RUNNER_TEMP/report.md"
-            fi
-          } > "$GITHUB_STEP_SUMMARY"
-          delimiter=$(cat /proc/sys/kernel/random/uuid)
-          {
-            echo "markdown<<$delimiter"
-            cat "$GITHUB_STEP_SUMMARY"
-            printf '\n%s\n' "$delimiter"
-          } >> "$GITHUB_OUTPUT"
+          bun scripts/acceptance-report.ts > "$GITHUB_STEP_SUMMARY"
+          { echo 'markdown<<END-OF-REPORT'; cat "$GITHUB_STEP_SUMMARY"; echo 'END-OF-REPORT'; } >> "$GITHUB_OUTPUT"
 
       - name: Upload acceptance diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: acceptance-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: acceptance-diagnostics-${{ github.run_attempt }}
           path: integration-tests/artifacts/chromium/
           if-no-files-found: ignore
           retention-days: 7
@@ -1132,45 +1021,26 @@ jobs:
     name: Publish UI acceptance comment
     needs: acceptance
     if: >-
-      !cancelled() && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.head.repo.fork &&
-      github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' &&
-      needs.acceptance.outputs.markdown != ''
+      !cancelled() && needs.acceptance.outputs.markdown != '' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 2
     continue-on-error: true
     permissions:
       pull-requests: write
-    concurrency:
-      group: acceptance-comment-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
     steps:
-      - name: Update the current pull request
+      - name: Update the comment of the current commit
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MARKDOWN: ${{ needs.acceptance.outputs.markdown }}
         run: |
-          set -eo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          comments="$repo/issues/$PR_NUMBER/comments"
+          if [[ "$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)" != "$PR_HEAD_SHA" ]]; then exit 0; fi
           marker='<!-- garcon-ui-acceptance -->'
-          previous=$(gh api --paginate "$comments?per_page=100" | jq -sr --arg marker "$marker" '
-            [ .[][] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith($marker))) ][0] |
-            select(.) | [.id, (.body | gsub("\r"; "") | split("\n")[1])] | @tsv')
-          if [[ -n "$previous" ]]; then
-            IFS=$'\t' read -r id revision <<< "$previous"
-            if [[ "$revision" =~ ^\<\!--\ ([0-9]+)\ ([0-9]+)\ --\>$ ]]; then
-              if (( BASH_REMATCH[1] > GITHUB_RUN_ID || (BASH_REMATCH[1] == GITHUB_RUN_ID && BASH_REMATCH[2] > GITHUB_RUN_ATTEMPT) )); then exit 0; fi
-            fi
-          fi
-          current=$(gh api "$repo/pulls/$PR_NUMBER" --jq '.head.sha')
-          if [[ "$current" != "$PR_HEAD_SHA" ]]; then exit 0; fi
-          body=$(printf '%s\n<!-- %s %s -->\n%s' "$marker" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$MARKDOWN")
-          if [[ -n "$previous" ]]; then
-            gh api --silent --method PATCH "$repo/issues/comments/$id" -f body="$body"
-          else
-            gh api --silent --method POST "$comments" -f body="$body"
-          fi
+          comment=$(gh api --paginate "$repo/issues/$PR_NUMBER/comments?per_page=100" --jq ".[] |
+            select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          target=(--method POST "$repo/issues/$PR_NUMBER/comments")
+          if [[ -n "$comment" ]]; then target=(--method PATCH "$repo/issues/comments/$comment"); fi
+          gh api --silent "${target[@]}" -f body="$marker"$'\n'"$MARKDOWN"

@@ -1,5 +1,6 @@
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { createSearchNavigationTarget } from '../../support/search-navigation-fixture.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 
@@ -9,10 +10,8 @@ journey('search', async (fixture, show) => {
   await openChat(fixture, target.chatId);
   await expect(fixture.page.getByText('Synthetic later row 109.', { exact: true })).toBeInViewport();
   await expect(row).not.toBeInViewport();
-  const { page, integration: { client } } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-  await client.waitForTurnTerminal(chatId, turnId);
-  await openChat(fixture, chatId);
+  const { page } = fixture;
+  await openChat(fixture, await seed(fixture, 'Review the project notes.'));
   await show(async () => {
     await page.getByRole('button', { name: 'Search chats...', exact: true }).describe('Search chats').click();
     await page.getByPlaceholder('Search chats...', { exact: true }).describe('Search').fill(marker);

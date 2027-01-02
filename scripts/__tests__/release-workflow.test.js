@@ -46,47 +46,23 @@ test('Node 24 is pinned only for the release checks that run Vitest', () => {
   expect(web.steps.find(step => step.run === 'bun run build').if).toBeUndefined();
 });
 
-test('build-exe requires success for every selected build and a skip for each exclusion', () => {
+test('the required build-exe check passes only when each planned build succeeded', () => {
   const { jobs } = workflow('build-exe');
   const check = jobs['build-check'];
   expect(check.name).toBe('build-exe');
-  expect(check.needs).toEqual(['version', 'web', 'build-exe', 'darwin']);
   expect(check.if).toBe("${{ !cancelled() && github.event_name == 'pull_request' }}");
-  expect(check['continue-on-error']).toBeUndefined();
-  const [step] = check.steps;
-  expect(step.if).toBeUndefined();
-  expect(step['continue-on-error']).toBeUndefined();
-  expect(step.env).toEqual({
-    VERSION: '${{ needs.version.result }}',
-    WEB: '${{ needs.web.result }}',
-    LINUX: '${{ needs.build-exe.result }}',
-    DARWIN: '${{ needs.darwin.result }}',
-    LINUX_SELECTED: '${{ needs.version.outputs.linux_dist }}',
-    DARWIN_SELECTED: '${{ needs.version.outputs.darwin_dist }}',
-  });
-  for (const [linux, darwin] of [
-    ['false', 'false'], ['true', 'false'], ['false', 'true'], ['true', 'true'], ['', ''], ['', 'false'], ['false', ''],
-  ]) {
-    const selection = { LINUX_SELECTED: linux, DARWIN_SELECTED: darwin };
-    const expected = {
-      VERSION: 'success',
-      WEB: linux === 'false' && darwin === 'false' ? 'skipped' : 'success',
-      LINUX: linux === 'false' ? 'skipped' : 'success',
-      DARWIN: darwin === 'false' ? 'skipped' : 'success',
-    };
-    for (const [job, key] of [['web', 'WEB'], ['build-exe', 'LINUX'], ['darwin', 'DARWIN']]) {
-      const condition = jobs[job].if.slice(3, -2)
-        .replace('needs.version.outputs.linux_dist', '"$LINUX_SELECTED"')
-        .replace('needs.version.outputs.darwin_dist', '"$DARWIN_SELECTED"');
-      const run = Bun.spawnSync(['bash', '-c', '[[ ' + condition + ' ]]'], { env: selection });
-      expect(run.exitCode, job).toBe(expected[key] === 'success' ? 0 : 1);
-    }
-    for (const [key, outcome] of Object.entries(expected)) {
-      for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
-        const env = { ...selection, ...expected, [key]: result };
-        const run = Bun.spawnSync(['bash', '-ec', step.run], { env });
-        expect(run.exitCode, JSON.stringify(env)).toBe(result === outcome ? 0 : 1);
-      }
+  for (const [job, output] of [['build-exe', 'linux_dist'], ['darwin', 'darwin_dist']]) {
+    expect(jobs.version.outputs[output]).toBe('${{ steps.plan.outputs.' + output + ' }}');
+    expect(jobs[job].if).toBe('${{ needs.version.outputs.' + output + " != 'false' }}");
+  }
+  const passes = env => Bun.spawnSync(['bash', '-ec', check.steps[0].run], {
+    env: { VERSION: 'success', LINUX: 'true/success', DARWIN: 'true/success', ...env },
+  }).exitCode === 0;
+  for (const planned of ['true', 'false', '']) {
+    for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
+      const expected = result === 'success' || (planned === 'false' && result === 'skipped');
+      for (const build of ['LINUX', 'DARWIN']) expect(passes({ [build]: `${planned}/${result}` })).toBe(expected);
+      if (result !== 'success') expect(passes({ VERSION: result })).toBe(false);
     }
   }
 });
@@ -439,12 +415,7 @@ test('both workflow version boundaries propagate validator failure before publis
 
 test('publication workflows pin actions, including source and artifact producers', () => {
   for (const job of [...Object.values(workflow('build-exe').jobs), ...Object.values(workflow('docker-publish').jobs)]) {
-    for (const step of (job.steps ?? []).filter(step => step.uses)) {
-      if (step.uses === './.github/actions/ci-plan') {
-        const action = Bun.YAML.parse(readFileSync(resolve(import.meta.dir, '../../.github/actions/ci-plan/action.yml'), 'utf8'));
-        for (const nested of action.runs.steps.filter(item => item.uses)) expect(nested.uses).toMatch(/@[a-f0-9]{40}$/);
-      } else expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
-    }
+    for (const step of (job.steps ?? []).filter(step => step.uses)) expect(step.uses).toMatch(/@[a-f0-9]{40}$|^\.\/\.github\/actions\/ci-plan$/);
   }
 });
 

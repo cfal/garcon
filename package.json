@@ -28,7 +28,7 @@
   "scripts": {
     "ci:plan": "bun scripts/ci-plan.ts",
     "ci:fast": "bun scripts/ci-plan.ts --fast",
-    "ci:affected": "bun scripts/ci-plan.ts --affected",
+    "ci:report": "bun scripts/ci-report.ts",
     "setup": "bun scripts/setup.js",
     "setup:integration": "bun install --cwd integration-tests --frozen-lockfile",
     "setup:tunnel": "bun scripts/setup-tunnel.js",
@@ -65,8 +65,7 @@
     "lint": "bun run --cwd web lint",
     "check": "bun run lint && bun run typecheck",
     "typecheck:server": "bun run --cwd parity typecheck && tsc -p scripts/tsconfig.json",
-    "typecheck": "bun run typecheck:server && bun run --cwd web check && bun run --cwd integration-tests typecheck",
-    "ci:report": "bun scripts/ci-report.ts"
+    "typecheck": "bun run typecheck:server && bun run --cwd web check && bun run --cwd integration-tests typecheck"
   },
   "keywords": [
     "claude code",

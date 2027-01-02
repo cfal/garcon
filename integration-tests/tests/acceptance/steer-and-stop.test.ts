@@ -1,7 +1,9 @@
 import { expect } from 'playwright/test';
 import type { QueuedSteerCommandResponse, SteerCommandResponse } from '../../../contract/chat-command-contracts.js';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { openChat, transcript } from '../../acceptance/chat.js';
+import { runScriptedProvider } from '../../acceptance/provider.js';
 import { codexAssistantMessage, type HeldCodexTurn } from '../../support/fake-codex-model.js';
 import { waitForInterruptedTurn } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
@@ -42,20 +44,8 @@ journey('steer-and-stop', async (fixture, show) => {
     await expect(stop).toBeHidden();
     await transcript(fixture, chatId, [command, guidance], []);
   });
-}, async start => {
+}, async run => {
   const environment = await startScriptedCodexTestEnvironment();
   held = environment.model.scriptHeldTurn([codexAssistantMessage('Review complete.')]);
-  let failed = false;
-  try {
-    await start({ serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });
-  } catch (error) {
-    failed = true;
-    throw error;
-  } finally {
-    held.release();
-    await environment.dispose().catch(error => {
-      if (!failed) throw error;
-      console.error(error);
-    });
-  }
+  await runScriptedProvider(environment, options => run(options).finally(() => held.release()));
 });

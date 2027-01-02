@@ -7,7 +7,7 @@ export interface PanelSnapshot {
 }
 
 const chatAMarkers = ['bombadilalpha', 'bombadilclick', 'bombadilenter', 'bombadilheld',
-  'bombadilqueued', 'bombadiledited', 'bombadilafterstop', 'activeheld', 'activequeue', 'activeedited'];
+  'bombadilqueued', 'bombadiledited', 'bombadilafterstop'];
 
 export function validPanels(panels: PanelSnapshot[], chatA: string, chatB: string): boolean {
   return panels.every(panel => new Set(panel.rows).size === panel.rows.length
@@ -18,12 +18,6 @@ export function validPanels(panels: PanelSnapshot[], chatA: string, chatB: strin
 
 export function uniqueQueueEntries(queues: string[][]): boolean {
   return queues.every(entries => new Set(entries).size === entries.length);
-}
-
-export function draftsMatch(actual: Record<string, string> | undefined, expected: Record<string, string>): boolean {
-  if (!actual || typeof actual !== 'object') return false;
-  const expectedKeys = Object.keys(expected);
-  return Object.keys(actual).length === expectedKeys.length && expectedKeys.every(key => actual[key] === expected[key]);
 }
 
 export function completedWorkflow(observation: BrowserObservation | undefined, ready: boolean): boolean {

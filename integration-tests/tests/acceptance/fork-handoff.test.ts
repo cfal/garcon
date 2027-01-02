@@ -1,6 +1,7 @@
 import { expect } from 'playwright/test';
 import type { ForkChatResponse } from '../../../contract/chat-command-contracts.js';
-import { journey, reviewChapter } from '../../acceptance/journey.js';
+import { reviewChapter } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { transcript } from '../../acceptance/chat.js';
 import { answer, nativeHistory, openNativeChat, prompt } from '../../acceptance/native-chat.js';
 

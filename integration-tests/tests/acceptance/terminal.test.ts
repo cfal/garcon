@@ -1,13 +1,13 @@
 import { parseTerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { expect } from 'playwright/test';
-import { journey, reviewPause } from '../../acceptance/journey.js';
+import { reviewPause } from '../../acceptance/clip.js';
+import { journey } from '../../acceptance/journey.js';
 import { openChat, seed } from '../../acceptance/chat.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 
 journey('terminal', async (fixture, show) => {
-  const { page, integration: { client } } = fixture;
-  const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-  await client.waitForTurnTerminal(chatId, turnId);
+  const { page } = fixture;
+  const chatId = await seed(fixture, 'Review the project notes.');
   let attached = false;
   page.on('websocket', socket => socket.on('framereceived', frame => {
     if (parseTerminalStreamServerMessage(JSON.parse(String(frame.payload)))?.type === 'terminal-attached') attached = true;

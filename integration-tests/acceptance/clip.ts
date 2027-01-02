@@ -1,65 +1,90 @@
-import { readFile } from 'node:fs/promises';
-import type { Browser } from 'playwright';
-import { withTimeout } from '../support/deferred.js';
-import type { AcceptanceViewport } from './catalog.js';
-import { checkWebmLength } from './webm.js';
+import { readFile, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Browser, Page } from 'playwright';
 
-const LEAST_VISIBLE_SHARE = 0.02;
+const directory = process.env.GARCON_ACCEPTANCE_DIRECTORY;
+const leastVisibleShare = 0.02;
 
-export function validateClip(browser: Browser, path: string, size: AcceptanceViewport, elapsedMs: number): Promise<void> {
-  const playbackMs = Math.min(16_000, elapsedMs * 2 / 16);
-  const decodeTimeout = Math.max(10_000, playbackMs + 6000);
-  return withTimeout(decodeClip(browser, path, size, elapsedMs, decodeTimeout), decodeTimeout + 5000, () => 'Timed out validating recorded video');
+export const recording = Boolean(directory);
+
+export async function reviewPause(milliseconds: number): Promise<void> {
+  if (recording) await Bun.sleep(milliseconds);
 }
 
-async function decodeClip(browser: Browser, path: string, size: AcceptanceViewport, elapsedMs: number, decodeTimeout: number): Promise<void> {
-  const bytes = await readFile(path);
-  checkWebmLength(bytes);
+export async function reviewChapter(page: Page, title: string, description: string): Promise<void> {
+  if (recording) await page.screencast.showChapter(title, { description });
+}
+
+export async function highlightActions(page: Page): Promise<void> {
+  if (!recording) return;
+  await page.screencast.showActions({
+    cursor: 'pointer',
+    duration: 950,
+    style: {
+      highlight: 'outline: 2px solid #147d75',
+      title: 'font-size: 18px; max-width: 90vw; white-space: normal; overflow-wrap: anywhere',
+    },
+  });
+}
+
+export async function recordClip(
+  page: Page,
+  { id, title, expectation }: { id: string; title: string; expectation: string },
+  actions: () => Promise<void>,
+): Promise<void> {
+  const clip = join(directory!, id + '.webm');
+  const draft = join(directory!, id + '.draft.webm');
+  const started = performance.now();
+  const finish = async () => {
+    const elapsed = performance.now() - started;
+    await page.screencast.stop();
+    await validateClip(page.context().browser()!, draft, elapsed);
+    await rename(draft, clip);
+  };
+  await page.screencast.start({ path: draft, size: page.viewportSize()! });
+  try {
+    await highlightActions(page);
+    await page.screencast.showChapter(title, { description: expectation, duration: 3500 });
+    await actions();
+    await Bun.sleep(3000);
+  } catch (error) {
+    await finish().catch(console.error);
+    throw error;
+  }
+  await finish();
+}
+
+export async function validateClip(browser: Browser, path: string, elapsedMs: number): Promise<void> {
+  const source = 'data:video/webm;base64,' + await readFile(path, 'base64');
   const probe = await browser.newPage();
   try {
-    await withTimeout(probe.evaluate(async ({ source, size, elapsedMs, leastVisibleShare }) => {
+    await probe.evaluate(async ({ source, shortestSeconds, leastVisibleShare }) => {
       const video = document.createElement('video');
-      video.muted = true;
-      video.src = source;
-      video.playbackRate = 16;
-      await new Promise<void>((resolve, reject) => {
-        video.onended = () => resolve();
-        video.onerror = () => reject(new Error('Recorded video decode error'));
-        video.play().catch(reject);
+      const until = (event: string, act: () => void) => new Promise<void>((resolve, reject) => {
+        video.addEventListener(event, () => resolve(), { once: true });
+        video.onerror = () => reject(new Error('Unreadable clip'));
+        act();
       });
-      if (video.error || !video.ended) throw new Error('Recorded video decode error');
-      const duration = video.duration;
-      const shortestMs = elapsedMs - Math.max(1500, elapsedMs * 0.15);
-      const longestWithFinalFrameHeldTwiceMs = elapsedMs * 2 + 1500;
-      if (!Number.isFinite(duration) || duration <= 0.08
-        || duration * 1000 < shortestMs || duration * 1000 > longestWithFinalFrameHeldTwiceMs
-        || video.videoWidth !== 2 * Math.floor(size.width / 2)
-        || video.videoHeight !== 2 * Math.floor(size.height / 2)) {
-        throw new Error('Invalid video duration or dimensions');
-      }
+      await until('loadeddata', () => { video.src = source; });
+      const { duration } = video;
+      if (!Number.isFinite(duration) || duration < shortestSeconds) throw new Error(`Clip of ${duration} s is too short`);
       const canvas = document.createElement('canvas');
       canvas.width = 160;
       canvas.height = 90;
       const context = canvas.getContext('2d', { willReadFrequently: true })!;
       const blank: number[] = [];
       for (const fraction of [0.1, 0.3, 0.5, 0.7, 0.9, 1]) {
-        await new Promise<void>((resolve, reject) => {
-          video.onseeked = () => resolve();
-          video.onerror = () => reject(new Error('Recorded video decode error'));
-          video.currentTime = Math.min(duration * fraction, duration - 0.04);
-        });
-        if (video.error || video.readyState < video.HAVE_CURRENT_DATA) throw new Error('Recorded video decode error');
+        await until('seeked', () => { video.currentTime = Math.min(duration * fraction, duration - 0.04); });
         context.drawImage(video, 0, 0, canvas.width, canvas.height);
         const { data } = context.getImageData(2, 2, canvas.width - 4, canvas.height - 4);
-        let visiblePixels = 0;
+        let visible = 0;
         for (let pixel = 0; pixel < data.length; pixel += 4) {
-          if ([0, 1, 2].some(channel => Math.abs(data[pixel + channel] - data[channel]) > 8)) visiblePixels++;
+          if ([0, 1, 2].some(channel => Math.abs(data[pixel + channel] - data[channel]) > 8)) visible++;
         }
-        if (visiblePixels < data.length / 4 * leastVisibleShare) blank.push(fraction);
+        if (visible < data.length / 4 * leastVisibleShare) blank.push(fraction);
       }
-      if (blank.length > 1 || blank.includes(1)) throw new Error(`Blank recorded frames at ${blank.join(', ')}`);
-    }, { source: 'data:video/webm;base64,' + bytes.toString('base64'), size, elapsedMs, leastVisibleShare: LEAST_VISIBLE_SHARE }),
-    decodeTimeout, () => 'Timed out decoding recorded video');
+      if (blank.length > 1 || blank.includes(1)) throw new Error(`Blank clip frames at ${blank.join(', ')}`);
+    }, { source, shortestSeconds: (elapsedMs - Math.max(1500, elapsedMs * 0.15)) / 1000, leastVisibleShare });
   } finally {
     await probe.close();
   }

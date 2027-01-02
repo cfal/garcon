@@ -9,8 +9,9 @@ async function runSmoke(mode, { startupMs = 10_000 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'smoke-x11-'));
   const trace = join(root, 'trace');
   try {
-    await copyFile(new URL('../scripts/smoke-x11.js', import.meta.url), join(root, 'smoke-x11.js'));
-    await copyFile(new URL('../scripts/smoke-recording.js', import.meta.url), join(root, 'smoke-recording.js'));
+    for (const script of ['smoke-x11.js', 'smoke-recording.js']) {
+      await copyFile(new URL(`../scripts/${script}`, import.meta.url), join(root, script));
+    }
     await writeFile(trace, '');
     await writeFile(join(root, 'smoke.js'), 'console.log("smoke ran");');
     const xdotool = `#!/bin/sh

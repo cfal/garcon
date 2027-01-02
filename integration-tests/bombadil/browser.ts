@@ -24,7 +24,6 @@ export interface BrowserObservation {
   randomActions: number;
   scrollChanges: number;
   acceptedTurns: AcceptedTurn[];
-  drafts?: Record<string, string>;
 }
 
 export type AcceptedTurn = {
@@ -117,18 +116,8 @@ export function commandPanel(document: Document): HTMLElement | null {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-conversation-panel-command-owner="true"]')).find(visible) ?? null;
 }
 
-export const controlNames = ['chatA', 'chatB', 'composer', 'send', 'queue', 'stop', 'edit', 'editor', 'save', 'menu', 'remove', 'drawer', 'resumeQueue'] as const;
+export const controlNames = ['chatA', 'chatB', 'composer', 'send', 'queue', 'stop', 'edit', 'editor', 'save', 'menu', 'remove', 'drawer', 'resume'] as const;
 export type Control = typeof controlNames[number];
-
-export function readDraftMap(storage?: Pick<Storage, 'length' | 'key' | 'getItem'>): Record<string, string> {
-  const store = storage ?? localStorage;
-  const result: Record<string, string> = {};
-  for (let i = 0; i < store.length && Object.keys(result).length < 16; i++) {
-    const key = store.key(i);
-    if (key && key.startsWith('chat_draft_')) result[key.slice('chat_draft_'.length)] = store.getItem(key) ?? '';
-  }
-  return result;
-}
 
 export function findControl(document: Document, config: BrowserConfig, control: Control): HTMLElement | null {
   const panel = commandPanel(document);
@@ -143,9 +132,8 @@ export function findControl(document: Document, config: BrowserConfig, control: 
     case 'drawer':
       return Array.from(document.querySelectorAll<HTMLElement>('nav[aria-label="Workspace navigation"] button'))
         .find(button => button.textContent?.trim() === 'Menu') ?? null;
-    case 'resumeQueue':
-      return panel?.querySelector<HTMLElement>('button[aria-label="Resume queue"]')
-        ?? document.querySelector<HTMLElement>('button[aria-label="Resume queue"]');
+    case 'resume':
+      return document.querySelector<HTMLElement>('button[aria-label="Resume queue"]');
     case 'save':
       return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button'))
         .find(button => button.textContent?.trim() === 'Save edit') ?? null;

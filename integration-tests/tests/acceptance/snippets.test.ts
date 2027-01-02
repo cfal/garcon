@@ -29,8 +29,7 @@ journey('snippets', async (fixture, show) => {
     const library = await client.get<PreamblesSnapshot>('/api/v1/preambles');
     const guide = library.preambles.find(entry => entry.title === workflow && entry.builtIn);
     expect(guide?.enabled).toBe(true);
-    const { chatId, turnId } = await seed(fixture, 'Review the project notes.');
-    await client.waitForTurnTerminal(chatId, turnId);
+    const chatId = await seed(fixture, 'Review the project notes.');
     const selection = await client.get<ChatPreambleSelectionTargetResponse>('/api/v1/chats/preambles?chatId=' + chatId);
     expect(selection.selection.orderedPreambleIds).toContain(guide!.id);
     const first = fixture.integration.fakeProviders.openAi.requests().find(request =>
