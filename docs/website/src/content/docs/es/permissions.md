@@ -37,7 +37,7 @@ La automatización mediante CLI debería obtener el estado actual y usar `permis
 
 Cada ejecutor posee las reglas de Script para los asistentes que se ejecutan en él. Las reglas cubren los bloques de [Garcon Script](/es/garcon-script/) y los comandos de agente heredados, y una sola decisión cubre ambos. Abre **Configuración > Servidor > Ejecutores** y elige **Permisos** junto a un ejecutor. Los equipos desconectados siguen siendo editables.
 
-Elige un **Preajuste** para rellenar todas las reglas. Editar una regla cambia a **Personalizado**. Las reglas que faltan en Personalizado significan Denegar. Incluso una selección Personalizado vacía te permite leer el ID del chat actual, usar el almacenamiento privado, añadir una fila a este chat, listar los chats hijos, observar o leer los turnos hijos, listar agentes y modelos, y leer las programaciones y los flujos de trabajo guardados. La regla `workflows` controla crear, cambiar y eliminar flujos de trabajo guardados en todo el espacio de trabajo. Iniciar una ejecución requiere `run_child_chats`. Desactivado desactiva Script.
+Elige un **Preajuste** para rellenar todas las reglas. Editar una regla cambia a **Personalizado**. Las reglas que faltan en Personalizado significan Denegar. Incluso una selección Personalizado vacía te permite leer el ID del chat actual, usar el almacenamiento privado, añadir una fila a este chat, listar los chats hijos, listar agentes y modelos, y leer las programaciones y los flujos de trabajo guardados. La regla `workflows` controla crear, cambiar y eliminar flujos de trabajo guardados en todo el espacio de trabajo. Iniciar una ejecución requiere `run_child_chats`. Desactivado desactiva Script.
 
 | Preajuste | Comportamiento de Script dentro del ámbito seleccionado |
 | --- | --- |
@@ -50,7 +50,7 @@ Cada regla es **Permitir**, **Preguntar** o **Denegar**. **Permitir** normalment
 
 La regla `snippets` controla si un agente puede leer y guardar fragmentos. Solo lectura impide ambas acciones. Estándar permite leer y pide permiso antes de cada guardado. Privilegiado guarda de inmediato. Antes de aprobar, revisa qué chats y programaciones usan el fragmento. Garcon no conserva la versión anterior.
 
-`run_chats` controla iniciar, reanudar y detener cualquier chat dentro del ámbito. Solo lectura lo deniega, Estándar pide permiso y Privilegiado lo permite. Las llamadas sobre chats hijos comprueban `run_child_chats` por separado. Observar o leer un turno con `watch_turns` o `get_turn` requiere `read_chats` incluso para un hijo directo.
+`run_chats` controla iniciar, reanudar y detener cualquier chat dentro del ámbito. Solo lectura lo deniega, Estándar pide permiso y Privilegiado lo permite. Las llamadas sobre chats hijos comprueban `run_child_chats` por separado. Leer un chat con `read_chat` requiere `read_chats` incluso para un hijo directo.
 
 **¿Dónde puede trabajar Script?** limita a qué equipos llegan las reglas.
 

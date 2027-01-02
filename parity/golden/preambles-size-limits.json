@@ -32,8 +32,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 129710,
-          "sha256": "6e6f9a1ad2d78d20739e1194ba6496ba3a6be1d55986a1241ab70eac83231d8a"
+          "length": 129324,
+          "sha256": "3ab359607f46b4e7bedb5559fdbdc0645bd10f64fb2ea5673c57c6a4088dbd90"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -184,8 +184,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 131829,
-          "sha256": "9b10f90f01783d07228fe329b245c1d55a54d618b1aad1383fd3ad8ff337cd84"
+          "length": 131443,
+          "sha256": "9b65b6d1a2fdc40f7b562b7c6776e53a2542cb67d94ff8d8b15236c04fc3a115"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -206,8 +206,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 132386,
-          "sha256": "aa89e3332675daa782469cb59750a0c2ba8ee3d470e5bb4b71005cbb2ef02f16"
+          "length": 132000,
+          "sha256": "ab42efebad0d6e02cd2a19edd063b7be7dda0e1c37cf1aad3baac297ebb1d1ef"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -228,8 +228,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 132779,
-          "sha256": "a29a6dae40778f74b296432efbcf3770541d3ad5f61ce9b84b784c001f83215d"
+          "length": 132393,
+          "sha256": "8156f2a90428adc8d6e088f328951a9356a5705d9602ec54d24b48e98fc0ee68"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -250,8 +250,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 133055,
-          "sha256": "f35a7c19654271deca1557e335954f8a7b9c095920575057bdd452a05b4358a3"
+          "length": 132669,
+          "sha256": "8185af1ebc317bddca31c14e4cb4f3cd320df9589e8a615ec89f26027d0eede2"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -272,8 +272,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 116440,
-          "sha256": "4d3b554df2d1dd34c0f273c604cb4a1db6f153d14497da6e11dd4a04b9fc2287"
+          "length": 116386,
+          "sha256": "6c0e7e92ff9fdf5f5a192310f9bc6fc293c6cc2eb1618c05a6d3474c0c33ff61"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -320,8 +320,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 116657,
-          "sha256": "20b00c062054022b102104871fd6021ffa9a4b28c48e025ec2263c1a0f2e391f"
+          "length": 116603,
+          "sha256": "cf7a94b1ef73f81795f458186d155c009910f084dca0ef1941350b9b402e0374"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -368,8 +368,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 116658,
-          "sha256": "3c7a084f49a21e77e7da471aa1e242107450ab65e379c91e7acaee92e8b5580e"
+          "length": 116604,
+          "sha256": "9f3f0a2c728d8febc2ba2348bd63df02da39d116c39a37e45d0cc14e4d3e1d66"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -390,8 +390,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 148863,
-          "sha256": "3077664bdc70012167af1b241a96f312238b392d94737ccd123ea10fd4b5bb3e"
+          "length": 148809,
+          "sha256": "62d234fa0a843e8b18968e0cd1b2020f1d66048f5b3d6040ff5c7c8d7404a33c"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -464,8 +464,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 176201,
-          "sha256": "b772c5d5ee68724576acabdcbef4982757ffe902cb5b5ab614ca261356804430"
+          "length": 175929,
+          "sha256": "0a8dd2838cad05681011d4234612418dba0574842c6db6c3c7f459ecbde07301"
         },
         "headers": {
           "content-encoding": "gzip",

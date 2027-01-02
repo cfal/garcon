@@ -106,8 +106,6 @@ mod tests {
             "return stop_child_chat",
             "return archive_child_chat",
             "return delete_child_chat",
-            "return watch_child_turns",
-            "return get_child_turn",
             "return add_chat_row",
             "copy_history=True",
             "return tickets.edit_comment(",

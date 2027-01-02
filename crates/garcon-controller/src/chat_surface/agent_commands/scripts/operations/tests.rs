@@ -627,14 +627,8 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
     let first = id("1796000000000001");
     let target = id("1796000000000002");
     let calls = [
-        json!({"kind":"get_turn","chat_id":target,"turn_id":"synthetic"}),
         json!({"kind":"resume_chat","chat_id":target,"prompt":"Synthetic"}),
         json!({"kind":"stop_chat","chat_id":target}),
-        json!({"kind":"watch_turns","turns":[
-            {"chat_id":first,"turn_id":"first"},
-            {"chat_id":target,"turn_id":"second"}
-        ]}),
-        json!({"kind":"get_child_turn","chat_id":target,"turn_id":"synthetic"}),
         json!({"kind":"archive_child_chat","chat_id":target}),
         json!({"kind":"resume_child_chat","chat_id":target,"prompt":"Synthetic"}),
         json!({"kind":"stop_child_chat","chat_id":target}),
@@ -652,15 +646,7 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
         json!({"kind":"export_chat","chat_id":target}),
         json!({"kind":"export_handoff","chat_id":target}),
         json!({"kind":"send_message","recipients":[first,target],"body":"Synthetic","hide_sender":false}),
-        json!({"kind":"watch_child_turns","turns":[
-            {"chat_id":first,"turn_id":"first"},
-            {"chat_id":target,"turn_id":"second"}
-        ]}),
         json!({"kind":"send_message","recipients":[target,first],"body":"Synthetic","hide_sender":false}),
-        json!({"kind":"watch_child_turns","turns":[
-            {"chat_id":target,"turn_id":"second"},
-            {"chat_id":first,"turn_id":"first"}
-        ]}),
         json!({"kind":"reply_parent","body":"Synthetic"}),
     ];
     for input in calls {

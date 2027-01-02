@@ -117,6 +117,7 @@ impl Operations {
             ScriptEffectStatus::Accepted => {
                 Ok(ScriptCallResult::ArchiveChildChat(ScriptChatReceipt {
                     chat_id: chat.clone(),
+                    delivery: None,
                 }))
             }
             ScriptEffectStatus::Unknown => Err(error(

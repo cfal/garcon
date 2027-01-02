@@ -211,8 +211,7 @@ impl ScriptEffect {
                             | Function::AddRow
                             | Function::AddChatRow
                             | Function::ArchiveChildChat
-                            | Function::WatchTurns
-                            | Function::WatchChildTurns
+                            | Function::StoredWatch
                             | Function::ReplyParent
                             | Function::RenameChat
                             | Function::ArchiveChat

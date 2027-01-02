@@ -70,6 +70,15 @@ export function resultFromModelInput(input: string): Record<string, unknown> {
   return JSON.parse(result[1]);
 }
 
+export function acceptedEffectTurnId(result: Record<string, unknown>): string {
+  if (!Array.isArray(result.effects)) throw new Error('Missing accepted script effect');
+  const effect = result.effects.find(item => isRecord(item) && item.status === 'accepted');
+  if (!isRecord(effect) || typeof effect.turnId !== 'string' || !effect.turnId) {
+    throw new Error('Missing turn ID in accepted script effect');
+  }
+  return effect.turnId;
+}
+
 export async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>, timeoutMs = 10_000) {
   const end = Date.now() + timeoutMs;
   do {

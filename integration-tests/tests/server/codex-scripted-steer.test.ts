@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatActivityUpdatedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { codexLedgerPath, codexRowValue, readCodexLedger } from '../../support/codex-ledger-probe.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -10,6 +11,7 @@ import {
   codexExecCommandCall,
 } from '../../support/fake-codex-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { directScriptRunner, prepareScriptWorkspace, waitForApproval } from '../../support/garcon-script.js';
 import {
   expectFinished,
   LIVE_TURN_TIMEOUT_MS,
@@ -397,6 +399,45 @@ describe('scripted Codex strict steering', () => {
       testEnvironment.model.reset();
     });
   }, 120_000);
+  test('resume_chat steers an unrelated running turn and preserves its bypass setting', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    const initial = testEnvironment.model.scriptHeldStreamTurn([codexAssistantMessage('Initial reply')]);
+    const steered = testEnvironment.model.scriptHeldTurn([codexAssistantMessage('Steered reply')]);
+    try {
+      await withIntegrationFixture('script-independent-steering', async fixture => {
+        const caller = fixture.newChatId();
+        const run = directScriptRunner(fixture, caller, 'steer an independent chat');
+        const chatId = fixture.newChatId();
+        const turn = await fixture.client.startChat(liveCodexStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: 'Independent task', permissionMode: 'bypassPermissions',
+        }));
+        await withTimeout(initial.requested, 15_000, () => 'Missing initial request');
+        const receipt = await run(`return resume_chat("${chatId}", "New direction", allow_steer=True)`, async () => {
+          const route = '/api/v1/chats/script-permissions';
+          const approval = await waitForApproval(() => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
+          expect(approval.operation.details).toContain(`<garcon-message from="${caller}">\nNew direction\n</garcon-message>`);
+          expect(approval.operation.details.join(' ')).toContain('codex (counts as bypassPermissions)');
+          await fixture.client.post(`${route}/decision`, { chatId: caller, approvalId: approval.approvalId, decision: 'allow-once' });
+        });
+        expect(receipt).toMatchObject({ status: 'ok', value: { chat_id: chatId, delivery: 'steered' } });
+        expect(receipt.value).not.toHaveProperty('turn_id');
+        const request = await withTimeout(steered.requested, 15_000, () => 'Missing steered request');
+        expect(request.lastUserText).toContain(`<garcon-message from="${caller}">\nNew direction\n</garcon-message>`);
+        steered.release();
+        await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
+        expect((await fixture.client.getChatSnapshot(chatId)).chat.permissionMode).toBe('bypassPermissions');
+      }, {
+        serverEnvironment: testEnvironment.serverEnvironment,
+        prepareWorkspace: testEnvironment.prepareWorkspace,
+        prepareControllerWorkspace: prepareScriptWorkspace({ run_chats: 'allow' }),
+      });
+    } finally {
+      initial.release();
+      steered.release();
+      testEnvironment.model.reset();
+    }
+  }, 90_000);
 });
 
 function marker(label: string): string {

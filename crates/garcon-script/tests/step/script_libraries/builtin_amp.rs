@@ -101,12 +101,11 @@ fn answer_call(script: &mut Evaluation, fail: bool) -> Value {
         }
         ScriptCall::StartChildChat(_) => {
             let index = script.request.answers.len();
-            json!({"kind":"start_child_chat","chat_id":format!("17000000000000{index:02}"),"turn_id":"turn"})
+            json!({"kind":"start_child_chat","chat_id":format!("17000000000000{index:02}")})
         }
         ScriptCall::DeleteChildChat(_) => {
             json!({"kind":"delete_child_chat","chat_id":json!(call)["chat_id"]})
         }
-        ScriptCall::WatchChildTurns(_) => json!({"kind":"watch_child_turns","watch_id":"watch"}),
         _ => panic!("{call:?}"),
     };
     if fail {
@@ -149,7 +148,7 @@ fn directly_selected_specialists_cannot_use_skills_or_delegate() {
         assert!(guidance.contains("Never invoke a skill."), "{role}");
         assert!(
             guidance.contains(
-                "Never create, invoke, resume, message, or delegate to another agent or subagent."
+                "Never create, invoke, resume, message, or delegate to another agent or subagent, except one reply_parent to the parent."
             ),
             "{role}"
         );
@@ -161,26 +160,36 @@ fn directly_selected_specialists_cannot_use_skills_or_delegate() {
 fn combined_review_fits_one_block() {
     let mut script = amp(&format!("{REVIEW}\nfinder('find')\nlibrarian('research')"));
     let mut index = 0;
+    let mut starts = 0;
     for count in [2, 1, 1] {
         answer_call(&mut script, false);
         index += 1;
-        let mut turns = vec![];
         for _ in 0..count {
             let start = answer_call(&mut script, false);
             assert_eq!(start["call"]["kind"], "start_child_chat");
-            assert_eq!(start["call"]["script_permissions"], json!({}));
-            turns.push(json!({"chat_id":format!("17000000000000{index:02}"),"turn_id":"turn"}));
+            assert_eq!(
+                start["call"]["script_permissions"],
+                json!({"reply_parent": "allow"})
+            );
+            assert!(
+                start["call"]["prompt"]
+                    .as_str()
+                    .unwrap()
+                    .contains("\nreturn\n</garcon-script>")
+            );
+            starts += 1;
             index += 1;
         }
-        let watch = answer_call(&mut script, false);
-        assert_eq!(watch["call"]["turns"], json!(turns));
-        if count == 2 {
-            assert_eq!(watch["call"]["title"], "Oracle review response [opus, sol]");
-        }
-        index += 1;
     }
-    let reply = &script.reply;
-    assert!(matches!(reply, ScriptStepReply::Done { .. }), "{reply:?}");
+    assert_eq!(starts, 4);
+    assert_eq!(index, 7);
+    assert!(matches!(
+        &script.reply,
+        ScriptStepReply::Done {
+            result: ScriptReturn::Silent,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -301,11 +310,15 @@ fn broken_settings_can_be_inspected_and_reset() {
 }
 
 fn child(i: usize, name: &str) -> Value {
-    json!({
-        "ref":name,"turn_id":"start","chat_id":format!("17000000000000{i:02}"),"executor_id":"local",
+    let mut child = json!({
+        "ref":name,"chat_id":format!("17000000000000{i:02}"),"executor_id":"local",
         "title":"Renamed","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
         "unread":false,"archived":false,"phase":if i==0 {"running"} else {"idle"}
-    })
+    });
+    if i == 4 {
+        child["last_turn"] = json!("interrupted");
+    }
+    child
 }
 
 fn listed(source: &str, refs: &[String]) -> Evaluation {
@@ -324,27 +337,42 @@ fn listed(source: &str, refs: &[String]) -> Evaluation {
     script
 }
 
-#[test]
-fn collection_watches_five_renamed_reviewers_and_lists_reporters() {
-    let mut refs: Vec<_> = (1..=5).map(|i| format!("amp-oracle-1-{i}")).collect();
-    refs.push("amp-reporter-2-1".into());
-    let mut script = listed("return amp_collect()", &refs);
-    let watch = answer_call(&mut script, false);
-    let turns: Vec<_> = (0..5)
-        .map(|i| json!({"chat_id":format!("17000000000000{i:02}"),"turn_id":"start"}))
-        .collect();
-    assert_eq!(watch["call"]["turns"], json!(turns));
-    assert_eq!(watch["call"]["ref"], "amp-oracle-1");
-    assert_eq!(watch["call"]["color"], "0891b2,22d3ee");
-    assert_eq!(watch["call"]["collapsible"], true);
-    assert_eq!(
-        script.done().0,
-        json!({"watching":["amp-oracle-1"],"later":[],"reporters":[{"ref":"amp-reporter-2","chat_id":"1700000000000005","title":"Renamed","phase":"idle"}]})
+fn answer_last(script: &mut Evaluation, kind: &str, text: &str) {
+    let call = json!(script.call());
+    assert_eq!(call["kind"], "read_chat");
+    assert_eq!(call["limit"], 3);
+    assert_eq!(call["textLimit"], 200);
+    script.answer(
+        json!({"kind":"read_chat","chatId":call["chatId"],"transcriptViewId":"view","messages":[{
+        "ordinal":1,"message":{"type":kind,"content":text}
+    }],"truncated":false}),
     );
 }
 
 #[test]
-fn collection_repeats_only_the_requested_running_watch() {
+fn collection_lists_all_unarchived_consultations_without_reading_answers() {
+    let mut refs: Vec<_> = (1..=5).map(|i| format!("amp-oracle-1-{i}")).collect();
+    refs.push("amp-reporter-2-1".into());
+    let script = listed("return amp_collect()", &refs);
+    let expected = [5, 0, 1, 2, 3, 4]
+        .into_iter()
+        .map(|i| {
+            let mut row = json!({
+                "ref":if i == 5 { "amp-reporter-2" } else { "amp-oracle-1" },
+                "chat_id":format!("17000000000000{i:02}"),"title":"Renamed",
+                "phase":if i == 0 { "running" } else { "idle" }
+            });
+            if i == 4 {
+                row["last_turn"] = json!("interrupted");
+            }
+            row
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(script.done().0, json!({"children":expected}));
+}
+
+#[test]
+fn collection_limits_previews_to_the_requested_ref() {
     let mut script = listed(
         "return amp_collect('amp-oracle-1')",
         &[
@@ -354,22 +382,54 @@ fn collection_repeats_only_the_requested_running_watch() {
             "amp-reporter-3-1".into(),
         ],
     );
-    let replay = answer_call(&mut script, false);
-    assert_eq!(replay["call"]["title"], "Oracle response amp-oracle-1");
+    answer_last(&mut script, "assistant-progress", "First answer");
+    answer_last(&mut script, "error", "Synthetic usage limit");
     assert_eq!(
         script.done().0,
-        json!({"watching":["amp-oracle-1"],"later":[],"reporters":[]})
+        json!({"children":[
+            {"ref":"amp-oracle-1","chat_id":"1700000000000000","title":"Renamed","phase":"running","last":"First answer"},
+            {"ref":"amp-oracle-1","chat_id":"1700000000000001","title":"Renamed","phase":"idle","last":"Synthetic usage limit","error":true}
+        ]})
     );
 }
 
 #[test]
-fn deletion_is_bounded() {
-    let refs: Vec<_> = (1..=64).map(|i| format!("amp-oracle-1-{i}")).collect();
-    let mut delete = listed("return amp_delete('amp-oracle-1')", &refs);
-    for _ in 0..63 {
-        answer_call(&mut delete, false);
+fn collection_does_not_preview_an_answer_before_a_received_assignment() {
+    let mut script = listed(
+        "return amp_collect('amp-oracle-1')",
+        &["amp-oracle-1-1".into()],
+    );
+    let call = json!(script.call());
+    assert_eq!(call["kind"], "read_chat");
+    script.answer(
+        json!({"kind":"read_chat","chatId":call["chatId"],"transcriptViewId":"view","messages":[
+        {"ordinal":1,"message":{"type":"assistant-message","content":"Old answer"}},
+        {"ordinal":2,"message":{"type":"transcript-notice","content":"New assignment","detail":{
+            "type":"inter-agent-message-received","fromChatId":"1700000000000099"
+        }}}
+    ],"truncated":false}),
+    );
+    let rows = script.done().0;
+    assert!(rows["children"][0].get("last").is_none());
+    assert!(rows["children"][0].get("error").is_none());
+}
+
+#[test]
+fn deletion_removes_only_the_named_consultation() {
+    let mut refs: Vec<_> = (1..=16).map(|i| format!("amp-oracle-1-{i}")).collect();
+    refs.push("amp-oracle-2-1".into());
+    let mut delete = listed("amp_delete('amp-oracle-1')\nreturn True", &refs);
+    let mut deleted = vec![];
+    for _ in 0..16 {
+        let call = answer_call(&mut delete, false);
+        deleted.push(call["call"]["chat_id"].as_str().unwrap().to_owned());
     }
-    assert_eq!(delete.done().0.as_array().unwrap().len(), 1);
+    deleted.sort();
+    let expected = (0..16)
+        .map(|i| format!("17000000000000{i:02}"))
+        .collect::<Vec<_>>();
+    assert_eq!(deleted, expected);
+    assert_eq!(delete.done().0, json!(true));
 }
 
 #[test]
@@ -387,7 +447,7 @@ fn reporter_prompt_carries_batch_ref_and_long_titles_are_bounded() {
         start["prompt"]
             .as_str()
             .unwrap()
-            .contains("report(\"amp-reporter-1\")")
+            .contains("reply_parent(r\"\"\"amp-reporter-1\n\n<summary>\"\"\")\nreturn")
     );
 }
 
@@ -420,20 +480,6 @@ fn only_one_reporter_can_share_a_consultation_ref() {
 }
 
 #[test]
-fn collection_defers_only_watches_that_exceed_the_remaining_budget() {
-    let refs: Vec<_> = (1..=65).map(|i| format!("amp-finder-{i}-1")).collect();
-    let mut script = listed("return amp_collect()", &refs);
-    let mut watches = vec![];
-    for _ in 0..63 {
-        watches.push(answer_call(&mut script, false)["call"]["ref"].clone());
-    }
-    assert_eq!(
-        script.done().0,
-        json!({"watching":watches,"reporters":[],"later":["amp-finder-2","amp-finder-1"]})
-    );
-}
-
-#[test]
 fn a_search_that_uses_every_call_fails_instead_of_repeating_refs() {
     let mut script = amp("return amp_collect()");
     for page in 1..=64 {
@@ -452,19 +498,24 @@ fn collection_skips_archives_and_unbound_children() {
     let mut script = amp("return amp_collect()");
     let mut first = child(0, "amp-finder-1-1");
     first["archived"] = json!(true);
-    let mut second = child(1, "amp-reporter-2-1");
-    second.as_object_mut().unwrap().remove("turn_id");
+    let second = child(1, "amp-reporter-2-1");
+    let unbound = child(2, "other");
     record(
         &mut script,
         json!({"kind":"list_child_chats","limit":100,"offset":0}),
-        json!({"kind":"list_child_chats","items":[first,second],"total":2}),
+        json!({"kind":"list_child_chats","items":[first,second,unbound],"total":3}),
     );
     assert_eq!(
         script.done().0,
-        json!({"watching":[],"reporters":[],"later":[]})
+        json!({"children":[{
+            "ref":"amp-reporter-2","chat_id":"1700000000000001","title":"Renamed","phase":"idle"
+        }]})
     );
-    script.change(|request| request.source = "return amp_delete('amp-finder-1')".into());
-    assert_eq!(script.done().0, json!([]));
+    script.change(|request| {
+        request.source = "amp_delete('amp-finder-1')\nreturn True".into();
+        request.answers.truncate(1);
+    });
+    assert_eq!(script.done().0, json!(true));
 }
 
 fn reporter_read(script: &mut Evaluation, texts: &[&str], clipped: bool) {

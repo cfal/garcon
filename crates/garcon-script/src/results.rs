@@ -24,18 +24,6 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             Answer::PreambleData {},
         ) => Ok(Json::Null),
         (Call::ReplyParent(_), Answer::ReplyParent(result)) if result.is_valid() => direct(result),
-        (Call::WatchTurns(_), Answer::WatchTurns(result))
-        | (Call::WatchChildTurns(_), Answer::WatchChildTurns(result))
-            if result.is_valid() =>
-        {
-            direct(result)
-        }
-        (Call::GetTurn(request), Answer::GetTurn(result))
-        | (Call::GetChildTurn(request), Answer::GetChildTurn(result))
-            if result.matches_request(request) =>
-        {
-            direct(result)
-        }
         (Call::StartChat(_), Answer::StartChat(turn))
         | (Call::StartChildChat(_), Answer::StartChildChat(turn))
             if turn.is_valid() && turn.delivery.is_none() =>
@@ -55,7 +43,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         | (Call::StopChat(request), Answer::StopChat(receipt))
         | (Call::StopChildChat(request), Answer::StopChildChat(receipt))
         | (Call::DeleteChildChat(request), Answer::DeleteChildChat(receipt))
-            if request.chat_id == receipt.chat_id =>
+            if request.chat_id == receipt.chat_id && receipt.delivery.is_none() =>
         {
             direct(receipt)
         }

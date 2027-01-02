@@ -635,7 +635,7 @@ fn script_permissions_accept_presets_and_reject_saved_objects() {
 #[test]
 fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     use garcon_contract::chat_id::ChatId;
-    use garcon_contract::script::{ScriptChatTurn, ScriptMessageReceipt, ScriptMessageStatus};
+    use garcon_contract::script::{ScriptChatReceipt, ScriptMessageReceipt, ScriptMessageStatus};
     let mut script = request(
         "child = start_child_chat(prompt='Synthetic task'); return send_message(child['chat_id'], 'hello')",
     );
@@ -652,10 +652,9 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     script.answers.push(ScriptAnswer {
         index: 0,
         call_digest: start.digest().unwrap(),
-        outcome: ScriptOutcome::Success(ScriptCallResult::StartChildChat(ScriptChatTurn {
+        outcome: ScriptOutcome::Success(ScriptCallResult::StartChildChat(ScriptChatReceipt {
             delivery: None,
             chat_id: chat_id.clone(),
-            turn_id: "synthetic-turn".into(),
         })),
     });
     let ScriptStepReply::Need {

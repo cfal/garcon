@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
-  directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, workflowDecision,
+  acceptedEffectTurnId, directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, workflowDecision,
 } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -14,13 +14,15 @@ async function tryInChild(fixture: IntegrationFixture, parent: string,
   const child = openAi.holdNext({ matchesLastUserText: text => text.endsWith('show the heading here.') });
   const started = await run(source);
   expect(started.status).toBe('ok');
-  const { chat_id, turn_id } = started.value as { chat_id: string; turn_id: string };
+  const { chat_id } = started.value as { chat_id: string };
+  expect(started.value).not.toHaveProperty('turn_id');
+  const turnId = acceptedEffectTurnId(started);
   const request = await withTimeout(child.received, 15_000, () => 'Missing child request');
   expect(request.lastUserText).toContain('review_label(topic)');
   const prefix = `<garcon-message from="${chat_id}">\n`;
   const reply = openAi.holdNext({ matchesLastUserText: text => text.startsWith(prefix) });
-  expect(child.releaseText('<garcon-script>\nreply_parent(review_label("login"))\n</garcon-script>')).toBeTrue();
-  expect((await client.waitForTurnTerminal(chat_id, turn_id)).type).toBe('agent-run-finished');
+  expect(child.releaseText('<garcon-script>\nreply_parent(review_label("login"))\nreturn\n</garcon-script>')).toBeTrue();
+  expect((await client.waitForTurnTerminal(chat_id, turnId)).type).toBe('agent-run-finished');
   const message = await withTimeout(reply.received, 15_000, () => 'Missing child reply');
   expect(message.lastUserText).toBe(prefix + expected + '\n</garcon-message>');
   const afterIndex = client.markEvents();

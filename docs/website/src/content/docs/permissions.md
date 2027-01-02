@@ -37,7 +37,7 @@ CLI automation should retrieve current status and use `permission-decision` or `
 
 Each executor owns the Script rules for assistants that run there. The rules cover [Garcon Script](/garcon-script/) blocks and legacy agent commands, and one decision covers both. Open **Settings > Server > Executors** and choose **Permissions** beside an executor. Disconnected machines stay editable.
 
-Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. Missing rules in Custom mean Deny. Even an empty Custom selection lets you read the current chat ID, use private storage, add a row to this chat, list children, watch or read child turns, list agents and models, and read schedules and saved workflows. The `workflows` rule controls creating, changing and deleting saved workflows across the workspace. Starting a run requires `run_child_chats`. Off disables Script.
+Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. Missing rules in Custom mean Deny. Even an empty Custom selection lets you read the current chat ID, use private storage, add a row to this chat, list children, list agents and models, and read schedules and saved workflows. The `workflows` rule controls creating, changing and deleting saved workflows across the workspace. Starting a run requires `run_child_chats`. Off disables Script.
 
 | Preset | Script behavior within the selected scope |
 | --- | --- |
@@ -50,7 +50,7 @@ Each rule is **Allow**, **Ask** or **Deny**. **Allow** normally runs at once. Ch
 
 The `snippets` rule controls whether an agent can read and save snippets. Read-only denies both. Standard allows reads and asks before every save. Privileged saves immediately. Before approving, check which chats and schedules use the snippet. Garcon does not keep the old version.
 
-`run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Watching or reading a turn with `watch_turns` or `get_turn` requires `read_chats` even for a direct child.
+`run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Reading a chat with `read_chat` requires `read_chats` even for a direct child.
 
 **Where can Script work** limits which machines the rules reach.
 

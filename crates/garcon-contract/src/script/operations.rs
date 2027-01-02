@@ -106,17 +106,10 @@ fn strict_first_run<'de, D: Deserializer<'de>>(
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptChatTurn {
-    pub chat_id: ChatId,
-    pub turn_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delivery: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ScriptChatReceipt {
     pub chat_id: ChatId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

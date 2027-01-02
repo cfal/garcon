@@ -883,7 +883,6 @@ impl ChatScripts {
             scope.clone(),
             ledger.clone(),
             execution.runtime.coordinator.clone(),
-            execution.runtime.command_ledger.clone(),
             terminals,
             activities.clone(),
             usage.clone(),

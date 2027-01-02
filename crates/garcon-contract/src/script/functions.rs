@@ -42,10 +42,9 @@ pub enum ScriptFunction {
     SetPreambleData,
     DeletePreambleData,
     ReplyParent,
-    WatchChildTurns,
-    GetChildTurn,
-    WatchTurns,
-    GetTurn,
+    #[doc(hidden)]
+    #[serde(rename = "watch_child_turns", alias = "watch_turns")]
+    StoredWatch,
     ArchiveChildChat,
     StartChat,
     StartChildChat,
@@ -104,7 +103,7 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 60] = [
+    pub const TOP_LEVEL: [Self; 56] = [
         Self::ChatId,
         Self::SendMessage,
         Self::GetSavedWorkflow,
@@ -120,10 +119,6 @@ impl ScriptFunction {
         Self::StopChildWorkflow,
         Self::ListChildChats,
         Self::ReplyParent,
-        Self::WatchChildTurns,
-        Self::GetChildTurn,
-        Self::WatchTurns,
-        Self::GetTurn,
         Self::ArchiveChildChat,
         Self::StartChat,
         Self::StartChildChat,
@@ -173,8 +168,6 @@ impl ScriptFunction {
             ExportChat | ExportHandoff => to_file,
             ChatId
             | GetPreambleData
-            | GetChildTurn
-            | GetTurn
             | ListSavedWorkflows
             | GetSavedWorkflow
             | ListChildWorkflows
@@ -226,7 +219,7 @@ impl ScriptFunction {
     const fn signature(self) -> (&'static [&'static str], &'static [&'static str]) {
         use TicketAction as Ticket;
         match self {
-            Self::ChatId => (&[], &[]),
+            Self::ChatId | Self::StoredWatch => (&[], &[]),
             Self::GetPreambleData => (&[], &["key", "default"]),
             Self::SetPreambleData => (&["key", "value"], &[]),
             Self::DeletePreambleData => (&["key"], &[]),
@@ -258,11 +251,6 @@ impl ScriptFunction {
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id"], &["expected_revision"])
             }
-            Self::WatchTurns | Self::WatchChildTurns => (
-                &["turns"],
-                &["ref", "title", "collapsible", "type", "color"],
-            ),
-            Self::GetTurn | Self::GetChildTurn => (&["turn"], &["offset", "limit_bytes"]),
             Self::StartChat => (
                 &["prompt"],
                 START_OPTIONS.split_at(START_OPTIONS.len() - 1).0,
@@ -501,9 +489,7 @@ impl ScriptFunction {
     pub(crate) fn positional_accepts_dict(self, name: &str) -> bool {
         matches!(
             (self, name),
-            (Self::SetPreambleData, "value")
-                | (Self::Ticket(TicketAction::Update), "patch")
-                | (Self::GetTurn | Self::GetChildTurn, "turn")
+            (Self::SetPreambleData, "value") | (Self::Ticket(TicketAction::Update), "patch")
         )
     }
 
@@ -565,10 +551,7 @@ impl ScriptFunction {
             Self::SetPreambleData => "set_preamble_data",
             Self::DeletePreambleData => "delete_preamble_data",
             Self::ReplyParent => "reply_parent",
-            Self::WatchChildTurns => "watch_child_turns",
-            Self::GetChildTurn => "get_child_turn",
-            Self::WatchTurns => "watch_turns",
-            Self::GetTurn => "get_turn",
+            Self::StoredWatch => "watch_child_turns",
             Self::ArchiveChildChat => "archive_child_chat",
             Self::StartChat => "start_chat",
             Self::StartChildChat => "start_child_chat",
@@ -644,14 +627,13 @@ impl ScriptFunction {
         use ScriptPermissionKey as Key;
         match self {
             Self::StartChat | Self::ResumeChat | Self::StopChat => Some(Key::RunChats),
-            Self::WatchTurns | Self::GetTurn => Some(Key::ReadChats),
             Self::StartChildWorkflow
             | Self::RetryChildWorkflow
             | Self::StopChildWorkflow
             | Self::StartChildChat
             | Self::ResumeChildChat
             | Self::StopChildChat => Some(Key::RunChildChats),
-            Self::GetPreambleData => None,
+            Self::GetPreambleData | Self::StoredWatch => None,
             Self::SetPreambleData | Self::DeletePreambleData => Some(Key::PreambleData),
             Self::ArchiveChildChat => Some(Key::ArchiveChildChat),
             Self::DeleteChildChat => Some(Key::DeleteChildChat),
@@ -696,8 +678,6 @@ impl ScriptFunction {
             | Self::ListChildWorkflows
             | Self::GetChildWorkflow
             | Self::ListChildChats
-            | Self::WatchChildTurns
-            | Self::GetChildTurn
             | Self::AddRow
             | Self::ListAgents
             | Self::ListModels
@@ -727,10 +707,6 @@ impl ScriptCall {
             Self::DeletePreambleData { .. } => Function::DeletePreambleData,
             Self::ChatId => Function::ChatId,
             Self::ReplyParent(_) => Function::ReplyParent,
-            Self::WatchChildTurns(_) => Function::WatchChildTurns,
-            Self::GetChildTurn(_) => Function::GetChildTurn,
-            Self::WatchTurns(_) => Function::WatchTurns,
-            Self::GetTurn(_) => Function::GetTurn,
             Self::ArchiveChildChat(_) => Function::ArchiveChildChat,
             Self::StartChat(_) => Function::StartChat,
             Self::StartChildChat(_) => Function::StartChildChat,

@@ -1,7 +1,7 @@
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_row_contracts::{parse_chat_row_content, parse_chat_row_title},
-    script_result::{ScriptOutcomeStored, ScriptResultStatus, ScriptUpdateStored},
+    script_result::{ScriptOutcomeStored, ScriptResultStatus},
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_js::{clock::to_iso_string, date_parse::date_parse, json::Opaque};
@@ -120,16 +120,6 @@ impl TranscriptLedgerService {
             })
             .collect::<LedgerResult<Vec<_>>>()?;
         self.append_notice_drafts(chat_id, view_id, drafts)
-    }
-
-    pub fn append_script_update(
-        &self,
-        chat_id: &str,
-        view_id: &TranscriptViewId,
-        detail: &ScriptUpdateStored,
-    ) -> LedgerResult<LedgerRow> {
-        let notice = private_notice("Script update recorded.", detail.to_detail_value(), None)?;
-        self.append_internal_notice(chat_id, view_id, notice)
     }
 
     pub async fn append_carryover_notice(

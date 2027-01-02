@@ -21,18 +21,22 @@ description: "了解 Garcon 用來處理識別碼、訊息、委派工作、排�
 
 ```xml
 <garcon-script>
-child = start_child_chat("Review the parser diff without editing files.")
-return watch_child_turns([child])
+child = start_child_chat(
+    "Review the parser diff without editing files.",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
+)
+return child["chat_id"]
 </garcon-script>
 ```
 
 在啟動另一個子聊天之前，請先用 `list_child_chats()` 檢查直接子聊天。後續追蹤請使用 `resume_child_chat(chat_id, prompt)`；若要停止工作但保留聊天，請使用 `stop_child_chat(chat_id)`。複製歷程記錄需要另外的權限，並且不會變更專案檔案。
 
-若要建立不帶上層聊天的獨立聊天，請使用 `start_chat(prompt)`。繼續現有聊天請使用 `resume_chat(chat_id, prompt)` 並檢查其 `delivery` 欄位。隨繼續請求提供的 `permission_mode` 只套用於一個輪次。如果在繼續時切換代理程式，Garcon 則會改為儲存該模式。使用 `watch_turns([turn])` 收集結果，或用 `get_turn(turn)` 讀取單一結果。這些呼叫擁有與子聊天呼叫[不同的權限](/zh-tw/garcon-script/)。
+若要建立不帶上層聊天的獨立聊天，請使用 `start_chat(prompt)`。繼續現有聊天請使用 `resume_chat(chat_id, prompt)` 並檢查其 `delivery` 欄位。隨繼續請求提供的 `permission_mode` 只套用於一個輪次。如果在繼續時切換代理程式，Garcon 則會改為儲存該模式。其他執行器上的子聊天無法在預設的「僅此執行器」範圍內使用 `reply_parent`。
 
-子聊天在等待權限核准或回答時，監看不會傳回結果。如果子聊天可能提出問題，請先用自己的 shell 工具等待一段時間，再檢查 `chat_status`。每次輪詢前都要先等待。
+開始和繼續會回傳受理回執 `chat_id`，而非完成。請子聊天以 `reply_parent` 回報簡短結果。使用 `chat_status` 和 `read_chat(chat_id, limit=3, text_limit=200)` 查看進度：running 表示仍在工作；`last_turn` 表示失敗或中斷；沒有該欄位的 idle 表示已完成或正在等待。如果智慧體記錄了錯誤列，其中會說明原因。使用 `read_chat` 讀取完整回答。沉默無法證明任何事：當機或使用量限制不會通知任何人。
 
-若要進行兩次獨立審查並產出一份綜合報告，請[同時監看兩個子聊天的輪次](/zh-tw/garcon-script/#collect-two-independent-reviews)。
+若要進行兩次獨立審查並產出一份綜合報告，請[收集兩份獨立的審查](/zh-tw/garcon-script/#collect-two-independent-reviews)。
 
 ## 排程與工單 {#schedules-and-tickets}
 
@@ -40,6 +44,6 @@ return watch_child_turns([child])
 
 ## 結果與不確定的結果 {#results-and-unknown-outcomes}
 
-獲准執行不等於完成。請將結果與所請求的子聊天和輪次對應起來。使用 `watch_child_turns` 收集指令稿結果。對於沒有加上 `async="true"` 的舊式 `<garcon-start-agent>` 或 `<garcon-resume-agent>`，Garcon 會為子聊天輪次等待最多一小時，然後回報 `result-unavailable`（`receipt-unavailable`）。可用的輸出可能是盡力而為的部分結果；上層聊天被刪除或重新載入，或控制器重新啟動，都可能干擾待處理的回呼，但不會復原子聊天已完成的工作。
+獲准執行不等於完成。請將結果與所請求的子聊天對應起來。使用 `reply_parent` 取得子聊天結果，並使用 `read_chat` 檢查最新回答或錯誤。對於沒有加上 `async="true"` 的舊式 `<garcon-start-agent>` 或 `<garcon-resume-agent>`，Garcon 會為子聊天輪次等待最多一小時，然後回報 `result-unavailable`（`receipt-unavailable`）。可用的輸出可能是盡力而為的部分結果；上層聊天被刪除或重新載入，或控制器重新啟動，都可能干擾待處理的回呼，但不會復原子聊天已完成的工作。
 
 當結果不明時，請在發出新的啟動請求之前先檢查現有的工作。新的請求可能會建立第二個子聊天。當自動化需要精確追蹤完成狀態時，[CLI](/zh-tw/cli/) 提供明確的輪次控制代碼。

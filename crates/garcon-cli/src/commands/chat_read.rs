@@ -65,6 +65,7 @@ pub(crate) async fn read_chat_window<'a>(
         after: u32::try_from(command.after_context)
             .map_err(|_| argument_error("invalid after-context"))?,
         limit: None,
+        include_errors: false,
         included_categories: command.included_categories.clone(),
         transcript_view_id: command.transcript_view_id.clone(),
     };

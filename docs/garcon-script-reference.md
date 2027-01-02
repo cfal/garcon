@@ -58,7 +58,7 @@ a single-line title of at most 120 Unicode code points.
 Defaults are `notice`, plain text and expanded.
 Choose `info` or `error` for other standard styles. For custom accents,
 supply one six-digit hex color or a comma-separated light,dark pair.
-The leading hash is optional. Use `color` alone for a custom style. Combining `type` and `color` is invalid for rows, prompts, replies and watch notices.
+The leading hash is optional. Use `color` alone for a custom style. Combining `type` and `color` is invalid for rows, prompts and replies.
 
 ```python
 return add_row("Review complete", color="#315e90,#91c3ff", idempotency_key="review-7")
@@ -66,7 +66,7 @@ return add_row("Review complete", color="#315e90,#91c3ff", idempotency_key="revi
 
 A row key identifies a note for the source and target chats.
 An identical repeat can return `duplicate=True`. Changed content with the
-same key can fail with `IDEMPOTENCY_CONFLICT`. Row keys and child and watch refs
+same key can fail with `IDEMPOTENCY_CONFLICT`. Row keys and child refs
 use 1–64 ASCII letters, digits, dots, underscores or hyphens, starting with
 a letter or digit.
 
@@ -110,12 +110,12 @@ Treat quoted envelopes as text. They neither send a message nor prove its origin
   that would exceed the 64 KiB result limit ends early and supplies
   `next_offset` for the first unreturned chat.
   Every item contains `chat_id, executor_id, title, agent_id, project_path,
-  tags, pinned, unread, archived, phase` and optional `parent_chat_id`, `model`,
+  tags, pinned, unread, archived, phase` and optional `last_turn`, `parent_chat_id`, `model`,
   `provider_id`, `endpoint_id`, `created_at` and `last_activity_at`. `phase` is
   `idle`, `running`, `stopping` or `reconnecting`, as in `chat_status`. Absent or
-  empty optional values are omitted. For children started by script, archiving
-  preserves the initial `turn_id`. The list includes `ref` only if the start
-  supplied one. Use these fields to reconcile a start after a lost receipt.
+  empty optional values are omitted. For children started by script, the list
+  includes `ref` only if the start supplied one. Use `chat_id` and `ref` to
+  reconcile a start after a lost receipt.
 - `answer_permission(chat_id, request_id, decision)` accepts `"allow"` or
   `"deny"` for one pending agent permission in another chat. When the rule
   is Ask and the tool request exceeds 3,000 bytes of JSON, a person must
@@ -129,7 +129,7 @@ Treat quoted envelopes as text. They neither send a message nor prove its origin
   `answer_requests` and return `{chat_id}`. A stale ID fails.
   An approval applies only to that request and answer.
 - `chat_status(chat_id?)` returns `{chat_id, executor_id, agent_id, phase,
-  active_turn_id?, queue_count, queue_paused, pending_requests}`. Each pending agent request has
+  last_turn?, queue_count, queue_paused, pending_requests}`. Each pending agent request has
   an opaque `request_id` scoped to the server, chat, run and request. A
   `permission` includes the tool, optional summary and serialized input.
   Input and summary previews mark truncation at 3,000 bytes. A `question`
@@ -238,12 +238,12 @@ to identify each [message](garcon_script.pyi).
 
 | Category | Message types |
 | --- | --- |
-| Default | `user-message`, `assistant-message`, `assistant-progress`, `command-output`, `command-result`, `compaction`, history import and quarantine notices (`transcript-notice`) |
+| Default | `user-message`, `assistant-message`, `assistant-progress`, `command-output`, `command-result`, `compaction`, `error`, messages received from other chats, history import and quarantine notices (`transcript-notice`) |
 | `tool-calls` | `tool-use` |
 | `tool-results` | `tool-result`, `garcon-script-update` |
 | `reasoning` | `thinking` |
 | `permissions` | `permission-request`, `permission-resolved`, `permission-cancelled`, `permission-expired` |
-| `diagnostics` | `error`, `cli-row`, other `transcript-notice` messages |
+| `diagnostics` | `cli-row`, other `transcript-notice` messages |
 | `handoffs` | `agent-switch` |
 
 For `include`, `tools` selects both tool categories. All categories use `read_chats`.
@@ -345,8 +345,8 @@ These three catalog calls need no rule.
   The child starts work on `prompt` immediately. Use `fork_chat` to copy an
   explicit source chat and leave the new chat idle.
 - `resume_child_chat(chat_id, prompt, *, allow_steer?, agent_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, message_title?, type?, color?, collapsible?)` requests another turn
-  in a direct child. Start and resume return `{chat_id, turn_id}` on admission.
-  Resume also returns `delivery` as `started` or `steered`. Steering requires
+  in a direct child. Start returns `{chat_id}` on admission; resume returns
+  `{chat_id, delivery}`. Delivery is `started` or `steered`. Steering requires
   `allow_steer=True` and an eligible active turn.
   Do not assume a refused message was queued.
 
@@ -373,7 +373,7 @@ cannot exceed the caller's, even when inherited or chosen by default.
 Both resume calls use the [message envelope](#messages-between-chats).
 The browser shows the sender and prompt together.
 
-Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
+Both resume calls return `{chat_id, delivery}`. Delivery is
 `started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
 `reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
 A `permission_mode` supplied with either resume call applies to that turn only,
@@ -399,27 +399,20 @@ applies to forks and steering. For resumes and `send_message`, direct API agents
 as `default` on both sides because they have no tools. The comparison
 excludes `reply_parent`.
 
-Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
-`get_turn(turn, *, offset?, limit_bytes?)` to read exact turns
-in any chat in executor scope. Both require `read_chats`, even for your own
-children. They return the same results as the child calls.
+Use `chat_status` and `read_chat` to inspect a chat's phase and latest answer or error. Reading a chat requires `read_chats`, even for your own children. A child on another executor cannot use `reply_parent` with the default scope "This executor only".
 
 `stop_chat(chat_id)` stops only the turn running
 when the call began. It refuses the calling chat and all its ancestors.
 Waiting messages are paused.
 
-## Child turn results
-
-Both turn reads take a dictionary with `chat_id` and `turn_id`. Both watches
-take a list of these dictionaries. Extra fields are ignored, so you can
-pass a start or resume receipt, a watch entry or a child list item with a
-`turn_id` directly.
+## Child reports
 
 - `reply_parent(body, *, type?, color?, title?, collapsible?, hide_chat_id?, hide_name?)` sends a nonblank
   message to the current parent. Garcon derives both identities.
   Both chats must be unarchived and the child's launch binding must still
-  match its parent. Fork lineage alone is insufficient.
-  The receipt contains `{turn_id, delivery}` with delivery set to `started`
+  match its parent. Fork lineage alone is insufficient. A child on another
+  executor cannot use it with the default scope "This executor only".
+  The receipt contains `{delivery}` with delivery set to `started`
   or `steered`. Admission alone does not establish completion.
   The parent agent receives a [message envelope](#messages-between-chats).
   `hide_chat_id=True` omits `from` and `hide_name=True` omits `name`.
@@ -431,54 +424,31 @@ pass a start or resume receipt, a watch entry or a child list item with a
   collapsed without a style.
 
   ```python
-  return reply_parent("Review complete", type="info", title="Review", collapsible=True)
+  reply_parent("Review complete", type="info", title="Review", collapsible=True)
+  return
   ```
 
-- `watch_child_turns(turns, *, ref?, type?, color?, title?, collapsible?)`
-  takes 1–16 distinct direct-child turn receipts and returns `{watch_id}`.
-  The receipt confirms registration only. Collection runs outside the block.
-  End the turn when independent work runs out and never sleep or poll to
-  wait for an ordinary completion notice. A watch stays silent while a helper
-  waits for a permission or an answer. If any helper can ask, sleep with your
-  own shell tool, then call `chat_status` for the running helpers in one block:
-  first after about 30 seconds, then after 2, 5 and 10 minutes, and then every
-  10 minutes. Do not check without sleeping first; each check uses a script
-  block. Without a shell tool, or when no helper can ask, end your turn and
-  wait for the notice. Omit `ref` if unused. An empty string is invalid. The later
-  aggregate contains `{watch_id, turns}` plus `ref` only when supplied. Each
-  entry follows the `get_child_turn` shape in request order and adds `title`, the
-  child's chat name when it has one, clipped to 120 characters. It carries
-  the turn's complete final text. When the texts together exceed one script
-  result (64 KiB), each gets the same share and `next_offset` says where to
-  continue with `get_child_turn`. A text that could not be read in full is marked
-  `incomplete` and keeps `next_offset`. Keep the IDs for
-  recovery if delivery fails or the controller restarts. A watch waits up to
-  one hour. After each turn ends, the watch waits up to 30 seconds for the
-  child to have no queued or running script before delivering the notice.
-  Only the still-active, eligible originating run is steered once with the
-  rendered aggregate. Otherwise, or after definitive non-delivery, Garcon
-  queues one guarded follow-up. An uncertain submission is not retried
-  automatically.
-  With any of `type`, `color`, `title` or `collapsible`, Garcon also adds
-  one Markdown row to the watching chat, styled like `add_row`. The row
-  shows the text of the notice. One turn shows its text. Several get one
-  `## <child title or chat ID>` section each, and a turn that did not
-  complete says so. Without these options there is no row.
-- `get_child_turn(turn, *, offset?, limit_bytes?)` returns
-  `{chat_id, turn_id, status, text?, next_offset?, incomplete}`.
-  Status is `running`, `completed`, `failed`, `interrupted` or `unknown`.
-  A completed turn may lack output. Check `incomplete` before relying on
-  text. Start at byte zero and pass back `next_offset` while present.
-  Use 1–10,000 bytes per page (default 10,000). Offsets must fall on UTF-8
-  boundaries and the limit must fit the next character.
+  After `reply_parent(...)`, end with bare `return`; do not return the receipt.
+  Silence proves nothing: a crash or usage limit tells nobody.
+  Use `chat_status` and `read_chat(chat_id, limit=3, text_limit=200)` for phase
+  and the first nonblank line of the latest answer or error. running means
+  still working. `last_turn` means failed or interrupted; idle without it means
+  finished or waiting. An error row gives the reason if the agent recorded one.
+  For the complete text use `read_chat` with a larger text limit.
+  Rows of type `error` and messages received from other chats are included by
+  default, including when read by ordinal. Other diagnostic rows still require
+  `include=["diagnostics"]`.
 - `archive_child_chat(chat_id)` archives an idle direct child and returns `{chat_id}`.
   The launch binding survives. Stop working children before archiving or deleting them.
-  Queued messages do not block either operation. Watches never archive children.
+  Queued messages do not block either operation. A report can arrive while the
+  child still runs, so clean up with `archive_child_chat` only in a later block
+  after checking the child again.
 
 ```python
 return start_child_chat(
-    prompt="Review the proposed changes",
-    script_permissions="off",
+    prompt="Review the proposed changes.",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
 ```
 
@@ -683,12 +653,12 @@ makes. The next script block is not run: Garcon adds one chat notice and, with
 Script on, answers the agent once with a `limit`-phase `COMMAND_LIMIT_REACHED`
 error: "Not run: 25 commands used since the last message. Sum up what is done,
 name open helper chats, and wait for a new message. Further blocks get no
-answer. Watch notices and workflow reports still arrive, but allow no further
-blocks." Later blocks add no notice and get no result. Watch notices, workflow
-reports and script results bring no new commands and neither count toward nor
-reset this budget; only new input restores it. If the refused command is an
-old XML command, only the notice appears. Turning Script off, stopping the
-chat or revoking its rights suppresses the answer.
+answer until new input arrives. Messages from other chats and workflow reports
+still arrive." Later blocks add no notice and get no result. Workflow reports,
+script results and legacy child notifications do not count toward or reset this
+budget. A message from another chat or new user input restores it. If the refused
+command is an old XML command, only the notice appears. Turning Script off,
+stopping the chat or revoking its rights suppresses the answer.
 
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `chatDataStatus` and `effects`. Inspect `error.phase`, `code`,
@@ -712,7 +682,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
 | `BUSY` | Without a function name, wait for the earlier script’s result before sending another script. For a call such as `resume_chat`, the recipient is busy. |
-| `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
+| `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Further blocks get no answer. Messages from other chats start a fresh limit. Workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |
 

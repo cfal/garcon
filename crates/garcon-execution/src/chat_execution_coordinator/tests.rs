@@ -8,7 +8,6 @@ use crate::{
     control_state::{ScriptControlCheck, StoredChatExecutionControlState},
     types::{ServerControlDisposition, ServerControlInput},
 };
-use garcon_chats::script_invocations::ScriptDisclosureGuard;
 use garcon_contract::queue_state::{QueuePause, QueuePauseKind};
 use tokio_util::sync::CancellationToken;
 
@@ -39,7 +38,6 @@ struct DispatchPorts {
     log: Rc<DispatchLog>,
     steerable: Cell<bool>,
     steer_reply: Cell<ScriptSteerReply>,
-    before_prepare: RefCell<Option<Box<dyn Fn()>>>,
     during_capture: RefCell<Option<Box<dyn Fn()>>>,
 }
 
@@ -49,7 +47,6 @@ impl DispatchPorts {
             log,
             steerable: Cell::new(true),
             steer_reply: Cell::new(ScriptSteerReply::Accepted),
-            before_prepare: RefCell::new(None),
             during_capture: RefCell::new(None),
         }
     }
@@ -123,9 +120,6 @@ impl AgentTurnRunnerPort for DispatchPorts {
         };
         assert_eq!(target.unwrap().id, "active-target");
         assert_eq!(options.transcript_view_id, "target-view");
-        if let Some(before_prepare) = self.before_prepare.borrow_mut().take() {
-            before_prepare();
-        }
         self.log.0.borrow_mut().push("prepare".into());
         prepare().await?;
         self.log.0.borrow_mut().push(format!("steer {content}"));
@@ -357,33 +351,11 @@ impl ScriptDelivery {
             .await
     }
 
-    fn guard(&self, member: &Rc<Cell<bool>>) -> ScriptControlCheck {
-        let log = self.log.clone();
-        let member = member.clone();
+    fn active_guard(&self) -> ScriptControlCheck {
         let authorized = self.authorized.clone();
         ScriptControlCheck::for_reply(Default::default(), false, Rc::default(), move || {
             authorized.get()
         })
-        .with_reply_refresh(move || {
-            log.0.borrow_mut().push("refresh".into());
-            let current = member.get();
-            let visible: ScriptDisclosureGuard = if current {
-                let member = member.clone();
-                Rc::new(move || member.get())
-            } else {
-                Rc::new(|| true)
-            };
-            let content = if current {
-                "member text"
-            } else {
-                "redacted aggregate"
-            };
-            Some((content.into(), visible))
-        })
-    }
-
-    fn active_guard(&self) -> ScriptControlCheck {
-        self.guard(&Rc::new(Cell::new(true)))
     }
 
     async fn control(&self) -> StoredChatExecutionControlState {
@@ -1203,69 +1175,6 @@ async fn script_delivery_steers_fixed_child_receipts_once_each_only_on_the_origi
 }
 
 #[tokio::test]
-async fn script_delivery_steers_active_origin_run_with_fresh_rendered_content() {
-    run_local(async {
-        let fixture = ScriptDelivery::new();
-        let result = fixture
-            .deliver("active-turn", "stale aggregate", fixture.active_guard())
-            .await
-            .unwrap();
-        assert_eq!(result, ServerControlDisposition::Delivered);
-        fixture.assert_events(&["capture", "refresh", "prepare", "steer member text"]);
-        assert!(fixture.control().await.control_entries.is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn script_delivery_redacts_revoked_watch_members_before_steering() {
-    run_local(async {
-        let fixture = ScriptDelivery::new();
-        let member = Rc::new(Cell::new(false));
-        let result = fixture
-            .deliver("active-turn", "member text", fixture.guard(&member))
-            .await
-            .unwrap();
-        assert_eq!(result, ServerControlDisposition::Delivered);
-        fixture.assert_events(&["capture", "refresh", "prepare", "steer redacted aggregate"]);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn script_delivery_rechecks_members_at_provider_prep_and_preserves_refresh_for_queue() {
-    run_local(async {
-        let fixture = ScriptDelivery::new();
-        let member = Rc::new(Cell::new(true));
-        let guard = fixture.guard(&member);
-        fixture.ports.before_prepare.replace(Some(Box::new({
-            let member = member.clone();
-            move || member.set(false)
-        })));
-        let result = fixture
-            .deliver("active-turn", "initial aggregate", guard)
-            .await
-            .unwrap();
-        assert_eq!(result, ServerControlDisposition::Queued);
-        fixture.assert_events(&["capture", "refresh", "prepare"]);
-        let control = fixture.control().await;
-        let [entry] = &control.control_entries[..] else {
-            panic!("expected one queued reply");
-        };
-        assert_eq!(entry.input.content.as_str(), "initial aggregate");
-        let Some(mut queued_guard) = entry.script_guard.clone() else {
-            panic!("queued reply keeps its guard");
-        };
-        assert_eq!(
-            queued_guard.refresh_reply().unwrap().as_deref(),
-            Some("redacted aggregate")
-        );
-        fixture.assert_events(&["capture", "refresh", "prepare", "refresh"]);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn script_delivery_never_queues_ambiguous_steer_outcome() {
     run_local(async {
         let fixture = ScriptDelivery::new();
@@ -1278,7 +1187,7 @@ async fn script_delivery_never_queues_ambiguous_steer_outcome() {
             crate::execution_errors::execution_domain_error(error.as_ref()).map(|error| error.code),
             Some(ErrorCode::STEER_OUTCOME_UNKNOWN)
         );
-        fixture.assert_events(&["capture", "refresh", "prepare", "steer member text"]);
+        fixture.assert_events(&["capture", "prepare", "steer stale aggregate"]);
         assert!(fixture.control().await.control_entries.is_empty());
     })
     .await;
@@ -1297,7 +1206,7 @@ async fn script_delivery_queues_once_after_definitive_steer_rejection() {
             .await
             .unwrap();
         assert_eq!(result, ServerControlDisposition::Queued);
-        fixture.assert_events(&["capture", "refresh", "prepare", "steer member text"]);
+        fixture.assert_events(&["capture", "prepare", "steer queued aggregate"]);
         fixture.assert_queued("queued aggregate", 1).await;
     })
     .await;
@@ -1366,9 +1275,9 @@ async fn script_delivery_queues_once_when_paused_older_controls_or_unsteerable()
             };
             assert_eq!(captures, expected_captures, "{scenario:?}: {events:?}");
             assert!(
-                !events.iter().any(|event| event == "refresh"
-                    || event == "prepare"
-                    || event.starts_with("steer ")),
+                !events
+                    .iter()
+                    .any(|event| event == "prepare" || event.starts_with("steer ")),
                 "{scenario:?}: {events:?}"
             );
         }

@@ -22,34 +22,32 @@ return chat_id()
 
 ## 收集两份独立的审查意见 {#collect-two-independent-reviews}
 
-在一个有待审查提交的 Git 项目中打开一个已保存的聊天。让两位审查者使用的检出目录保持在同一个提交上。把 `run_child_chats` 设为**允许**，或者在**标准**预设下批准启动请求。只要 Garcon Script 开启，列出子聊天、监视轮次和读取它们的结果就都可以使用。
+在一个有待审查提交的 Git 项目中打开一个已保存的聊天。让两位审查者使用的检出目录保持在同一个提交上。把 `run_child_chats` 设为**允许**，或者在**标准**预设下批准启动请求。列出子聊天不需要任何规则；`chat_status` 和 `read_chat` 需要 `read_chats` 权限。
 
-两个子聊天都会在父聊天的项目中全新启动，使用父聊天的智能体和提供商权限模式。下面的示例额外加上了一条限制，把子聊天的 Garcon Script 关掉了。要强制实现只读访问，请使用只读执行环境。仅靠提示词本身不能阻止写操作。
+两个子聊天都会在父聊天的项目中全新启动，使用父聊天的智能体和提供商权限模式。它们通过 `reply_parent` 汇报结果，这需要该规则。要强制实现只读访问，请使用只读执行环境。仅靠提示词本身不能阻止写操作。
 
-请助手把下面这个代码块运行一次，等两份报告都返回后，合并成一份去重后的发现清单，附带文件位置以及未能覆盖到的范围说明。
+请助手把下面这个代码块运行一次，收集两份报告后，合并成一份去重后的发现清单，附带文件位置以及未能覆盖到的范围说明。
 
 ```xml
 <garcon-script>
 scope = "Inspect HEAD with git show HEAD. Read only. Do not edit files or run tests. "
-correctness = start_child_chat(
+c1 = start_child_chat(
     scope + "Find correctness regressions. Cite files and lines.",
     title="Correctness review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-coverage = start_child_chat(
+c2 = start_child_chat(
     scope + "Find missing test cases. Cite files and expected behavior.",
     title="Coverage review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-turns = [correctness, coverage]
-watch = watch_child_turns(turns)
-return {"turns": turns, "watch_id": watch["watch_id"]}
+return [c1, c2]
 </garcon-script>
 ```
 
-每次启动请求被 Garcon 受理后，都会返回一个 `chat_id` 和一个 `turn_id`。请把这两对 ID 以及 `watch_id` 都保留好。监视最长等待一小时，之后会按请求顺序送达这两个结果，附带每个子聊天的标题和它的完整文本。如果两段文本放进一条结果里装不下，两者会分到相同的份额，并各自保留一个 `next_offset` 游标供继续读取。
-
-对于被截断或缺失的报告，让助手用保存的回执调用 `get_child_turn(turn)`。从第 0 字节开始读取，每次把返回的 `next_offset` 作为 `offset` 传回去继续读，直到响应中不再出现 `next_offset` 为止。合并审查发现之前，先检查 `status` 和 `incomplete` 字段。如果有输出缺失，请明确标注出来。如果回执本身丢了，在重新启动任何任务之前，先调用 `list_child_chats()` 查出对应的审查标题和初始轮次 ID。
+每次启动请求被 Garcon 受理后，只返回 `chat_id`。每个子聊天通过 `reply_parent` 发送自己的摘要，然后使用裸 `return`，而不是返回回执。其他执行器上的子聊天无法在默认的“仅此执行器”范围内使用 `reply_parent`。没有组监视。沉默可能表示仍在运行、崩溃或忘记报告。使用 `chat_status` 和 `read_chat(chat_id, limit=3, text_limit=200)` 检查子聊天：running 表示仍在工作；`last_turn` 表示失败或中断；没有该字段的 idle 表示已完成或正在等待。如果智能体记录了错误行，其中会说明原因。要查看完整回答，请使用更大的文本限制调用 `read_chat`。如果缺少报告，在重新启动任何任务之前，先调用 `list_child_chats()` 查看审查标题。
 
 如果想模拟并重复一套带有明确人工决定的审查流程，请使用[工作流](/zh-cn/workflows/)。
 
@@ -57,11 +55,11 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 `start_chat(prompt, **options)` 创建一个独立的聊天。启动、恢复和停止任意聊天都需要 `run_chats` 权限，即使是针对直接子聊天也一样。独立聊天没有父聊天、启动记录或 `ref`。省略 `preambles` 参数会应用它所在项目、智能体和标签对应的默认片段。传入 `[]` 表示一个都不用。子聊天默认不带片段。
 
-`resume_chat(chat_id, prompt, **options)` 在一个现有聊天中启动新轮次。目标聊天不能是发起调用的聊天本身。切换智能体时，省略的权限模式和推理强度设置只要新智能体支持就会沿用。不支持的设置则采用新智能体的默认值。最终生效的权限模式不能超过调用方的权限模式，即使是继承来的或按默认值选中的也一样。这两个恢复调用都会返回 `{chat_id, turn_id, delivery}`。delivery 取值是 `started` 或 `steered`。它们都接受 `agent_id`、`provider_id`、`endpoint_id`、`model`、`reasoning_effort` 和 `permission_mode` 参数。未指定的设置沿用原值。对正在运行的轮次做引导，请使用 `allow_steer=True` 且不带其他设置参数。接收方会看到发送方的聊天 ID。
+`resume_chat(chat_id, prompt, **options)` 在一个现有聊天中启动新轮次。目标聊天不能是发起调用的聊天本身。切换智能体时，省略的权限模式和推理强度设置只要新智能体支持就会沿用。不支持的设置则采用新智能体的默认值。最终生效的权限模式不能超过调用方的权限模式，即使是继承来的或按默认值选中的也一样。这两个恢复调用都会返回 `{chat_id, delivery}`。delivery 取值是 `started` 或 `steered`。它们都接受 `agent_id`、`provider_id`、`endpoint_id`、`model`、`reasoning_effort` 和 `permission_mode` 参数。未指定的设置沿用原值。对正在运行的轮次做引导，请使用 `allow_steer=True` 且不带其他设置参数。接收方会看到发送方的聊天 ID。
 
 两个启动调用都接受 `project_path`、`tags` 和 `endpoint_id`。可以用 `message_title`、`type`、`color` 和 `collapsible` 给启动或恢复的提示词设置展示样式。展示样式只影响对话记录。在调用方项目目录之外启动聊天或更改设置，每次调用都需要一次审批。另一台执行器算另一个项目。切换智能体，或为智能体权限模式无法与调用方比较的聊天提升权限模式，每次调用也同样需要一次审批。处于默认模式的直连 API 智能体之间可以按普通规则互相切换。只有自身在同一执行器上以跳过权限检查模式运行工具的调用方，才能跳过这项额外审批。比调用方权限更宽的模式会被拒绝。
 
-使用 `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` 和 `get_turn(turn, *, offset?, limit_bytes?)` 读取执行器范围内任意聊天中的确切轮次。这两个函数都要求 `read_chats` 权限，即使读取的是你自己的子聊天也一样。它们返回的结果格式与子聊天专用函数相同。
+使用 `chat_status` 和 `read_chat` 检查聊天的阶段和最新回答或错误。读取聊天需要 `read_chats` 权限，即使是你自己的子聊天也一样。其他执行器上的子聊天无法在默认的“仅此执行器”范围内使用 `reply_parent`。
 
 `stop_chat(chat_id)` 只停止发起这次调用那一刻正在运行的轮次。它会拒绝针对调用方聊天本身及其所有祖先聊天的调用。队列里等待的消息会被暂停。
 

@@ -1,14 +1,11 @@
 use crate::{
     garcon_command_results::is_command_uuid,
-    script::{MAX_TURNS, ScriptReturn, ScriptValue},
+    script::{ScriptReturn, ScriptValue},
 };
 
-use super::{
-    CLOSE, MAX_ENVELOPE_BYTES, OPEN, ScriptChatDataStatus, ScriptResultEnvelope,
-    ScriptResultStatus, ScriptReturnKind, decode_frame,
-};
+use super::{ScriptChatDataStatus, ScriptResultEnvelope, ScriptResultStatus, ScriptReturnKind};
 
-pub const SCRIPT_WATCH_MAX_MEMBERS: usize = MAX_TURNS;
+pub const SCRIPT_WATCH_MAX_MEMBERS: usize = 16;
 pub const SCRIPT_WATCH_UNKNOWN_CODE: &str = "WATCH_RESULT_UNKNOWN";
 pub const SCRIPT_WATCH_FAILED_CODE: &str = "WATCH_MEMBER_FAILED";
 
@@ -41,7 +38,7 @@ fn member_status(status: &str) -> ScriptResultStatus {
     }
 }
 
-pub fn script_watch_aggregate_status<'a>(
+fn script_watch_aggregate_status<'a>(
     members: impl IntoIterator<Item = &'a str>,
 ) -> (ScriptResultStatus, Option<&'static str>) {
     let mut failed = false;
@@ -59,11 +56,6 @@ pub fn script_watch_aggregate_status<'a>(
     } else {
         (ScriptResultStatus::Ok, None)
     }
-}
-
-pub fn parse_script_watch_control(text: &str) -> Option<ScriptWatchControl> {
-    let result: ScriptResultEnvelope = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
-    watch_control(result)
 }
 
 pub(super) fn watch_control(result: ScriptResultEnvelope) -> Option<ScriptWatchControl> {
@@ -173,7 +165,7 @@ pub(super) fn watch_control(result: ScriptResultEnvelope) -> Option<ScriptWatchC
 mod tests {
     use crate::script::{ScriptObject, ScriptReturn, ScriptValue};
 
-    use super::*;
+    use super::{super::history::stored_watch, *};
 
     const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
@@ -216,11 +208,8 @@ mod tests {
 
     #[test]
     fn derives_watch_status_count_and_code_from_validated_members() {
-        let ok = parse_script_watch_control(&frame(vec![
-            member(0, "completed"),
-            member(1, "completed"),
-        ]))
-        .unwrap();
+        let ok =
+            stored_watch(&frame(vec![member(0, "completed"), member(1, "completed")])).unwrap();
         assert_eq!(ok.request_view_id, VIEW);
         assert_eq!(ok.request_ordinal, 72);
         assert_eq!(ok.status, ScriptResultStatus::Ok);
@@ -235,20 +224,19 @@ mod tests {
             "title".into(),
             ScriptValue::String("synthetic-child-title".into()),
         );
-        let titled = parse_script_watch_control(&frame(vec![ScriptValue::Object(titled)])).unwrap();
+        let titled = stored_watch(&frame(vec![ScriptValue::Object(titled)])).unwrap();
         assert_eq!((titled.status, titled.count), (ScriptResultStatus::Ok, 1));
 
         for status in ["failed", "interrupted"] {
             let failed =
-                parse_script_watch_control(&frame(vec![member(0, "completed"), member(1, status)]))
-                    .unwrap();
+                stored_watch(&frame(vec![member(0, "completed"), member(1, status)])).unwrap();
             assert_eq!(failed.status, ScriptResultStatus::Error);
             assert_eq!(failed.count, 2);
             assert_eq!(failed.code.as_deref(), Some(SCRIPT_WATCH_FAILED_CODE));
         }
 
         for status in ["running", "unknown", "other"] {
-            let unknown = parse_script_watch_control(&frame(vec![member(0, status)])).unwrap();
+            let unknown = stored_watch(&frame(vec![member(0, status)])).unwrap();
             assert_eq!(unknown.status, ScriptResultStatus::Unknown, "{status}");
             assert_eq!(unknown.count, 1);
             assert_eq!(unknown.code.as_deref(), Some(SCRIPT_WATCH_UNKNOWN_CODE));
@@ -257,7 +245,7 @@ mod tests {
 
     #[test]
     fn rejects_incomplete_or_ambiguous_watch_payloads() {
-        assert!(parse_script_watch_control(&frame(vec![])).is_none());
+        assert!(stored_watch(&frame(vec![])).is_none());
         for watch_id in [
             "not-a-uuid",
             "33333333-3333-3333-8333-333333333333",
@@ -278,7 +266,7 @@ mod tests {
             )
             .to_control_input()
             .unwrap();
-            assert!(parse_script_watch_control(&control).is_none(), "{watch_id}");
+            assert!(stored_watch(&control).is_none(), "{watch_id}");
         }
         let no_turns = ScriptObject::from([(
             "watch_id".into(),
@@ -292,21 +280,16 @@ mod tests {
         )
         .to_control_input()
         .unwrap();
-        assert!(parse_script_watch_control(&no_turns).is_none());
+        assert!(stored_watch(&no_turns).is_none());
 
         let mut extra = match member(0, "completed") {
             ScriptValue::Object(fields) => fields,
             _ => panic!(),
         };
-        for (key, value) in [
-            ("archive_status", "archived"),
-            ("best_effort", "false"),
-            ("arbitrary", "synthetic-private"),
-        ] {
+        for (key, value) in [("best_effort", "false"), ("arbitrary", "synthetic-private")] {
             extra.insert(key.into(), ScriptValue::String(value.into()));
             assert!(
-                parse_script_watch_control(&frame(vec![ScriptValue::Object(extra.clone())]))
-                    .is_none(),
+                stored_watch(&frame(vec![ScriptValue::Object(extra.clone())])).is_none(),
                 "{key}"
             );
             extra.remove(key);
@@ -317,23 +300,19 @@ mod tests {
             _ => panic!(),
         };
         bad_offset.insert("next_offset".into(), ScriptValue::Bool(true));
-        assert!(
-            parse_script_watch_control(&frame(vec![ScriptValue::Object(bad_offset)])).is_none()
-        );
+        assert!(stored_watch(&frame(vec![ScriptValue::Object(bad_offset)])).is_none());
 
         let mut bad_title = match member(0, "completed") {
             ScriptValue::Object(fields) => fields,
             _ => panic!(),
         };
         bad_title.insert("title".into(), ScriptValue::Bool(true));
-        assert!(parse_script_watch_control(&frame(vec![ScriptValue::Object(bad_title)])).is_none());
+        assert!(stored_watch(&frame(vec![ScriptValue::Object(bad_title)])).is_none());
         let mut missing_flag = match member(0, "completed") {
             ScriptValue::Object(fields) => fields,
             _ => panic!(),
         };
         missing_flag.remove("incomplete");
-        assert!(
-            parse_script_watch_control(&frame(vec![ScriptValue::Object(missing_flag)])).is_none()
-        );
+        assert!(stored_watch(&frame(vec![ScriptValue::Object(missing_flag)])).is_none());
     }
 }

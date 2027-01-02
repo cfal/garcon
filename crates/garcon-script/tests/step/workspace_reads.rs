@@ -147,6 +147,7 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
             before: 1,
             after: 1,
             limit: None,
+            include_errors: false,
             included_categories: Vec::new(),
             transcript_view_id: Some("view-a".into()),
         })
@@ -527,7 +528,7 @@ fn lists_report_archived_children_and_history_names_the_parent_field_for_scripts
     let call = next(&script);
     let expected = json!({"items":[{
         "chat_id":"1700000000000001","executor_id":"local","title":"Synthetic child",
-        "agent_id":"codex","archived":true,"ref":"job-1","turn_id":"turn-1",
+        "agent_id":"codex","archived":true,"ref":"job-1",
         "project_path":"/synthetic","tags":[],"pinned":false,"unread":false,"phase":"idle"
     }],"total":1});
     let mut answer = expected.clone();
@@ -615,7 +616,6 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
         "return start_child_chat('hello', title=None)",
         "return start_child_chat('hello', line=1, column=2, name='x', required=[], args=1, kwargs=2, result=3)",
         "return resume_child_chat('1700000000000001', 'more', {'allow_steer': True})",
-        "return get_child_turn({'chat_id': '1700000000000001', 'turn_id': 'a'}, 1)",
         "return add_chat_row('1700000000000001', 'x', {'markdown': True})",
         "return chat_id(chat_id='1700000000000001')",
         "return pin_chat('1700000000000001', chat_id='1700000000000001')",
@@ -844,7 +844,7 @@ fn richer_list_answers_project_to_python_shapes() {
     let child_call = next(&child_script);
     let child_answer = json!({
         "kind":"list_child_chats","items":[{
-            "ref":"team-a","turn_id":"turn-1","chat_id":"1700000000000001","executor_id":"local",
+            "ref":"team-a","chat_id":"1700000000000001","executor_id":"local",
             "title":"Child","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
             "unread":false,"archived":true,"phase":"idle"
         }],
@@ -855,7 +855,7 @@ fn richer_list_answers_project_to_python_shapes() {
         &child_script,
         json!({
             "items":[{
-                "ref":"team-a","turn_id":"turn-1","chat_id":"1700000000000001","executor_id":"local",
+                "ref":"team-a","chat_id":"1700000000000001","executor_id":"local",
                 "title":"Child","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
                 "unread":false,"archived":true,"phase":"idle"
             }],

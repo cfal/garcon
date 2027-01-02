@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot, ScriptRules } from '../../../contract/script-permissions.js';
-import { directScriptRunner, prepareScriptWorkspace, scriptKeywords, setExecutorScriptRules, waitForApproval } from '../../support/garcon-script.js';
+import { acceptedEffectTurnId, directScriptRunner, prepareScriptWorkspace, scriptKeywords, setExecutorScriptRules, waitForApproval } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type RunScript = (source: string, pending?: () => Promise<void>) => Promise<unknown>;
@@ -120,8 +120,9 @@ test('list_models lets a script continue past an unavailable catalog but rejects
 test('list_child_chats shows own child metadata without read_chats', async () => {
   await withIntegrationFixture('script-child-metadata', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'child metadata');
-    const child = await run('return start_child_chat("Synthetic child", tags=["child"])') as { value: { chat_id: string; turn_id: string } };
-    await fixture.client.waitForTurnTerminal(child.value.chat_id, child.value.turn_id);
+    const child = await run('return start_child_chat("Synthetic child", tags=["child"])') as { value: { chat_id: string } };
+    expect(child.value).not.toHaveProperty('turn_id');
+    await fixture.client.waitForTurnTerminal(child.value.chat_id, acceptedEffectTurnId(child));
     expect(await run('return list_chats()')).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
     expect(await run('return list_child_chats()')).toMatchObject({
       status: 'ok', value: { total: 1, items: [{
@@ -216,7 +217,6 @@ test('pin approval cannot restore a chat archived while approval was pending', a
 interface ListedItem {
   chat_id: string;
   ref?: string;
-  turn_id?: string;
   parent_chat_id?: string;
   project_path: string;
   model?: string;
@@ -267,15 +267,21 @@ test('Python chat lookups expose catalog fields, previews, scope and native sess
     expect('ref' in recipientItem).toBe(false);
     expect('turn_id' in recipientItem).toBe(false);
 
-    const started = await run('return start_child_chat("Synthetic child task", ref="lookup-child")') as { status: string; value: { chat_id: string; turn_id: string } };
+    const started = await run('return start_child_chat("Synthetic child task", ref="lookup-child")') as {
+      status: string; value: { chat_id: string };
+    };
     expect(started.status).toBe('ok');
+    expect(started.value).not.toHaveProperty('turn_id');
     const childId = started.value.chat_id;
-    expect((await client.waitForTurnTerminal(childId, started.value.turn_id)).type).toBe('agent-run-finished');
+    const turnId = acceptedEffectTurnId(started);
+    expect(typeof turnId).toBe('string');
+    expect((await client.waitForTurnTerminal(childId, turnId)).type).toBe('agent-run-finished');
     const childrenBefore = await run('return list_child_chats(limit=50)') as { value: { items: ListedItem[] } };
     expect(childrenBefore.value.items).toContainEqual(expect.objectContaining({
-      chat_id: childId, parent_chat_id: chatId, ref: 'lookup-child', turn_id: started.value.turn_id,
+      chat_id: childId, parent_chat_id: chatId, ref: 'lookup-child',
       project_path: executionDirs.project, archived: false,
     }));
+    expect(childrenBefore.value.items[0]).not.toHaveProperty('turn_id');
     expect(await run(`return archive_chat(chat_id="${childId}")`)).toMatchObject({ status: 'ok', value: { chat_id: childId } });
     const childrenAfter = await run('return list_child_chats(limit=50)') as { value: { items: ListedItem[] } };
     expect(childrenAfter.value.items).toContainEqual(expect.objectContaining({ chat_id: childId, archived: true }));

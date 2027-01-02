@@ -152,9 +152,7 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
         | ScriptFunction::StartChildChat
         | ScriptFunction::ResumeChat
         | ScriptFunction::ResumeChildChat
-        | ScriptFunction::ReplyParent
-        | ScriptFunction::WatchTurns
-        | ScriptFunction::WatchChildTurns => match supplied.get("type").copied().flatten() {
+        | ScriptFunction::ReplyParent => match supplied.get("type").copied().flatten() {
             Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
                 "notice" | "info" | "error" => !supplied.contains_key("color"),
                 _ => false,

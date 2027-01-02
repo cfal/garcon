@@ -36,7 +36,7 @@ use super::{
 
 const LIMIT: usize = MAX_COMMANDS_PER_INPUT;
 const LIMIT_CODE: &str = "COMMAND_LIMIT_REACHED";
-const LIMIT_MESSAGE: &str = "Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.";
+const LIMIT_MESSAGE: &str = "Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Messages from other chats start a fresh limit. Workflow reports still arrive, but allow no further blocks.";
 
 fn activity_store(f: &Fixture) -> Rc<garcon_chats::script_activities::ScriptActivityStore> {
     f.controller.chats().script_activities.clone()

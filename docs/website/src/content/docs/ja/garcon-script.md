@@ -22,34 +22,32 @@ return chat_id()
 
 ## 2 つの独立したレビューを集める {#collect-two-independent-reviews}
 
-レビューするコミットがある Git プロジェクトで、保存済みのチャットを開きます。両方のレビューアーに対して、チェックアウトを同じコミットのまま保ってください。`run_child_chats` を**許可**に設定するか、**標準**で開始を承認します。子の一覧表示、ターンの監視、結果の読み取りは、Script がオンである限り動作します。
+レビューするコミットがある Git プロジェクトで、保存済みのチャットを開きます。両方のレビューアーに対して、チェックアウトを同じコミットのまま保ってください。`run_child_chats` を**許可**に設定するか、**標準**で開始を承認します。子の一覧表示にルールは必要ありません。`chat_status` と `read_chat` には `read_chats` が必要です。
 
-どちらの子も、親のプロジェクトで、親のエージェントとプロバイダーの権限モードを使って、新しいコンテキストから開始します。以下の例では、子のスクリプトをオフにする Script の制限を追加しています。強制的に読み取り専用にするには、OS レベルで読み取り専用に制限された環境を使ってください。プロンプトの指示だけでは書き込みを防げません。
+どちらの子も、親のプロジェクトで、親のエージェントとプロバイダーの権限モードを使って、新しいコンテキストから開始します。結果は `reply_parent` で報告します。このルールが必要です。強制的に読み取り専用にするには、OS レベルで読み取り専用に制限された環境を使ってください。プロンプトの指示だけでは書き込みを防げません。
 
-アシスタントに、以下のブロックを 1 回だけ実行し、両方のレポートを待ってから、ファイルの場所とカバーできなかった範囲を添えた、重複を除いた 1 つの指摘一覧を返すよう依頼します。
+アシスタントに、以下のブロックを 1 回だけ実行し、両方のレポートを集めてから、ファイルの場所とカバーできなかった範囲を添えた、重複を除いた 1 つの指摘一覧を返すよう依頼します。
 
 ```xml
 <garcon-script>
 scope = "Inspect HEAD with git show HEAD. Read only. Do not edit files or run tests. "
-correctness = start_child_chat(
+c1 = start_child_chat(
     scope + "Find correctness regressions. Cite files and lines.",
     title="Correctness review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-coverage = start_child_chat(
+c2 = start_child_chat(
     scope + "Find missing test cases. Cite files and expected behavior.",
     title="Coverage review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-turns = [correctness, coverage]
-watch = watch_child_turns(turns)
-return {"turns": turns, "watch_id": watch["watch_id"]}
+return [c1, c2]
 </garcon-script>
 ```
 
-Garcon が作業を受け付けると、各開始処理は `chat_id` と `turn_id` を返します。両方の組と `watch_id` を控えておいてください。監視は最長 1 時間待機し、その後 2 つの結果を、リクエストした順序で、各子のタイトルと完全なテキストと一緒に届けます。両方のテキストが 1 つの結果に収まらない場合は、それぞれに同じ分量が割り当てられ、続きを読むための `next_offset` が付きます。
-
-レポートが途中で切れている場合や欠けている場合は、アシスタントに保存した受け付け記録を使って `get_child_turn(turn)` を呼ばせてください。バイト 0 から読み始め、`next_offset` が消えるまで、各 `next_offset` を `offset` として渡し続けます。指摘をまとめる前に `status` と `incomplete` を確認してください。出力が欠けている場合は明示的に指摘します。受け付け記録がない場合は、レビューを再度依頼する前に `list_child_chats()` でレビューのタイトルと最初のターン ID を確認してください。
+Garcon が作業を受け付けると、各開始処理は `chat_id` だけを返します。各子は `reply_parent` で自分の要約を送り、その後にレシートを返すのではなく、値なしの `return` を書きます。別の実行環境の子は、デフォルトの「この実行環境のみ」スコープでは `reply_parent` を使えません。グループの監視はありません。実行中、クラッシュ、報告忘れのために結果が来ないこともあります。`chat_status` と `read_chat(chat_id, limit=3, text_limit=200)` で子を確認します。running は作業中、`last_turn` は失敗または中断を示し、それがない idle は完了または待機中です。エラー行があれば、そこに理由があります。完全な回答には `read_chat` のテキスト上限を上げて使います。報告がない場合は、再度開始する前に `list_child_chats()` でレビューのタイトルを確認してください。
 
 人間の明示的な判断を交えてレビューをシミュレーションし、繰り返すには[ワークフロー](/ja/workflows/)を使ってください。
 
@@ -57,11 +55,11 @@ Garcon が作業を受け付けると、各開始処理は `chat_id` と `turn_i
 
 `start_chat(prompt, **options)` は独立したチャットを作成します。チャットの開始、再開、停止には、直接の子であっても `run_chats` が必要です。独立したチャットには、親、起動記録、`ref` がありません。プロジェクト、エージェント、タグのデフォルトを適用するには `preambles` を省略します。`[]` を渡すと何も適用されません。子チャットではデフォルトで何も付与されません。
 
-`resume_chat(chat_id, prompt, **options)` は、既存のチャットで新しいターンを開始します。呼び出し元のチャット自体は拒否されます。エージェントを切り替えた場合、省略された権限モードと推論レベルの設定は、対応している限り引き継がれます。対応していない設定については、それぞれ新しいエージェントのデフォルトが適用されます。解決された権限モードは、引き継いだ場合やデフォルトで選ばれた場合でも、呼び出し元のモードを超えることはできません。どちらの再開呼び出しも `{chat_id, turn_id, delivery}` を返します。配信状態は `started` または `steered` です。両方の呼び出しは `agent_id`、`provider_id`、`endpoint_id`、`model`、`reasoning_effort`、`permission_mode` を受け付けます。省略された設定はそのまま維持されます。実行中のターンを方向修正するには、設定を付けずに `allow_steer=True` を使います。受け取る側には送信元のチャット ID が見えます。
+`resume_chat(chat_id, prompt, **options)` は、既存のチャットで新しいターンを開始します。呼び出し元のチャット自体は拒否されます。エージェントを切り替えた場合、省略された権限モードと推論レベルの設定は、対応している限り引き継がれます。対応していない設定については、それぞれ新しいエージェントのデフォルトが適用されます。解決された権限モードは、引き継いだ場合やデフォルトで選ばれた場合でも、呼び出し元のモードを超えることはできません。どちらの再開呼び出しも `{chat_id, delivery}` を返します。配信状態は `started` または `steered` です。両方の呼び出しは `agent_id`、`provider_id`、`endpoint_id`、`model`、`reasoning_effort`、`permission_mode` を受け付けます。省略された設定はそのまま維持されます。実行中のターンを方向修正するには、設定を付けずに `allow_steer=True` を使います。受け取る側には送信元のチャット ID が見えます。
 
 どちらの開始呼び出しも `project_path`、`tags`、`endpoint_id` を受け付けます。開始や再開のプロンプトを装飾するには、`message_title`、`type`、`color`、`collapsible` を使います。見た目の指定は会話履歴にのみ影響します。呼び出し元のプロジェクトの外への開始や、呼び出し元のプロジェクト外の設定変更には、呼び出しごとに 1 件の承認が必要です。別の実行環境は別のプロジェクトとして扱われます。エージェントを切り替える場合や、互いに比較できないエージェントのチャットで権限モードを上げる場合も、1 件の承認が必要です。デフォルトモードのダイレクト API エージェント同士の切り替えは、通常のルールの下で行えます。追加の承認を省略できるのは、同じ実行環境でバイパスモードによりツールを実行している呼び出し元だけです。呼び出し元よりも広い権限モードは拒否されます。
 
-実行環境の範囲内の任意のチャットで特定のターンを読むには、`watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` と `get_turn(turn, *, offset?, limit_bytes?)` を使います。両方とも、自分の子チャットであっても `read_chats` が必要です。返される結果は、子チャット向けの呼び出しと同じです。
+`chat_status` と `read_chat` でチャットのフェーズと最新の回答やエラーを確認します。読み取りには、自分の子チャットであっても `read_chats` が必要です。別の実行環境の子は、デフォルトの「この実行環境のみ」スコープでは `reply_parent` を使えません。
 
 `stop_chat(chat_id)` が停止するのは、呼び出しが始まった時点で実行中のターンだけです。呼び出し元のチャットとそのすべての先祖チャットは拒否されます。待機中のメッセージは一時停止されます。
 

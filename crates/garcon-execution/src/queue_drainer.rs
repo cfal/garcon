@@ -786,14 +786,10 @@ impl QueueDrainer {
         prepared: Option<PreparedTurnLedger>,
     ) -> ExecutionOperationResult<()> {
         let runner = Rc::clone(&self.deps.turn_runner);
-        let mut options = options;
         if let Some(script) = managed_reply(&options) {
             script.launch(run_id)?;
         }
-        let text = match options.script_control_guard.as_mut() {
-            Some(guard) => guard.refresh_reply()?.unwrap_or_else(|| content.to_owned()),
-            None => content.to_owned(),
-        };
+        let text = content.to_owned();
         let chat_id = chat_id.to_owned();
         let mut run = Box::pin(async move {
             match prepared {

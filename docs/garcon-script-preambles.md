@@ -19,8 +19,8 @@ Garcon ships Python scripts switched off by default. See the
 how to select, edit and restore entries. **All calls** is manual-only.
 
 Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
-argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
-`get_turn(turn, offset=0, limit_bytes=4096)`.
+argument. For example, `read_chat(chat_id, limit=, text_limit=)` describes
+`read_chat(chat_id, limit=3, text_limit=200)`.
 
 XML commands and Python calls use the same [Script rules](script-permissions.md).
 
@@ -85,7 +85,8 @@ the guidance and functions of both groups and the shipped profiles.
 
 ```python
 def report(body):
-    return reply_parent(body=body)
+    reply_parent(body=body)
+    return
 
 
 preamble(
@@ -186,7 +187,7 @@ The Manager and Amp scripts keep the parent's project and executor by
 default. Check artifact access on each executor. They coordinate Garcon chats
 only and provide no external process adapter.
 
-See the [delegation API](garcon-script-reference.md#child-turn-results)
+See the [delegation API](garcon-script-reference.md#child-reports)
 for delivery, paging and archival limits.
 
 The `legacy-agent-commands` log reports cumulative, process-local counts by

@@ -206,6 +206,8 @@ pub struct ReadChatRequest<Id = ChatId> {
     pub limit: Option<u32>,
     #[serde(default)]
     pub included_categories: Vec<TranscriptEntryOptionalCategory>,
+    #[serde(skip)]
+    pub include_errors: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_view_id: Option<String>,
 }

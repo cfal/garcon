@@ -99,7 +99,7 @@ impl ScriptReplyChain {
 
 fn command_limit_message() -> String {
     format!(
-        "Not run: {MAX_COMMANDS_PER_INPUT} commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks."
+        "Not run: {MAX_COMMANDS_PER_INPUT} commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Messages from other chats start a fresh limit. Workflow reports still arrive, but allow no further blocks."
     )
 }
 

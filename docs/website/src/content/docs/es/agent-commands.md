@@ -21,18 +21,22 @@ Pide una revisión acotada con un ámbito explícito y un resultado esperado. Co
 
 ```xml
 <garcon-script>
-child = start_child_chat("Review the parser diff without editing files.")
-return watch_child_turns([child])
+child = start_child_chat(
+    "Review the parser diff without editing files.",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
+)
+return child["chat_id"]
 </garcon-script>
 ```
 
 Comprueba los hijos directos con `list_child_chats()` antes de iniciar otro. Usa `resume_child_chat(chat_id, prompt)` para un seguimiento y `stop_child_chat(chat_id)` para detener el trabajo conservando el chat. Copiar el historial requiere una autoridad independiente y deja los archivos del proyecto en su sitio.
 
-Para un chat sin chat principal, usa `start_chat(prompt)`. Continúa un chat existente con `resume_chat(chat_id, prompt)` y comprueba su campo `delivery`. Un `permission_mode` suministrado al reanudar se aplica a un solo turno. Si cambias de agente al reanudar, Garcon guarda el modo en su lugar. Recoge los resultados con `watch_turns([turn])` o lee uno con `get_turn(turn)`. Estas llamadas tienen [permisos separados](/es/garcon-script/) de las llamadas sobre chats hijos.
+Para un chat sin chat principal, usa `start_chat(prompt)`. Continúa un chat existente con `resume_chat(chat_id, prompt)` y comprueba su campo `delivery`. Un `permission_mode` suministrado al reanudar se aplica a un solo turno. Si cambias de agente al reanudar, Garcon guarda el modo en su lugar. Un chat hijo en otro ejecutor no puede usar `reply_parent` con el ámbito predeterminado "Solo este ejecutor".
 
-Una observación permanece en silencio mientras un ayudante espera un permiso o una respuesta. Si un ayudante puede preguntar, usa tu propia herramienta de shell para hacer una pausa antes de consultar `chat_status`. Espera antes de cada consulta.
+Cada inicio o reanudación devuelve un recibo de admisión con `chat_id`, no la finalización. Pide a los chats hijos un resultado breve con `reply_parent`. Inspecciona el progreso con `chat_status` y `read_chat(chat_id, limit=3, text_limit=200)`: running significa que sigue trabajando; `last_turn` significa falló o se interrumpió; idle sin ese campo significa que terminó o está esperando. Una fila de error explica la razón si el agente la registró. Usa `read_chat` para la respuesta completa. El silencio no demuestra nada: un fallo o límite de uso no informa a nadie.
 
-Para dos revisiones independientes y un informe combinado, [observa ambos turnos hijos](/es/garcon-script/#collect-two-independent-reviews).
+Para dos revisiones independientes y un informe combinado, [recoge dos revisiones independientes](/es/garcon-script/#collect-two-independent-reviews).
 
 ## Programaciones y tickets {#schedules-and-tickets}
 
@@ -40,6 +44,6 @@ Para crear un [prompt programado](/es/schedules/) mediante Python, usa la regla 
 
 ## Resultados y resultados desconocidos {#results-and-unknown-outcomes}
 
-La admisión no es la finalización. Asocia los resultados al chat hijo y al turno solicitados. Usa `watch_child_turns` para recoger los resultados del script. Para un `<garcon-start-agent>` o un `<garcon-resume-agent>` heredado sin `async="true"`, Garcon espera hasta una hora al turno hijo y luego informa `result-unavailable` (`receipt-unavailable`). Es posible que la salida disponible esté incompleta; la eliminación o recarga del chat principal o el reinicio del controlador pueden interrumpir devoluciones de llamada pendientes sin deshacer el trabajo del hijo.
+La admisión no es la finalización. Asocia los resultados al chat hijo solicitado. Usa `reply_parent` para el informe del chat hijo y `read_chat` para inspeccionar su última respuesta o error. Para un `<garcon-start-agent>` o un `<garcon-resume-agent>` heredado sin `async="true"`, Garcon espera hasta una hora al turno hijo y luego informa `result-unavailable` (`receipt-unavailable`). Es posible que la salida disponible esté incompleta; la eliminación o recarga del chat principal o el reinicio del controlador pueden interrumpir devoluciones de llamada pendientes sin deshacer el trabajo del hijo.
 
 Cuando un resultado es desconocido, inspecciona el trabajo existente antes de emitir un nuevo inicio. Una solicitud nueva puede crear un segundo chat hijo. La [CLI](/es/cli/) expone identificadores exactos de turno cuando la automatización necesita un seguimiento preciso de la finalización.

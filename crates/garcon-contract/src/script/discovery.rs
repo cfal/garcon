@@ -1,5 +1,6 @@
 use super::{SCRIPT_MAX_VALUE_BYTES, present, script_fits_encoded};
 use crate::{
+    chat_activity::ChatRunOutcome,
     chat_id::ChatId,
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::ChatProcessingPhase,
@@ -323,18 +324,18 @@ pub struct ScriptChatItem {
         skip_serializing_if = "Option::is_none"
     )]
     pub reference: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub turn_id: Option<String>,
     pub chat_id: ChatId,
     pub executor_id: String,
     pub title: String,
     pub agent_id: String,
     pub project_path: String,
     pub phase: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_turn: Option<ChatRunOutcome>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -381,17 +382,18 @@ impl ScriptChatItem {
     pub fn from_catalog(
         item: ChatCatalogItem,
         processing_phase: Option<ChatProcessingPhase>,
+        last_outcome: Option<ChatRunOutcome>,
     ) -> Self {
         let non_empty = |value: Option<String>| value.filter(|text| !text.is_empty());
         Self {
             reference: None,
-            turn_id: None,
             chat_id: item.chat_id,
             executor_id: item.executor_id,
             title: item.title,
             agent_id: item.agent_id,
             project_path: item.project_path,
             phase: script_chat_phase(processing_phase).to_owned(),
+            last_turn: script_last_turn(processing_phase, last_outcome),
             parent_chat_id: item.parent_chat_id,
             model: non_empty(item.model),
             provider_id: non_empty(item.provider_id),
@@ -413,6 +415,13 @@ pub fn script_chat_phase(phase: Option<ChatProcessingPhase>) -> &'static str {
         Some(ChatProcessingPhase::Stopping) => "stopping",
         Some(ChatProcessingPhase::Reconnecting) => "reconnecting",
     }
+}
+
+pub fn script_last_turn(
+    phase: Option<ChatProcessingPhase>,
+    outcome: Option<ChatRunOutcome>,
+) -> Option<ChatRunOutcome> {
+    outcome.filter(|outcome| phase.is_none() && *outcome != ChatRunOutcome::Finished)
 }
 
 pub fn valid_chat_phase(phase: &str) -> bool {
@@ -444,7 +453,7 @@ pub struct ScriptChatStatusResult {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub active_turn_id: Option<String>,
+    pub last_turn: Option<ChatRunOutcome>,
     pub queue_count: usize,
     pub queue_paused: bool,
     pub pending_requests: Vec<ScriptPendingRequest>,
@@ -609,7 +618,12 @@ mod tests {
         let mut status: ScriptChatStatusResult = from_value(expected.clone()).unwrap();
         assert!(status.is_valid());
         assert_eq!(json!(status), expected);
-        status.active_turn_id = Some("x".repeat(SCRIPT_MAX_VALUE_BYTES));
+        let failed = Some(ChatRunOutcome::Failed);
+        let running = Some(ChatProcessingPhase::Running);
+        assert_eq!(script_last_turn(running, failed), None);
+        status.last_turn = script_last_turn(None, failed);
+        assert_eq!(json!(status)["last_turn"], "failed");
+        status.agent_id = "x".repeat(SCRIPT_MAX_VALUE_BYTES);
         assert!(!status.is_valid());
     }
 
@@ -682,7 +696,7 @@ mod tests {
             "isPinned":false,"isArchived":true,"isProcessing":false,"isUnread":false
         }))
         .unwrap();
-        let item = ScriptChatItem::from_catalog(catalog, None);
+        let item = ScriptChatItem::from_catalog(catalog, None, Some(ChatRunOutcome::Finished));
         let value = serde_json::to_value(&item).unwrap();
         assert_eq!(value["pinned"], json!(false));
         assert_eq!(value["archived"], json!(true));
@@ -692,6 +706,7 @@ mod tests {
         assert_eq!(value["phase"], json!("idle"));
         for absent in [
             "ref",
+            "last_turn",
             "turn_id",
             "model",
             "provider_id",

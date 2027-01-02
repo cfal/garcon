@@ -90,6 +90,7 @@ impl Fixture {
             before: 0,
             after: 0,
             limit: Some(1),
+            include_errors: false,
             included_categories: vec![],
             transcript_view_id: Some(VIEW.into()),
         };

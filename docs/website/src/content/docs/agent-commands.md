@@ -21,18 +21,22 @@ Ask for a bounded review with an explicit scope and expected result. With permis
 
 ```xml
 <garcon-script>
-child = start_child_chat("Review the parser diff without editing files.")
-return watch_child_turns([child])
+child = start_child_chat(
+    "Review the parser diff without editing files.",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
+)
+return child["chat_id"]
 </garcon-script>
 ```
 
 Check direct children with `list_child_chats()` before starting another. Use `resume_child_chat(chat_id, prompt)` for a follow-up and `stop_child_chat(chat_id)` to stop work while retaining the chat. Copying history requires separate authority and leaves project files in place.
 
-For a chat without a parent, use `start_chat(prompt)`. Continue an existing chat with `resume_chat(chat_id, prompt)` and check its `delivery` field. A `permission_mode` supplied with a resume applies to one turn. If you switch agents when resuming, Garcon saves the mode instead. Collect results with `watch_turns([turn])` or read one with `get_turn(turn)`. These calls have [separate permissions](/garcon-script/) from the child calls.
+For a chat without a parent, use `start_chat(prompt)`. Continue an existing chat with `resume_chat(chat_id, prompt)` and check its `delivery` field. A `permission_mode` supplied with a resume applies to one turn. If you switch agents when resuming, Garcon saves the mode instead. A child on another executor cannot use `reply_parent` with the default scope "This executor only".
 
-A watch stays silent while a helper waits for a permission or an answer. If a helper can ask, sleep with your own shell tool before checking `chat_status`; do not poll without sleeping first.
+Each start or resume returns an admission receipt with `chat_id`, not completion. Ask children to send a short result with `reply_parent`. Inspect progress with `chat_status` and `read_chat(chat_id, limit=3, text_limit=200)`: running means still working; `last_turn` means failed or interrupted; idle without it means finished or waiting. An error row gives the reason if the agent recorded one. Use `read_chat` for the full answer. Silence proves nothing: a crash or usage limit tells nobody.
 
-For two independent reviews and one combined report, [watch both child turns](/garcon-script/#collect-two-independent-reviews).
+For two independent reviews and one combined report, [collect two independent reviews](/garcon-script/#collect-two-independent-reviews).
 
 ## Schedules and tickets
 
@@ -40,6 +44,6 @@ To create a [scheduled prompt](/schedules/) through Python, use the `schedules` 
 
 ## Results and unknown outcomes
 
-Admission is not completion. Match results to the requested child and turn. Use `watch_child_turns` to collect script results. For a legacy `<garcon-start-agent>` or `<garcon-resume-agent>` without `async="true"`, Garcon waits up to one hour for the child turn and then reports `result-unavailable` (`receipt-unavailable`). Available output may be best effort; parent deletion/reload or controller restart can disrupt pending callbacks without undoing child work.
+Admission is not completion. Match results to the requested child. Use `reply_parent` for a child's report and `read_chat` to inspect its latest answer or error. For a legacy `<garcon-start-agent>` or `<garcon-resume-agent>` without `async="true"`, Garcon waits up to one hour for the child turn and then reports `result-unavailable` (`receipt-unavailable`). Available output may be best effort; parent deletion/reload or controller restart can disrupt pending callbacks without undoing child work.
 
 When an outcome is unknown, inspect existing work before issuing a new start. A new request can create a second child. The [CLI](/cli/) exposes exact turn handles when automation needs precise completion tracking.

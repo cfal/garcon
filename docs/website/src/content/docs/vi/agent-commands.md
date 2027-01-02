@@ -21,18 +21,22 @@ Hãy yêu cầu một đợt đánh giá có giới hạn với phạm vi và k�
 
 ```xml
 <garcon-script>
-child = start_child_chat("Review the parser diff without editing files.")
-return watch_child_turns([child])
+child = start_child_chat(
+    "Review the parser diff without editing files.",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
+)
+return child["chat_id"]
 </garcon-script>
 ```
 
 Kiểm tra các cuộc trò chuyện con trực tiếp bằng `list_child_chats()` trước khi bắt đầu thêm một cuộc khác. Dùng `resume_child_chat(chat_id, prompt)` cho lượt tiếp theo và `stop_child_chat(chat_id)` để dừng công việc nhưng vẫn giữ cuộc trò chuyện. Sao chép lịch sử đòi hỏi thẩm quyền riêng và để tệp dự án nguyên vị trí.
 
-Với cuộc trò chuyện không có mẹ, hãy dùng `start_chat(prompt)`. Tiếp tục cuộc trò chuyện đã có bằng `resume_chat(chat_id, prompt)` và kiểm tra trường `delivery` của nó. `permission_mode` truyền kèm một lần tiếp tục chỉ áp dụng cho một lượt. Nếu bạn chuyển tác nhân khi tiếp tục, Garcon lưu chế độ đó cho các lần sau. Thu thập kết quả bằng `watch_turns([turn])` hoặc đọc một lượt bằng `get_turn(turn)`. Các hàm này có [quyền riêng biệt](/vi/garcon-script/) với các hàm cho cuộc trò chuyện con.
+Với cuộc trò chuyện không có mẹ, hãy dùng `start_chat(prompt)`. Tiếp tục cuộc trò chuyện đã có bằng `resume_chat(chat_id, prompt)` và kiểm tra trường `delivery` của nó. `permission_mode` truyền kèm một lần tiếp tục chỉ áp dụng cho một lượt. Nếu bạn chuyển tác nhân khi tiếp tục, Garcon lưu chế độ đó cho các lần sau. Một chat con trên executor khác không thể dùng `reply_parent` với phạm vi mặc định "Chỉ trình thực thi này".
 
-Một tác vụ theo dõi giữ im lặng khi trợ lý phụ đang chờ một phê duyệt hoặc câu trả lời. Nếu trợ lý phụ có thể hỏi, hãy dùng lệnh sleep trong shell của bạn để chờ trước khi kiểm tra `chat_status`. Luôn chờ giữa các lần kiểm tra.
+Mỗi lần bắt đầu hoặc tiếp tục trả về biên nhận chấp nhận với `chat_id`, không phải hoàn tất. Hãy yêu cầu chat con gửi kết quả ngắn bằng `reply_parent`. Kiểm tra tiến độ bằng `chat_status` và `read_chat(chat_id, limit=3, text_limit=200)`: running nghĩa là vẫn đang làm việc; `last_turn` nghĩa là thất bại hoặc bị gián đoạn; idle không có trường này nghĩa là đã hoàn thành hoặc đang chờ. Hàng lỗi cho biết lý do nếu tác tử ghi lại. Dùng `read_chat` cho toàn bộ câu trả lời. Im lặng không chứng minh điều gì: sự cố hoặc giới hạn sử dụng không báo cho ai.
 
-Để có hai đánh giá độc lập và một báo cáo tổng hợp, hãy [theo dõi cả hai lượt con](/vi/garcon-script/#collect-two-independent-reviews).
+Để có hai đánh giá độc lập và một báo cáo tổng hợp, hãy [thu thập hai đánh giá độc lập](/vi/garcon-script/#collect-two-independent-reviews).
 
 ## Lịch chạy và ticket {#schedules-and-tickets}
 
@@ -40,6 +44,6 @@ Một tác vụ theo dõi giữ im lặng khi trợ lý phụ đang chờ một 
 
 ## Kết quả và kết quả không rõ {#results-and-unknown-outcomes}
 
-Việc được tiếp nhận không phải đã hoàn tất. Hãy đối chiếu kết quả với đúng cuộc trò chuyện con và lượt đã yêu cầu. Dùng `watch_child_turns` để thu kết quả của script. Với `<garcon-start-agent>` hoặc `<garcon-resume-agent>` kiểu cũ không có `async="true"`, Garcon đợi tối đa một giờ cho lượt con rồi báo `result-unavailable` (`receipt-unavailable`). Đầu ra nhận được có thể không đầy đủ; việc xóa/tải lại cuộc trò chuyện mẹ hoặc khởi động lại bộ điều khiển có thể làm gián đoạn các lệnh gọi lại đang chờ mà không hoàn tác công việc của cuộc trò chuyện con.
+Việc được tiếp nhận không phải đã hoàn tất. Hãy đối chiếu kết quả với đúng cuộc trò chuyện con đã yêu cầu. Dùng `reply_parent` để nhận báo cáo của chat con và `read_chat` để xem câu trả lời hoặc lỗi mới nhất. Với `<garcon-start-agent>` hoặc `<garcon-resume-agent>` kiểu cũ không có `async="true"`, Garcon đợi tối đa một giờ cho lượt con rồi báo `result-unavailable` (`receipt-unavailable`). Đầu ra nhận được có thể không đầy đủ; việc xóa/tải lại cuộc trò chuyện mẹ hoặc khởi động lại bộ điều khiển có thể làm gián đoạn các lệnh gọi lại đang chờ mà không hoàn tác công việc của cuộc trò chuyện con.
 
 Khi kết quả không rõ, hãy kiểm tra công việc hiện có trước khi đưa ra yêu cầu bắt đầu mới. Một yêu cầu mới có thể tạo cuộc trò chuyện con thứ hai. [CLI](/vi/cli/) cung cấp các mã định danh lượt chính xác khi tự động hóa cần theo dõi hoàn tất chính xác.

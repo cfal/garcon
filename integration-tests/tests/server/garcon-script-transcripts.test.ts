@@ -1,11 +1,12 @@
 import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
 import { appendFile, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
+import { ErrorMessage, TranscriptNoticeMessage, parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { expect, test } from 'bun:test';
-import { directScriptRunner, runAfterScript, setExecutorScriptRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { acceptedEffectTurnId, directScriptRunner, runAfterScript, setExecutorScriptRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 interface DocumentPage {
@@ -172,6 +173,70 @@ test('Python transcript filters, search order and paged projections', async () =
   }, { prepareControllerWorkspace });
 }, 120_000);
 
+test('script read_chat includes error rows and received chat messages by default and by ordinal', async () => {
+  await withIntegrationFixture('script-error-rows', async fixture => {
+    const { client, directAgents } = fixture;
+    const target = fixture.newChatId();
+    const started = await client.startDirectChat({
+      chatId: target, content: 'Synthetic transcript failure', projectPath: fixture.executionDirs.project, agent: directAgents.openAi,
+    });
+    expect((await client.waitForTurnTerminal(target, started.turnId)).type).toBe('agent-run-finished');
+    const failure = 'Synthetic provider failure';
+    const assignment = 'Synthetic new assignment without an answer';
+    const sender = fixture.newChatId();
+    const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
+    try {
+      const view = store.currentView(target);
+      if (!view) throw new Error('Missing error transcript view');
+      store.append(target, view.viewId, [
+        {
+          kind: 'provider-row', at: '2026-01-01T00:00:00.000Z',
+          message: new ErrorMessage('2026-01-01T00:00:00.000Z', failure),
+        },
+        {
+          kind: 'provider-row', at: '2026-01-01T00:00:01.000Z',
+          message: new TranscriptNoticeMessage('2026-01-01T00:00:01.000Z', assignment, {
+            type: 'inter-agent-message-received', fromChatId: sender,
+          }),
+        },
+      ]);
+    } finally {
+      store.close();
+    }
+    await fixture.restartGarcon();
+    const run = scriptRunner(fixture, fixture.newChatId());
+    const latestResult = await run(`return read_chat("${target}", limit=3, text_limit=200)`);
+    expect(latestResult).toMatchObject({ status: 'ok', effects: [] });
+    const latest = (latestResult.value as { messages: Array<{ ordinal: number; message: { type: string; content: string } }> }).messages;
+    const error = latest.find(({ message }) => message.type === 'error' && message.content.includes(failure));
+    if (!error) throw new Error('Missing provider error in default script read');
+    const received = latest.find(({ message }) => message.type === 'transcript-notice' && message.content === assignment);
+    if (!received) throw new Error('Missing received assignment in default script read');
+
+    const anchoredResult = await run([
+      `anchored = read_chat("${target}", ordinal=${error.ordinal}, text_limit=200)`,
+      `received = read_chat("${target}", ordinal=${received.ordinal}, text_limit=200)`,
+      `with_tools = read_chat("${target}", include=["tools"], text_limit=200)`,
+      'return [anchored["messages"], received["messages"], with_tools["messages"]]',
+    ].join('\n'));
+    expect(anchoredResult).toMatchObject({ status: 'ok', effects: [] });
+    const [anchored, receivedRows, withTools] = anchoredResult.value as Array<Array<{ ordinal: number; message: { type: string } }>>;
+    const expected = expect.objectContaining({
+      ordinal: error.ordinal,
+      message: expect.objectContaining({ type: 'error', content: expect.stringContaining(failure) }),
+    });
+    expect(anchored).toContainEqual(expected);
+    expect(receivedRows).toEqual([expect.objectContaining({
+      ordinal: received.ordinal,
+      message: expect.objectContaining({
+        type: 'transcript-notice', content: assignment,
+        detail: { type: 'inter-agent-message-received', from_chat_id: sender },
+      }),
+    })]);
+    expect(withTools).toContainEqual(expected);
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
 test('A script exports a complete multi-piece transcript on its executor', async () => {
   await withIntegrationFixture('script-large-export', async fixture => {
     const chatId = await seedChat(fixture, 'Synthetic large export');
@@ -259,7 +324,9 @@ test('Python start_child_chat copies prior history and keeps child work out of t
     const prompt = 'Synthetic child-only work';
     const result = await run(`return start_child_chat(prompt="${prompt}", copy_history=True)`);
     expect(result.status).toBe('ok');
-    const { chat_id: child, turn_id: turn } = result.value as { chat_id: string, turn_id: string };
+    const { chat_id: child } = result.value as { chat_id: string };
+    expect(result.value).not.toHaveProperty('turn_id');
+    const turn = acceptedEffectTurnId(result);
     expect(typeof child).toBe('string');
     expect(typeof turn).toBe('string');
     expect(child).not.toBe(parent);

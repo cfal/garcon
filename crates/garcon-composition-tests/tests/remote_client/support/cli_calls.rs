@@ -174,6 +174,7 @@ pub(crate) async fn call_every_client_method(
         before: 2,
         after: 1,
         limit: None,
+        include_errors: false,
         included_categories: vec![],
         transcript_view_id: Some("synthetic-view".into()),
     }) => ["POST /api/v1/chats/read-window"]);

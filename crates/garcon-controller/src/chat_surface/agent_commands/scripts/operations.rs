@@ -80,7 +80,6 @@ mod delegation;
 mod messaging;
 mod preamble_data;
 mod snippets;
-mod watches;
 mod workflows;
 mod workspace;
 
@@ -339,11 +338,7 @@ impl Operations {
             ScriptCall::ListAgents(input) => executor_target(&input.executor_id),
             ScriptCall::ListModels(input) => executor_target(&input.executor_id),
             ScriptCall::SendMessage(input) => input.recipients.iter().all(allowed),
-            ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
-                input.turns.iter().all(|turn| allowed(&turn.chat_id))
-            }
             ScriptCall::ReplyParent(_) => parent().as_ref().is_none_or(allowed),
-            ScriptCall::GetTurn(input) | ScriptCall::GetChildTurn(input) => allowed(&input.chat_id),
             ScriptCall::ArchiveChildChat(input) => allowed(&input.chat_id),
             ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
                 allowed(&input.chat_id)
@@ -428,12 +423,6 @@ impl Operations {
                 }
                 ScriptCall::DeletePreambleData { id, key } => {
                     self.change_preamble_data(&request, id, key, None).await
-                }
-                ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
-                    self.watch_turns(&request, input).await
-                }
-                ScriptCall::GetTurn(input) | ScriptCall::GetChildTurn(input) => {
-                    self.get_turn(&request, input).await
                 }
                 ScriptCall::ArchiveChildChat(input) => {
                     self.archive_child_chat(&request, input).await

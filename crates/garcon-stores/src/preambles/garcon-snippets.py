@@ -56,7 +56,7 @@ return create_script_snippet(source, alias="review_labeler")
 To test in a child chat, replace the example UUID in both blocks below with id from the create result. Starting a child needs separate permission.
 
 ~~~python
-return start_child_chat('Run reply_parent(review_label("login")) in a Garcon Script block. If you cannot reply to the parent, show the heading here.', preambles=["11111111-1111-4111-8111-111111111111"])
+return start_child_chat('Run reply_parent(review_label("login")), then return in a Garcon Script block. If you cannot reply to the parent, show the heading here.', preambles=["11111111-1111-4111-8111-111111111111"])
 ~~~
 
 Wait for the child’s message and check that it says “Review login”. If reply_parent is denied, read the answer in the child chat.

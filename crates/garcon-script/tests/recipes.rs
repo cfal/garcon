@@ -174,15 +174,12 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
 }
 
 fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
-    use garcon_contract::script::{
-        ScriptChatReceipt, ScriptChatTurn, ScriptMessageReceipt, ScriptMessageStatus,
-    };
+    use garcon_contract::script::{ScriptChatReceipt, ScriptMessageReceipt, ScriptMessageStatus};
     use garcon_contract::ticket_commands::TicketReadPayload;
     use garcon_contract::tickets::{TicketCollectionVersion, TicketPage, TicketSequencePage};
     let chat_id = garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap();
-    let turn = ScriptChatTurn {
+    let turn = ScriptChatReceipt {
         chat_id: chat_id.clone(),
-        turn_id: "synthetic-turn".into(),
         delivery: None,
     };
     let version = TicketCollectionVersion {
@@ -211,31 +208,15 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::StartChat(_) => (
             ScriptCallResult::StartChat(turn),
-            json!({"chat_id":CHAT,"turn_id":"synthetic-turn"}),
+            json!({"chat_id":CHAT}),
         ),
         ScriptCall::StartChildChat(_) => (
             ScriptCallResult::StartChildChat(turn),
-            json!({"chat_id":CHAT,"turn_id":"synthetic-turn"}),
+            json!({"chat_id":CHAT}),
         ),
         ScriptCall::ReplyParent(_) => workspace_answer(
             ScriptCallResult::ReplyParent,
-            json!({"turn_id":"parent-turn","delivery":"started"}),
-        ),
-        ScriptCall::WatchTurns(_) => workspace_answer(
-            ScriptCallResult::WatchTurns,
-            json!({"watch_id":"sample-watch"}),
-        ),
-        ScriptCall::GetTurn(request) => workspace_answer(
-            ScriptCallResult::GetTurn,
-            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"incomplete":true}),
-        ),
-        ScriptCall::WatchChildTurns(_) => workspace_answer(
-            ScriptCallResult::WatchChildTurns,
-            json!({"watch_id":"sample-watch"}),
-        ),
-        ScriptCall::GetChildTurn(request) => workspace_answer(
-            ScriptCallResult::GetChildTurn,
-            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"incomplete":true}),
+            json!({"delivery":"started"}),
         ),
         ScriptCall::ArchiveChildChat(request) => workspace_answer(
             ScriptCallResult::ArchiveChildChat,
@@ -243,27 +224,30 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::ResumeChat(request) => workspace_answer(
             ScriptCallResult::ResumeChat,
-            json!({"chat_id":request.chat_id,"turn_id":"synthetic-turn","delivery": (if request.allow_steer { "steered" } else { "started" })}),
+            json!({"chat_id":request.chat_id,"delivery": (if request.allow_steer { "steered" } else { "started" })}),
         ),
         ScriptCall::StopChat(_) => (
             ScriptCallResult::StopChat(ScriptChatReceipt {
                 chat_id,
+                delivery: None,
             }),
             json!({"chat_id":CHAT}),
         ),
         ScriptCall::ResumeChildChat(request) => workspace_answer(
             ScriptCallResult::ResumeChildChat,
-            json!({"chat_id":request.chat_id,"turn_id":"synthetic-turn","delivery": (if request.allow_steer { "steered" } else { "started" })}),
+            json!({"chat_id":request.chat_id,"delivery": (if request.allow_steer { "steered" } else { "started" })}),
         ),
         ScriptCall::StopChildChat(_) => (
             ScriptCallResult::StopChildChat(ScriptChatReceipt {
                 chat_id,
+                delivery: None,
             }),
             json!({"chat_id":CHAT}),
         ),
         ScriptCall::DeleteChildChat(_) => (
             ScriptCallResult::DeleteChildChat(ScriptChatReceipt {
                 chat_id,
+                delivery: None,
             }),
             json!({"chat_id":CHAT}),
         ),
@@ -582,7 +566,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
     .unwrap();
     let examples: Vec<_> = python_examples(&text).collect();
     let ordinary = || ScriptFunction::all().filter(|function| !function.preamble_only());
-    assert_eq!(ordinary().count(), 74);
+    assert_eq!(ordinary().count(), 70);
     assert_eq!(examples.len(), ordinary().count() + 2);
     for function in ordinary() {
         let prefix = format!("return {}(", function.qualified_name());
@@ -635,8 +619,6 @@ fn companion_script_examples_cover_correlated_results_and_explicit_removal() {
         "return stop_child_chat('1700000000000001')",
         "return archive_child_chat('1700000000000001')",
         "return delete_child_chat('1700000000000001')",
-        "return watch_child_turns([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='sample-watch', type='info', title='Results', collapsible=True)",
-        "return get_child_turn({'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}, offset=0)",
         "return add_chat_row('1700000000000002', 'Example progress note', type='info', idempotency_key='sample-note')",
         "return create_schedule(after='15m', body='Check the sample build.')",
         "return create_schedule(every='1h', busy='skip')",

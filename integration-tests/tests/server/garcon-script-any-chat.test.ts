@@ -12,20 +12,20 @@ import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claud
 import { executionBackend } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import {
-  completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords,
+  acceptedEffectTurnId, completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords,
   setExecutorScriptRules, waitForApproval, workflowDecision,
 } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({ read_chats: 'allow', run_chats: 'allow' });
-type Turn = { chat_id: string; turn_id: string };
+type Turn = { chat_id: string; turnId: string; delivery?: string };
 
 function accepted(result: Record<string, unknown>) {
   expect(result.status).toBe('ok');
-  const turn = result.value as Turn;
-  expect(typeof turn.chat_id).toBe('string');
-  expect(typeof turn.turn_id).toBe('string');
-  return turn;
+  const receipt = result.value as Omit<Turn, 'turnId'>;
+  expect(typeof receipt.chat_id).toBe('string');
+  expect(receipt).not.toHaveProperty('turn_id');
+  return { ...receipt, turnId: acceptedEffectTurnId(result) };
 }
 
 function decide({ client }: IntegrationFixture, chatId: string, decision: 'deny' | 'allow-once', endpoint?: string) {
@@ -38,7 +38,7 @@ function decide({ client }: IntegrationFixture, chatId: string, decision: 'deny'
   };
 }
 
-test('independent chats have no parent and their exact turns can be read, resumed, watched and stopped', async () => {
+test('independent chats have no parent and can be read, resumed and stopped', async () => {
   await withIntegrationFixture('script-any-chat', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const caller = fixture.newChatId();
@@ -51,7 +51,7 @@ test('independent chats have no parent and their exact turns can be read, resume
     await withTimeout(first.received, 15_000, () => 'Missing independent review');
     expect(first.releaseText('Independent answer')).toBe(true);
     const id = turn.chat_id;
-    await client.waitForTurnTerminal(id, turn.turn_id);
+    await client.waitForTurnTerminal(id, turn.turnId);
     const independent = (await client.listChats()).sessions.find(chat => chat.id === id);
     expect(independent?.id).toBe(id);
     expect(independent?.parentChatId).toBeFalsy();
@@ -59,11 +59,10 @@ test('independent chats have no parent and their exact turns can be read, resume
     const prompt = (await client.getMessages(id)).messages.find(({ message }) => message.type === 'user-message');
     expect(prompt?.message).toMatchObject({ content: 'Independent review', presentation: { title: 'Review' } });
     expect(await run('return list_child_chats()')).toMatchObject({ value: { items: [] } });
-    expect(await run(`return get_turn(${JSON.stringify(turn)})`)).toMatchObject({
-      status: 'ok', value: { status: 'completed', text: 'Independent answer' },
+    expect(await run(`return read_chat("${id}", limit=1)`)).toMatchObject({
+      status: 'ok', value: { messages: [{ message: { type: 'assistant-message', content: 'Independent answer' } }] },
     });
     for (const call of [
-      `get_child_turn(${JSON.stringify(turn)})`, `watch_child_turns([${JSON.stringify(turn)}])`,
       `stop_child_chat("${id}")`, `resume_child_chat("${id}", "Refused")`, `stop_chat("${caller}")`,
     ]) expect(await run(`return ${call}`)).toMatchObject({ status: 'error', effects: [] });
 
@@ -79,17 +78,16 @@ test('independent chats have no parent and their exact turns can be read, resume
     const aborted = held.expectAbort();
     expect(await run(`return stop_chat("${id}")`)).toMatchObject({ status: 'ok', value: { chat_id: id } });
     await aborted;
-    await client.waitForTurnTerminal(id, next.turn_id);
+    await client.waitForTurnTerminal(id, next.turnId);
+    expect(await run(`return chat_status("${id}")`)).toMatchObject({
+      status: 'ok', value: { phase: 'idle', last_turn: 'interrupted' },
+    });
     expect(await run(busy)).toMatchObject({ status: 'error', error: { code: 'BUSY' } });
     expect((await client.getExecutionControl(id)).queue.entries).toMatchObject([{ id: queued.entryId }]);
     expect(await run(`return resume_chat("${fixture.newChatId()}", "Unknown chat")`)).toMatchObject({
       status: 'error', error: { code: 'CHILD_COMMAND_REFUSED' },
     });
-    const callback = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') && text.includes('"turns":') });
-    expect(await run(`return watch_turns([${JSON.stringify(next)}])`)).toMatchObject({ status: 'ok' });
-    const notice = await withTimeout(callback.received, 15_000, () => 'Missing stopped turn notice');
-    expect(callback.releaseText('Received')).toBe(true);
-    expect(resultFromModelInput(notice.lastUserText)).toMatchObject({ value: { turns: [{ chat_id: id, turn_id: next.turn_id, status: 'interrupted' }] } });
+    expect(await run(`return read_chat("${id}", limit=5)`)).toMatchObject({ status: 'ok' });
   }, { prepareControllerWorkspace });
 }, 90_000);
 
@@ -113,7 +111,7 @@ test('start and resume refusals name caller selection errors', async () => {
       });
     }
     const target = accepted(await run('return start_chat("Selection target")'));
-    await fixture.client.waitForTurnTerminal(target.chat_id, target.turn_id);
+    await fixture.client.waitForTurnTerminal(target.chat_id, target.turnId);
     const discovery = await run(`return [list_agents(executor_id="${fixture.client.executorId}"), list_models("${fixture.directAgents.openAi.agentId}")]`);
     expect(discovery).toMatchObject({ status: 'ok' });
     const [agents, models] = discovery.value as [
@@ -137,21 +135,18 @@ test('child and any-chat calls check separate rules even for a direct child', as
   await withIntegrationFixture('script-any-read', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'read rules');
     const turn = accepted(await run('return start_child_chat("Child review")'));
-    await fixture.client.waitForTurnTerminal(turn.chat_id, turn.turn_id);
+    await fixture.client.waitForTurnTerminal(turn.chat_id, turn.turnId);
     await setExecutorScriptRules(fixture, { read_chats: 'allow', run_chats: 'deny', run_child_chats: 'allow' });
-    const args = JSON.stringify(turn);
     for (const call of [
       'start_chat("Refused")', `resume_chat("${turn.chat_id}", "Refused")`, `stop_chat("${turn.chat_id}")`,
     ]) {
       expect(await run(`return ${call}`)).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' }, effects: [] });
     }
     await setExecutorScriptRules(fixture, { read_chats: 'deny', run_chats: 'allow', run_child_chats: 'allow' });
-    for (const call of [
-      `get_turn(${args})`, `watch_turns([${JSON.stringify(turn)}])`,
-    ]) {
-      expect(await run(`return ${call}`)).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' }, effects: [] });
-    }
-    expect(await run(`return get_child_turn(${args})`)).toMatchObject({ status: 'ok' });
+    expect(await run('return list_child_chats()')).toMatchObject({ status: 'ok' });
+    expect(await run(`return read_chat("${turn.chat_id}", limit=1)`)).toMatchObject({
+      status: 'error', error: { code: 'PERMISSION_DENIED' }, effects: [],
+    });
     await setExecutorScriptRules(fixture, { read_chats: 'allow', run_chats: 'allow', run_child_chats: 'deny' });
     for (const call of ['start_child_chat("Refused")', `resume_child_chat("${turn.chat_id}", "Refused")`, `stop_child_chat("${turn.chat_id}")`]) {
       expect(await run(`return ${call}`)).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' }, effects: [] });
@@ -163,7 +158,7 @@ test('resume_child_chat names an invalid model under Ask', async () => {
   await withIntegrationFixture('script-child-model-ask', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'child model ask');
     const child = accepted(await run('return start_child_chat("Child target")'));
-    await fixture.client.waitForTurnTerminal(child.chat_id, child.turn_id);
+    await fixture.client.waitForTurnTerminal(child.chat_id, child.turnId);
     await setExecutorScriptRules(fixture, { run_child_chats: 'ask', read_chats: 'deny' });
     const result = await run(`return resume_child_chat("${child.chat_id}", "Bad model", model="missing-model")`);
     expect(result).toMatchObject({
@@ -178,7 +173,7 @@ test('caller mode refusal does not disclose whether the target chat exists', asy
   await withIntegrationFixture('script-mode-target-disclosure', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'mode target disclosure');
     const target = accepted(await run('return start_chat("Existing target")'));
-    await fixture.client.waitForTurnTerminal(target.chat_id, target.turn_id);
+    await fixture.client.waitForTurnTerminal(target.chat_id, target.turnId);
     await setExecutorScriptRules(fixture, { read_chats: 'deny', run_chats: 'ask' });
     const existing = await run(`return resume_chat("${target.chat_id}", "Broader mode", permission_mode="bypassPermissions")`);
     const missing = await run(`return resume_chat("${fixture.newChatId()}", "Broader mode", permission_mode="bypassPermissions")`);
@@ -290,7 +285,7 @@ test('resume asks once outside Default and allows direct API handoffs in Default
     const caller = fixture.newChatId();
     const run = directScriptRunner(fixture, caller, 'handoff');
     const first = accepted(await run('return start_chat("Before handoff", reasoning_effort="high")'));
-    await fixture.client.waitForTurnTerminal(first.chat_id, first.turn_id);
+    await fixture.client.waitForTurnTerminal(first.chat_id, first.turnId);
     const current = fixture.directAgents.openAi.provider;
     const model = 'integration-alternate';
     await fixture.client.put(`/api/v1/api-providers?id=${current.providerId}`, {
@@ -299,7 +294,7 @@ test('resume asks once outside Default and allows direct API handoffs in Default
       ] },
     });
     const changed = accepted(await run(`return resume_chat("${first.chat_id}", "Change model", model="${model}")`));
-    await fixture.client.waitForTurnTerminal(changed.chat_id, changed.turn_id);
+    await fixture.client.waitForTurnTerminal(changed.chat_id, changed.turnId);
     expect(fixture.fakeProviders.openAi.requests().find(request => request.lastUserText.includes('\nChange model\n'))?.body.model).toBe(model);
     const { agentId, provider } = fixture.directAgents.openAiResponses;
     const options = scriptKeywords({ agent_id: agentId, provider_id: provider.providerId, endpoint_id: provider.endpointId, model: provider.model });
@@ -334,7 +329,9 @@ test('resume asks once outside Default and allows direct API handoffs in Default
     expect(handedOff).toMatchObject({
       status: 'ok', value: [fixture.directAgents.openAi.agentId, { chat_id: first.chat_id, delivery: 'started' }],
     });
-    await fixture.client.waitForTurnTerminal(first.chat_id, (handedOff.value as [string, { turn_id: string }])[1].turn_id);
+    const handedOffTurnId = (handedOff.effects as { turnId?: string }[]).at(-1)?.turnId;
+    expect(typeof handedOffTurnId).toBe('string');
+    await fixture.client.waitForTurnTerminal(first.chat_id, handedOffTurnId);
     const raise = `return resume_chat("${first.chat_id}", "Raise mode", permission_mode="acceptEdits")`;
     const raised = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
     const retry = await fixture.client.runChat({
@@ -369,7 +366,7 @@ test('only independent starts inherit matching preambles and an explicit empty s
       ['start_child_chat("Child", tags=["review"])', false],
     ] as const) {
       const turn = accepted(await run(`return ${call}`));
-      await client.waitForTurnTerminal(turn.chat_id, turn.turn_id);
+      await client.waitForTurnTerminal(turn.chat_id, turn.turnId);
       const { selection } = await client.get<ChatPreambleSelectionTargetResponse>(`/api/v1/chats/preambles?chatId=${turn.chat_id}`);
       expect(selection.orderedPreambleIds.some(id => id === preamble?.id)).toBe(expected);
     }
@@ -439,21 +436,21 @@ test('work for a chat with more rights needs approval even when the rule allows 
     await client.waitForTurnTerminal(target, active.turnId);
     model.scriptTurn([claudeText('Reviewed')]);
     const once = accepted(await run(resume, decideWork('allow-once')));
-    await client.waitForTurnTerminal(target, once.turn_id);
+    await client.waitForTurnTerminal(target, once.turnId);
     model.scriptTurn([claudeText('Reviewed')]);
     const session = accepted(await run(resume, decideWork('allow-session')));
-    await client.waitForTurnTerminal(target, session.turn_id);
+    await client.waitForTurnTerminal(target, session.turnId);
     model.scriptTurn([claudeText('Reviewed')]);
     const repeated = accepted(await run(resume.replace('Review changes', 'Review again')));
-    await client.waitForTurnTerminal(target, repeated.turn_id);
+    await client.waitForTurnTerminal(target, repeated.turnId);
     const child = accepted(await run('return start_child_chat("Prepare child review")'));
-    await client.waitForTurnTerminal(child.chat_id, child.turn_id);
+    await client.waitForTurnTerminal(child.chat_id, child.turnId);
     await client.patch('/api/v1/chats/execution-settings', { chatId: child.chat_id, permissionMode: 'bypassPermissions' });
     const same = accepted(await run(`return resume_child_chat("${child.chat_id}", "Review changes")`));
-    await client.waitForTurnTerminal(child.chat_id, same.turn_id);
+    await client.waitForTurnTerminal(child.chat_id, same.turnId);
     model.scriptTurn([claudeText('Limited review')]);
     const limited = accepted(await run(`return resume_chat("${target}", "Review changes", permission_mode="default")`));
-    await client.waitForTurnTerminal(target, limited.turn_id);
+    await client.waitForTurnTerminal(target, limited.turnId);
     await setExecutorScriptRules(fixture, { send_message: 'ask' });
     const route = '/api/v1/chats/script-permissions';
     const afterIndex = client.markEvents();
@@ -486,19 +483,22 @@ test('a default child can reply to a bypass parent without approval', async () =
     }));
     await client.waitForTurnTerminal(parent, turn.turnId);
     const response = await withTimeout(receipt.requested, 30_000, () => 'Missing delegation result');
+    const acknowledged = client.markEvents();
     receipt.release();
     const child = accepted(resultFromModelInput(response.lastUserText));
-    await client.waitForProcessing(parent, false);
-    await client.waitForTurnTerminal(child.chat_id, child.turn_id);
+    await client.waitForTurnTerminal(parent, undefined, { afterIndex: acknowledged });
+    await client.waitForTurnTerminal(child.chat_id, child.turnId);
     expect((await client.getChatSnapshot(child.chat_id)).chat.permissionMode).toBe('default');
     expect((await client.getChatSnapshot(parent)).chat.permissionMode).toBe('bypassPermissions');
     model.scriptTurn([claudeText('Report received')]);
     const reply = openAi.holdNext({ lastUserText: 'Send report' });
     const report = await client.runDirectChat({ chatId: child.chat_id, content: 'Send report', agent: directAgents.openAi });
     await withTimeout(reply.received, 15_000, () => 'Missing report turn');
+    const reportCursor = client.markEvents();
     const result = await completeScript(fixture, child.chat_id, report.turnId, reply, 'return reply_parent("Review complete")');
     expect(result).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
-    await client.waitForTurnTerminal(parent, (result.value as Turn).turn_id);
+    expect(result.value).not.toHaveProperty('turn_id');
+    await client.waitForTurnTerminal(parent, undefined, { afterIndex: reportCursor });
   });
 }, 90_000);
 

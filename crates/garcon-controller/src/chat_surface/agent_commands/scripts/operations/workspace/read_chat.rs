@@ -255,6 +255,7 @@ impl Operations {
             .await
             .ok_or_else(|| read_error(request.index))?;
         let mut input = input.clone();
+        input.include_errors = true;
         input
             .transcript_view_id
             .get_or_insert_with(|| captured.view.to_string());

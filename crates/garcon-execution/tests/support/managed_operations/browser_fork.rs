@@ -241,7 +241,6 @@ async fn duplicate_waits_for_admission_and_preserves_public_receipt() {
                 .mark_public_terminal(CHILD, &original.turn_id, None)
                 .await
                 .unwrap();
-            assert!(ledger.latest_public_terminal_is(CHILD, &original.turn_id));
         })
         .await;
 }

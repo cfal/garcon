@@ -37,7 +37,7 @@ Tự động hóa qua CLI nên lấy trạng thái hiện tại và dùng `permi
 
 Mỗi trình thực thi sở hữu các quy tắc Script cho trợ lý chạy trên nó. Các quy tắc này bao gồm các khối [Garcon Script](/vi/garcon-script/) và lệnh cũ của tác nhân, và một quyết định áp dụng cho cả hai. Mở **Cài đặt > Máy chủ > Trình thực thi** và chọn **Quyền** cạnh một trình thực thi. Các máy đang ngắt kết nối vẫn sửa được.
 
-Chọn **Mẫu có sẵn** để điền toàn bộ quy tắc. Sửa một quy tắc sẽ chuyển sang **Tùy chỉnh**. Quy tắc bị thiếu trong Tùy chỉnh được hiểu là Từ chối. Ngay cả khi chọn Tùy chỉnh trống, bạn vẫn có thể đọc ID cuộc trò chuyện hiện tại, dùng bộ nhớ riêng, thêm dòng vào cuộc trò chuyện này, liệt kê các cuộc trò chuyện con, theo dõi hoặc đọc lượt con, liệt kê tác nhân và mô hình, cũng như đọc lịch chạy và quy trình đã lưu. Quy tắc `workflows` kiểm soát việc tạo, thay đổi và xóa quy trình đã lưu trên toàn không gian làm việc. Bắt đầu một lần chạy yêu cầu quyền `run_child_chats`. Chọn Tắt để vô hiệu hóa Script.
+Chọn **Mẫu có sẵn** để điền toàn bộ quy tắc. Sửa một quy tắc sẽ chuyển sang **Tùy chỉnh**. Quy tắc bị thiếu trong Tùy chỉnh được hiểu là Từ chối. Ngay cả khi chọn Tùy chỉnh trống, bạn vẫn có thể đọc ID cuộc trò chuyện hiện tại, dùng bộ nhớ riêng, thêm dòng vào cuộc trò chuyện này, liệt kê các cuộc trò chuyện con, liệt kê tác nhân và mô hình, cũng như đọc lịch chạy và quy trình đã lưu. Quy tắc `workflows` kiểm soát việc tạo, thay đổi và xóa quy trình đã lưu trên toàn không gian làm việc. Bắt đầu một lần chạy yêu cầu quyền `run_child_chats`. Chọn Tắt để vô hiệu hóa Script.
 
 | Mẫu có sẵn | Hành vi của Script trong phạm vi đã chọn |
 | --- | --- |
@@ -50,7 +50,7 @@ Mỗi quy tắc là **Cho phép**, **Hỏi** hoặc **Từ chối**. **Cho phép
 
 Quy tắc `snippets` kiểm soát việc tác nhân đọc và lưu đoạn mẫu. Chế độ Chỉ đọc từ chối cả hai thao tác. Tiêu chuẩn cho phép đọc và yêu cầu phê duyệt trước mỗi lần lưu. Đặc quyền lưu ngay lập tức. Trước khi phê duyệt, hãy kiểm tra những cuộc trò chuyện và lịch nào đang dùng đoạn mẫu này. Garcon không giữ lại phiên bản cũ.
 
-`run_chats` kiểm soát việc bắt đầu, tiếp tục và dừng bất kỳ cuộc trò chuyện nào trong phạm vi. Chỉ đọc từ chối quyền này, Tiêu chuẩn hỏi và Đặc quyền cho phép. Các lệnh gọi liên quan đến cuộc trò chuyện con kiểm tra `run_child_chats` riêng. Việc theo dõi hoặc đọc một lượt bằng `watch_turns` hoặc `get_turn` yêu cầu `read_chats` ngay cả với cuộc trò chuyện con trực tiếp.
+`run_chats` kiểm soát việc bắt đầu, tiếp tục và dừng bất kỳ cuộc trò chuyện nào trong phạm vi. Chỉ đọc từ chối quyền này, Tiêu chuẩn hỏi và Đặc quyền cho phép. Các lệnh gọi liên quan đến cuộc trò chuyện con kiểm tra `run_child_chats` riêng. Đọc chat bằng `read_chat` yêu cầu `read_chats` ngay cả với cuộc trò chuyện con trực tiếp.
 
 Mục **Script được làm việc ở đâu?** giới hạn phạm vi áp dụng các quy tắc theo máy.
 

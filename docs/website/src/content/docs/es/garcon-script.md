@@ -22,34 +22,32 @@ El asistente debe poner las etiquetas de apertura y cierre en líneas separadas 
 
 ## Recopilar dos revisiones independientes {#collect-two-independent-reviews}
 
-Abre un chat guardado en un proyecto de Git con un commit para revisar. Mantén el checkout en el mismo commit para ambos revisores. Establece `run_child_chats` en **Permitir** o aprueba los inicios en **Estándar**. Listar chats hijos, observar turnos y leer sus resultados funciona siempre que Script esté activado.
+Abre un chat guardado en un proyecto de Git con un commit para revisar. Mantén el checkout en el mismo commit para ambos revisores. Establece `run_child_chats` en **Permitir** o aprueba los inicios en **Estándar**. Listar chats hijos no requiere ninguna regla; `chat_status` y `read_chat` requieren `read_chats`.
 
-Ambos chats hijos empiezan de cero en el proyecto del chat principal con su agente y su modo de permisos del proveedor. El ejemplo añade una restricción de Script que desactiva los scripts de los chats hijos. Para imponer el acceso de solo lectura, usa un entorno de ejecución de solo lectura. Los prompts por sí solos no pueden impedir escrituras.
+Ambos chats hijos empiezan de cero en el proyecto del chat principal con su agente y su modo de permisos del proveedor. Informan con `reply_parent`, que necesita esa regla. Para imponer el acceso de solo lectura, usa un entorno de ejecución de solo lectura. Los prompts por sí solos no pueden impedir escrituras.
 
-Pide al asistente que ejecute el siguiente bloque una vez, espere ambos informes y luego devuelva una lista deduplicada de hallazgos con ubicaciones de archivos y cualquier laguna en la cobertura.
+Pide al asistente que ejecute el siguiente bloque una vez, recoja ambos informes y luego devuelva una lista deduplicada de hallazgos con ubicaciones de archivos y cualquier laguna en la cobertura.
 
 ```xml
 <garcon-script>
 scope = "Inspect HEAD with git show HEAD. Read only. Do not edit files or run tests. "
-correctness = start_child_chat(
+c1 = start_child_chat(
     scope + "Find correctness regressions. Cite files and lines.",
     title="Correctness review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-coverage = start_child_chat(
+c2 = start_child_chat(
     scope + "Find missing test cases. Cite files and expected behavior.",
     title="Coverage review",
-    script_permissions="off",
+    preambles=["task:report"],
+    script_permissions={"reply_parent": "allow"},
 )
-turns = [correctness, coverage]
-watch = watch_child_turns(turns)
-return {"turns": turns, "watch_id": watch["watch_id"]}
+return [c1, c2]
 </garcon-script>
 ```
 
-Cada inicio devuelve un `chat_id` y un `turn_id` cuando Garcon acepta el trabajo. Conserva ambos pares y el `watch_id`. La observación espera hasta una hora y entrega los dos resultados más tarde, en el orden de las solicitudes, con el título de cada chat hijo y su texto completo. Cuando ambos textos no caben en un resultado, cada uno recibe la misma parte y conserva un `next_offset`.
-
-Para un informe truncado o ausente, pide al asistente que llame a `get_child_turn(turn)` con el recibo guardado. Lee desde el byte cero y pasa cada `next_offset` como `offset` hasta que desaparezca. Comprueba `status` e `incomplete` antes de combinar los hallazgos. Señala explícitamente la salida ausente. Si falta un recibo, comprueba `list_child_chats()` para ver los títulos de revisión y los ID de turno iniciales antes de lanzar algo de nuevo.
+Cada inicio devuelve solo `chat_id` cuando Garcon acepta el trabajo. Cada chat hijo envía su propio resumen con `reply_parent`, seguido de un `return` simple en lugar de devolver el recibo. Un chat hijo en otro ejecutor no puede usar `reply_parent` con el ámbito predeterminado "Solo este ejecutor". No hay observación de grupo. El silencio puede significar trabajo en curso, un fallo o un informe olvidado. Inspecciona los chats hijos con `chat_status` y `read_chat(chat_id, limit=3, text_limit=200)`: running significa que sigue trabajando; `last_turn` significa falló o se interrumpió; idle sin ese campo significa que terminó o está esperando. Una fila de error explica la razón si el agente la registró. Para la respuesta completa, usa `read_chat` con un límite de texto mayor. Si falta un informe, comprueba `list_child_chats()` para ver los títulos de revisión antes de lanzar algo nuevo.
 
 Usa [Flujos de trabajo](/es/workflows/) para simular y repetir una revisión con una decisión humana explícita.
 
@@ -57,11 +55,11 @@ Usa [Flujos de trabajo](/es/workflows/) para simular y repetir una revisión con
 
 `start_chat(prompt, **options)` crea un chat independiente. Iniciar, reanudar y detener cualquier chat requiere `run_chats`, incluso para un chat hijo directo. Un chat independiente no tiene chat principal, registro de lanzamiento ni `ref`. Omite `preambles` para aplicar los valores predeterminados de su proyecto, agente y etiquetas. Pasa `[]` para no usar ninguno. Un chat hijo no recibe ninguno por defecto.
 
-`resume_chat(chat_id, prompt, **options)` inicia otro turno en un chat existente. Rechaza el chat que hace la llamada. Al cambiar de agente, los ajustes omitidos de modo de permisos y nivel de razonamiento se transfieren cuando son compatibles. Para cada ajuste no compatible, se aplica el valor predeterminado del agente nuevo. El modo de permisos resuelto no puede superar el del llamador, incluso cuando se hereda o se elige por defecto. Ambas llamadas de reanudación devuelven `{chat_id, turn_id, delivery}`. La entrega es `started` o `steered`. Ambas llamadas aceptan `agent_id`, `provider_id`, `endpoint_id`, `model`, `reasoning_effort` y `permission_mode`. Los ajustes omitidos siguen vigentes. Usa `allow_steer=True` sin ajustes para redirigir un turno en ejecución. El receptor ve el ID de chat del remitente.
+`resume_chat(chat_id, prompt, **options)` inicia otro turno en un chat existente. Rechaza el chat que hace la llamada. Al cambiar de agente, los ajustes omitidos de modo de permisos y nivel de razonamiento se transfieren cuando son compatibles. Para cada ajuste no compatible, se aplica el valor predeterminado del agente nuevo. El modo de permisos resuelto no puede superar el del llamador, incluso cuando se hereda o se elige por defecto. Ambas llamadas de reanudación devuelven `{chat_id, delivery}`. La entrega es `started` o `steered`. Ambas llamadas aceptan `agent_id`, `provider_id`, `endpoint_id`, `model`, `reasoning_effort` y `permission_mode`. Los ajustes omitidos siguen vigentes. Usa `allow_steer=True` sin ajustes para redirigir un turno en ejecución. El receptor ve el ID de chat del remitente.
 
 Ambas llamadas de inicio aceptan `project_path`, `tags` y `endpoint_id`. Da estilo a un prompt de inicio o reanudación con `message_title`, `type`, `color` y `collapsible`. La presentación solo afecta a la transcripción. Un inicio o un cambio de ajustes fuera del proyecto del llamador necesita una aprobación por llamada. Otro ejecutor cuenta como otro proyecto. Cambiar de agente o elevar el modo de permisos de un chat con un agente no comparable también necesita una aprobación. Los agentes de API directa en modo Predeterminado pueden cambiar entre ellos según la regla normal. Solo un llamador que ejecuta herramientas en un modo que omite permisos en el mismo ejecutor puede saltarse la aprobación adicional. Se rechaza un modo más amplio que el del llamador.
 
-Usa `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` y `get_turn(turn, *, offset?, limit_bytes?)` para leer turnos exactos en cualquier chat dentro del ámbito del ejecutor. Ambos requieren `read_chats`, incluso para tus propios chats hijos. Devuelven los mismos resultados que las llamadas para chats hijos.
+Usa `chat_status` y `read_chat` para inspeccionar la fase y la última respuesta o error de un chat. Leer un chat requiere `read_chats`, incluso para tus propios chats hijos. Un chat hijo en otro ejecutor no puede usar `reply_parent` con el ámbito predeterminado "Solo este ejecutor".
 
 `stop_chat(chat_id)` detiene solo el turno que se estaba ejecutando cuando comenzó la llamada. Rechaza el chat que hace la llamada y todos sus ancestros. Los mensajes en espera se pausan.
 

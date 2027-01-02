@@ -1,4 +1,5 @@
 use garcon_contract::{
+    chat_types::ChatMessage,
     chat_view::{ChatHistoryState, TranscriptMessage, TranscriptPage},
     error_codes::ErrorCode,
     transcript_entry_categories::{TranscriptEntryCategory, transcript_entry_category_for_message},
@@ -147,6 +148,7 @@ async fn read_window(
         })?;
     if let TranscriptEntryCategory::Optional(category) =
         transcript_entry_category_for_message(&anchor.message)
+        && !script_default_row(&anchor.message, request.include_errors)
         && !request.included_categories.contains(&category)
     {
         let label = serde_json::to_value(category)?;
@@ -363,6 +365,13 @@ struct Retained {
     truncated: bool,
 }
 
+fn script_default_row(message: &ChatMessage, include_errors: bool) -> bool {
+    include_errors
+        && (matches!(message, ChatMessage::Error(_))
+            || matches!(message, ChatMessage::Notice(_))
+                && garcon_contract::transcript_seed::is_user_turn(message))
+}
+
 async fn retain_messages(
     entries: Vec<TranscriptMessage>,
     request: &ReadChatRequest,
@@ -371,6 +380,7 @@ async fn retain_messages(
 ) -> ExecutorResult<Retained> {
     let text_limit = request.text_limit;
     let categories = request.included_categories.clone();
+    let include_errors = request.include_errors;
     Ok(tokio::task::spawn_blocking(move || {
         let mut selected = Retained {
             messages: Vec::new(),
@@ -379,12 +389,15 @@ async fn retain_messages(
         };
         for mut entry in entries
             .into_iter()
-            .filter(
-                |entry| match transcript_entry_category_for_message(&entry.message) {
-                    TranscriptEntryCategory::Conversation => true,
-                    TranscriptEntryCategory::Optional(category) => categories.contains(&category),
-                },
-            )
+            .filter(|entry| {
+                script_default_row(&entry.message, include_errors)
+                    || match transcript_entry_category_for_message(&entry.message) {
+                        TranscriptEntryCategory::Conversation => true,
+                        TranscriptEntryCategory::Optional(category) => {
+                            categories.contains(&category)
+                        }
+                    }
+            })
             .take(limit)
         {
             let text_truncated =

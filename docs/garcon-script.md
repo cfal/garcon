@@ -134,10 +134,10 @@ reading calls count. Garcon does not run further ones and shows one notice in
 the chat. With Script on, a first refused script block also gets one
 `COMMAND_LIMIT_REACHED` script error telling the agent to sum up, name open
 helper chats and wait for a new message. Later blocks get no notice and no
-answer. Watch notices and workflow reports still arrive, but allow no further
-blocks; they do not count toward or reset the limit. A script result or a child
-notification is not new input. New input restores the 25 commands. Stop
-invalidates pending work and approvals. Completed effects remain.
+answer. Messages from other chats and workflow reports still arrive. Workflow
+reports, script results and legacy child notifications do not count toward or
+reset the limit. A message from another chat or new user input restores the 25
+commands. Stop invalidates pending work and approvals. Completed effects remain.
 
 Garcon supplies `args: dict[str, Value]`, which is `{}` in ordinary blocks.
 The chat-private `chat_data` dictionary is available whenever Script is on. Mutate entries
@@ -149,10 +149,8 @@ changes since the last save. If the block already saved changes, the result
 reports `chatDataStatus: "partlySaved"` and keeps those changes even if the
 approved operation failed.
 Do not automatically retry an operation with an unknown outcome.
-A watch posts a transcript update attached to the original command after
-the parent's outcome. The watch
-aggregate may steer the still-active originating turn as described in the
-[API reference](garcon-script-reference.md#child-turn-results).
+A child report is new input in the parent and may steer its active turn, as
+described in the [API reference](garcon-script-reference.md#child-reports).
 
 Ask rules display one approval for the resolved operation. A
 session approval matches the approved arguments and target.
