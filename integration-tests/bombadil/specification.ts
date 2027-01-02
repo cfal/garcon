@@ -206,7 +206,7 @@ export function createSpecification(config: BrowserConfig) {
       enterText('draftfinal'),
       waitUntil(drafts('draftfinal', 'draftbravo')),
       click('resume'),
-      waitUntil(hasReply('bombadilheld\n\nbombadiledited')),
+      waitUntil(snapshot => hasReply('bombadilheld\n\nbombadiledited')(snapshot) && snapshot.composer === 'draftfinal'),
     );
   }
   return {

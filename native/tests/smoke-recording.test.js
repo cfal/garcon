@@ -12,6 +12,7 @@ case "$*" in
 esac
 touch started
 [ "$MODE" = early ] && { echo partial > "$file"; exit 1; }
+[ "$MODE" = limit ] && { echo "moov of $*" > "$file"; exit; }
 trap 'touch stopped' INT
 while [ ! -e stopped ]; do sleep 0.02; done
 [ "$MODE" = unfinished ] && echo frames > "$file" || echo "moov of $*" > "$file"
@@ -21,7 +22,7 @@ import { existsSync } from 'node:fs';
 import { recordSmoke } from '${join(import.meta.dir, '../scripts/smoke-recording.js')}';
 await using _ = recordSmoke(process.env.PLATFORM, 'device-id');
 while (process.env.MODE !== 'missing' && !existsSync('started')) await Bun.sleep(10);
-await Bun.sleep(process.env.MODE === 'early' ? 100 : 0);
+await Bun.sleep(['early', 'limit'].includes(process.env.MODE) ? 100 : 0);
 if (process.env.MODE === 'failing') throw new Error('smoke failed');
 `;
 
@@ -48,9 +49,9 @@ function record(platform, mode) {
 test.skipIf(process.platform === 'win32').each([
   ['linux', 'x11grab'], ['android', 'screenrecord'], ['iphone', 'device-id recordVideo'],
 ])('a %s smoke test keeps its recording, also when it fails', (platform, source) => {
-  for (const mode of ['passing', 'failing']) {
+  for (const mode of ['passing', 'failing', 'limit']) {
     const { exitCode, clips } = record(platform, mode);
-    expect(exitCode).toBe(mode === 'passing' ? 0 : 1);
+    expect(exitCode).toBe(mode === 'failing' ? 1 : 0);
     expect(clips).toEqual([[`native-${platform}-2.mp4`, expect.stringContaining(source)]]);
   }
 });

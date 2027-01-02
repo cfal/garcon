@@ -77,9 +77,10 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
     ['chromium-e2e-shard', 'Run Chromium E2E'],
     ['webkit-e2e', 'Run WebKit E2E'],
     ['transcript-search-scale-gate', 'Run transcript search scale gate'],
+    ['acceptance', 'Record the selected journeys'],
   ]) {
     const job = workflow.jobs[name];
-    expect(job.needs, name).toEqual(['plan', 'build-rust', ...browserJobs.includes(name) ? ['build-web'] : []]);
+    expect(job.needs, name).toEqual(['plan', 'build-rust', ...[...browserJobs, 'acceptance'].includes(name) ? ['build-web'] : []]);
     const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4');
     const stage = job.steps.find(step => step.name === 'Stage Rust test binaries');
     const run = job.steps.find(step => step.name === testStep);
@@ -739,7 +740,8 @@ function runStep(run, stub, env) {
 }
 
 test('UI acceptance records the planned journeys and keeps the clips of a failed run', () => {
-  const { steps } = workflow.jobs.acceptance;
+  const { steps, outputs } = workflow.jobs.acceptance;
+  expect(outputs).toEqual({ markdown: '${{ steps.summary.outputs.markdown }}' });
   const record = steps.find(step => step.id === 'record');
   const stub = `bun() {
     printf '%s\\n' "$*"

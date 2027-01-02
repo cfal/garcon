@@ -20,9 +20,8 @@ function run(...command) {
 async function stop(recorder, platform, file) {
   const timer = setTimeout(() => recorder.kill('SIGKILL'), 8_000);
   try {
-    if (recorder.exitCode !== null) throw new Error(`recorder exited early with ${recorder.exitCode}`);
-    if (platform === 'android') run('adb', 'shell', 'pkill', '-INT', 'screenrecord');
-    else recorder.kill('SIGINT');
+    if (platform !== 'android') recorder.kill('SIGINT');
+    else if (recorder.exitCode === null) run('adb', 'shell', 'pkill', '-INT', 'screenrecord');
     await recorder.exited;
     if (platform === 'android') run('adb', 'pull', deviceFile, file);
     if (!readFileSync(file).includes('moov')) throw new Error('recording is unfinished');
