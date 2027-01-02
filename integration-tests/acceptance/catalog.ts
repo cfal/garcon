@@ -131,7 +131,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
   {
     id: 'workflows',
     title: 'Run a workflow',
-    expectation: 'Start a workflow and see the completed step and its answer.',
+    expectation: 'Start a saved workflow and see it complete with its result.',
     areas: ['workflow', 'sidebar-run'],
   },
   {
