@@ -3,13 +3,14 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect } from 'bun:test';
 import { assertBombadilNotInterrupted, BombadilRunError, bombadilArtifactRoot, runBombadil } from '../bombadil/run.js';
-import { SEED_TURNS_PER_CHAT, type ViewportSize } from '../bombadil/campaign-catalog.js';
+import { DESKTOP_VIEWPORT, SEED_TURNS_PER_CHAT, type ViewportSize } from '../bombadil/campaign-catalog.js';
 import { ACTIVE_STEP_COUNT } from '../bombadil/active.js';
 import { appendCampaignSummaryRecord, buildCampaignSummary } from '../bombadil/summary.js';
 import type { TraceSummary } from '../bombadil/trace.js';
-import { terminalOutcomesComplete, terminalOutcomesMatch, type ExpectedTurn } from '../bombadil/settlement.js';
+import { terminalOutcomesMatch, type ExpectedTurn } from '../bombadil/settlement.js';
 import { draftsMatch } from '../bombadil/properties.js';
 import type { AcceptedTurn, BrowserConfig, Campaign } from '../bombadil/browser.js';
+import type { ChatMessagesMessage } from '../../contract/ws-events.js';
 import { assistantContents, userContents, userMessages } from './chat-assertions.js';
 import { withIntegrationFixture } from './integration-fixture.js';
 import { requireCurrentWebBuild } from './web-build-gate.js';
@@ -36,7 +37,7 @@ export interface CampaignRunOptions {
   seconds?: number;
 }
 
-export async function runBombadilCampaign({ campaign, instrument = false, viewport, seconds }: CampaignRunOptions): Promise<void> {
+export async function runBombadilCampaign({ campaign, instrument = false, viewport = DESKTOP_VIEWPORT, seconds }: CampaignRunOptions): Promise<void> {
   assertBombadilNotInterrupted();
   const signal = AbortSignal.timeout(120_000);
   await requireCurrentWebBuild();
@@ -92,7 +93,6 @@ export async function runBombadilCampaign({ campaign, instrument = false, viewpo
       try {
         const config: BrowserConfig = {
           origin: fixture.garcon.baseUrl, token: fixture.garcon.authToken!, runId: crypto.randomUUID(), chatA, chatB, campaign,
-          mobile: (viewport?.width ?? 1440) <= 768,
         };
         const specification = join(privateDirectory, 'entry.ts');
         await writeFile(specification, `import { createSpecification } from ${JSON.stringify(join(ROOT, 'integration-tests/bombadil/specification.ts'))};
@@ -152,6 +152,12 @@ export const invariants = specification.properties;
         });
         if (campaign === 'active') {
           expect(acceptedTurns).toEqual([]);
+          const queued = await client.waitForCommittedUserInput(chatA, 'activeedited');
+          const settled = await client.waitForEvent(
+            (event): event is ChatMessagesMessage & { turnId: string } => event.type === 'chat-messages'
+              && event.chatId === chatA && event.firstOrdinal > queued.lastOrdinal && typeof event.turnId === 'string',
+            'the turn that answers the queued input');
+          expectedTurns.push({ chatId: chatA, turnId: settled.turnId, outcome: 'finished' });
         } else {
           expect(acceptedTurns.map(({ chatId, clientMessageId }) => ({ chatId, clientMessageId }))).toEqual(committedInputs);
           expectedTurns.push(...acceptedTurns.map(turn => ({ ...turn, outcome: 'finished' as const })));
@@ -170,10 +176,8 @@ export const invariants = specification.properties;
         }
         if (campaign === 'active') {
           expect(draftsMatch(summary.observations.at(-1)?.drafts as Record<string, string> | undefined, { [chatA]: 'draftAlphaFinal', [chatB]: 'draftBravo' })).toBe(true);
-          expect(terminalOutcomesComplete(expectedTurns, expectedTurns.length + 1, { chatId: chatA, count: 1 }, client.events())).toBe(true);
-        } else {
-          expect(terminalOutcomesMatch(expectedTurns, client.events())).toBe(true);
         }
+        expect(terminalOutcomesMatch(expectedTurns, client.events())).toBe(true);
         await writeFile(join(artifacts, 'assertions.json'), JSON.stringify({ passed: true, prompts, view: afterA.transcriptViewId }));
       } finally {
         held?.releaseEcho();
@@ -196,7 +200,7 @@ export const invariants = specification.properties;
     const summaryFile = process.env.BOMBADIL_SUMMARY_FILE;
     if (summaryFile) {
       appendCampaignSummaryRecord(summaryFile, buildCampaignSummary({
-        backend, campaign, instrument,
+        backend, campaign, instrument, viewport,
         durationMs: performance.now() - campaignStartedAt,
         summary: traceSummary,
         failure: failureMessage,

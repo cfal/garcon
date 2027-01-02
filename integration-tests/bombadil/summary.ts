@@ -1,11 +1,13 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { ViewportSize } from './campaign-catalog.js';
 import type { TraceSummary } from './trace.js';
 
 export interface CampaignSummaryInput {
   backend: string;
   campaign: string;
   instrument: boolean;
+  viewport: ViewportSize;
   durationMs: number;
   summary?: TraceSummary;
   failure?: string;
@@ -15,6 +17,7 @@ export interface CampaignSummaryRecord {
   backend: string;
   campaign: string;
   instrument: boolean;
+  viewport: string;
   states: number | null;
   actions: number | null;
   actionsByKind: Record<string, number> | null;
@@ -42,6 +45,7 @@ export function buildCampaignSummary(input: CampaignSummaryInput): CampaignSumma
     backend: input.backend.slice(0, 80),
     campaign: input.campaign.slice(0, 80),
     instrument: input.instrument,
+    viewport: `${input.viewport.width}x${input.viewport.height}`,
     states: trace ? trace.states : null,
     actions: trace ? trace.actions : null,
     actionsByKind: trace ? Object.fromEntries(Object.entries(trace.actionsByKind).sort(([left], [right]) => left.localeCompare(right))) : null,
@@ -83,13 +87,14 @@ export function formatCampaignSummarySection(records: readonly CampaignSummaryRe
   }
   const bounded = records.slice(0, MAX_SUMMARY_ROWS);
   lines.push(
-    '| Backend | Campaign | Instrumented | States | Actions | Action mix | Distinct transitions | Violations | Max capture gap (ms) | Complete | Duration | Result |',
-    '| --- | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | --- | --- |',
+    '| Backend | Campaign | Viewport | Instrumented | States | Actions | Action mix | Distinct transitions | Violations | Max capture gap (ms) | Complete | Duration | Result |',
+    '| --- | --- | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | --- | --- |',
   );
   for (const record of bounded) {
     const cells = [
       escapeCell(record.backend),
       escapeCell(record.campaign),
+      escapeCell(record.viewport),
       record.instrument ? 'yes' : 'no',
       formatNumberCell(record.states),
       formatNumberCell(record.actions),
@@ -110,7 +115,7 @@ export function formatCampaignSummarySection(records: readonly CampaignSummaryRe
   if (failed.length) {
     lines.push('', 'Failed campaigns:');
     for (const record of failed) {
-      lines.push(`- ${escapeCell(record.backend)} / ${escapeCell(record.campaign)} (instrumented: ${record.instrument ? 'yes' : 'no'}): ${escapeCell(record.failure ?? 'failed').slice(0, 200)}`);
+      lines.push(`- ${escapeCell(record.backend)} / ${escapeCell(record.campaign)} at ${escapeCell(record.viewport)} (instrumented: ${record.instrument ? 'yes' : 'no'}): ${escapeCell(record.failure ?? 'failed').slice(0, 200)}`);
     }
   }
   return lines.join('\n');

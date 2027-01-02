@@ -280,10 +280,10 @@ test('missing and truncated traces fail closed', async () => {
     expect(await throwingRejectionOf(readTrace(join(directory, 'absent')))).toThrow();
     await writeFile(join(directory, 'broken'), '{"timestamp":');
     expect(await throwingRejectionOf(readTrace(join(directory, 'broken')))).toThrow();
-    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0, observations: [] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 1, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 5, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
-    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, violatedNames: [], maxCaptureGapMs: 0,
+    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 1, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 5, actions: 0, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0, observations: [{ complete: true }] })).toThrow('required workflow');
+    expect(() => requireCoverage({ states: 3, actions: 2, actionsByKind: {}, distinctTransitions: 0, violations: 0, maxCaptureGapMs: 0,
       observations: [{ complete: true }, { complete: false }] })).toThrow('required workflow');
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -295,7 +295,8 @@ test('panel and queue oracles reject duplicates and wrong-chat delivery without 
   expect(validPanels([panel, panel], 'a', 'b')).toBe(true);
   expect(validPanels([{ ...panel, rows: ['view:1', 'view:1'] }], 'a', 'b')).toBe(false);
   expect(validPanels([{ ...panel, text: 'bombadilbravo' }], 'a', 'b')).toBe(false);
-  for (const marker of ['bombadilalpha', 'bombadilclick', 'bombadilenter', 'bombadilheld', 'bombadilqueued', 'bombadiledited', 'bombadilafterstop']) {
+  for (const marker of ['bombadilalpha', 'bombadilclick', 'bombadilenter', 'bombadilheld', 'bombadilqueued', 'bombadiledited', 'bombadilafterstop',
+    'activeheld', 'activequeue', 'activeedited']) {
     expect(validPanels([{ ...panel, chatId: 'b', text: `echo:${marker}` }], 'a', 'b')).toBe(false);
   }
   expect(validPanels([{ ...panel, text: 'Failed to render message' }], 'a', 'b')).toBe(false);

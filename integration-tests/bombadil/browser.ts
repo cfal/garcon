@@ -8,7 +8,6 @@ export interface BrowserConfig {
   chatA: string;
   chatB: string;
   campaign: Campaign;
-  mobile?: boolean;
 }
 
 export interface BrowserObservation {
@@ -120,10 +119,6 @@ export function commandPanel(document: Document): HTMLElement | null {
 
 export const controlNames = ['chatA', 'chatB', 'composer', 'send', 'queue', 'stop', 'edit', 'editor', 'save', 'menu', 'remove', 'drawer', 'resumeQueue'] as const;
 export type Control = typeof controlNames[number];
-
-export function draftStorageKey(chatId: string): string {
-  return `chat_draft_${chatId}`;
-}
 
 export function readDraftMap(storage?: Pick<Storage, 'length' | 'key' | 'getItem'>): Record<string, string> {
   const store = storage ?? localStorage;

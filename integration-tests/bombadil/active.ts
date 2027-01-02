@@ -47,7 +47,7 @@ export function buildActiveSteps(h: ActiveStepContext): Step[] {
   };
   const hasPanelReply = (text: string) => (snapshot: StepSnapshot): boolean => {
     const needle = `echo:${text}`.replace(/\s/g, '');
-    return snapshot.panels.some(panel => panel.text.replace(/\s/g, '').includes(needle));
+    return snapshot.panels.some(panel => panel.chatId === h.chatA && panel.text.replace(/\s/g, '').includes(needle));
   };
 
   return [
@@ -56,7 +56,7 @@ export function buildActiveSteps(h: ActiveStepContext): Step[] {
     h.typeStep('draftAlpha', 'composer', h.chatA),
     waitUntil(s => s.drafts[h.chatA] === 'draftAlpha'),
     goChat('chatB'),
-    waitUntil(s => s.ready && s.chatId === h.chatB && s.documentWsOpen),
+    waitUntil(s => s.ready && s.chatId === h.chatB && s.documentWsOpen && s.composer === ''),
     h.typeStep('draftBravo', 'composer', h.chatB),
     waitUntil(s => s.drafts[h.chatB] === 'draftBravo'),
     goChat('chatA'),

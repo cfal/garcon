@@ -1,19 +1,17 @@
 import { expect, test } from 'bun:test';
 import { buildActiveSteps, ACTIVE_STEP_COUNT, type StepSnapshot } from '../../bombadil/active.js';
-import { draftStorageKey, readDraftMap } from '../../bombadil/browser.js';
+import { readDraftMap } from '../../bombadil/browser.js';
 import { draftsMatch } from '../../bombadil/properties.js';
-import { terminalOutcomesComplete } from '../../bombadil/settlement.js';
-import { CAMPAIGN_IDS, DESKTOP_VIEWPORT, PHONE_VIEWPORT, campaignCases } from '../../bombadil/campaign-catalog.js';
-import { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../contract/ws-events.js';
+import { DESKTOP_VIEWPORT, PHONE_VIEWPORT, campaignCases } from '../../bombadil/campaign-catalog.js';
+
+const steps = buildActiveSteps({
+  chatA: 'a', chatB: 'b',
+  checkpoint: () => 'Reload', prepareReload: () => 'Reload', scroll: () => 'Wait',
+  actOn: () => 'Wait', typeStep: () => () => ['Wait'],
+});
 
 test('active campaign steps match the declared exploration stage and ship both desktop and phone cases', () => {
-  const steps = buildActiveSteps({
-    chatA: 'a', chatB: 'b',
-    checkpoint: () => 'Wait', prepareReload: () => 'Reload', scroll: () => 'Wait',
-    actOn: () => 'Wait', typeStep: () => (_snapshot: StepSnapshot, _next: number) => ['Wait'],
-  });
   expect(steps.length).toBe(ACTIVE_STEP_COUNT);
-  expect(CAMPAIGN_IDS).toContain('active');
   const activeCases = campaignCases.filter(entry => entry.campaign === 'active');
   expect(activeCases.map(entry => entry.viewport)).toEqual([DESKTOP_VIEWPORT, PHONE_VIEWPORT]);
   expect(activeCases.map(entry => entry.viewport.width)).toEqual([1440, 390]);
@@ -32,7 +30,6 @@ test('draft map reading and draftsMatch catch lost, wrong and extra drafts', () 
     key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (key: string) => values.get(key) ?? null,
   };
-  expect(draftStorageKey('17001')).toBe('chat_draft_17001');
   const drafts = readDraftMap(fakeStorage);
   expect(drafts).toEqual({ '17001': 'alpha draft', '17002': 'bravo draft' });
   expect(draftsMatch(drafts, { '17001': 'alpha draft', '17002': 'bravo draft' })).toBe(true);
@@ -42,20 +39,17 @@ test('draft map reading and draftsMatch catch lost, wrong and extra drafts', () 
   expect(draftsMatch(undefined, {})).toBe(false);
 });
 
-test('terminal completeness rejects missing, duplicate, failed and unexpected terminal events', () => {
-  const known = [
-    { chatId: 'a', turnId: 'seed-1', outcome: 'finished' as const },
-    { chatId: 'a', turnId: 'held', outcome: 'interrupted' as const },
-  ];
-  const base = [
-    new AgentRunFinishedMessage('a', 0, 'seed-1', undefined, undefined, 'finished'),
-    new AgentRunFinishedMessage('a', 0, 'held', undefined, undefined, 'interrupted'),
-    new AgentRunFinishedMessage('a', 0, 'queued-turn', undefined, undefined, 'finished'),
-  ];
-  expect(terminalOutcomesComplete(known, 3, { chatId: 'a', count: 1 }, base)).toBe(true);
-  expect(terminalOutcomesComplete(known, 3, { chatId: 'a', count: 1 }, base.slice(0, 2))).toBe(false);
-  expect(terminalOutcomesComplete(known, 3, { chatId: 'a', count: 1 }, [...base, base[0]!])).toBe(false);
-  expect(terminalOutcomesComplete(known, 3, { chatId: 'a', count: 1 }, [...base.slice(0, 2), new AgentRunFailedMessage('a', 'failed', 'queued-turn')])).toBe(false);
-  expect(terminalOutcomesComplete(known, 3, { chatId: 'a', count: 1 }, [...base.slice(0, 2), new AgentRunFinishedMessage('b', 0, 'queued-turn', undefined, undefined, 'finished')])).toBe(false);
-  expect(terminalOutcomesComplete(known, 3, { chatId: 'a', count: 1 }, [...base.slice(0, 2), new AgentRunFinishedMessage('a', 0, 'queued-turn', undefined, undefined, 'interrupted')])).toBe(false);
+test('the active campaign waits for an empty composer in the other chat and the reply in its own', () => {
+  const snapshot: StepSnapshot = {
+    stage: 0, ready: true, chatId: 'b', documentWsOpen: true, composer: '', editor: '', focused: '', composerSelected: false,
+    editorSelected: false, queueText: '', queues: [], controls: ['send'], scrollChanges: 1, documents: 2, reloadBaseline: 1,
+    drafts: { a: 'draftAlphaFinal', b: 'draftBravo' }, panels: [],
+  };
+  const otherChat = steps[5]!;
+  expect(otherChat(snapshot, 6)).toEqual(['Reload']);
+  expect(otherChat({ ...snapshot, composer: 'draftAlpha' }, 6)).toEqual(['Wait']);
+  const settled = { ...snapshot, chatId: 'a', composer: 'draftAlphaFinal' };
+  const text = 'echo:activeheld activeedited';
+  expect(steps.at(-1)!({ ...settled, panels: [{ chatId: 'a', text }] }, 27)).toEqual(['Reload']);
+  expect(steps.at(-1)!({ ...settled, panels: [{ chatId: 'b', text }] }, 27)).toEqual(['Wait']);
 });

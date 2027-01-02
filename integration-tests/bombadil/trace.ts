@@ -7,7 +7,6 @@ export interface TraceSummary {
   actionsByKind: Record<string, number>;
   distinctTransitions: number | null;
   violations: number;
-  violatedNames: string[];
   maxCaptureGapMs: number;
   observations: Record<string, unknown>[];
 }
@@ -35,9 +34,8 @@ export function actionKind(action: unknown): string {
 export async function readTrace(path: string): Promise<TraceSummary> {
   const summary: TraceSummary = {
     states: 0, actions: 0, actionsByKind: {}, distinctTransitions: 0,
-    violations: 0, violatedNames: [], maxCaptureGapMs: 0, observations: [],
+    violations: 0, maxCaptureGapMs: 0, observations: [],
   };
-  const violated = new Set<string>();
   const transitions = new Set<string>();
   let previous = 0;
   let previousHash: number | string | null = null;
@@ -59,9 +57,6 @@ export async function readTrace(path: string): Promise<TraceSummary> {
         summary.actions++;
         const kind = actionKind(entry.action);
         summary.actionsByKind[kind] = (summary.actionsByKind[kind] ?? 0) + 1;
-      }
-      for (const violation of entry.violations) {
-        if (typeof violation?.name === 'string' && violated.size < 64) violated.add(violation.name);
       }
       let currentStage: number | null = null;
       let currentChat: string | null = null;
@@ -96,23 +91,7 @@ export async function readTrace(path: string): Promise<TraceSummary> {
   } finally { lines.close(); }
   if (!summary.states) throw new Error('Empty Bombadil trace');
   summary.distinctTransitions = canKeyTransitions ? transitions.size : null;
-  summary.violatedNames = [...violated].sort();
   return summary;
-}
-
-export async function readActionKinds(path: string): Promise<string[]> {
-  const kinds: string[] = [];
-  const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });
-  try {
-    for await (const line of lines) {
-      const entry = JSON.parse(line);
-      if (entry?.action !== null && entry?.action !== undefined) {
-        kinds.push(actionKind(entry.action));
-        if (kinds.length > 200_000) throw new Error('Bombadil action sequence budget exceeded');
-      }
-    }
-  } finally { lines.close(); }
-  return kinds;
 }
 
 export function requireCoverage(summary: TraceSummary): void {

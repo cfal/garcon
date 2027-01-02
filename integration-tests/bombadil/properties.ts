@@ -7,7 +7,7 @@ export interface PanelSnapshot {
 }
 
 const chatAMarkers = ['bombadilalpha', 'bombadilclick', 'bombadilenter', 'bombadilheld',
-  'bombadilqueued', 'bombadiledited', 'bombadilafterstop'];
+  'bombadilqueued', 'bombadiledited', 'bombadilafterstop', 'activeheld', 'activequeue', 'activeedited'];
 
 export function validPanels(panels: PanelSnapshot[], chatA: string, chatB: string): boolean {
   return panels.every(panel => new Set(panel.rows).size === panel.rows.length

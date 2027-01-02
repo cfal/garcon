@@ -5,7 +5,9 @@ import { join, resolve } from 'node:path';
 import {
   appendCampaignSummaryRecord, buildCampaignSummary, formatCampaignSummarySection, readCampaignSummaryRecords,
 } from '../../bombadil/summary.js';
+import { DESKTOP_VIEWPORT } from '../../bombadil/campaign-catalog.js';
 import { readTrace, requireCoverage, type TraceSummary } from '../../bombadil/trace.js';
+import { runBombadilCampaign } from '../../support/bombadil-fixture.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
 const summaryScript = resolve(import.meta.dir, '../../bombadil/summary.ts');
@@ -60,7 +62,7 @@ test('readTrace summarizes action kinds, distinct transitions, gaps and violatio
 function sampleSummary(overrides: Partial<TraceSummary> = {}): TraceSummary {
   return {
     states: 120, actions: 119, actionsByKind: { 'custom:garcon-explore': 30, Click: 20, Wait: 69 },
-    distinctTransitions: 75, violations: 0, violatedNames: [], maxCaptureGapMs: 123.6,
+    distinctTransitions: 75, violations: 0, maxCaptureGapMs: 123.6,
     observations: [{ kind: 'garcon-bombadil-v1', complete: true }], ...overrides,
   };
 }
@@ -68,16 +70,16 @@ function sampleSummary(overrides: Partial<TraceSummary> = {}): TraceSummary {
 test('campaign summary records and markdown stay bounded and escape cells', () => {
   const manyKinds = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`kind-${i}`, 20 - i]));
   const passed = buildCampaignSummary({
-    backend: 'local', campaign: 'navigation', instrument: false, durationMs: 35_123.4,
+    backend: 'local', campaign: 'navigation', instrument: false, viewport: DESKTOP_VIEWPORT, durationMs: 35_123.4,
     summary: sampleSummary({ actionsByKind: manyKinds }),
   });
   expect(passed).toMatchObject({
-    backend: 'local', campaign: 'navigation', instrument: false, states: 120, actions: 119,
+    backend: 'local', campaign: 'navigation', instrument: false, viewport: '1440x900', states: 120, actions: 119,
     distinctTransitions: 75, violations: 0, maxCaptureGapMs: 124, complete: true, durationMs: 35_123, result: 'passed',
   });
 
   const failed = buildCampaignSummary({
-    backend: 'remote-executor-dials', campaign: 'queue', instrument: true, durationMs: 12_000,
+    backend: 'remote-executor-dials', campaign: 'queue', instrument: true, viewport: DESKTOP_VIEWPORT, durationMs: 12_000,
     summary: sampleSummary({ violations: 2, observations: [{ complete: false }] }),
     failure: `Bombadil exited 2 | with pipe\nsecond line ${'x'.repeat(5000)}`,
   });
@@ -87,7 +89,7 @@ test('campaign summary records and markdown stay bounded and escape cells', () =
   expect(failed.failure?.length).toBeLessThanOrEqual(400);
 
   const preTraceFailure = buildCampaignSummary({
-    backend: 'local', campaign: 'submission', instrument: false, durationMs: 50, failure: 'seed failed',
+    backend: 'local', campaign: 'submission', instrument: false, viewport: DESKTOP_VIEWPORT, durationMs: 50, failure: 'seed failed',
   });
   expect(preTraceFailure).toMatchObject({ states: null, actions: null, distinctTransitions: null, complete: null, result: 'failed' });
 
@@ -99,14 +101,14 @@ test('campaign summary records and markdown stay bounded and escape cells', () =
   }
   const dataRows = rows.slice(2);
   for (const row of dataRows) {
-    expect(row.replaceAll('\\|', '').split('|')).toHaveLength(14);
+    expect(row.replaceAll('\\|', '').split('|')).toHaveLength(15);
   }
   expect(dataRows[0]).toContain('+12 more');
   expect(markdown).toContain('Failed campaigns:');
   expect(markdown).not.toContain('second line\n');
 
   const oversized = Array.from({ length: 100 }, (_, i) => buildCampaignSummary({
-    backend: 'local', campaign: `c${i}`, instrument: false, durationMs: 100, summary: sampleSummary(),
+    backend: 'local', campaign: `c${i}`, instrument: false, viewport: DESKTOP_VIEWPORT, durationMs: 100, summary: sampleSummary(),
   }));
   const capped = formatCampaignSummarySection(oversized, 'Title');
   expect(capped.split('\n').filter(line => line.startsWith('| '))).toHaveLength(2 + 64);
@@ -119,11 +121,11 @@ test('summary JSONL persistence and CLI write to GITHUB_STEP_SUMMARY or stdout',
     const jsonl = join(directory, 'nested', 'summary.jsonl');
     expect(readCampaignSummaryRecords(jsonl)).toEqual([]);
     const one = buildCampaignSummary({
-      backend: 'local', campaign: 'navigation', instrument: false, durationMs: 34_000, summary: sampleSummary(),
+      backend: 'local', campaign: 'navigation', instrument: false, viewport: DESKTOP_VIEWPORT, durationMs: 34_000, summary: sampleSummary(),
     });
     appendCampaignSummaryRecord(jsonl, one);
     appendCampaignSummaryRecord(jsonl, buildCampaignSummary({
-      backend: 'local', campaign: 'queue', instrument: true, durationMs: 61_000,
+      backend: 'local', campaign: 'queue', instrument: true, viewport: DESKTOP_VIEWPORT, durationMs: 61_000,
       summary: sampleSummary({ violations: 1 }), failure: 'Bombadil exited 2',
     }));
     const raw = await readFile(jsonl, 'utf8');
@@ -140,7 +142,7 @@ test('summary JSONL persistence and CLI write to GITHUB_STEP_SUMMARY or stdout',
     expect(withTarget.exitCode).toBe(0);
     const written = await readFile(target, 'utf8');
     expect(written).toContain('### Bombadil campaigns (local)');
-    expect(written).toContain('| local | navigation | no | 120 | 119 |');
+    expect(written).toContain('| local | navigation | 1440x900 | no | 120 | 119 |');
     expect(written).toContain('Failed campaigns:');
 
     const toStdout = Bun.spawnSync([process.execPath, script], {
@@ -156,21 +158,21 @@ test('summary JSONL persistence and CLI write to GITHUB_STEP_SUMMARY or stdout',
 
 test('failed campaigns report parsed summary counts and missing summaries render n/a', () => {
   const failingTrace = sampleSummary({
-    states: 43, actions: 42, violations: 1, violatedNames: ['invariants'],
+    states: 43, actions: 42, violations: 1,
     observations: [{ complete: true }], distinctTransitions: null,
   });
   const withTrace = buildCampaignSummary({
-    backend: 'local', campaign: 'navigation', instrument: false, durationMs: 4_000,
+    backend: 'local', campaign: 'navigation', instrument: false, viewport: DESKTOP_VIEWPORT, durationMs: 4_000,
     summary: failingTrace, failure: 'Bombadil exited 2',
   });
   const withoutTrace = buildCampaignSummary({
-    backend: 'local', campaign: 'navigation', instrument: false, durationMs: 4_000,
+    backend: 'local', campaign: 'navigation', instrument: false, viewport: DESKTOP_VIEWPORT, durationMs: 4_000,
     failure: 'Bombadil canceled or exceeded the outer deadline',
   });
   const markdown = formatCampaignSummarySection([withTrace, withoutTrace], 'summary');
   const rows = markdown.split('\n').filter(line => line.startsWith('| ')).slice(2);
-  expect(rows[0]).toBe('| local | navigation | no | 43 | 42 | Wait=69, custom:garcon-explore=30, Click=20 | n/a | 1 | 124 | yes | 4.0s | failed |');
-  expect(rows[1]).toBe('| local | navigation | no | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 4.0s | failed |');
+  expect(rows[0]).toBe('| local | navigation | 1440x900 | no | 43 | 42 | Wait=69, custom:garcon-explore=30, Click=20 | n/a | 1 | 124 | yes | 4.0s | failed |');
+  expect(rows[1]).toBe('| local | navigation | 1440x900 | no | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 4.0s | failed |');
 });
 
 test('distinct transitions use observed stage and chat when state hashes are null or n/a otherwise', async () => {
@@ -202,3 +204,24 @@ test('distinct transitions use observed stage and chat when state hashes are nul
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('a failed campaign records what its trace contained', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bombadil-failed-campaign-'));
+  const settings = { BOMBADIL_SUMMARY_FILE: join(directory, 'summary.jsonl'), BOMBADIL_ARTIFACT_DIR: join(directory, 'artifacts') };
+  const previous = Object.keys(settings).map(name => [name, process.env[name]] as const);
+  Object.assign(process.env, settings);
+  try {
+    const failure = await throwingRejectionOf(runBombadilCampaign({ campaign: 'navigation', seconds: 2 }));
+    expect(failure).toThrow('required workflow');
+    const [record, ...others] = readCampaignSummaryRecords(settings.BOMBADIL_SUMMARY_FILE);
+    expect(others).toEqual([]);
+    expect(record).toMatchObject({ campaign: 'navigation', viewport: '1440x900', result: 'failed', complete: false });
+    expect(record!.states).toBeGreaterThan(0);
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 120_000);

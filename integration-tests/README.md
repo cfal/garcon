@@ -308,45 +308,31 @@ lists states, actions, distinct transitions, violations and duration per
 campaign, with `n/a` where a failed run left no trace. Failed artifacts stay for
 seven days. The lane is deliberately not a required PR check.
 
-### Replaying a failed campaign
+Replay is manual and best-effort, against an entirely new fixture. Download the
+failed artifact and select only the matching backend, campaign, viewport and
+instrumentation mode by its test title:
 
 ```bash
-bun run bombadil:replay --run <run-id> --backend local --campaign active
+cd integration-tests
+BOMBADIL_REPRODUCE=/absolute/path/to/retained/trace \
+  bun test --timeout=180000 --test-name-pattern='seeded navigation' tests/bombadil/campaigns.test.ts
 ```
 
-`--backend` takes `local`, `remote-controller-dials` or `remote-executor-dials`,
-`--campaign` takes `navigation`, `submission`, `queue` or `active`. Add
-`--instrument` for the instrumented navigation campaign. Run the command in a
-checkout of the failed commit after `bun run build`, with Rust test binaries of
-that revision. It downloads the artifact with `gh`, reads only the manifest, the
-fixture and the trace of the first matching failure, and replays it on a new
-fixture. It never switches the checkout and runs nothing from the download. The
-last line names the outcome. Every outcome exits non-zero.
+Use the original revision, backend, production build and browser version.
+Ephemeral IDs and asynchronous timing can still diverge, so a passing replay never
+proves a fix. Do not use `fuzz`, automatic `shrink`, the upstream Action, or
+development-main binary-trace tools with this release.
 
-| Outcome | Exit code | Meaning |
-| --- | --- | --- |
-| `reproduced` | 1 | The replay failed in the same category and, for a violation, with a shared property. |
-| `diverged` | 2 | Anything else, including a passing replay. This is never proof of a fix. |
-| `incompatible` | 3 | Wrong workflow, an unusable file, or a commit, Bombadil, Chrome or web build that differs from the checkout. |
-| `expired` | 4 | GitHub no longer has the run or its artifact. |
-| `runner-only` | 5 | The recorded failure is not a violation, an unfinished workflow or a campaign assertion. |
+To turn a finding into a deterministic test:
 
-Ephemeral IDs and asynchronous timing can still diverge. Do not use `fuzz`,
-automatic `shrink`, the upstream Action, or development-main binary-trace tools
-with this release.
-
-### Turning a finding into a deterministic test
-
-1. Replay it on the original commit. Only `reproduced` confirms the failure. Look
-   for the cause of a `runner-only` failure in the harness first.
-2. Use `run.json`, `fixture-diagnostics.json` and the actions in
+1. Use `run.json`, `fixture-diagnostics.json` and the actions in
    `trace/trace.jsonl` to find the shortest sequence that breaks the property.
    Replace every identifier and prompt with synthetic values.
-3. Put the smallest deterministic test in the suite that owns the behavior, as
-   described in [Choose The Test Layer](#choose-the-test-layer), with barriers
-   instead of sleeps or retries. Bombadil's DOM clicks do not prove trusted
-   pointer behavior; use Playwright for that.
-4. Confirm that the test fails on the unfixed code, then fix the product. Keep the
+2. Put the smallest test in the suite that owns the behavior, as described in
+   [Choose The Test Layer](#choose-the-test-layer), with barriers instead of sleeps
+   or retries. Bombadil's DOM clicks do not prove trusted pointer behavior; use
+   Playwright for that.
+3. Confirm that the test fails on the unfixed code, then fix the product. Keep the
    campaign.
 
 ## Provider Scope
