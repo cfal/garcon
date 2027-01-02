@@ -162,6 +162,30 @@ export async function runUITest(cwd, device, test, result, environment = {}) {
   requirePassedTests(result, test);
 }
 
+export class PageLoads {
+  loads = [];
+  #shown = 0;
+  #retrying = false;
+
+  get shown() {
+    return this.loads.slice(0, this.#shown);
+  }
+
+  add(page) {
+    if (!this.#retrying || !this.loads.includes(page, this.#shown)) this.loads.push(page);
+  }
+
+  answer(request) {
+    const step = new URL(request.url).searchParams.get('step');
+    if (step === 'retry') this.#retrying = true;
+    if (step === 'shown') {
+      this.#shown = this.loads.length;
+      this.#retrying = false;
+    }
+    return new Response(String(this.loads.length), { headers: { 'Cache-Control': 'no-store' } });
+  }
+}
+
 if (import.meta.main) {
   await withSimulators(runSwiftTests);
 }

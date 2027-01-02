@@ -75,11 +75,21 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
+    private func requestCount(_ query: String = "") -> Int? {
+        guard let url = URL(string: requestsURL + query), let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return Int(text)
+    }
+
+    @MainActor
+    private func report(_ step: String) {
+        XCTAssertNotNil(requestCount("?step=" + step), "The test server does not answer")
+    }
+
+    @MainActor
     private func pageRequests(above count: Int) -> Int? {
         var requests: Int?
         _ = poll(patience) {
-            guard let url = URL(string: requestsURL), let text = try? String(contentsOf: url, encoding: .utf8),
-                  let current = Int(text), current > count else { return false }
+            guard let current = requestCount(), current > count else { return false }
             requests = current
             return true
         }
@@ -98,13 +108,23 @@ class LauncherTestCase: XCTestCase {
     }
 
     @MainActor
-    func loads(_ expected: XCUIElementQuery, row rowName: String) -> Bool {
-        let failedRow = row(rowName).matching(NSPredicate(format: "label CONTAINS %@", "The server did not respond in time."))
-        return poll(patience) {
+    func loads(_ expected: XCUIElementQuery, retry: () -> XCUIElement?) -> Bool {
+        let shown = poll(patience) {
             if pollMatch(expected, fallback: .singleMatch) != nil { return true }
-            pollMatch(failedRow)?.tap()
+            if let control = retry() {
+                report("retry")
+                control.tap()
+            }
             return false
         }
+        if shown { report("shown") }
+        return shown
+    }
+
+    @MainActor
+    func loads(_ expected: XCUIElementQuery, row rowName: String) -> Bool {
+        let failedRow = row(rowName).matching(NSPredicate(format: "label CONTAINS %@", "The server did not respond in time."))
+        return loads(expected) { pollMatch(failedRow) }
     }
 
     @MainActor

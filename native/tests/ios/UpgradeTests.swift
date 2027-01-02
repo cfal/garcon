@@ -54,11 +54,7 @@ final class UpgradeTests: LauncherTestCase {
     @MainActor
     private func legacyLoads(_ expected: XCUIElementQuery) -> Bool {
         let timedOut = app.staticTexts["The server did not respond in time."]
-        return poll(patience) {
-            if pollMatch(expected, fallback: .singleMatch) != nil { return true }
-            if timedOut.exists { pollMatch(button("Retry"))?.tap() }
-            return false
-        }
+        return loads(expected) { timedOut.exists ? pollMatch(button("Retry")) : nil }
     }
 
     @MainActor

@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { checkScreen, chooseSimulator, validateSimulatorMetadata } from '../scripts/ios-app.js';
-import { checkSeedScenes, checkUpgradedSceneBindings, startOldApp } from '../scripts/smoke-ios-upgrade.js';
+import { PageLoads } from '../scripts/ios-simulator.js';
+import { checkLoads, checkSeedScenes, checkUpgradedSceneBindings, servePages, startOldApp } from '../scripts/smoke-ios-upgrade.js';
 
 function withFakeTools(stubs, body, environment = {}) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'garcon-simulator-'));
@@ -372,6 +373,56 @@ test('scene binding checks accept retained bindings and reject lost routes, wron
 
   expect(() => checkUpgradedSceneBindings(pair, [seed[0], { ...writtenTwo, deployment_url: mountUrl }], writtenUrl)).toThrow('written');
   expect(() => checkUpgradedSceneBindings(pair, [{ ...seed[0], deployment_url: 'http://127.0.0.1:41999/other/' }, writtenTwo], writtenUrl)).toThrow('deployment_url');
+});
+
+test.each([
+  ['counts every load without a retry', ['one', 'one'], ['one', 'one']],
+  ['counts a retried page once', ['one', 'retry', 'one'], ['one']],
+  ['counts a late request of a retried page once', ['retry', 'one', 'one'], ['one']],
+  ['keeps the page of another window', ['two', 'retry', 'one'], ['two', 'one']],
+  ['keeps an unexpected load next to a retry', ['two', 'shown', 'two', 'one', 'retry', 'one'], ['two', 'two', 'one']],
+  ['counts a page again after it was shown', ['one', 'shown', 'retry', 'one'], ['one', 'one']],
+  ['ends a retry when the page was shown', ['one', 'retry', 'one', 'shown', 'two', 'two'], ['one', 'two', 'two']],
+])('the test server %s', (_name, steps, expected) => {
+  const pages = new PageLoads();
+  for (const step of steps) {
+    if (['retry', 'shown'].includes(step)) pages.answer(new Request('http://127.0.0.1/requests?step=' + step));
+    else pages.add(step);
+  }
+  expect(pages.loads).toEqual(expected);
+});
+
+test('the upgrade server repeats a page until the tests have seen it', async () => {
+  const { server, writtenServer, enter } = servePages(true, 'synthetic', 'synthetic');
+  const open = async (path, from = server) => new URL((await fetch(`http://127.0.0.1:${from.port}${path}`, { headers: { cookie: 'upgrade=preserved' } })).url).pathname;
+  const report = async step => (await fetch(`http://127.0.0.1:${server.port}/requests?step=${step}`)).text();
+  try {
+    const seed = enter('Seed');
+    expect(await open('/mount/')).toBe('/mount/one');
+    await report('retry');
+    expect(await open('/mount/')).toBe('/mount/one');
+    expect(await report('shown')).toBe('1');
+    expect(await open('/mount/')).toBe('/mount/two');
+    checkLoads('Seed', true, seed.loads);
+
+    const restored = enter('Restored');
+    await open('/mount/two');
+    expect(await report('shown')).toBe('1');
+    await open('/written/', writtenServer);
+    checkLoads('Upgraded', true, restored.loads);
+  } finally {
+    writtenServer.stop(true);
+    server.stop(true);
+  }
+});
+
+test.each([
+  ['Seed', false, [], ['one', 'one'], ['two']],
+  ['Seed', true, ['one'], ['two', 'one'], ['one', 'two', 'two']],
+  ['Upgraded', false, ['one'], ['one', 'one', 'written'], ['one', 'two', 'written'], ['one', 'written', 'written']],
+  ['Upgraded', true, ['one', 'written'], ['two', 'two', 'written'], ['two', 'one'], ['two', 'written', 'written']],
+])('%s with two windows %p rejects missing, repeated and misplaced loads', (step, twoWindows, ...wrong) => {
+  for (const loads of wrong) expect(() => checkLoads(step, twoWindows, loads)).toThrow('exactly once');
 });
 
 test('iOS archive admission rejects device apps and stale versions', () => {

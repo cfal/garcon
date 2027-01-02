@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { bundleId, checkScreen, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
-import { artifacts, run, runUITest, simctl, simctlWithTimeout, withSimulator } from './ios-simulator.js';
+import { artifacts, PageLoads, run, runUITest, simctl, simctlWithTimeout, withSimulator } from './ios-simulator.js';
 
 const root = resolve(import.meta.dir, '..');
 const swiftApp = findSimulatorApp(root);
@@ -27,21 +27,16 @@ export async function startOldApp(attempt, reachedServer, reinstall) {
   }
 }
 
-async function exercise(directory, family, hasScenes, label, device, project) {
-  let phase = 'Seed';
-  let visits = 0;
-  let pageRequests = 0;
+export function servePages(hasScenes, label, device) {
+  let phase;
+  let pages;
   let screenshots = 0;
-  const restored = [];
-  let written = 0;
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     idleTimeout: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
-      if (path === '/requests') {
-        return new Response(String(pageRequests), { headers: { 'Cache-Control': 'no-store' } });
-      }
+      if (path === '/requests') return pages.answer(request);
       if (path === '/mount/screen') {
         const route = new URL(request.url).searchParams.get('route');
         const expected = routeColors[route];
@@ -57,15 +52,14 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       }
       if (path === '/mount/') {
         if (phase !== 'Seed' && hasScenes) return new Response('Lost route', { status: 409 });
-        return Response.redirect(new URL('/mount/' + (visits++ && phase === 'Seed' ? 'two' : 'one'), request.url), 302);
+        return Response.redirect(new URL('/mount/' + (phase === 'Seed' && pages.shown.includes('one') ? 'two' : 'one'), request.url), 302);
       }
       if (!['/mount/one', '/mount/two'].includes(path)) return new Response(null, { status: 404 });
       const route = path.split('/')[2];
       const headers = new Headers({ 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
       if (phase === 'Seed') headers.set('Set-Cookie', 'upgrade=preserved; Path=/mount/; Max-Age=86400; HttpOnly');
       else if (!request.headers.get('cookie')?.includes('upgrade=preserved')) return new Response('Lost cookie', { status: 403 });
-      if (phase === 'Restored') restored.push(route);
-      pageRequests++;
+      pages.add(route);
       return new Response(`<meta name="viewport" content="width=device-width"><body style="background:rgb(${routeColors[route].join(',')})">
         <script>
           if ('${phase}' === 'Seed') localStorage.setItem('upgrade', 'preserved');
@@ -85,26 +79,37 @@ async function exercise(directory, family, hasScenes, label, device, project) {
         </script>`, { headers });
     },
   });
-  let writtenServer;
+  const writtenServer = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      if (new URL(request.url).pathname !== '/written/') return new Response(null, { status: 404 });
+      pages.add('written');
+      return new Response(`<meta name="viewport" content="width=device-width">
+        <button onclick="window.__GARCON_NATIVE__.requestServerChooser()">${phase} written</button>`, {
+        headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
+      });
+    },
+  });
+  return {
+    server, writtenServer,
+    enter(next) {
+      phase = next;
+      pages = new PageLoads();
+      return pages;
+    },
+  };
+}
+
+async function exercise(directory, family, hasScenes, label, device, project) {
+  const twoWindows = hasScenes && family === 'iPad';
+  const { server, writtenServer, enter } = servePages(hasScenes, label, device);
   try {
-    writtenServer = Bun.serve({
-      hostname: '127.0.0.1', port: 0,
-      fetch(request) {
-        if (new URL(request.url).pathname !== '/written/') return new Response(null, { status: 404 });
-        if (phase === 'Restored') written++;
-        pageRequests++;
-        return new Response(`<meta name="viewport" content="width=device-width">
-          <button onclick="window.__GARCON_NATIVE__.requestServerChooser()">${phase} written</button>`, {
-          headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
-        });
-      },
-    });
     const oneUrl = `http://127.0.0.1:${server.port}/mount/one`;
     const twoUrl = `http://127.0.0.1:${server.port}/mount/two`;
     const writtenUrl = `http://127.0.0.1:${writtenServer.port}/written/`;
     let seedPair;
     for (const [step, app] of [['Seed', resolve(directory, 'Garcon.app')], ['Upgraded', swiftApp], ['Rollback', resolve(directory, '../scenes/Garcon.app')]]) {
-      phase = step === 'Upgraded' ? 'Restored' : step;
+      const { loads } = enter(step === 'Upgraded' ? 'Restored' : step);
       const identifier = execFileSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', resolve(app, 'Info.plist')], { encoding: 'utf8' }).trim();
       assert.equal(identifier, bundleId, app);
       const install = () => simctl('install', device, app);
@@ -117,32 +122,31 @@ async function exercise(directory, family, hasScenes, label, device, project) {
       });
       await install();
       if (step === 'Seed') {
-        await startOldApp(test, () => visits > 0, async () => {
+        await startOldApp(test, () => loads.length > 0, async () => {
           await simctl('uninstall', device, bundleId);
           await install();
         });
       } else {
         await test();
       }
-      if (hasScenes && family === 'iPad') {
+      if (twoWindows) {
         if (step === 'Seed') seedPair = checkSeedScenes(await readSceneRecords(device), oneUrl, twoUrl);
         if (step === 'Upgraded') checkUpgradedSceneBindings(seedPair, await readSceneRecords(device), writtenUrl);
       }
-      if (step === 'Seed') {
-        assert.equal(visits, hasScenes && family === 'iPad' ? 2 : 1, 'The old app must load each page exactly once');
-      }
-      if (step === 'Upgraded') {
-        assert.equal(written, 1, 'The added page must load exactly once');
-        if (hasScenes && family === 'iPad') {
-          assert.equal(restored.filter(route => route === 'two').length, 1, 'The restored page must load exactly once');
-        } else {
-          assert.deepEqual(restored, ['one'], 'The restored page must load exactly once');
-        }
-      }
+      if (step !== 'Rollback') checkLoads(step, twoWindows, loads);
     }
   } finally {
-    writtenServer?.stop(true);
+    writtenServer.stop(true);
     server.stop(true);
+  }
+}
+
+export function checkLoads(step, twoWindows, loads) {
+  if (step === 'Seed') {
+    assert.deepEqual(loads, twoWindows ? ['one', 'two'] : ['one'], 'The old app must load each page exactly once');
+  } else {
+    const shown = twoWindows ? loads.filter(page => page !== 'one') : loads;
+    assert.deepEqual(shown, [twoWindows ? 'two' : 'one', 'written'], 'The restored and the added page must load exactly once');
   }
 }
 
