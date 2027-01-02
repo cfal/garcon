@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { buildPlan, githubOutput } from '../ci-plan.ts';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
 
 const root = resolve(import.meta.dir, '../..');
@@ -699,6 +700,15 @@ test.each([['web-tests', 'web'], ['rust-lint', 'rust_lint']])('%s plans first an
   const { steps } = readWorkflow(file).jobs[file];
   expect(steps.slice(0, 2)).toEqual([checkout, planner].map(step => expect.objectContaining(step)));
   expect(new Set(steps.slice(2).map(step => step.if))).toEqual(new Set([`\${{ !contains(steps.plan.outputs.skip, ',${key},') }}`]));
+});
+
+test('the plan action passes on everything that the planner writes', () => {
+  const { outputs, runs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/actions/ci-plan/action.yml'), 'utf8'));
+  const keys = githubOutput(buildPlan([])).match(/^\w+(?==)/gm);
+  expect(Object.entries(outputs).map(([key, { value }]) => [key, value])).toEqual(keys.map(key => [key, '${{ steps.plan.outputs.' + key + ' }}']));
+  expect(runs.steps.at(-1)).toMatchObject({
+    id: 'plan', env: { CI_PLAN_FULL: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}" },
+  });
 });
 
 test('pull request workflows plan their checks or are known not to, and nothing hides a failure', () => {

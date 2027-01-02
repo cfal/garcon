@@ -3,8 +3,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
-import { buildPlan, changedFiles, classifyPath, fastCommands } from '../ci-plan.ts';
-import { CHECK_IDS, type CheckId } from '../ci-policy.ts';
+import { buildPlan, changedFiles, classifyPath, fastCommands, githubOutput } from '../ci-plan.ts';
+import { CHECK_IDS, SHARED_BUILDS, type CheckId } from '../ci-policy.ts';
 import { rustPathSites } from '../repository-layout-checks.ts';
 
 const root = join(import.meta.dir, '../..');
@@ -74,7 +74,8 @@ test.each([
   ['native/tests/a.js', ['web']],
 ] as [string, CheckId[]][])('checks for %s', (path, checks) => expect(checksFor(path)).toEqual(checks));
 
-test('mixed changes add up', () => {
+test('a change that needs nothing skips everything, and mixed changes add up', () => {
+  expect(githubOutput(buildPlan([]))).toBe(`skip=,${[...CHECK_IDS, ...Object.keys(SHARED_BUILDS)].join(',')},\nscenarios={"scenarios":[],"gaps":[]}\n`);
   expect(checksFor('docs/a.md', 'web/src/x.ts', 'docs/garcon_workflow.pyi')).toEqual([...web, 'rust_tests']);
 });
 
