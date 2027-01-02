@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      rust_tests: ${{ steps.plan.outputs.rust_tests }}
+      skip: ${{ steps.plan.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,13 +32,14 @@ jobs:
 
   rust-parity:
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.rust_tests != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',rust_tests,') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
-      - name: Require a successful plan
+      - &require-plan
+        name: Require a successful plan
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
         run: test "$PLAN_RESULT" = success
@@ -118,16 +119,13 @@ jobs:
 
   release-checks:
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.rust_tests != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',rust_tests,') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
-      - name: Require a successful plan
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-        run: test "$PLAN_RESULT" = success
+      - *require-plan
 
       - name: Check out repository
         uses: actions/checkout@v4

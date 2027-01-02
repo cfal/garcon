@@ -1,22 +1,12 @@
 name: Plan CI
 description: Select checks for the tested change
 outputs:
-  web: { description: web, value: '${{ steps.plan.outputs.web }}' }
-  lightpanda: { description: lightpanda, value: '${{ steps.plan.outputs.lightpanda }}' }
-  chromium: { description: chromium, value: '${{ steps.plan.outputs.chromium }}' }
-  webkit: { description: webkit, value: '${{ steps.plan.outputs.webkit }}' }
-  acceptance: { description: acceptance, value: '${{ steps.plan.outputs.acceptance }}' }
-  server_matrix: { description: server_matrix, value: '${{ steps.plan.outputs.server_matrix }}' }
-  search_scale: { description: search_scale, value: '${{ steps.plan.outputs.search_scale }}' }
-  live_providers: { description: live_providers, value: '${{ steps.plan.outputs.live_providers }}' }
-  rust_tests: { description: rust_tests, value: '${{ steps.plan.outputs.rust_tests }}' }
-  rust_lint: { description: rust_lint, value: '${{ steps.plan.outputs.rust_lint }}' }
-  linux_dist: { description: linux_dist, value: '${{ steps.plan.outputs.linux_dist }}' }
-  darwin_dist: { description: darwin_dist, value: '${{ steps.plan.outputs.darwin_dist }}' }
-  macos_smoke: { description: macos_smoke, value: '${{ steps.plan.outputs.macos_smoke }}' }
-  windows_smoke: { description: windows_smoke, value: '${{ steps.plan.outputs.windows_smoke }}' }
-  integration: { description: integration, value: '${{ steps.plan.outputs.integration }}' }
-  scenarios: { description: scenarios, value: '${{ steps.plan.outputs.scenarios }}' }
+  skip:
+    description: Checks that the change does not need, each between commas
+    value: ${{ steps.plan.outputs.skip }}
+  scenarios:
+    description: Acceptance journeys to record
+    value: ${{ steps.plan.outputs.scenarios }}
 runs:
   using: composite
   steps:

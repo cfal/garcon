@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      windows_smoke: ${{ steps.plan.outputs.windows_smoke }}
+      skip: ${{ steps.plan.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -42,7 +42,7 @@ jobs:
 
   windows-smoke:
     needs: plan
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.smoke == 'windows-smoke') && needs.plan.outputs.windows_smoke != 'false' }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.smoke == 'windows-smoke') && !contains(needs.plan.outputs.skip, ',windows_smoke,') }}
     runs-on: windows-latest
     timeout-minutes: 105
     env:

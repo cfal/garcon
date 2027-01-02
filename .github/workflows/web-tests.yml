@@ -28,38 +28,38 @@ jobs:
 
       # Node backs Vitest's thread pools and node-shebang tooling.
       - name: Set up Node.js
-        if: steps.plan.outputs.web != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Install web dependencies
-        if: steps.plan.outputs.web != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun install --frozen-lockfile
 
       - name: Check translations
-        if: steps.plan.outputs.web != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run check:translations
 
       # Svelte checks and ESLint run under Bun; Vitest stays on Node.
       - name: Run web checks
-        if: steps.plan.outputs.web != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run --bun check
 
       - name: Run web lint
-        if: steps.plan.outputs.web != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run --bun lint
 
       - name: Run unused-code checks
-        if: steps.plan.outputs.web != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run check:unused
 
       - name: Run web tests
-        if: steps.plan.outputs.web != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',web,') }}
         working-directory: web
         run: bun run test

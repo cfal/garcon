@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const deviceFile = '/sdcard/garcon-smoke.mp4';
@@ -26,6 +26,7 @@ async function stop(recorder, platform, file) {
   clearTimeout(timer);
   if (recorder.signalCode === 'SIGKILL') throw new Error('recorder did not stop');
   if (platform === 'android') run('adb', 'pull', deviceFile, file);
+  if (!readFileSync(file).includes('moov')) throw new Error('recording is unfinished');
 }
 
 export function recordSmoke(platform, device) {

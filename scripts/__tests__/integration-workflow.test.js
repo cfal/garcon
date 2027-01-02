@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { buildPlan, githubOutput } from '../ci-plan.ts';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
 
 const root = resolve(import.meta.dir, '../..');
@@ -211,26 +210,6 @@ test('Chromium diagnostics remain separate for each failing shard', () => {
   expect(upload.if).toBe('${{ failure() }}');
   expect(upload.with.name).toBe('chromium-e2e-diagnostics-${{ matrix.shard }}-of-3');
   expect(upload.with.path).toBe('integration-tests/artifacts/chromium/');
-});
-
-test.each([
-  ['server-integration', 'Server protocol integration', 'server-integration-lane', 'LANES_RESULT'],
-  ['chromium-e2e', 'Chromium E2E', 'chromium-e2e-shard', 'SHARDS_RESULT'],
-])('%s stops on workflow cancellation and rejects every non-success matrix result', (id, name, needs, variable) => {
-  const gate = workflow.jobs[id];
-  expect(gate.name).toBe(name);
-  expect(gate.needs).toEqual(['plan', needs]);
-  expect(gate['continue-on-error']).toBeUndefined();
-  const step = gate.steps[0];
-  expect(step.env[variable]).toBe('${{ needs.' + needs + '.result }}');
-  expect(step['continue-on-error']).toBeUndefined();
-  for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
-    const result = Bun.spawnSync(['bash', '-e', '-c', step.run], {
-      env: { ...process.env, PLAN_RESULT: 'success', [variable]: outcome },
-      stdout: 'pipe', stderr: 'pipe',
-    });
-    expect(result.exitCode, outcome).toBe(outcome === 'success' ? 0 : 1);
-  }
 });
 
 test.each([
@@ -680,9 +659,13 @@ const requiredChecks = [
   'release-checks', 'change-guards', 'macos-smoke', 'UI acceptance',
 ];
 
+const checkout = { uses: expect.stringMatching(/^actions\/checkout@/), with: { 'fetch-depth': 2, 'persist-credentials': false } };
+const planner = { uses: './.github/actions/ci-plan', id: 'plan' };
+const planned = key => `!contains(needs.plan.outputs.skip, ',${key},')`;
+
 test.each(Object.entries({
   'integration-tests': {
-    'build-rust': 'integration', 'build-web': 'lightpanda chromium webkit acceptance',
+    'build-rust': 'integration', 'build-web': 'browsers',
     'server-integration-lane': 'server_matrix', 'server-integration': 'server_matrix',
     'claude-live': 'live_providers', 'codex-live': 'live_providers', 'opencode-live': 'live_providers',
     'lightpanda-e2e': 'lightpanda', 'transcript-search-scale-gate': 'search_scale',
@@ -691,47 +674,31 @@ test.each(Object.entries({
   'rust-parity': { 'rust-parity': 'rust_tests', 'release-checks': 'rust_tests' },
   'rust-macos': { 'macos-smoke': 'macos_smoke' },
   'rust-windows': { 'windows-smoke': 'windows_smoke' },
-}))('%s skips a job only when the plan excludes it, and a broken plan fails the required checks', (file, planned) => {
+}))('%s skips a job only when the plan excludes it, and a broken plan fails the required checks', (file, selection) => {
   const { jobs } = readWorkflow(file);
-  expect(jobs.plan.steps).toEqual([
-    { uses: expect.stringMatching(/^actions\/checkout@/), with: { 'fetch-depth': 2, 'persist-credentials': false } },
-    { uses: './.github/actions/ci-plan', id: 'plan' },
-  ]);
-  for (const [id, selection] of Object.entries(planned)) {
+  expect(jobs.plan).toMatchObject({ outputs: { skip: '${{ steps.plan.outputs.skip }}' }, steps: [checkout, planner] });
+  for (const [id, key] of Object.entries(selection)) {
     const { name = id, needs, if: condition, steps } = jobs[id];
-    const keys = selection.split(' ');
-    for (const key of keys) expect(jobs.plan.outputs[key]).toBe('${{ steps.plan.outputs.' + key + ' }}');
     expect([needs].flat()).toContain('plan');
-    const selected = keys.map(key => `needs.plan.outputs.${key} != 'false'`).join(' || ');
     if (!requiredChecks.includes(name)) {
-      expect(condition, id).toEndWith(selected + ' }}');
+      expect(condition, id).toMatch(/^\${{ (?:\(github\.event_name != 'workflow_dispatch' .*\) && )?!contains/);
+      expect(condition, id).toEndWith(`${planned(key)} }}`);
       continue;
     }
-    expect(condition, id).toStartWith('${{ !cancelled() && ');
-    expect(condition, id).toEndWith(`(needs.plan.result != 'success' || ${selected}) }}`);
-    const { env, run } = steps[0];
-    expect(Object.values(env).toSorted()).toEqual([needs].flat().map(job => '${{ needs.' + job + '.result }}').toSorted());
-    for (const variable of Object.keys(env)) {
-      for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
-        const results = { ...Object.fromEntries(Object.keys(env).map(key => [key, 'success'])), [variable]: result };
-        expect(Bun.spawnSync(['bash', '-ec', run], { env: results }).exitCode, `${id} ${variable} ${result}`).toBe(result === 'success' ? 0 : 1);
-      }
+    expect(condition, id).toBe(`\${{ !cancelled() && ${id === 'acceptance' ? "github.event_name == 'pull_request' && " : ''}${planned(key)} }}`);
+    const [[variable, source]] = Object.entries(steps[0].env);
+    expect(source).toBe([needs].flat().length === 1 ? '${{ needs.plan.result }}' : '${{ join(needs.*.result) }}');
+    for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
+      const env = { [variable]: [...[needs].flat().slice(1).map(() => 'success'), result].join(',') };
+      expect(Bun.spawnSync(['bash', '-ec', steps[0].run], { env }).exitCode, `${id} ${env[variable]}`).toBe(result === 'success' ? 0 : 1);
     }
   }
 });
 
 test.each([['web-tests', 'web'], ['rust-lint', 'rust_lint']])('%s plans first and skips all later steps together', (file, key) => {
-  const [checkout, plan, ...work] = readWorkflow(file).jobs[file].steps;
-  expect(checkout.with).toMatchObject({ 'fetch-depth': 2 });
-  expect(plan).toEqual({ uses: './.github/actions/ci-plan', id: 'plan' });
-  expect(new Set(work.map(step => step.if))).toEqual(new Set([`steps.plan.outputs.${key} != 'false'`]));
-});
-
-test('the plan action passes on every planner output', () => {
-  const { outputs, runs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/actions/ci-plan/action.yml'), 'utf8'));
-  const keys = githubOutput(buildPlan([])).trim().split('\n').map(line => line.split('=')[0]);
-  expect(Object.entries(outputs).map(([key, { value }]) => [key, value])).toEqual(keys.map(key => [key, '${{ steps.plan.outputs.' + key + ' }}']));
-  expect(runs.steps.at(-1).env).toEqual({ CI_PLAN_FULL: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}" });
+  const { steps } = readWorkflow(file).jobs[file];
+  expect(steps.slice(0, 2)).toEqual([checkout, planner].map(step => expect.objectContaining(step)));
+  expect(new Set(steps.slice(2).map(step => step.if))).toEqual(new Set([`\${{ !contains(steps.plan.outputs.skip, ',${key},') }}`]));
 });
 
 test('pull request workflows plan their checks or are known not to, and nothing hides a failure', () => {

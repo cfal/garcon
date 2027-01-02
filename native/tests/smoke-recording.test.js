@@ -14,7 +14,7 @@ touch started
 [ "$MODE" = early ] && { echo partial > "$file"; exit 1; }
 trap 'touch stopped' INT
 while [ ! -e stopped ]; do sleep 0.02; done
-echo "video of $*" > "$file"
+[ "$MODE" = unfinished ] && echo frames > "$file" || echo "moov of $*" > "$file"
 `;
 const smoke = `
 import { existsSync } from 'node:fs';
@@ -55,7 +55,7 @@ test.skipIf(process.platform === 'win32').each([
   }
 });
 
-test.skipIf(process.platform === 'win32').each(['early', 'missing'])('a recorder that is %s neither fails the smoke test nor leaves a file', mode => {
+test.skipIf(process.platform === 'win32').each(['early', 'missing', 'unfinished'])('a recording that is %s neither fails the smoke test nor leaves a file', mode => {
   const { exitCode, stderr, clips } = record('linux', mode);
   expect(exitCode, stderr).toBe(0);
   expect(stderr).toContain('No linux recording');

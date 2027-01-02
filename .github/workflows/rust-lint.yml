@@ -26,7 +26,7 @@ jobs:
         id: plan
 
       - name: Set up Rust
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1
         with:
           toolchain: 1.99.1
@@ -34,15 +34,15 @@ jobs:
           targets: x86_64-pc-windows-gnu
 
       - name: Check Rust formatting
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         run: cargo fmt --all --check
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
 
       # rust-cache keeps the installed binaries, so later runs skip the build.
       - name: Install the dependency checkers
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         run: |
           cargo install --locked cargo-machete --version 0.10.1
           cargo install --locked cargo-deny --version 0.22.3
@@ -50,19 +50,19 @@ jobs:
       # --with-metadata reads each dependency's library name, so a crate
       # imported under another name (tz-rs as tz) is not reported.
       - name: Check for unused dependencies
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         run: cargo machete --with-metadata
 
       - name: Check advisories, licences, bans, and sources
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         run: cargo deny --locked check
 
       - name: Lint Rust on Linux
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         run: cargo clippy --locked --release --all-targets -- -D warnings
 
       - name: Install the Windows GNU compiler
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         run: |
           if ! command -v x86_64-w64-mingw32-gcc >/dev/null; then
             sudo apt-get update
@@ -70,5 +70,5 @@ jobs:
           fi
 
       - name: Lint Rust for Windows GNU
-        if: steps.plan.outputs.rust_lint != 'false'
+        if: ${{ !contains(steps.plan.outputs.skip, ',rust_lint,') }}
         run: cargo clippy --locked --release --target x86_64-pc-windows-gnu --all-targets -- -D warnings

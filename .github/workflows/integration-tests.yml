@@ -24,14 +24,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      integration: ${{ steps.plan.outputs.integration }}
-      lightpanda: ${{ steps.plan.outputs.lightpanda }}
-      chromium: ${{ steps.plan.outputs.chromium }}
-      webkit: ${{ steps.plan.outputs.webkit }}
-      acceptance: ${{ steps.plan.outputs.acceptance }}
-      server_matrix: ${{ steps.plan.outputs.server_matrix }}
-      search_scale: ${{ steps.plan.outputs.search_scale }}
-      live_providers: ${{ steps.plan.outputs.live_providers }}
+      skip: ${{ steps.plan.outputs.skip }}
       scenarios: ${{ steps.plan.outputs.scenarios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -43,7 +36,7 @@ jobs:
 
   build-rust:
     needs: plan
-    if: ${{ needs.plan.outputs.integration != 'false' }}
+    if: ${{ !contains(needs.plan.outputs.skip, ',integration,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -89,7 +82,7 @@ jobs:
 
   build-web:
     needs: plan
-    if: ${{ needs.plan.outputs.lightpanda != 'false' || needs.plan.outputs.chromium != 'false' || needs.plan.outputs.webkit != 'false' || needs.plan.outputs.acceptance != 'false' }}
+    if: ${{ !contains(needs.plan.outputs.skip, ',browsers,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -112,7 +105,7 @@ jobs:
 
   server-integration-lane:
     needs: [plan, build-rust]
-    if: ${{ needs.plan.outputs.server_matrix != 'false' }}
+    if: ${{ !contains(needs.plan.outputs.skip, ',server_matrix,') }}
     name: Server protocol integration / ${{ matrix.execution_backend }} / ${{ matrix.suite.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -150,24 +143,29 @@ jobs:
       GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
 
     steps:
-      - name: Check out repository
+      - &checkout
+        name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Download Rust test binaries
+      - &download-rust
+        name: Download Rust test binaries
         uses: actions/download-artifact@v4
         with:
           name: rust-integration-binaries
           path: target/release
 
-      - name: Stage Rust test binaries
+      - &stage-rust
+        name: Stage Rust test binaries
         run: bash scripts/stage-rust-test-binaries.sh
 
-      - name: Set up Bun
+      - &setup-bun
+        name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
 
-      - name: Install integration-test dependencies
+      - &install-integration
+        name: Install integration-test dependencies
         working-directory: integration-tests
         run: bun install --frozen-lockfile
 
@@ -218,7 +216,8 @@ jobs:
             bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "$TEST_PATH"
           fi
 
-      - name: Verify native test launches
+      - &verify-launches
+        name: Verify native test launches
         run: bash scripts/verify-native-test-launches.sh
 
       - name: Upload server integration diagnostics
@@ -232,26 +231,21 @@ jobs:
 
   server-integration:
     needs: [plan, server-integration-lane]
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.server_matrix != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',server_matrix,') }}
     name: Server protocol integration
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
     steps:
-      - name: Verify server protocol integration lanes
+      - &require-needs
+        name: Require successful prerequisites
         env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          LANES_RESULT: ${{ needs.server-integration-lane.result }}
-        run: |
-          test "$PLAN_RESULT" = success
-          if [ "$LANES_RESULT" != "success" ]; then
-            echo "::error::Server protocol integration lanes finished with result: $LANES_RESULT"
-            exit 1
-          fi
+          RESULTS: ${{ join(needs.*.result) }}
+        run: '[[ "$RESULTS" =~ ^success(,success)*$ ]]'
 
   claude-live:
     needs: [plan, build-rust]
-    if: ${{ needs.plan.outputs.live_providers != 'false' }}
+    if: ${{ !contains(needs.plan.outputs.skip, ',live_providers,') }}
     name: Live Claude conformance
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -361,7 +355,7 @@ jobs:
 
   codex-live:
     needs: [plan, build-rust]
-    if: ${{ needs.plan.outputs.live_providers != 'false' }}
+    if: ${{ !contains(needs.plan.outputs.skip, ',live_providers,') }}
     name: Live Codex conformance
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -471,7 +465,7 @@ jobs:
 
   opencode-live:
     needs: [plan, build-rust]
-    if: ${{ needs.plan.outputs.live_providers != 'false' }}
+    if: ${{ !contains(needs.plan.outputs.skip, ',live_providers,') }}
     name: Live OpenCode conformance
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -571,7 +565,7 @@ jobs:
 
   lightpanda-e2e:
     needs: [plan, build-rust, build-web]
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.lightpanda != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',lightpanda,') }}
     name: Lightpanda E2E
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -585,38 +579,18 @@ jobs:
       LIGHTPANDA_DISABLE_CORE_DUMP: "1"
 
     steps:
-      - name: Require successful Rust and web builds
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          BUILD_RESULT: ${{ needs.build-rust.result }}
-          WEB_RESULT: ${{ needs.build-web.result }}
-        run: test "$PLAN_RESULT" = success && test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
+      - *require-needs
+      - *checkout
+      - *download-rust
+      - *stage-rust
+      - *setup-bun
+      - *install-integration
+      - &download-web
         uses: actions/download-artifact@v4
         with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - uses: actions/download-artifact@v4
-        with:
           name: integration-web
-      - run: tar -xf garcon-web.tar -C web/build
+      - &unpack-web
+        run: tar -xf garcon-web.tar -C web/build
 
       - name: Cache Lightpanda
         uses: actions/cache@v4
@@ -651,9 +625,7 @@ jobs:
       - name: Run Lightpanda E2E tests
         run: bun run test:integration:e2e
 
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
-
+      - *verify-launches
       - name: Upload E2E diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
@@ -665,42 +637,29 @@ jobs:
 
   transcript-search-scale-gate:
     needs: [plan, build-rust]
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.search_scale != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',search_scale,') }}
     runs-on: ubuntu-latest
 
     steps:
-      - name: Require successful Rust build
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          BUILD_RESULT: ${{ needs.build-rust.result }}
-        run: test "$PLAN_RESULT" = success && test "$BUILD_RESULT" = success
-      - uses: actions/checkout@v4
-      - name: Download Rust test binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
+      - *require-needs
+      - *checkout
+      - *download-rust
+      - *stage-rust
+      - *setup-bun
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-      - name: Compile Paraglide messages
+      - *install-integration
+      - &compile-messages
+        name: Compile Paraglide messages
         working-directory: web
         run: bun run i18n:compile
       - name: Run transcript search scale gate
         run: bun run test:search-gate
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
+      - *verify-launches
 
   chromium-e2e-shard:
     needs: [plan, build-rust, build-web]
-    if: ${{ needs.plan.outputs.chromium != 'false' }}
+    if: ${{ !contains(needs.plan.outputs.skip, ',chromium,') }}
     name: Chromium E2E / ${{ matrix.shard }} of 3
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -710,52 +669,34 @@ jobs:
         shard: [1, 2, 3]
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install web dependencies
+      - *checkout
+      - *download-rust
+      - *stage-rust
+      - *setup-bun
+      - &install-web
+        name: Install web dependencies
         run: bun install --frozen-lockfile --filter '!garcon-native'
 
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Compile Paraglide messages
-        working-directory: web
-        run: bun run i18n:compile
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: integration-web
-      - run: tar -xf garcon-web.tar -C web/build
-
-      - name: Identify browser cache OS
+      - *install-integration
+      - *compile-messages
+      - *download-web
+      - *unpack-web
+      - &browser-os
+        name: Identify browser cache OS
         id: browser-cache-os
         run: |
           . /etc/os-release
           printf 'id=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Playwright browsers
+      - &cache-chromium
+        name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ steps.browser-cache-os.outputs.id }}-${{ runner.arch }}-${{ hashFiles('integration-tests/bun.lock') }}
 
-      - name: Install Chromium
+      - &install-chromium
+        name: Install Chromium
         timeout-minutes: 10
         run: bash scripts/install-playwright-browser.sh chromium
 
@@ -764,9 +705,7 @@ jobs:
           CHROMIUM_SHARD: ${{ matrix.shard }}/3
         run: bun run test:integration:chromium --shard="$CHROMIUM_SHARD"
 
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
-
+      - *verify-launches
       - name: Upload Chromium diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
@@ -778,76 +717,32 @@ jobs:
 
   chromium-e2e:
     needs: [plan, chromium-e2e-shard]
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.chromium != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',chromium,') }}
     name: Chromium E2E
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
     steps:
-      - name: Verify Chromium shards
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          SHARDS_RESULT: ${{ needs.chromium-e2e-shard.result }}
-        run: |
-          test "$PLAN_RESULT" = success
-          if [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::Chromium shards finished with result: $SHARDS_RESULT"
-            exit 1
-          fi
+      - *require-needs
 
   webkit-e2e:
     needs: [plan, build-rust, build-web]
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.webkit != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',webkit,') }}
     name: WebKit E2E
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Require successful Rust and web builds
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          BUILD_RESULT: ${{ needs.build-rust.result }}
-          WEB_RESULT: ${{ needs.build-web.result }}
-        run: test "$PLAN_RESULT" = success && test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install web dependencies
-        run: bun install --frozen-lockfile --filter '!garcon-native'
-
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Compile translations
-        working-directory: web
-        run: bun run i18n:compile
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: integration-web
-      - run: tar -xf garcon-web.tar -C web/build
-
-      - name: Identify browser cache OS
-        id: browser-cache-os
-        run: |
-          . /etc/os-release
-          printf 'id=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
-
+      - *require-needs
+      - *checkout
+      - *download-rust
+      - *stage-rust
+      - *setup-bun
+      - *install-web
+      - *install-integration
+      - *compile-messages
+      - *download-web
+      - *unpack-web
+      - *browser-os
       - name: Cache WebKit
         uses: actions/cache@v4
         with:
@@ -865,9 +760,7 @@ jobs:
         timeout-minutes: 5
         run: bun run test:integration:webkit
 
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
-
+      - *verify-launches
       - name: Upload WebKit diagnostics
         if: ${{ failure() || cancelled() }}
         timeout-minutes: 2
@@ -883,7 +776,7 @@ jobs:
   acceptance:
     name: UI acceptance
     needs: [plan, build-rust, build-web]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.plan.result != 'success' || needs.plan.outputs.acceptance != 'false') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !contains(needs.plan.outputs.skip, ',acceptance,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -892,49 +785,17 @@ jobs:
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       SELECTION: ${{ needs.plan.outputs.scenarios }}
     steps:
-      - name: Require successful plan and builds
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          BUILD_RESULT: ${{ needs.build-rust.result }}
-          WEB_RESULT: ${{ needs.build-web.result }}
-        run: test "$PLAN_RESULT" = success && test "$BUILD_RESULT" = success && test "$WEB_RESULT" = success
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.4.3
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: rust-integration-binaries
-          path: target/release
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: integration-web
-      - run: tar -xf garcon-web.tar -C web/build
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Identify browser cache OS
-        id: browser-cache-os
-        run: |
-          . /etc/os-release
-          printf 'id=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright browsers
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ steps.browser-cache-os.outputs.id }}-${{ runner.arch }}-${{ hashFiles('integration-tests/bun.lock') }}
-
-      - name: Install Chromium
-        timeout-minutes: 10
-        run: bash scripts/install-playwright-browser.sh chromium
-
+      - *require-needs
+      - *checkout
+      - *setup-bun
+      - *download-rust
+      - *stage-rust
+      - *download-web
+      - *unpack-web
+      - *install-integration
+      - *browser-os
+      - *cache-chromium
+      - *install-chromium
       - name: Record the selected journeys
         id: record
         run: |
@@ -948,9 +809,7 @@ jobs:
           done
           exit $status
 
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
-
+      - *verify-launches
       - id: clip1
         if: ${{ !cancelled() && steps.record.outputs.clip1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

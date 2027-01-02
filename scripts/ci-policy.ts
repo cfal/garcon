@@ -4,9 +4,10 @@ export const CHECK_IDS = [
 ] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 
-export const INTEGRATION_CHECKS: readonly CheckId[] = [
-  'lightpanda', 'chromium', 'webkit', 'acceptance', 'server_matrix', 'search_scale', 'live_providers',
-];
+export const SHARED_BUILDS: Readonly<Record<string, readonly CheckId[]>> = {
+  browsers: ['lightpanda', 'chromium', 'webkit', 'acceptance'],
+  integration: ['lightpanda', 'chromium', 'webkit', 'acceptance', 'server_matrix', 'search_scale', 'live_providers'],
+};
 
 export const MACOS_MARKER = '"(macos|darwin|apple)"|apple-darwin';
 

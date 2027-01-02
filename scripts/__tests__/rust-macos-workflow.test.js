@@ -16,7 +16,7 @@ test('macOS smoke runs on hosted arm64 for pull requests and main without write 
   expect(job.strategy).toBeUndefined();
   expect(job.permissions).toBeUndefined();
   expect(job.needs).toBe('plan');
-  expect(job.if).toBe("${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.macos_smoke != 'false') }}");
+  expect(job.if).toBe("${{ !cancelled() && !contains(needs.plan.outputs.skip, ',macos_smoke,') }}");
   expect(job['continue-on-error']).toBeUndefined();
   expect(source).not.toMatch(/\bsecrets\s*(?:\.|\[)/i);
   expect(source).not.toMatch(/\bgithub\s*(?:\.\s*token\b|\[\s*['"]token['"]\s*\])/i);

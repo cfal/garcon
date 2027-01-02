@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      macos_smoke: ${{ steps.plan.outputs.macos_smoke }}
+      skip: ${{ steps.plan.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,7 +32,7 @@ jobs:
 
   macos-smoke:
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.macos_smoke != 'false') }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',macos_smoke,') }}
     runs-on: macos-15
     timeout-minutes: 45
     env:

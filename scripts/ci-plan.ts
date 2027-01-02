@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { selectScenarios, type ScenarioSelection } from '../integration-tests/acceptance/catalog.ts';
-import { CHECK_IDS, CLASSES, INTEGRATION_CHECKS, MACOS_MARKER, type CheckId } from './ci-policy.ts';
+import { CHECK_IDS, CLASSES, MACOS_MARKER, SHARED_BUILDS, type CheckId } from './ci-policy.ts';
 
 export interface PlannedFile {
   path: string;
@@ -58,13 +58,9 @@ export function changedFiles(root: string, base: string, head?: string): Planned
 }
 
 export function githubOutput({ reasons, acceptance }: CiPlan): string {
-  const runs = (checks: readonly CheckId[]) => checks.some(check => reasons[check].length > 0);
-  return [
-    ...CHECK_IDS.map(check => `${check}=${runs([check])}`),
-    `integration=${runs(INTEGRATION_CHECKS)}`,
-    `scenarios=${JSON.stringify(acceptance)}`,
-    '',
-  ].join('\n');
+  const consumers = [...CHECK_IDS.map(check => [check, [check]] as const), ...Object.entries(SHARED_BUILDS)];
+  const skipped = consumers.filter(([, checks]) => checks.every(check => !reasons[check].length)).map(([name]) => name);
+  return `skip=,${skipped.join(',')},\nscenarios=${JSON.stringify(acceptance)}\n`;
 }
 
 export function summary({ files, reasons, acceptance }: CiPlan): string {

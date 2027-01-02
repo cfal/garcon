@@ -190,7 +190,7 @@ test('a pull request plans the merge delta, and a plan without both parents fail
       },
     });
     const output = readFileSync(join(cwd, '.git/output'), 'utf8');
-    return { status: result.status, output, run: CHECK_IDS.filter(check => output.includes(`${check}=true\n`)) };
+    return { status: result.status, output };
   };
   git('switch', '-qc', 'topic');
   git('mv', 'web/old.ts', 'notes.md');
@@ -201,10 +201,12 @@ test('a pull request plans the merge delta, and a plan without both parents fail
   git('commit', '-qm', 'upstream');
   expect(plan()).toMatchObject({ status: 1, output: '' });
   git('merge', '-q', '--no-ff', 'topic', '-m', 'merge');
-  expect(plan()).toMatchObject({ status: 0, run: web });
-  expect(plan().output).toContain('integration=true\nscenarios={"scenarios":[{"id":"chat-send","reason":"`web/old.ts`"}');
-  expect(plan({ CI_PLAN_FULL: 'true' }).run).toEqual(all);
-  expect(plan({ GITHUB_EVENT_NAME: 'push' }).run).toEqual(all);
+  expect(plan()).toEqual({
+    status: 0,
+    output: expect.stringMatching(/^skip=,server_matrix,live_providers,rust_tests,rust_lint,linux_dist,darwin_dist,macos_smoke,windows_smoke,\nscenarios={"scenarios":\[{"id":"chat-send","reason":"`web\/old\.ts`"}/),
+  });
+  expect(plan({ CI_PLAN_FULL: 'true' }).output).toStartWith('skip=,,\n');
+  expect(plan({ GITHUB_EVENT_NAME: 'push' }).output).toStartWith('skip=,,\n');
 }));
 
 test('fast commands cover the touched areas and nearby tests', () => repository((cwd, _, write) => {

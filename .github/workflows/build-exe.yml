@@ -29,8 +29,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      linux_dist: ${{ steps.plan.outputs.linux_dist }}
-      darwin_dist: ${{ steps.plan.outputs.darwin_dist }}
+      skip: ${{ steps.plan.outputs.skip }}
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -50,7 +49,7 @@ jobs:
 
   web:
     needs: version
-    if: ${{ needs.version.outputs.linux_dist != 'false' || needs.version.outputs.darwin_dist != 'false' }}
+    if: ${{ !contains(needs.version.outputs.skip, ',linux_dist,') || !contains(needs.version.outputs.skip, ',darwin_dist,') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -115,7 +114,7 @@ jobs:
   build-exe:
     name: Linux distribution (${{ matrix.libc }})
     needs: [version, web]
-    if: ${{ needs.version.outputs.linux_dist != 'false' }}
+    if: ${{ !contains(needs.version.outputs.skip, ',linux_dist,') }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -177,7 +176,7 @@ jobs:
 
   darwin:
     needs: [version, web]
-    if: ${{ needs.version.outputs.darwin_dist != 'false' }}
+    if: ${{ !contains(needs.version.outputs.skip, ',darwin_dist,') }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -225,17 +224,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - env:
+          SKIP: ${{ needs.version.outputs.skip }}
           VERSION: ${{ needs.version.result }}
-          LINUX: ${{ needs.version.outputs.linux_dist }}/${{ needs.build-exe.result }}
-          DARWIN: ${{ needs.version.outputs.darwin_dist }}/${{ needs.darwin.result }}
+          LINUX: ${{ needs.build-exe.result }}
+          DARWIN: ${{ needs.darwin.result }}
         run: |
           [[ "$VERSION" == success ]]
-          [[ "$LINUX" == */success || "$LINUX" == false/skipped ]]
-          [[ "$DARWIN" == */success || "$DARWIN" == false/skipped ]]
+          [[ "$LINUX" == success || "$SKIP" == *,linux_dist,* ]]
+          [[ "$DARWIN" == success || "$SKIP" == *,darwin_dist,* ]]
 
   rust-dist:
     needs: [version, build-exe]
-    if: (github.event_name == 'pull_request' && needs.version.outputs.linux_dist != 'false') || (github.event_name == 'push' && github.ref_type == 'branch') || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'pull_request' && !contains(needs.version.outputs.skip, ',linux_dist,')) || (github.event_name == 'push' && github.ref_type == 'branch') || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
     uses: ./.github/workflows/rust-dist.yml
@@ -354,7 +354,7 @@ jobs:
     needs: [version, build-exe, darwin]
     if: >-
       github.repository == 'cfal/garcon' &&
-      ((github.event_name == 'pull_request' && needs.version.outputs.linux_dist != 'false' && needs.version.outputs.darwin_dist != 'false') ||
+      ((github.event_name == 'pull_request' && !contains(needs.version.outputs.skip, ',linux_dist,') && !contains(needs.version.outputs.skip, ',darwin_dist,')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'))
     runs-on: ubuntu-latest

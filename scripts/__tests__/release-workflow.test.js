@@ -51,18 +51,17 @@ test('the required build-exe check passes only when each planned build succeeded
   const check = jobs['build-check'];
   expect(check.name).toBe('build-exe');
   expect(check.if).toBe("${{ !cancelled() && github.event_name == 'pull_request' }}");
-  for (const [job, output] of [['build-exe', 'linux_dist'], ['darwin', 'darwin_dist']]) {
-    expect(jobs.version.outputs[output]).toBe('${{ steps.plan.outputs.' + output + ' }}');
-    expect(jobs[job].if).toBe('${{ needs.version.outputs.' + output + " != 'false' }}");
-  }
+  expect(jobs.version.outputs.skip).toBe('${{ steps.plan.outputs.skip }}');
   const passes = env => Bun.spawnSync(['bash', '-ec', check.steps[0].run], {
-    env: { VERSION: 'success', LINUX: 'true/success', DARWIN: 'true/success', ...env },
+    env: { SKIP: '', VERSION: 'success', LINUX: 'success', DARWIN: 'success', ...env },
   }).exitCode === 0;
-  for (const planned of ['true', 'false', '']) {
-    for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
-      const expected = result === 'success' || (planned === 'false' && result === 'skipped');
-      for (const build of ['LINUX', 'DARWIN']) expect(passes({ [build]: `${planned}/${result}` })).toBe(expected);
-      if (result !== 'success') expect(passes({ VERSION: result })).toBe(false);
+  expect(passes({})).toBe(true);
+  for (const [job, variable, build] of [['build-exe', 'LINUX', 'linux_dist'], ['darwin', 'DARWIN', 'darwin_dist']]) {
+    expect(jobs[job].if).toBe(`\${{ !contains(needs.version.outputs.skip, ',${build},') }}`);
+    expect(passes({ [variable]: 'skipped', SKIP: `,web,${build},` })).toBe(true);
+    for (const result of ['failure', 'cancelled', 'skipped', '']) {
+      expect(passes({ [variable]: result })).toBe(false);
+      expect(passes({ VERSION: result, SKIP: ',linux_dist,darwin_dist,' })).toBe(false);
     }
   }
 });
@@ -159,7 +158,7 @@ test('only tested canonical main pushes update Canary, separate from release tag
   });
   expect(build.jobs.native.if).toBe("(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.canary == 'none')");
   expect(verify.needs).toEqual(['version', 'build-exe', 'darwin']);
-  expect(verify.if).toBe("github.repository == 'cfal/garcon' && ((github.event_name == 'pull_request' && needs.version.outputs.linux_dist != 'false' && needs.version.outputs.darwin_dist != 'false') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'))");
+  expect(verify.if).toBe("github.repository == 'cfal/garcon' && ((github.event_name == 'pull_request' && !contains(needs.version.outputs.skip, ',linux_dist,') && !contains(needs.version.outputs.skip, ',darwin_dist,')) || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'))");
   expect(publish.needs).toEqual(['canary-verify', 'darwin-install', 'rust-dist']);
   expect(publish.if).toBe("always() && needs.canary-verify.result == 'success' && needs.darwin-install.result == 'success' && needs.rust-dist.result == 'success' && " + push);
   expect(publish.steps.at(-2).id).toBe('assets');
