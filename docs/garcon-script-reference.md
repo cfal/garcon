@@ -644,9 +644,9 @@ return tickets.update(
 ## Limits and failure handling
 
 Keep source and individual encoded values within 64 KiB, nesting within
-32 levels and host calls within 16 per script. Encoded call answers together may use up to 1 MiB, including replay metadata.
-Each step sends all prior answers to the executor again. Sixteen near-64 KiB
-answers can transfer about 8.5 MiB before escaping. A slow connection may
+32 levels and host calls within 64 per script. Encoded call answers together may use up to 1 MiB, including replay metadata.
+Each step sends all prior answers to the executor again. With 64 calls,
+answers of 10 KiB each add about 20 MiB of traffic before escaping. A slow connection may
 exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `chat_data` only after checking the returned data.
 Prior effects survive later errors.

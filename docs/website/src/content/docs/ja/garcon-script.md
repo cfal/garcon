@@ -73,6 +73,8 @@ Garcon が作業を受け付けると、各開始処理は `chat_id` と `turn_i
 
 ## ブロックを書く {#write-a-block}
 
+1 つのブロックで最大 64 回呼び出せます。応答の合計は 1 MiB 以内に収めてください。
+
 ループ回数に上限を設けた同期的な Python と、直接的な関数呼び出しを使ってください。先頭の `chat_id` は位置引数で渡せます。その他の省略可能な引数はキーワードで渡してください。インポート、`await`、任意のシステムアクセスは利用できません。Script がオンのとき、アシスタントは `return list_child_chats()` を使って、別の子を要求する前に既存の作業を確認できます。
 
 再利用可能な関数や役割に特化した指示については、[Python スクリプトをインポートしてください](/ja/snippets/)。シグネチャと制限については[関数リファレンス](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md)を参照してください。

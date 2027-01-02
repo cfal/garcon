@@ -73,6 +73,8 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 ## 撰寫區塊 {#write-a-block}
 
+每個區塊最多可呼叫 64 次，所有呼叫的回傳結果合計不得超過 1 MiB。
+
 請使用具有有限次數迴圈和直接函式呼叫的同步 Python。開頭的 `chat_id` 可以用位置引數傳入；其他選用引數請用關鍵字傳入。不支援匯入模組、`await` 或任意的系統存取。當 Script 開啟時，助理可以在要求另一個子聊天之前，先用 `return list_child_chats()` 檢查現有的工作。
 
 若要建立可重複使用的函式和特定角色的指令，請[匯入 Python 腳本](/zh-tw/snippets/)。函式簽章與限制請參閱[函式參考文件](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md)。

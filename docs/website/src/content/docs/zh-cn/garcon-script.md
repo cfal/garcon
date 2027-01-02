@@ -73,6 +73,8 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 ## 编写代码块 {#write-a-block}
 
+每个代码块最多可调用 64 次，所有调用的返回结果合计不得超过 1 MiB。
+
 请使用带有限循环次数和直接函数调用的同步 Python。`chat_id` 参数可以按位置传入（放在第一个位置），其他可选参数请用关键字传入。不支持 import 导入、`await` 或任意的系统访问。只要 Garcon Script 开启，助手就可以用 `return list_child_chats()` 在请求再开子聊天之前先检查已有的工作。
 
 需要可复用的函数和特定角色的指令说明时，请[导入 Python 脚本](/zh-cn/snippets/)。函数签名和限制请参阅[函数参考](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md)。

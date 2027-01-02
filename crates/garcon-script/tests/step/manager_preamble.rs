@@ -384,9 +384,9 @@ fn a_scan_beyond_the_call_limit_starts_nothing() {
     let mut script = block("return add_member('audit', 'Check')", json!({}), json!({}));
     let mut other = child("other", CHILD, false);
     other["ref"] = json!("amp-1");
-    for step in 1..=16 {
+    for step in 1..=64 {
         script.answer(
-            json!({"kind":"list_child_chats","items":[other],"total":17,"next_offset":step}),
+            json!({"kind":"list_child_chats","items":[other],"total":65,"next_offset":step}),
         );
     }
     assert!(matches!(script.reply, ScriptStepReply::Failed { .. }));

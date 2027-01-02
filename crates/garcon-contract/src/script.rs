@@ -37,7 +37,7 @@ pub fn valid_data_key(key: &str) -> bool {
 }
 
 pub const SCRIPT_VERSION: u32 = 2;
-pub const SCRIPT_MAX_CALLS: usize = 16;
+pub const SCRIPT_MAX_CALLS: usize = 64;
 pub const SCRIPT_MAX_SOURCE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_VALUE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_PREFIX_BYTES: usize = 1 << 20;

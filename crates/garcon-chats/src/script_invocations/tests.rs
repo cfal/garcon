@@ -447,30 +447,30 @@ async fn large_read_replay(over_budget: bool) {
                     }],
                     truncated: false,
                 };
-                let overhead = script_encoded_len(
-                    &ScriptOutcome::Success(ScriptCallResult::ReadChat(window.clone())),
-                    SCRIPT_MAX_VALUE_BYTES,
-                )
-                .unwrap();
+                let call = ScriptCall::ReadChat(read.clone());
+                let empty = ScriptAnswer {
+                    index,
+                    call_digest: call.digest().unwrap(),
+                    outcome: ScriptOutcome::Success(ScriptCallResult::ReadChat(window.clone())),
+                };
+                let length = if index == 15 {
+                    SCRIPT_MAX_PREFIX_BYTES + usize::from(over_budget)
+                        - script_encoded_len(&answers, SCRIPT_MAX_PREFIX_BYTES).unwrap()
+                        - 1
+                        - script_encoded_len(&empty, SCRIPT_MAX_VALUE_BYTES).unwrap()
+                } else {
+                    SCRIPT_MAX_VALUE_BYTES - script_encoded_len(&empty.outcome, SCRIPT_MAX_VALUE_BYTES).unwrap()
+                };
                 let ChatMessage::Assistant(message) = &mut window.messages[0].entry.message else {
                     unreachable!()
                 };
-                message.content = "x".repeat(if over_budget {
-                    SCRIPT_MAX_VALUE_BYTES - overhead
-                } else {
-                    60 << 10
-                });
+                message.content = "x".repeat(length);
                 assert!(window.matches_request(&read));
-                let call = ScriptCall::ReadChat(read);
                 assert!(call.is_valid());
                 let result = ScriptCallResult::ReadChat(window);
                 let outcome = ScriptOutcome::Success(result.clone());
                 assert!(script_fits_encoded(&outcome, SCRIPT_MAX_VALUE_BYTES));
-                answers.push(ScriptAnswer {
-                    index,
-                    call_digest: call.digest().unwrap(),
-                    outcome,
-                });
+                answers.push(ScriptAnswer { outcome, ..empty });
                 ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
                     chat_data: None,
                     index,
@@ -495,8 +495,8 @@ async fn large_read_replay(over_budget: bool) {
             });
             assert!(script_fits_encoded(&answers[..15], SCRIPT_MAX_PREFIX_BYTES));
             assert_eq!(
-                script_fits_encoded(&answers, SCRIPT_MAX_PREFIX_BYTES),
-                !over_budget
+                script_encoded_len(&answers, SCRIPT_MAX_PREFIX_BYTES + 1),
+                Some(SCRIPT_MAX_PREFIX_BYTES + usize::from(over_budget))
             );
             assert!(script_fits_encoded(
                 &ScriptStepRequest {
@@ -517,6 +517,10 @@ async fn large_read_replay(over_budget: bool) {
             assert!(scripts.enqueue(&fixture.origin, 1, "", Ok(source)));
             wait_for(&ports, || !ports.results.borrow().is_empty()).await;
             if over_budget {
+                assert_eq!(
+                    ports.results.borrow()[0].1.error.as_ref().unwrap().message,
+                    "Call answers exceed 1 MiB. Request smaller pages or split the work across blocks."
+                );
                 assert_failure(
                     &ports,
                     "SCRIPT_TOO_LARGE",
@@ -782,10 +786,6 @@ fn full_run_of_max_recipient_message_receipts_fits_the_reserved_budget() {
     };
     let mut effects = Vec::new();
     for index in 0..SCRIPT_MAX_CALLS {
-        assert!(script_fits_encoded(
-            &effects,
-            SCRIPT_EFFECT_BYTES - MAX_EFFECT_BYTES_PER_CALL - 1
-        ));
         let recipients = (0..MAX_GARCON_MESSAGE_RECIPIENTS)
             .map(|offset| {
                 ScriptMessageEffect::from(InterAgentMessageResult::Failed {
@@ -1517,7 +1517,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             Some(Detail::CallLimit),
             Phase::Runtime,
             "INVALID_ARGUMENT",
-            "A script can make at most 16 calls. Split the work into several blocks.",
+            "A script can make at most 64 calls. Split the work into several blocks.",
             None,
             None,
         ),

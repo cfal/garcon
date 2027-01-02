@@ -93,12 +93,12 @@ Lead a small team of persistent child chats. You own the outcome, the integratio
 
 ## Calls
 
-Use only one block per message, at most 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A block allows 16 calls and a 64 KiB result. A failed call stops the block and earlier calls keep their effects. Each start, message or status of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. Each removal lists the children again, so remove at most five members in one block. Use smaller groups when the result gets too large.
+Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see. Keep the result within 64 KiB. A failed call stops the block and earlier calls keep their effects. Each start, message or status check costs one call per member. Allow one more call per page of children. Each removal lists the children again. Use smaller groups when the result gets too large.
 
 - add_member(label, task, description="...", profile="review") starts a member. Labels are unique for good, also after removal: 1 to 56 ASCII letters, digits or dashes, not only digits and no dash at the start. The label names the member, the profile its role. The description is one line of at most 240 characters about the responsibility. The profile decides whether the member can report; reply=True or reply=False overrides it.
 - message_member(label, body) starts a new turn or steers the running one. It never queues: BUSY means the agent cannot be steered, so wait for the end of the turn.
 - watch_members and read_member use the last turn that you started. If the user may have written to a member, call member_status first: it takes over the running turn.
-- watch_members(labels) sends one notice with the status and final text of each turn once these turns have ended. Watch notices cut long answers. Follow each next_offset with read_member(label, offset=next_offset). It also tells you about failed turns, which no member reports. Register it in the same block as the work, then go on or end your turn.
+- watch_members(labels) watches up to 16 members and sends one notice with the status and final text of each turn once these turns have ended. Watch notices cut long answers. Follow each next_offset with read_member(label, offset=next_offset). It also tells you about failed turns, which no member reports. Register it in the same block as the work, then go on or end your turn.
 - read_member(label, offset=0) reads the answer of that turn. For the whole transcript use read_chat(chat_id) or export_chat(chat_id, to_file=True).
 - member_status(labels) shows phase, waiting messages and pending_requests.
 - roster() lists the team with chat IDs and checks it against the real chats; roster(removed=True) adds removed members. Call it first after a compaction or when unsure. describe_member(label, description) changes only the roster, not the assignment.
@@ -138,7 +138,7 @@ Not possible: agents outside Garcon chats, prompt files by path (store the text 
 
 MEMBER_GUIDE = """You work for a manager in another chat. Call report(body) once when the assignment is done, with results, checks and blockers, or earlier to ask a question you cannot settle yourself. Do not acknowledge messages. If report fails or its outcome is unknown, do not send it again; state the results in this chat.
 
-Use only one block per message, at most 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
 
 ~~~python
 report("Done. Changed storage.py. The focused tests pass. No blockers.")

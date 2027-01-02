@@ -6,8 +6,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 160186,
-          "sha256": "695dacaa53e1114f773ac90302b2b791dacf58fd246ceeb5eb9d69c38d2ced84"
+          "length": 160277,
+          "sha256": "8129ec4093749577e5a4296a9c4056b2e763fa8405a74e1a062ce6c2a63e0628"
         },
         "headers": {
           "content-encoding": "gzip",

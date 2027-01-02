@@ -356,8 +356,8 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
         ScriptOutcome::Success(ScriptCallResult::SendMessage { recipients: vec![] });
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 
-    script.source = "for i in range(17): chat_id()".into();
-    script.answers = (0..16)
+    script.source = "for i in range(65): chat_id()".into();
+    script.answers = (0..64)
         .map(|index| ScriptAnswer {
             index,
             ..successful.clone()
@@ -372,7 +372,7 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
             ..
         }
     ));
-    script.source = "for i in range(16): chat_id()\nfail('finished')".into();
+    script.source = "for i in range(64): chat_id()\nfail('finished')".into();
     assert!(matches!(
         step(&script, &Interrupt::new()),
         ScriptStepReply::Failed {
@@ -381,7 +381,7 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
             line: Some(2), ..
         } if message == "finished"
     ));
-    script.source = "for i in range(16): chat_id()".into();
+    script.source = "for i in range(64): chat_id()".into();
     assert_eq!(
         step(&script, &Interrupt::new()),
         ScriptStepReply::Done {
@@ -390,7 +390,7 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
         }
     );
     script.answers.push(ScriptAnswer {
-        index: 16,
+        index: 64,
         ..successful
     });
     assert_failed(&script, ScriptErrorCode::InvalidArgument);
@@ -498,7 +498,7 @@ fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
 
 #[test]
 fn invalid_or_oversized_chat_data_is_rejected_even_after_the_last_call() {
-    for count in [0, 16] {
+    for count in [0, 64] {
         for value in ["None", "'x' * 65537"] {
             let mut script = empty_chat_data_request(&format!(
                 "for i in range({count}): chat_id()\nchat_data['saved'] = {value}"
