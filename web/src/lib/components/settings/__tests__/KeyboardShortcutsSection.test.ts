@@ -366,20 +366,28 @@ describe('KeyboardShortcutsSection', () => {
 		expect(storedShortcuts()).toEqual({});
 	});
 
-	it('focuses the recorder so that the next key press is recorded', async () => {
-		render(KeyboardShortcutsSectionTestHost);
-		const change = button(row('New chat'), 'Change shortcut for New chat');
-		expect(document.activeElement).not.toBe(change);
+	it.each(['Copy', 'Paste', 'New chat'])(
+		'moves the focus from another field to the %s recorder after a tap and records the next key press',
+		async (name) => {
+			render(KeyboardShortcutsSectionTestHost);
+			const other = screen.getByRole<HTMLSelectElement>('combobox', {
+				name: 'Send key (mobile layout)',
+			});
+			const change = button(row(name), `Change shortcut for ${name}`);
+			other.focus();
+			expect(document.activeElement).toBe(other);
 
-		await fireEvent.click(change);
+			await fireEvent.click(change);
 
-		expect(document.activeElement).toBe(change);
-		await fireEvent.keyDown(document.activeElement!, { key: 'd', ctrlKey: true });
-		expect(storedShortcuts()).toEqual({
-			'new-chat': { key: 'd', ctrl: true },
-			'scroll-half-page-down': null,
-		});
-	});
+			expect(document.activeElement).toBe(change);
+			expect(within(row(name)).getByText('Press shortcut')).toBeTruthy();
+			await fireEvent.keyDown(document.activeElement!, { key: 'd', ctrlKey: true });
+			expect(storedShortcuts()).toEqual({
+				[name === 'New chat' ? 'new-chat' : name.toLowerCase()]: { key: 'd', ctrl: true },
+				'scroll-half-page-down': null,
+			});
+		},
+	);
 
 	it('clears an old conflict notice when Copy or Paste is reset', async () => {
 		render(KeyboardShortcutsSectionTestHost);

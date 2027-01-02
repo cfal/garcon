@@ -40,11 +40,19 @@ async function exerciseLauncher(device, family) {
         <a href="https://docs.example.test/guide" target="_blank">External guide</a>
         <input type="file" aria-label="Select fixture file">
         <button hidden id="close">Close window</button>
+        <input id="paste-field" aria-label="Paste field" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="copy-fixture">Copy fixture text</button>
+        <button id="copy-status">Clipboard not copied</button>
+        <button id="steer-on">Start steering</button>
+        <button id="steer-status">Steer off</button>
+        <button id="paste-status">Paste idle</button>
+        <button id="check-status">Unchecked</button>
         <script type="module">
           const host = window.__GARCON_NATIVE__;
           if (host.version !== 1 || host.titlebar || !host.keyboard
             || typeof host.closeWindow !== '${isIPad ? 'function' : 'undefined'}'
-            || typeof host.keyboard.setSteerShortcutActive !== 'function') throw Error('Invalid native bridge');
+            || typeof host.keyboard.setSteerShortcutActive !== 'function'
+            || typeof host.keyboard.paste !== 'function') throw Error('Invalid native bridge');
           if (window.__TAURI_INTERNALS__ !== undefined || window.ipc !== undefined) throw Error('Unexpected IPC');
           const button = document.querySelector('button');
           button.hidden = false;
@@ -57,6 +65,51 @@ async function exerciseLauncher(device, family) {
             }
             host.requestServerChooser();
           };
+          const show = (id, label) => { document.getElementById(id).textContent = label; };
+          const keyboard = window.webkit.messageHandlers.garconKeyboard;
+          const answered = (callback) => {
+            window.addEventListener('garcon-native-keyboard-env', callback, { once: true });
+            keyboard.postMessage('environment');
+          };
+          const copied = 'fixture clipboard text';
+          const field = document.querySelector('#paste-field');
+          let pasted = 0;
+          const askPasteAgain = (next) => {
+            host.keyboard.paste();
+            answered(next);
+          };
+          document.querySelector('#copy-fixture').onclick = () => {
+            field.value = copied;
+            field.focus();
+            field.setSelectionRange(0, copied.length);
+            show('copy-status', document.execCommand('copy') ? 'Clipboard copied' : 'Clipboard copy refused');
+            field.value = '';
+          };
+          field.addEventListener('keydown', (event) => {
+            if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            if (event.key === 'Enter') show('steer-status', 'Steer leaked to the page');
+            if (event.key.toLowerCase() !== 'v') return;
+            event.preventDefault();
+            show('paste-status', 'Paste requested');
+            host.keyboard.paste();
+          });
+          field.addEventListener('paste', () => {
+            pasted += 1;
+            show('paste-status', 'Pasted ' + pasted);
+            if (pasted !== 1) return;
+            askPasteAgain(() => setTimeout(() => askPasteAgain(() => show('check-status', 'Paste checked')), 300));
+          });
+          document.querySelector('#steer-on').onclick = () => {
+            host.keyboard.setSteerShortcutActive(true);
+            answered(() => show('steer-status', 'Steer on'));
+          };
+          let steered = 0;
+          window.addEventListener('garcon-native-key', (event) => {
+            if (event.detail?.action !== 'steer-or-submit') return;
+            steered += 1;
+            show('steer-status', 'Steered ' + steered);
+            askPasteAgain(() => show('check-status', 'Steer checked'));
+          });
         </script>`, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' } });
     },
   });

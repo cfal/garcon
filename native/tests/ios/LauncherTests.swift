@@ -162,6 +162,61 @@ class LauncherTestCase: XCTestCase {
         focus(field("Name"), "Name field").typeText(name)
         hittable(button("Connect"), "Connect").tap()
     }
+
+    @MainActor
+    func shows(_ label: String) -> Bool {
+        button(label).firstMatch.exists
+    }
+
+    @MainActor
+    func pageLabels() -> [String] {
+        app.webViews.buttons.allElementsBoundByIndex.map(\.label)
+    }
+
+    @MainActor
+    func showsEventually(
+        _ label: String, problem: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        if poll(patience, until: { shows(label) }) { return }
+        XCTFail("\(problem); the page shows \(pageLabels())", file: file, line: line)
+    }
+
+    @MainActor
+    func hasValue(_ input: XCUIElement, _ text: String) -> Bool {
+        (input.value as? String ?? "") == text
+    }
+
+    @MainActor
+    func typeControl(_ key: String, whilePageShows label: String) {
+        for _ in 0..<3 {
+            app.typeKey(key, modifierFlags: .control)
+            if poll(20, until: { !shows(label) }) { return }
+            print("::warning::\(isIPad ? "iPad" : "iPhone") lost a Control key press, the page shows \(pageLabels())")
+        }
+    }
+
+    @MainActor
+    func checkHardwarePasteShortcut() {
+        let copied = "fixture clipboard text"
+        hittable(button("Copy fixture text"), "Copy fixture text").tap()
+        showsEventually("Clipboard copied", problem: "The page could not copy the fixture text")
+
+        let input = focus(field("Paste field"), "paste field")
+        typeControl("v", whilePageShows: "Paste idle")
+        showsEventually("Pasted 1", problem: "Ctrl+V did not paste the copied text")
+        XCTAssertTrue(poll(10, until: { hasValue(input, copied) }), "The pasted text is not in the field")
+        showsEventually("Paste checked", problem: "The app did not answer the page after the extra paste requests")
+        XCTAssertTrue(hasValue(input, copied) && shows("Pasted 1"),
+                      "A paste request without a new press pasted again")
+
+        hittable(button("Start steering"), "Start steering").tap()
+        showsEventually("Steer on", problem: "The app did not switch steering on")
+        _ = focus(field("Paste field"), "paste field")
+        typeControl("\n", whilePageShows: "Steer on")
+        showsEventually("Steer checked", problem: "Ctrl+Enter did not reach the app as the steering chord")
+        XCTAssertTrue(hasValue(input, copied) && shows("Pasted 1") && shows("Steered 1"),
+                      "The steering press let a paste through")
+    }
 }
 
 final class LauncherTests: LauncherTestCase {
@@ -294,6 +349,7 @@ final class LauncherTests: LauncherTestCase {
         startPage { hittable(row("Synthetic"), "Synthetic").tap() }
         XCTAssertTrue(loads(button("Restored fixture"), row: "Synthetic"))
         expectPage("Restored fixture")
+        checkHardwarePasteShortcut()
         app.terminate()
     }
 }

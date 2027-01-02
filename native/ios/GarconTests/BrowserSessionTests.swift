@@ -91,6 +91,10 @@ final class LoopbackServer {
             body = ""
         case "/allowed/committed":
             body = "<iframe src=\"/allowed/hung\"></iframe>"
+        case "/allowed/paste-frame":
+            body = "<script>window.askPaste = () => window.webkit.messageHandlers.garconKeyboard.postMessage('paste');</script>"
+        case "/allowed/paste":
+            body = "<iframe src=\"/allowed/paste-frame\"></iframe>"
         case "/allowed/302", "/allowed/307", "/allowed/308":
             status = "\(path.suffix(3)) Redirect"
             headers = "Location: /escape\r\n"

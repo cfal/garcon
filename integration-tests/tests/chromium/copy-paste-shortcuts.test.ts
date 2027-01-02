@@ -3,15 +3,20 @@ import { expect as browserExpect } from 'playwright/test';
 import type { Locator, Page } from 'playwright';
 import {
   parseTerminalStreamClientMessage,
+  parseTerminalStreamServerMessage,
   type TerminalStreamClientMessage,
+  type TerminalStreamServerMessage,
 } from '../../../contract/terminal.js';
-import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { authenticateChromiumContext, withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
+import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
 type PageScope = typeof globalThis & {
   __garconClipboardEvents: { copy: number; paste: number };
   __garconSystemCopies: boolean[];
 };
+
+type RecorderStart = 'Enter' | 'Space' | 'tap';
 
 async function openShortcutSettings(page: Page): Promise<Locator> {
   await page.keyboard.press('Control+,');
@@ -20,23 +25,52 @@ async function openShortcutSettings(page: Page): Promise<Locator> {
   return settings;
 }
 
-async function assignShortcut(page: Page, settings: Locator, command: string, chord: string): Promise<void> {
+async function expectFocused(locator: Locator): Promise<void> {
+  await browserExpect.poll(() => locator.evaluate((element) => element === document.activeElement)).toBe(true);
+}
+
+async function assignShortcut(
+  page: Page,
+  settings: Locator,
+  command: string,
+  chord: string,
+  keys: string[],
+  start: RecorderStart,
+): Promise<void> {
   const group = settings.getByRole('group', { name: command, exact: true });
   const change = group.getByRole('button', { name: `Change shortcut for ${command}`, exact: true });
-  await change.click();
-  await browserExpect.poll(() => change.evaluate((element) => element === document.activeElement)).toBe(true);
+  await change.scrollIntoViewIfNeeded();
+  if (start === 'tap') {
+    const other = settings.getByRole('combobox', { name: 'Send key (mobile layout)' });
+    await other.focus();
+    await expectFocused(other);
+    await change.tap();
+  } else {
+    await change.focus();
+    await page.keyboard.press(start);
+  }
+  await expectFocused(change);
+  await browserExpect(change).toHaveText('Press shortcut');
   await page.keyboard.press(chord);
+  await browserExpect(change.locator('kbd')).toHaveText(keys);
   await browserExpect(group).toContainText('Custom');
 }
 
 test('Copy and Paste shortcuts copy from the chat and paste into the composer and terminal exactly once', async () => {
-  await withChromiumFixture('copy-paste-shortcuts', async ({ page, context, integration, assertNoBrowserErrors }) => {
+  await withChromiumFixture('copy-paste-shortcuts', async ({ page, context, browser, integration, watchBrowserErrors, assertNoBrowserErrors }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const sent: TerminalStreamClientMessage[] = [];
-    page.on('websocket', socket => socket.on('framesent', frame => {
-      const parsed = parseTerminalStreamClientMessage(JSON.parse(String(frame.payload)));
-      if (parsed) sent.push(parsed);
-    }));
+    const received: TerminalStreamServerMessage[] = [];
+    page.on('websocket', socket => {
+      socket.on('framesent', frame => {
+        const parsed = parseTerminalStreamClientMessage(JSON.parse(String(frame.payload)));
+        if (parsed) sent.push(parsed);
+      });
+      socket.on('framereceived', frame => {
+        const parsed = parseTerminalStreamServerMessage(JSON.parse(String(frame.payload)));
+        if (parsed) received.push(parsed);
+      });
+    });
     const chatId = integration.newChatId();
     const started = await integration.client.startDirectChat({
       chatId,
@@ -54,8 +88,8 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
       await browserExpect(settings.getByRole('group', { name: command, exact: true }))
         .toHaveText(new RegExp(`^\\s*${command}\\s*Unassigned\\s*Remove\\s*Reset\\s*$`));
     }
-    await assignShortcut(page, settings, 'Copy', 'Alt+C');
-    await assignShortcut(page, settings, 'Paste', 'Alt+V');
+    await assignShortcut(page, settings, 'Copy', 'Alt+C', ['Alt', 'C'], 'Enter');
+    await assignShortcut(page, settings, 'Paste', 'Alt+V', ['Alt', 'V'], 'Space');
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
     await page.evaluate(() => {
       const scope = globalThis as PageScope;
@@ -95,7 +129,7 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
     expect(await clipboardEvents()).toEqual({ copy: 1, paste: 1 });
 
     const reopened = await openShortcutSettings(page);
-    await assignShortcut(page, reopened, 'Copy', 'Control+C');
+    await assignShortcut(page, reopened, 'Copy', 'Control+C', ['Ctrl', 'C'], 'Enter');
     await reopened.getByRole('button', { name: 'Close', exact: true }).click();
     await page.evaluate(() => { (globalThis as PageScope).__garconSystemCopies = []; });
     expect(await selectMessage()).toBe(copied);
@@ -109,23 +143,40 @@ test('Copy and Paste shortcuts copy from the chat and paste into the composer an
     const terminal = page.locator('.xterm');
     const terminalInput = page.locator('.xterm-helper-textarea');
     await browserExpect(terminal).toBeVisible();
+    await browserExpect.poll(
+      () => received.some(message => message.type === 'terminal-attached'),
+      { timeout: 15_000 },
+    ).toBe(true);
     await terminalInput.focus();
     await page.keyboard.type("printf '\\033[?2004h'; printf 'paste-%s\\n' ready");
     await page.keyboard.press('Enter');
     await browserExpect(terminal).toContainText('paste-ready', { timeout: 15_000 });
     await terminalInput.focus();
     sent.length = 0;
-    const inputs = () => sent.filter(message => message.type === 'terminal-input');
-    const terminalPastes = () =>
-      inputs().filter(message => message.data.startsWith('\x1b[200~')).map(message => message.data);
-    const bracketedPaste = [`\x1b[200~${copied.replace(/\r?\n/g, '\r')}\x1b[201~`];
+    const inputs = () => sent.filter(message => message.type === 'terminal-input').map(message => message.data);
+    const bracketedPaste = `\x1b[200~${copied.replace(/\r?\n/g, '\r')}\x1b[201~`;
 
     await page.keyboard.press('Alt+V');
-    await browserExpect.poll(terminalPastes, { timeout: 15_000 }).toEqual(bracketedPaste);
+    await browserExpect.poll(() => inputs().includes(bracketedPaste), { timeout: 15_000 }).toBe(true);
     await page.keyboard.type('x');
-    await browserExpect.poll(() => inputs().some(message => message.data === 'x'), { timeout: 15_000 }).toBe(true);
-    expect(terminalPastes()).toEqual(bracketedPaste);
+    await browserExpect.poll(() => inputs().includes('x'), { timeout: 15_000 }).toBe(true);
+    expect(inputs().slice(0, inputs().indexOf('x') + 1)).toEqual([bracketedPaste, 'x']);
     expect(await clipboardEvents()).toEqual({ copy: 2, paste: 2 });
+
+    const touch = await browser.newContext({
+      viewport: { width: 1366, height: 1024 }, hasTouch: true, serviceWorkers: 'block',
+    });
+    watchBrowserErrors(touch);
+    try {
+      await authenticateChromiumContext(touch, integration);
+      await touch.addInitScript(seedLocalSettings, { allowDirectChats: true });
+      const touchPage = await touch.newPage();
+      await touchPage.goto(integration.garcon.baseUrl);
+      await browserExpect(touchPage.getByRole('button', { name: 'New Chat', exact: true }).first()).toBeVisible();
+      await assignShortcut(touchPage, await openShortcutSettings(touchPage), 'Copy', 'Alt+C', ['Alt', 'C'], 'tap');
+    } finally {
+      await touch.close();
+    }
     assertNoBrowserErrors();
   }, undefined, { serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
 });

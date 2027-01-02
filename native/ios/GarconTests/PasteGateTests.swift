@@ -7,6 +7,20 @@ private final class PasteProbe {
     var pasted: [WKWebView] = []
 }
 
+@MainActor
+private func awaitPageState(
+    _ session: BrowserSession, _ script: String, is expected: String,
+    file: StaticString = #filePath, line: UInt = #line
+) async throws {
+    var observed = ""
+    for _ in 0..<200 {
+        observed = try await session.webView.evaluateJavaScript(script) as? String ?? ""
+        if observed == expected { return }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTFail("Page state is \(observed), expected \(expected)", file: file, line: line)
+}
+
 final class PasteGateTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
@@ -14,10 +28,10 @@ final class PasteGateTests: XCTestCase {
     }
 
     @MainActor
-    private func liveSession() async throws -> (SessionFixture, PasteProbe) {
+    private func liveSession(path: String = "") async throws -> (SessionFixture, PasteProbe) {
         let server = try await loopbackServer()
         let probe = PasteProbe()
-        let fixture = try SessionFixture(server, paste: { probe.pasted.append($0) })
+        let fixture = try SessionFixture(server, path: path, paste: { probe.pasted.append($0) })
         addTeardownBlock { await MainActor.run { fixture.session.retire() } }
         try await fixture.waitForDocument()
         XCTAssertTrue(fixture.session.canInteract)
@@ -58,8 +72,8 @@ final class PasteGateTests: XCTestCase {
         _ = try await session.webView.evaluateJavaScript(request)
         try await eventually("First native paste") { probe.pasted.count == 1 }
         XCTAssertTrue(probe.pasted.first === session.webView)
-        _ = try await session.webView.evaluateJavaScript(request)
-        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(session.pasteArmed)
+        session.requestPaste()
         XCTAssertEqual(probe.pasted.count, 1)
 
         session.notePasteKey(.keyboardF4, modifiers: [])
@@ -98,6 +112,44 @@ final class PasteGateTests: XCTestCase {
         session.setLive(true)
         session.requestPaste()
         XCTAssertTrue(probe.pasted.isEmpty)
+    }
+
+    @MainActor
+    func testAnArmedPasteDoesNotSurviveAReload() async throws {
+        let (fixture, probe) = try await liveSession()
+        let session = fixture.session
+        session.notePasteKey(.keyboardV, modifiers: [.control])
+        XCTAssertTrue(session.pasteArmed)
+
+        session.reload()
+        try await fixture.waitForDocument(2)
+
+        XCTAssertTrue(session.canInteract)
+        XCTAssertFalse(session.pasteArmed)
+        session.requestPaste()
+        XCTAssertTrue(probe.pasted.isEmpty)
+    }
+
+    @MainActor
+    func testAPasteRequestFromAnIframeIsIgnoredAndKeepsThePressArmed() async throws {
+        let (fixture, probe) = try await liveSession(path: "paste")
+        let session = fixture.session
+        session.notePasteKey(.keyboardV, modifiers: [.control])
+        XCTAssertTrue(session.pasteArmed)
+        _ = try await session.webView.evaluateJavaScript("""
+        document.querySelector('iframe').contentWindow.askPaste()
+        window.__GARCON_NATIVE__.keyboard.setSteerShortcutActive(true)
+        true
+        """)
+        try await eventually("Steering switched on from the page") { session.steerActive }
+
+        XCTAssertTrue(probe.pasted.isEmpty)
+        XCTAssertTrue(session.pasteArmed)
+        _ = try await session.webView.evaluateJavaScript("window.__GARCON_NATIVE__.keyboard.paste(); true")
+        try await eventually("Main frame paste") { probe.pasted.count == 1 }
+        XCTAssertFalse(session.pasteArmed)
+        session.requestPaste()
+        XCTAssertEqual(probe.pasted.count, 1)
     }
 
     @MainActor
@@ -154,12 +206,6 @@ final class PasteGateTests: XCTestCase {
 
         let state = "JSON.stringify([window.pasteTexts.map(text => text.replace(/\\r\\n/g, '\\n')), document.getElementById('paste-target').value])"
         let expected = "[[\"first line\\nsecond line\"],\"first line\\nsecond line\"]"
-        var observed = ""
-        for _ in 0..<200 {
-            observed = try await session.webView.evaluateJavaScript(state) as? String ?? ""
-            if observed == expected { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertEqual(observed, expected)
+        try await awaitPageState(session, state, is: expected)
     }
 }
