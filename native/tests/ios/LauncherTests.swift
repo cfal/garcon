@@ -191,7 +191,7 @@ class LauncherTestCase: XCTestCase {
         for _ in 0..<3 {
             app.typeKey(key, modifierFlags: .control)
             if poll(20, until: { !shows(label) }) { return }
-            print("::warning::The page still shows \(label) 20 s after a Control key press")
+            print("::warning::\(isIPad ? "iPad" : "iPhone") lost a Control key press, the page shows \(pageLabels())")
         }
     }
 
