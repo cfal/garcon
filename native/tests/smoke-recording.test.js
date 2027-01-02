@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +12,7 @@ case "$*" in
 esac
 touch started
 [ "$MODE" = early ] && { echo partial > "$file"; exit 1; }
+[ "$MODE" = refusing ] && exit 1
 [ "$MODE" = limit ] && { echo "moov of $*" > "$file"; exit; }
 trap 'touch stopped' INT
 while [ ! -e stopped ]; do sleep 0.02; done
@@ -22,7 +23,7 @@ import { existsSync } from 'node:fs';
 import { recordSmoke } from '${join(import.meta.dir, '../scripts/smoke-recording.js')}';
 await using _ = recordSmoke(process.env.PLATFORM, 'device-id');
 while (process.env.MODE !== 'missing' && !existsSync('started')) await Bun.sleep(10);
-await Bun.sleep(['early', 'limit'].includes(process.env.MODE) ? 100 : 0);
+await Bun.sleep(['early', 'limit', 'refusing'].includes(process.env.MODE) ? 100 : 0);
 if (process.env.MODE === 'failing') throw new Error('smoke failed');
 `;
 
@@ -30,6 +31,8 @@ function record(platform, mode) {
   const cwd = mkdtempSync(join(tmpdir(), 'smoke-recording-'));
   try {
     for (const name of mode === 'missing' ? [] : ['ffmpeg', 'adb', 'xcrun']) writeFileSync(join(cwd, name), tool, { mode: 0o755 });
+    mkdirSync(join(cwd, 'clips'));
+    writeFileSync(join(cwd, `clips/native-${platform}-2.mp4`), 'moov of an earlier run');
     const { exitCode, stderr } = Bun.spawnSync([process.execPath, '-e', smoke], {
       cwd, stderr: 'pipe', timeout: 5_000,
       env: {
@@ -57,7 +60,7 @@ test.skipIf(process.platform === 'win32').each([
 });
 
 test.skipIf(process.platform === 'win32').each([
-  ['early', 'linux'], ['missing', 'linux'], ['unfinished', 'linux'], ['stuck', 'android'],
+  ['early', 'linux'], ['missing', 'linux'], ['refusing', 'linux'], ['unfinished', 'linux'], ['stuck', 'android'],
 ])('a recorder that is %s does not fail or delay the smoke test and leaves no file', (mode, platform) => {
   const { exitCode, stderr, clips } = record(platform, mode);
   expect(exitCode, stderr).toBe(0);

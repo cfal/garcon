@@ -16,7 +16,7 @@ test('every journey has one test and product files that lead to it', () => {
 test.each([
   ['web/src/lib/components/chat/queue/QueueControls.svelte', ['queue-edit']],
   ['web/src/lib/components/chat/queue/QueuedInputTrayRow.svelte', ['queue-edit']],
-  ['crates/garcon-execution/src/accepted_input_handler.rs', ['queue-edit', 'steer-and-stop']],
+  ['crates/garcon-execution/src/accepted_input_handler.rs', ['chat-send', 'queue-edit', 'steer-and-stop']],
   ['web/src/lib/components/chat/chat-action-controller.svelte.ts', ['chat-maintenance', 'fork-handoff']],
   ['web/src/lib/components/chat/shared-message-projection.ts', ['public-share']],
   ['crates/garcon-ledger/src/connection_setup.rs', ['chat-send']],

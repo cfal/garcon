@@ -39,6 +39,7 @@ export function recordSmoke(platform, device) {
   let recorder;
   try {
     mkdirSync(directory, { recursive: true });
+    rmSync(file, { force: true });
     recorder = Bun.spawn(recorderCommand(platform, file, device), { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' });
   } catch (error) {
     warn(error);

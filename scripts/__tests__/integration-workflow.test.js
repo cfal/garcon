@@ -742,6 +742,7 @@ function runStep(run, stub, env) {
 test('UI acceptance records the planned journeys and keeps the clips of a failed run', () => {
   const { steps, outputs } = workflow.jobs.acceptance;
   expect(outputs).toEqual({ markdown: '${{ steps.summary.outputs.markdown }}' });
+  expect(steps.find(step => step.id === 'summary').env.JOB_STATUS).toBe('${{ job.status }}');
   const record = steps.find(step => step.id === 'record');
   const stub = `bun() {
     printf '%s\\n' "$*"

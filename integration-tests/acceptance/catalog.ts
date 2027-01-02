@@ -19,7 +19,7 @@ export const scenarios: readonly AcceptanceScenario[] = [
     id: 'chat-send',
     title: 'Send a chat message',
     expectation: 'Send by button, then press Enter for the next message. Each gets one reply.',
-    areas: [],
+    areas: ['accepted-input'],
   },
   {
     id: 'queue-edit',
