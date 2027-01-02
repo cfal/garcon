@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { selectScenarios, type ScenarioSelection } from '../integration-tests/acceptance/catalog.ts';
 import { CHECK_IDS, CLASSES, MACOS_MARKER, SHARED_BUILDS, type CheckId } from './ci-policy.ts';
 
@@ -87,7 +87,7 @@ function nearbyTests(root: string, paths: readonly string[]): string[] {
   return [...new Set(candidates)].filter(path => testPath.test(path) && existsSync(join(root, path)));
 }
 
-export function fastCommands(root: string, changed: readonly string[]): { commands: string[]; omitted: string[] } {
+export function fastCommands(root: string, changed: readonly string[], env = process.env): { commands: string[]; omitted: string[] } {
   const commands: string[] = [];
   const omitted: string[] = [];
   const existing = changed.filter(path => existsSync(join(root, path)));
@@ -118,10 +118,10 @@ export function fastCommands(root: string, changed: readonly string[]): { comman
   add('bun test', tests.filter(path => !/^(?:web|integration-tests)\//.test(path)));
   if (integration.length) commands.push('bun scripts/prepare-integration-binaries.js');
   if (integration.some(path => /\/tests\/(?:e2e|chromium|webkit|acceptance)\//.test(path))) commands.push('bun run build');
-  const probe = integration.some(path => readFileSync(join(root, path), 'utf8').includes('ipc-cli-probe'));
-  if (probe) commands.push('cargo build --locked --release -p garcon-cli --example ipc-restart-probe');
-  const environment = probe ? `GARCON_TEST_RUST_CLI_PROBE=${Bun.$.escape(join(root, 'target/release/examples/ipc-restart-probe'))} ` : '';
-  add(`${environment}bun test --cwd integration-tests --max-concurrency=1 --timeout=120000`, integration, 'integration-tests/');
+  const probe = resolve(root, env.CARGO_TARGET_DIR ?? 'target', 'release/examples/ipc-restart-probe');
+  const buildProbe = !env.GARCON_TEST_RUST_CLI_PROBE && integration.some(path => readFileSync(join(root, path), 'utf8').includes('ipc-cli-probe'));
+  if (buildProbe) commands.push('cargo build --locked --release -p garcon-cli --example ipc-restart-probe');
+  add(`${buildProbe ? `GARCON_TEST_RUST_CLI_PROBE=${Bun.$.escape(probe)} ` : ''}bun test --cwd integration-tests --max-concurrency=1 --timeout=120000`, integration, 'integration-tests/');
   return { commands, omitted };
 }
 

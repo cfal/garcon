@@ -238,10 +238,15 @@ test('fast commands cover the touched areas and nearby tests', () => repository(
   ]);
   const many = (path: string) => Array.from({ length: 7 }, (_, index) => path.replace('*', String(index)));
   write('integration-tests/tests/server/cli.test.ts', "import '../../support/ipc-cli-probe.js';");
-  expect(fastCommands(cwd, ['integration-tests/tests/server/cli.test.ts']).commands.slice(-2)).toEqual([
-    'cargo build --locked --release -p garcon-cli --example ipc-restart-probe',
-    `GARCON_TEST_RUST_CLI_PROBE=${Bun.$.escape(join(cwd, 'target/release/examples/ipc-restart-probe'))} bun test --cwd integration-tests --max-concurrency=1 --timeout=120000 ./tests/server/cli.test.ts`,
-  ]);
+  const withProbe = (env: Record<string, string>) => fastCommands(cwd, ['integration-tests/tests/server/cli.test.ts'], env).commands.slice(2);
+  const suite = 'bun test --cwd integration-tests --max-concurrency=1 --timeout=120000 ./tests/server/cli.test.ts';
+  for (const [env, target] of [[{}, join(cwd, 'target')], [{ CARGO_TARGET_DIR: '/cargo' }, '/cargo']] as [Record<string, string>, string][]) {
+    expect(withProbe(env)).toEqual([
+      'cargo build --locked --release -p garcon-cli --example ipc-restart-probe',
+      `GARCON_TEST_RUST_CLI_PROBE=${Bun.$.escape(target + '/release/examples/ipc-restart-probe')} ${suite}`,
+    ]);
+  }
+  expect(withProbe({ GARCON_TEST_RUST_CLI_PROBE: '/probe' })).toEqual([suite]);
   for (const name of ['a', 'b', 'c']) write(`crates/${name}/Cargo.toml`);
   const limited = commands(...many('scripts/*.test.ts'), ...many('integration-tests/tests/sacs/*.test.ts'), ...['a', 'b', 'c'].map(name => `crates/${name}/src/lib.rs`));
   expect(limited.commands.join().match(/scripts\/\d\.test\.ts/g)).toHaveLength(7);
