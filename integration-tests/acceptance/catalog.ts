@@ -608,6 +608,10 @@ export const scenarios: readonly AcceptanceScenario[] = [
         paths: ['crates/garcon-agent-opencode/src/**/*{permission,approval,question}*.rs'],
         message: 'Permissions use Claude. Verify OpenCode permissions separately.',
       },
+      {
+        paths: ['crates/garcon-agent-codex/src/**/*{permission,approval}*.rs', 'crates/garcon-agent-codex/src/**/approvals/**'],
+        message: 'Permissions use Claude. Verify Codex approvals separately.',
+      },
     ],
     paths: [
       'web/src/lib/components/chat/transcript/{Permission*,*Question*,ScriptApproval*}',
@@ -634,6 +638,10 @@ export const scenarios: readonly AcceptanceScenario[] = [
       {
         paths: ['crates/garcon-agents-acp/**'],
         message: 'garcon-agents-acp has no recorded ACP provider turn. Verify the affected integration separately.',
+      },
+      {
+        paths: ['crates/garcon-agent-{codex,opencode,pi}/src/**/*{converter,tool_use}*.rs'],
+        message: 'Tool rendering uses Claude. Verify the tool activity of the changed agent separately.',
       },
       ...['amp', 'antigravity', 'cursor', 'factory', 'fx', 'shell'].map(agent => ({
         paths: ['crates/garcon-agent-' + agent + '/**'],

@@ -939,6 +939,8 @@ jobs:
         run: bash scripts/install-playwright-browser.sh chromium
 
       - name: Check that damaged clips are rejected
+        env:
+          GARCON_TEST_SUITE_LAUNCH_LOG: ${{ runner.temp }}/clip-check-launches.log
         run: bun integration-tests/acceptance/check-clips.ts
 
       - name: Select acceptance scenarios

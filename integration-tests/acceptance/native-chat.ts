@@ -13,7 +13,16 @@ export const answer = 'Start at the north gate.';
 export async function nativeHistory(run: Parameters<typeof runScriptedProvider>[1], replies: string[] = []) {
   const environment = await startScriptedClaudeTestEnvironment();
   for (const reply of [answer, ...replies]) environment.model.scriptTurn([claudeText(reply)]);
-  await runScriptedProvider(environment, run);
+  await runScriptedProvider(environment, async options => {
+    await run(options);
+    const requests = environment.model.requests();
+    expect(requests).toHaveLength(1 + replies.length);
+    for (const { body } of requests.slice(1)) {
+      const history = JSON.stringify(body.messages);
+      expect(history).toContain(prompt);
+      expect(history).toContain(answer);
+    }
+  });
 }
 
 export async function openNativeChat(fixture: ChromiumFixture) {

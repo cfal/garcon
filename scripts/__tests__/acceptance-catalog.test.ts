@@ -309,6 +309,8 @@ test('partial coverage names the missing domain across UI and server paths', () 
     ['crates/garcon-agent-direct/src/openai_compatible_responses_runtime.rs', 'Responses'],
     ['crates/garcon-agent-pi/src/rpc_runtime/steering.rs', 'Pi'],
     ['crates/garcon-agent-opencode/src/runtime/turn_permissions.rs', 'OpenCode'],
+    ['crates/garcon-agent-codex/src/app_server/approvals/registry.rs', 'Codex approvals'],
+    ['crates/garcon-agent-codex/src/app_server/converter.rs', 'Tool rendering uses Claude'],
     ['crates/garcon-execution/src/session_commands/delete.rs', 'delete'],
     ['crates/garcon-http/src/routes/chat_export.rs', 'export'],
     ['crates/garcon-ledger/src/clear.rs', 'clear'],

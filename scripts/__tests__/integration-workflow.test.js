@@ -1193,7 +1193,9 @@ test('UI acceptance only needs the plan and both builds and uploads six direct l
     expect(step['continue-on-error']).toBeUndefined();
   }
   const setup = acceptance.steps.slice(0, acceptance.steps.indexOf(acceptanceStep('record')));
-  expect(setup.filter(step => step.run === 'bun integration-tests/acceptance/check-clips.ts')).toHaveLength(1);
+  const clipChecks = setup.filter(step => step.run === 'bun integration-tests/acceptance/check-clips.ts');
+  expect(clipChecks.map(step => step.env)).toEqual([{ GARCON_TEST_SUITE_LAUNCH_LOG: '${{ runner.temp }}/clip-check-launches.log' }]);
+  expect(acceptanceStep('record').env?.GARCON_TEST_SUITE_LAUNCH_LOG).toBeUndefined();
   expect(setup.find(step => step.uses?.startsWith('actions/checkout@')).with)
     .toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
   expect(setup.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => step.with))
