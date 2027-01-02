@@ -5,6 +5,7 @@ class _g_ref:
 
 _g_clear = _g_ref("")
 _g_silent = _g_ref("")
+_g_empty = _g_ref("")
 _g_location = [1, 1]
 
 def _g_at(line, column, fn):
@@ -135,7 +136,8 @@ def _g_project(x):
 
 def _g_finish(value, saved):
     silent = value is _g_silent
-    if silent:
+    fallthrough = value is _g_empty
+    if silent or fallthrough:
         value = None
     if value is not None:
         budget = [_g_limit, False]
@@ -144,7 +146,7 @@ def _g_finish(value, saved):
             value = _g_project(value)
     if saved is not None:
         _g_check(saved, [_g_limit], 0, saving=True)
-    return [silent, value, saved]
+    return [silent, fallthrough, value, saved]
 
 _g_block = [1, 1]
 

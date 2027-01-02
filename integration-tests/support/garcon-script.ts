@@ -1,3 +1,4 @@
+import { parseGarconScriptResultContent } from '../../contract/chat-types.js';
 import { WORKFLOW_SEMANTICS, type WorkflowBundle } from '../../contract/workflow-types.js';
 import { expect } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
@@ -64,10 +65,39 @@ export function scriptKeywords(fields: Record<string, string | number | readonly
   return Object.entries(fields).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join(', ');
 }
 
+export const SCRIPT_RESULTS = /<garcon-script-result([^>]*?)(?: \/>|>\s*([\s\S]*?)\s*<\/garcon-script-result>)/gu;
+
 export function resultFromModelInput(input: string): Record<string, unknown> {
-  const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
+  const result = input.matchAll(SCRIPT_RESULTS).next().value;
   if (!result) throw new Error('The next model turn did not receive a script result');
-  return JSON.parse(result[1]);
+  const [, attributes, body] = result;
+  if (!attributes) return JSON.parse(body!);
+  const fields = Object.fromEntries(Array.from(attributes.matchAll(/ ([\w-]+)="([^"]*)"/gu), match => [match[1]!, match[2]!]));
+  const { status, code, phase, line } = fields;
+  if (status === 'ok') return { status, value: body === undefined ? null : JSON.parse(body) };
+  const message = body!.split('\nAlready done: ')[0]!.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  return {
+    status,
+    error: { code, phase, message, function: fields.function,
+      ...(line && { line: Number(line) }),
+      ...(fields['call-index'] && { callIndex: Number(fields['call-index']) }),
+    },
+    ...(fields['chat-data-status'] && { chatDataStatus: fields['chat-data-status'] }),
+  };
+}
+
+export async function withScriptRow(client: IntegrationFixture['client'], chatId: string, result: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { messages } = await client.getMessages(chatId, { limit: 200 });
+  for (const { message } of messages.reverse()) {
+    if (message.type !== 'tool-result') continue;
+    const row = parseGarconScriptResultContent(message.content);
+    if (!row) continue;
+    const effects = row.effects ?? [];
+    expect(result.status).toBe(row.status);
+    expect(row.effectCount).toBe(effects.length);
+    return { ...result, effects, requestViewId: row.requestViewId, requestOrdinal: row.requestOrdinal };
+  }
+  throw new Error('Missing interactive script result');
 }
 
 export function acceptedEffectTurnId(result: Record<string, unknown>): string {
@@ -118,7 +148,7 @@ export async function completeScript(fixture: IntegrationFixture, chatId: string
   source: string, pending?: () => Promise<void>) {
   const { client, fakeProviders: { openAi } } = fixture;
   if (!turnId) throw new Error('Missing turn ID for the script request');
-  const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+  const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
   expect(request.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
   expect((await client.waitForTurnTerminal(chatId, turnId)).type).toBe('agent-run-finished');
   await pending?.();
@@ -127,7 +157,7 @@ export async function completeScript(fixture: IntegrationFixture, chatId: string
   expect(result.releaseText('Synthetic result acknowledged.')).toBe(true);
   expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
   await client.waitForProcessing(chatId, false, { afterIndex: cursor });
-  return resultFromModelInput(received.lastUserText);
+  return withScriptRow(client, chatId, resultFromModelInput(received.lastUserText));
 }
 
 export async function runAfterScript(

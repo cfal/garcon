@@ -160,8 +160,8 @@ impl WorkflowChatControls {
                                 "Workflow steering delivery is unknown".into(),
                             ))
                         }
-                        Err(reason) => Err(ManagedDispatchError::Refused(
-                            format!("Workflow steering refused: {reason:?}").into(),
+                        Err(_) => Err(ManagedDispatchError::Refused(
+                            "The steering message could not be delivered.".into(),
                         )),
                     });
                 }

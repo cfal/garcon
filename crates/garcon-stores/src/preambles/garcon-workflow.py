@@ -2,7 +2,7 @@ GUIDE = r"""# Garcon Workflow
 
 Use a workflow for a repeatable process with several stages, a decision by a person, or work that must survive a restart. For one or a few helpers, start_child_chat with reply_parent is simpler.
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.
 
 ## Calls
 

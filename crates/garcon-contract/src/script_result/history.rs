@@ -23,10 +23,10 @@ struct HistoricalResult {
 }
 
 fn stored_result(text: &str) -> Option<ScriptResultEnvelope> {
-    if let Some(result) = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES) {
+    if let Some(result) = decode_frame(text, OPEN, CLOSE, MAX_HISTORICAL_RESULT_BYTES) {
         return Some(result);
     }
-    let raw: HistoricalResult = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
+    let raw: HistoricalResult = decode_frame(text, OPEN, CLOSE, MAX_HISTORICAL_RESULT_BYTES)?;
     let mut effects = serde_json::to_value(raw.effects).ok()?;
     let mut historical = raw.persist_status.is_some();
     let chat_data_status = raw.chat_data_status.xor(raw.persist_status)?;

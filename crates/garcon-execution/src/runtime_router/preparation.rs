@@ -401,8 +401,11 @@ mod tests {
         };
         let sender = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
         for from in [Some(&sender), None] {
-            let message =
-                garcon_contract::garcon_commands::garcon_message_content(from, "Synthetic message");
+            let message = garcon_contract::garcon_commands::garcon_message_with_name(
+                from,
+                None,
+                "Synthetic message",
+            );
             assert!(literal_source(&literal, "command", None, &message).is_err());
             assert_eq!(
                 literal_source(&literal, "command", Some("submitted"), &message).unwrap(),

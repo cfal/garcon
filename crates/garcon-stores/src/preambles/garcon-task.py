@@ -1,8 +1,10 @@
-GUIDE = r"""# Garcon Task
+GUIDE = r'''# Garcon Task
 
 Use direct child chats only when the user requested delegated work. Keep coupled or same-file work in one chat. Forks and handoffs are not direct children.
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.
+
+Start and resume prompts take up to 48 KiB of UTF-8. A title is one line of at most 120 characters. For ref use up to 64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
 
 ## Calls
 
@@ -43,9 +45,9 @@ resume_child_chat(
 )
 ~~~
 
-stop_child_chat stops active work and retains the child; queued input stays paused. archive_child_chat keeps an idle child's history and is the normal way to finish with it. delete_child_chat removes its transcript and queued work only when deletion was explicitly requested, and refuses a working child. Stop first. After an unknown start or resume outcome, inspect list_child_chats and existing turns before retrying. Failed or interrupted turns have no answer, and completed output remains evidence rather than proof of success."""
+stop_child_chat stops active work and retains the child; queued input stays paused. archive_child_chat keeps an idle child's history and is the normal way to finish with it. delete_child_chat removes its transcript and queued work only when deletion was explicitly requested, and refuses a working child. Stop first. After an unknown start or resume outcome, inspect list_child_chats and existing turns before retrying. Failed or interrupted turns have no answer, and completed output remains evidence rather than proof of success.'''
 
-REPORT = r'''To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+REPORT = r'''End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.
 
 Report to the parent chat once, with a short result.
 End the final message with this exact block, tags on their own lines outside any fence:

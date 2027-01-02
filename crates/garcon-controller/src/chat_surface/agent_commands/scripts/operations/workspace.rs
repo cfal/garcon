@@ -64,8 +64,10 @@ pub(super) fn workspace_effect(
     call_index: u32,
     operation: ScriptFunction,
     status: ScriptEffectStatus,
+    target_id: Option<String>,
 ) -> ScriptEffect {
     ScriptEffect::Workspace {
+        target_id,
         run_id: None,
         call_index,
         operation,
@@ -830,6 +832,7 @@ impl Operations {
             disclosure: authority.proof.take(),
             after_result: None,
             effect: Some(ScriptEffect::TicketWrite {
+                operation: Some(request.call.function().qualified_name().into()),
                 call_index: request.index,
                 status,
                 idempotency_key: reference.map(str::to_owned),

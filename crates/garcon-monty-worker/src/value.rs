@@ -111,7 +111,7 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
         return Ok(PassOutput::Inspect {});
     }
     let a = v.as_ref().items().ok_or(Code::Runtime)?;
-    let [flag, result, saved] = a.as_slice() else {
+    let [flag, fallthrough, result, saved] = a.as_slice() else {
         return Err(Code::Runtime.into());
     };
     let silent = flag.as_bool().ok_or(Code::Runtime)?;
@@ -130,6 +130,7 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
     Ok(match p {
         Profile::Interactive => PassOutput::Interactive {
             silent,
+            fallthrough: fallthrough.as_bool().ok_or(Code::Runtime)?,
             value,
             chat_data: decode_chat_data(*saved)?,
         },

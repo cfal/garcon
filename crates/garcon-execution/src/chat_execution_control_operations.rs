@@ -183,7 +183,10 @@ type Control = StoredChatExecutionControlState;
 
 pub(crate) enum ControlAdmission {
     Ordinary,
-    Checked(crate::control_state::ScriptControlCheck),
+    Checked(
+        crate::control_state::ScriptControlCheck,
+        Option<crate::control_state::ParentReply>,
+    ),
     ScriptReply(crate::control_state::ScriptControlCheck),
 }
 type ReserveTransition = fn(
@@ -702,7 +705,7 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<EnqueuedControl> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
-            if let ControlAdmission::Checked(guard) | ControlAdmission::ScriptReply(guard) =
+            if let ControlAdmission::Checked(guard, _) | ControlAdmission::ScriptReply(guard) =
                 &admission
             {
                 guard.check()?;
@@ -711,12 +714,14 @@ impl ChatExecutionControlOperations {
             let mut transition = self.transition(None, |context| {
                 enqueue_control_input(&current, input, context)
             })?;
-            if let TransitionOutcome::Ok { value } = &mut transition.outcome
+            if let TransitionOutcome::Ok { .. } = &transition.outcome
                 && let Some(entry) = transition.next.control_entries.last_mut()
-                && let ControlAdmission::ScriptReply(guard) = admission
             {
-                value.script_guard = Some(guard.clone());
-                entry.script_guard = Some(guard);
+                match admission {
+                    ControlAdmission::ScriptReply(guard) => entry.script_guard = Some(guard),
+                    ControlAdmission::Checked(_, presentation) => entry.parent_reply = presentation,
+                    ControlAdmission::Ordinary => {}
+                }
             }
             let Committed { value, control, .. } =
                 self.commit_transition(chat_id, &current, transition)?;

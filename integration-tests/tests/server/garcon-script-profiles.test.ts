@@ -217,7 +217,7 @@ test('narrowing a chat Script choice retires its pending approval', async () => 
 const scriptResultInputs = (fixture: IntegrationFixture) =>
   fixture.fakeProviders.openAi.requests()
     .map((request) => request.lastUserText)
-    .filter((text) => text.startsWith('<garcon-script-result>'));
+    .filter((text) => text.startsWith('<garcon-script-result'));
 
 async function rowBodies(client: GarconTestClient, chatId: string) {
   return (await client.getMessages(chatId)).messages
@@ -364,7 +364,7 @@ test('a second script gets BUSY while a card waits and the next runs after its d
       expect(await rowBodies(client, target)).toEqual([]);
       expect((await readPolicy(client, chatId)).approval?.approvalId).toBe(card.approvalId);
 
-      const firstResult = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      const firstResult = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
       await client.post(`${chatPolicyPath}/decision`, { chatId, approvalId: card.approvalId, decision });
       const received = await withTimeout(firstResult.received, 15_000, () => `Missing first result after ${decision}`);
       expect(resultFromModelInput(received.lastUserText)).toMatchObject(decision === 'allow-once'
@@ -437,7 +437,7 @@ test('setting a chat Script choice to Off retires its approval and stops the wai
     expect((await client.getChatSnapshot(chatId)).processingPhase).toBe(null);
 
     const controlChatId = fixture.newChatId();
-    const controlResult = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    const controlResult = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
     await beginScript(fixture, controlChatId, 'Synthetic control batch prompt', sourceFor(controlBodies));
     let previousApprovalId: string | undefined;
     for (let index = 0; index < rowCount; index += 1) {

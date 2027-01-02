@@ -397,10 +397,14 @@ impl Engine {
                     } else {
                         message
                     };
-                    let end = message.floor_char_boundary(MAX_SCRIPT_DIAGNOSTIC_BYTES);
-                    Detail::ScriptFailed {
-                        message: message[..end].into(),
-                    }
+                    let message = if message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES {
+                        let end = message
+                            .floor_char_boundary(MAX_SCRIPT_DIAGNOSTIC_BYTES - '…'.len_utf8());
+                        format!("{}…", &message[..end])
+                    } else {
+                        message.into()
+                    };
+                    Detail::ScriptFailed { message }
                 }),
             ),
             Some("unavailable-data") => {

@@ -222,6 +222,7 @@ impl Host {
         if control {
             state.control_entries.push(StoredControlInputEntry {
                 id: "pending".into(),
+                parent_reply: None,
                 script_guard: None,
                 input: StoredControlInput {
                     content: "input".into(),

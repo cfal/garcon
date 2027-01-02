@@ -668,6 +668,14 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     if self.workflow() {
                         self.fail(s)
                     } else if let Some(value) = &r.value {
+                        if matches!(value.as_ref(), Expr::NoneLiteral(_)) {
+                            self.edits.push((
+                                value.start().to_usize(),
+                                value.end().to_usize(),
+                                "_g_silent".into(),
+                            ));
+                            return;
+                        }
                         let (line, column) = self.coordinates(value.start().to_usize());
                         let keyword_end = s.start().to_usize() + 6;
                         let end = s.end().to_usize();
@@ -1188,7 +1196,8 @@ pub(super) fn compile(
     code.push_str(match p {
         Profile::Inspect => "\nNone",
         Profile::Workflow => "\n_g_finish(await _g_run(), None)",
-        _ => "\n    return _g_silent\n_g_finish(_g_entry(), _g_saved)",
+        Profile::EmitOnly => "\n    return _g_silent\n_g_finish(_g_entry(), _g_saved)",
+        _ => "\n    return _g_empty\n_g_finish(_g_entry(), _g_saved)",
     });
     Ok((code, offset, columns))
 }

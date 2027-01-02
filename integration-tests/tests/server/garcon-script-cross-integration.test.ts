@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import { withTimeout } from '../../support/deferred.js';
-import { acceptedEffectTurnId, resultFromModelInput, setExecutorScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import { acceptedEffectTurnId, withScriptRow, resultFromModelInput, setExecutorScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({ run_child_chats: 'ask' });
@@ -28,7 +28,7 @@ test('cross-integration bypass follows start_child_chat and needs fresh approval
       const before = (await children()).map(child => child.id).sort();
       const content = `Synthetic delegation ${approvals.size} ${mode} ${decision ?? 'without approval'}`;
       const initial = openAi.holdNext({ lastUserText: content });
-      const followUp = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      const followUp = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result') });
       const input = { chatId, content, agent: directAgents.openAi };
       const turn = !(await client.listChats()).sessions.some(chat => chat.id === chatId)
         ? await client.startChat({
@@ -62,7 +62,7 @@ test('cross-integration bypass follows start_child_chat and needs fresh approval
       const afterIndex = client.markEvents();
       expect(followUp.releaseText('Synthetic receipt acknowledged')).toBe(true);
       expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
-      const result = resultFromModelInput(response.lastUserText);
+      const result = await withScriptRow(client, chatId, resultFromModelInput(response.lastUserText));
       expect(await read()).toMatchObject({
         policyRevision, effective: { rules: { run_child_chats: { value: startChat } } }, approval: null, sessionGrants: [],
       });

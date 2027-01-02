@@ -483,6 +483,7 @@ pub fn enqueue_control_input(
     }
     let entry = StoredControlInputEntry {
         id: (context.new_id)(),
+        parent_reply: None,
         script_guard: None,
         input: input.clone(),
     };

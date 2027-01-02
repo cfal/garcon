@@ -1214,6 +1214,7 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                 "checked-unknown",
                 "held-queued-steer",
                 "held-control-capture",
+                "revoked-after-admission",
             ] {
                 let root = tempfile::tempdir().unwrap();
                 let harness = harness(root.path(), scenario).await;
@@ -1225,16 +1226,24 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                     executors,
                     harness.commands.fork.ownership.clone(),
                 );
+                let current = Rc::new(std::cell::Cell::new(true));
                 let fence = WorkflowControlFence {
                     deadline: 1000.0,
                     signal: CancellationToken::new(),
-                    is_current: Rc::new(|| true),
+                    is_current: Rc::new({
+                        let current = current.clone();
+                        move || current.get()
+                    }),
                 };
                 let target = controls
                     .capture_conversational_target(id(SOURCE), &fence)
                     .await
                     .unwrap();
                 let producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
+                let _accepted = harness.queue.on_input_accepted(move |_, _| {
+                    current.set(scenario != "revoked-after-admission");
+                    Ok(())
+                });
                 let script_profile = if scenario == "scheduled-idle" {
                     ScriptTurnProfile::Unattended
                 } else {
@@ -1320,8 +1329,13 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                             .unwrap();
                         assert_eq!(controls.capture_stop_turn(&target).as_deref(), Some(TURN));
                     }
-                    "checked-not-steerable" | "held-control-capture" => {
-                        assert!(matches!(result, Err(ManagedDispatchError::Refused(_))));
+                    "checked-not-steerable"
+                    | "held-control-capture"
+                    | "revoked-after-admission" => {
+                        assert!(
+                            matches!(result, Err(ManagedDispatchError::Refused(_))),
+                            "{scenario}"
+                        );
                         assert!(
                             !harness
                                 .ports

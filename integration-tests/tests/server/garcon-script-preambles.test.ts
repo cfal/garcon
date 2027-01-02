@@ -119,7 +119,7 @@ test('script preambles preview, isolate helpers and restore selected exports and
     for (const hidden of ['private_label', 'report(body)', `Review ${chatId}`, 'self:member']) {
       expect(prompt).not.toContain(hidden);
     }
-    expect(result).toMatchObject({ status: 'ok', value: ['original', `other:${filler.length}`], chatDataStatus: 'committed' });
+    expect(result).toMatchObject({ status: 'ok', value: ['original', `other:${filler.length}`] });
     for (const source of ['return private_label()', 'return report("hidden")']) {
       expect((await run(source)).result).toMatchObject({ status: 'error', effects: [] });
     }
@@ -362,7 +362,7 @@ test('removing a selection withdraws the pending approval without appending a ro
     expect(result).toMatchObject({ status: 'ok', value: 42, effects: [] });
     const rows = (await client.getMessages(recipient)).messages.filter(entry => entry.message.type === 'cli-row');
     expect(rows).toHaveLength(0);
-    expect(openAi.requests().filter(request => request.lastUserText.startsWith('<garcon-script-result>'))).toHaveLength(1);
+    expect(openAi.requests().filter(request => request.lastUserText.startsWith('<garcon-script-result'))).toHaveLength(1);
   });
 }, 90_000);
 

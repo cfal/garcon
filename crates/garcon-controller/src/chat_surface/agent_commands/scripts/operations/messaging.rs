@@ -111,6 +111,7 @@ impl ProviderBinding {
 
 fn delivery_route(
     control: &StoredChatExecutionControlState,
+    mode: DeliveryMode,
     active: bool,
     supports_steering: impl FnOnce() -> bool,
 ) -> Result<RunOrSteerRoute, ScriptSteerFailure> {
@@ -118,6 +119,9 @@ fn delivery_route(
         return Err(ScriptSteerFailure::Paused);
     }
     if active {
+        if mode == DeliveryMode::Parent && !control.control_entries.is_empty() {
+            return Err(ScriptSteerFailure::Busy);
+        }
         return supports_steering()
             .then_some(RunOrSteerRoute::Steer)
             .ok_or(ScriptSteerFailure::Busy);
@@ -291,6 +295,7 @@ fn delivery_effect(
                 ScriptEffectStatus::PreambleRejected => ScriptEffectStatus::Rejected,
                 other => other,
             },
+            None,
         ),
     }
 }
@@ -972,13 +977,18 @@ impl Operations {
                 if !guard.is_current() {
                     return Err(refuse());
                 }
-                delivery_route(&control, self.coordinator.owns_execution(&chat), || {
-                    self.scope.chats.get_chat(&chat).is_some_and(|entry| {
-                        self.directory
-                            .require(&entry.agent_id, entry.executor_id.as_deref())
-                            .is_ok_and(|agent| agent.steering.is_some())
-                    })
-                })
+                delivery_route(
+                    &control,
+                    mode,
+                    self.coordinator.owns_execution(&chat),
+                    || {
+                        self.scope.chats.get_chat(&chat).is_some_and(|entry| {
+                            self.directory
+                                .require(&entry.agent_id, entry.executor_id.as_deref())
+                                .is_ok_and(|agent| agent.steering.is_some())
+                        })
+                    },
+                )
             };
             let mut after_result = None;
             let before_dispatch: Box<dyn FnOnce(&str) + '_> = Box::new(|turn| {
@@ -998,7 +1008,7 @@ impl Operations {
                 source_view_id: &origin.view_id,
                 chat_id: &chat,
                 command: &command,
-                user_message_presentation,
+                user_message_presentation: user_message_presentation.clone(),
                 client_request_id: uuid::Uuid::new_v4().to_string(),
                 client_message_id: uuid::Uuid::new_v4().to_string(),
             };
@@ -1032,7 +1042,14 @@ impl Operations {
                     ),
                 )
             };
-            let steer_failure = |cause| match cause {
+            let queue_guard = guard.clone();
+            use garcon_execution::control_state::ParentReply;
+            let mut parent_reply = user_message_presentation.map(ParentReply::Pending);
+            let mut steer_failure = |cause| match cause {
+                ScriptSteerFailure::Recorded => {
+                    parent_reply = Some(ParentReply::Recorded);
+                    unknown()
+                }
                 ScriptSteerFailure::Unknown => unknown(),
                 ScriptSteerFailure::Busy => busy(),
                 ScriptSteerFailure::Paused => (
@@ -1098,7 +1115,11 @@ impl Operations {
                             ErrorCode::SESSION_BUSY | ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
                         ) => busy(),
                         AgentResumeFailureKind::Preamble(_) => {
-                            (ScriptEffectStatus::PreambleRejected, refuse())
+                            let mut error = refuse();
+                            if target_reasons && resume.is_some() {
+                                error.message = "Garcon could not combine this message with the chat's snippets. Check the selection.".into();
+                            }
+                            (ScriptEffectStatus::PreambleRejected, error)
                         }
                         _ => (ScriptEffectStatus::Rejected, refuse()),
                     }
@@ -1123,6 +1144,37 @@ impl Operations {
                         }
                     };
                     (Ok(result), ScriptEffectStatus::Accepted, Some(turn))
+                }
+                Err((status, error))
+                    if mode == DeliveryMode::Parent
+                        && (error.code == "BUSY"
+                            || matches!(parent_reply, Some(ParentReply::Recorded)))
+                        && queue_guard.is_current() =>
+                {
+                    let input = garcon_execution::control_state::StoredControlInput {
+                        content: command.clone(),
+                        transcript_view_id: view.to_string(),
+                        created_at: request.invocation.at.clone(),
+                        receipt: None,
+                    };
+                    let signal = garcon_execution::control_input_delivery::ControlInputSignal {
+                        token: request.signal,
+                        reason: &|| garcon_base::keyed_lock::LockAborted.into(),
+                    };
+                    match self
+                        .coordinator
+                        .enqueue_checked_message(&chat, &input, queue_guard, signal, parent_reply)
+                        .await
+                    {
+                        Ok(_) => (
+                            Ok(ScriptCallResult::ReplyParent(ScriptReplyParentResult {
+                                delivery: "queued".into(),
+                            })),
+                            ScriptEffectStatus::Accepted,
+                            None,
+                        ),
+                        Err(_) => (Err(error), status, None),
+                    }
                 }
                 Err((status, error)) => {
                     after_result = None;
@@ -1200,15 +1252,15 @@ mod tests {
         };
         let mut control = empty_stored_chat_execution_control("fixture");
         assert_eq!(
-            delivery_route(&control, false, || unreachable!()),
+            delivery_route(&control, DeliveryMode::Parent, false, || unreachable!()),
             Ok(RunOrSteerRoute::Run)
         );
         assert_eq!(
-            delivery_route(&control, true, || false),
+            delivery_route(&control, DeliveryMode::Parent, true, || false),
             Err(ScriptSteerFailure::Busy)
         );
         assert_eq!(
-            delivery_route(&control, true, || true),
+            delivery_route(&control, DeliveryMode::Parent, true, || true),
             Ok(RunOrSteerRoute::Steer)
         );
         control.entries.push(StoredQueueEntry {
@@ -1224,8 +1276,29 @@ mod tests {
             submission: None,
         });
         assert_eq!(
-            delivery_route(&control, false, || unreachable!()),
+            delivery_route(&control, DeliveryMode::Parent, false, || unreachable!()),
             Err(ScriptSteerFailure::Busy)
+        );
+        control
+            .control_entries
+            .push(garcon_execution::control_state::StoredControlInputEntry {
+                id: "reply".into(),
+                parent_reply: None,
+                script_guard: None,
+                input: garcon_execution::control_state::StoredControlInput {
+                    content: "Report".into(),
+                    transcript_view_id: "view".into(),
+                    created_at: "2030-01-01T00:00:00Z".into(),
+                    receipt: None,
+                },
+            });
+        assert_eq!(
+            delivery_route(&control, DeliveryMode::Parent, true, || unreachable!()),
+            Err(ScriptSteerFailure::Busy)
+        );
+        assert_eq!(
+            delivery_route(&control, DeliveryMode::ResumeOrSteer, true, || true),
+            Ok(RunOrSteerRoute::Steer)
         );
         control.pause = Some(QueuePause {
             id: "pause".into(),
@@ -1235,7 +1308,7 @@ mod tests {
         });
         for active in [false, true] {
             assert_eq!(
-                delivery_route(&control, active, || unreachable!()),
+                delivery_route(&control, DeliveryMode::Parent, active, || unreachable!()),
                 Err(ScriptSteerFailure::Paused)
             );
         }
@@ -1340,6 +1413,7 @@ mod tests {
         assert_eq!(
             delivery_effect(1, None, PreambleRejected, None),
             ScriptEffect::Workspace {
+                target_id: None,
                 run_id: None,
                 call_index: 1,
                 operation: ScriptFunction::ReplyParent,

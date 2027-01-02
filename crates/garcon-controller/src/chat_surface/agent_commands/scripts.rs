@@ -345,6 +345,8 @@ fn policy_denial_outcome(
         status: ScriptResultStatus::Error,
         return_kind: ScriptReturnKind::Silent,
         effect_count: 0,
+        effects: vec![],
+        message: None,
         code: Some("PERMISSION_DENIED".into()),
         line: None,
         denial_cause: Some(cause),
@@ -354,6 +356,72 @@ fn policy_denial_outcome(
 }
 
 impl Ports {
+    async fn publish_result(
+        &self,
+        invocation: &ScriptInvocation,
+        result: ScriptResultEnvelope,
+        denial_cause: Option<DenialCause>,
+        disclosures: Vec<ScriptDisclosureGuard>,
+        signal: &CancellationToken,
+        authorized: impl Fn() -> bool,
+    ) -> ExecutorResult<()> {
+        let origin = &invocation.origin;
+        let chat = origin.ledger_key.chat_id();
+        let kind = ScriptUsageKind::from_legacy(origin.legacy);
+        let expects_reply = result.status != garcon_contract::script_result::ScriptResultStatus::Ok
+            || !matches!(&result.value, garcon_contract::script::ScriptReturn::Silent);
+        let suppress = |reason| {
+            if expects_reply {
+                self.operations.usage.suppressed(kind, reason);
+            }
+        };
+        let published = self
+            .scope
+            .publish(origin, signal, authorized, || {
+                let Some(outcome) = result.stored_outcome(
+                    &invocation.invocation_id,
+                    denial_cause,
+                    Some(origin.scope.executor_id.as_str()),
+                ) else {
+                    return Ok(false);
+                };
+                self.ledger
+                    .append_script_outcome(chat, &origin.view_id, &outcome)?;
+                Ok(true)
+            })
+            .await
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
+        match published {
+            Some(true) => {}
+            Some(false) => {
+                suppress(ScriptFollowUpSuppression::Unavailable);
+                return Ok(());
+            }
+            None => {
+                suppress(ScriptFollowUpSuppression::Stale);
+                return Ok(());
+            }
+        }
+        if !expects_reply {
+            if let Some(script) = self
+                .coordinator
+                .managed_observer()
+                .and_then(|observer| observer.script(chat, &origin.run_id, invocation.ordinal))
+            {
+                script.complete();
+            }
+            return Ok(());
+        }
+        let Some(content) = result.to_agent_input() else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+            return Ok(());
+        };
+        self.deliver_follow_up(invocation, signal, kind, content, move || {
+            disclosures.iter().all(|guard| guard())
+        })
+        .await
+    }
+
     fn observe_script(
         &self,
         origin: &mut ScriptInvocationOrigin,
@@ -717,66 +785,14 @@ impl ScriptInvocationPorts for Ports {
         disclosures: Vec<ScriptDisclosureGuard>,
         signal: &CancellationToken,
     ) -> ExecutorResult<()> {
-        let origin = &invocation.origin;
-        let chat = origin.ledger_key.chat_id();
-        let kind = ScriptUsageKind::from_legacy(origin.legacy);
-        let expects_reply = result.status != garcon_contract::script_result::ScriptResultStatus::Ok
-            || !matches!(&result.value, garcon_contract::script::ScriptReturn::Silent);
-        let suppress = |reason| {
-            if expects_reply {
-                self.operations.usage.suppressed(kind, reason);
-            }
-        };
-        let published = self
-            .scope
-            .publish(
-                origin,
-                signal,
-                || true,
-                || {
-                    let Some(outcome) = result.stored_outcome(
-                        &invocation.invocation_id,
-                        denial_cause,
-                        Some(origin.scope.executor_id.as_str()),
-                        false,
-                    ) else {
-                        return Ok(false);
-                    };
-                    self.ledger
-                        .append_script_outcome(chat, &origin.view_id, &outcome)?;
-                    Ok(true)
-                },
-            )
-            .await
-            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
-        match published {
-            Some(true) => {}
-            Some(false) => {
-                suppress(ScriptFollowUpSuppression::Unavailable);
-                return Ok(());
-            }
-            None => {
-                suppress(ScriptFollowUpSuppression::Stale);
-                return Ok(());
-            }
-        }
-        if !expects_reply {
-            if let Some(script) = self
-                .coordinator
-                .managed_observer()
-                .and_then(|observer| observer.script(chat, &origin.run_id, invocation.ordinal))
-            {
-                script.complete();
-            }
-            return Ok(());
-        }
-        let Some(content) = result.to_control_input() else {
-            suppress(ScriptFollowUpSuppression::Unavailable);
-            return Ok(());
-        };
-        self.deliver_follow_up(invocation, signal, kind, content, move || {
-            disclosures.iter().all(|guard| guard())
-        })
+        self.publish_result(
+            invocation,
+            result,
+            denial_cause,
+            disclosures,
+            signal,
+            || true,
+        )
         .await
     }
 
@@ -787,54 +803,17 @@ impl ScriptInvocationPorts for Ports {
         mut checks: Vec<ScriptDisclosureGuard>,
         signal: &CancellationToken,
     ) -> ExecutorResult<()> {
-        let origin = &invocation.origin;
-        let chat = origin.ledger_key.chat_id();
-        let kind = ScriptUsageKind::from_legacy(origin.legacy);
-        let suppress = |reason| self.operations.usage.suppressed(kind, reason);
         let settings = self.scope.settings.clone();
-        let archived_chat = chat.to_owned();
+        let archived_chat = invocation.origin.ledger_key.chat_id().to_owned();
         checks.push(Rc::new(move || !settings.is_archived(&archived_chat)));
-        let publish_checks = checks.clone();
-        let published = self
-            .scope
-            .publish(
-                origin,
-                signal,
-                move || publish_checks.iter().all(|guard| guard()),
-                || {
-                    let Some(outcome) = result.stored_outcome(
-                        &invocation.invocation_id,
-                        None,
-                        Some(origin.scope.executor_id.as_str()),
-                        false,
-                    ) else {
-                        return Ok(false);
-                    };
-                    self.ledger
-                        .append_script_outcome(chat, &origin.view_id, &outcome)?;
-                    Ok(true)
-                },
-            )
-            .await
-            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
-        match published {
-            Some(true) => {}
-            Some(false) => {
-                suppress(ScriptFollowUpSuppression::Unavailable);
-                return Ok(());
-            }
-            None => {
-                suppress(ScriptFollowUpSuppression::Stale);
-                return Ok(());
-            }
-        }
-        let Some(content) = result.to_control_input() else {
-            suppress(ScriptFollowUpSuppression::Unavailable);
-            return Ok(());
-        };
-        self.deliver_follow_up(invocation, signal, kind, content, move || {
-            checks.iter().all(|guard| guard())
-        })
+        self.publish_result(
+            invocation,
+            result,
+            None,
+            checks.clone(),
+            signal,
+            move || checks.iter().all(|guard| guard()),
+        )
         .await
     }
 }

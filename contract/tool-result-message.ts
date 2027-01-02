@@ -1,3 +1,4 @@
+import { type ScriptEffect, isScriptEffect } from './script-effect.js';
 import { str } from './chat-message-coercion.js';
 import { isRecord } from './json.js';
 import type { DenialCause } from './script-permissions.js';
@@ -12,6 +13,8 @@ export interface ScriptResultContent {
   readonly status: ScriptResultStatus;
   readonly returnKind: ScriptReturnKind;
   readonly effectCount: number;
+  readonly effects?: readonly ScriptEffect[];
+  readonly message?: string;
   readonly code?: string;
   readonly line?: number;
   readonly denialCause?: DenialCause;
@@ -23,7 +26,7 @@ const SCRIPT_TOKEN = /^[!-~]{1,128}$/;
 const DENIAL_CAUSES = new Set<string>(['executor-limit', 'turn-profile', 'rule']);
 const RESULT_FIELDS = new Set([
   'type', 'requestViewId', 'requestOrdinal', 'status', 'returnKind', 'effectCount',
-  'code', 'line', 'denialCause', 'executorId',
+  'code', 'line', 'denialCause', 'executorId', 'effects', 'message',
 ]);
 
 export function parseGarconScriptResultContent(value: unknown): ScriptResultContent | null {
@@ -44,11 +47,21 @@ export function parseGarconScriptResultContent(value: unknown): ScriptResultCont
     status: ScriptResultStatus;
     returnKind: ScriptReturnKind;
     effectCount: number;
+    effects?: ScriptEffect[];
+    message?: string;
     code?: string;
     line?: number;
     denialCause?: DenialCause;
     executorId?: string;
   } = { type: 'garcon-script-result', requestViewId, requestOrdinal, status, returnKind, effectCount };
+  if (Object.hasOwn(value, 'message')) {
+    if (status === 'ok' || typeof value.message !== 'string' || !value.message || new TextEncoder().encode(value.message).length > 1024) return null;
+    content.message = value.message;
+  }
+  const effects = value.effects;
+  if (Array.isArray(effects) && effects.length === effectCount && effects.length <= 64 && effects.every(isScriptEffect)) {
+    content.effects = effects;
+  }
   if (Object.hasOwn(value, 'code')) {
     if (typeof value.code !== 'string' || !SCRIPT_TOKEN.test(value.code)) return null;
     content.code = value.code;

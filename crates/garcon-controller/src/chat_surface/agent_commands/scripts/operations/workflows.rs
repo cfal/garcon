@@ -250,6 +250,12 @@ impl Operations {
         };
         let recheck = || self.recheck_approval(request, permit, &operation);
         let guard;
+        let target_id = match &write {
+            Write::Saved(
+                SavedChange::Save { summary, .. } | SavedChange::Delete { summary, .. },
+            ) => Some(summary.workflow_id.clone()),
+            _ => None,
+        };
         let (run_id, result) = match write {
             Write::Saved(change) => {
                 let result = match change {
@@ -393,6 +399,7 @@ impl Operations {
         Ok(ScriptHostOutcome {
             answer,
             effect: Some(ScriptEffect::Workspace {
+                target_id,
                 call_index: request.index,
                 operation: request.call.function(),
                 run_id,

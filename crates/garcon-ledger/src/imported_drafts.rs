@@ -183,6 +183,13 @@ fn imported_control_input(
                 .collect(),
         ));
     }
+    if let Some(status) = garcon_contract::script_result::parse_agent_result(content) {
+        return Ok(Some(vec![notice(
+            at,
+            script_outcome_summary(status),
+            json!({"type":"script-outcome","nativeResultInput":true,"status":status}),
+        )]));
+    }
     if let Some(control) = history::imported_result(content) {
         let stored = ScriptOutcomeStored {
             invocation_id: None,
@@ -191,6 +198,8 @@ fn imported_control_input(
             status: control.status,
             return_kind: control.return_kind,
             effect_count: control.effect_count,
+            effects: vec![],
+            message: None,
             code: control.code,
             line: control.line,
             denial_cause: None,
@@ -236,6 +245,13 @@ fn imported_control_input(
         } else {
             timestamp.into()
         };
+        if let Some(run) = received.from_run_id {
+            return Ok(Some(vec![notice(
+                &at,
+                received.body,
+                json!({"type": "inter-agent-message-received", "fromChatId":null,"fromRunId": run, "title": "Workflow report"}),
+            )]));
+        }
         let title = received.from_chat_id.as_ref().map_or_else(
             || {
                 received.name.map_or_else(

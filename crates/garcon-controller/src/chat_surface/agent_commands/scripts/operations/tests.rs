@@ -52,6 +52,10 @@ fn target(chat_id: ChatId) -> MessageTarget {
 
 #[test]
 fn policy_errors_identify_the_denied_operation() {
+    let stub = include_str!("../../../../../../../docs/garcon_script.pyi");
+    assert!(
+        stub.contains(&policy_error(0, "create_schedule", ScriptPolicyError::UserDenied).message)
+    );
     let chat_id = id("1796000000000002");
     let calls = [
         (
@@ -419,6 +423,17 @@ fn message_receipts_preserve_recipient_order_and_unknown_outranks_partial() {
         },
     ];
     assert_eq!(message_certainty(&definite), ScriptEffectStatus::Partial);
+    let denied = message_failure(
+        0,
+        ScriptEffectStatus::Partial,
+        &definite.map(ScriptMessageEffect::from),
+    );
+    assert!(
+        denied
+            .message
+            .contains("1796000000000002: provider-rejected")
+    );
+    assert!(!denied.message.contains(a.as_str()));
     let uncertain = [
         InterAgentMessageResult::Queued { chat_id: a.clone() },
         InterAgentMessageResult::Failed {
@@ -431,6 +446,12 @@ fn message_receipts_preserve_recipient_order_and_unknown_outranks_partial() {
         },
     ];
     assert_eq!(message_certainty(&uncertain), ScriptEffectStatus::Unknown);
+    let unknown = message_failure(
+        1,
+        ScriptEffectStatus::Unknown,
+        &[uncertain[1].clone().into()],
+    );
+    assert!(include_str!("../../../../../../../docs/garcon_script.pyi").contains(&unknown.message));
     let effects = uncertain
         .into_iter()
         .map(ScriptMessageEffect::from)

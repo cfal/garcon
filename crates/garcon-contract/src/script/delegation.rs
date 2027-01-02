@@ -74,7 +74,7 @@ impl ScriptChatReceipt {
 
 impl ScriptReplyParentResult {
     pub fn is_valid(&self) -> bool {
-        valid_delivery(&self.delivery)
+        valid_delivery(&self.delivery) || self.delivery == "queued"
     }
 }
 

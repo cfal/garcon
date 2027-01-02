@@ -275,6 +275,8 @@ impl ShareRedaction {
             && kind(script) == "garcon-script-result"
         {
             script.remove("executorId");
+            script.remove("message");
+            script.remove("effects");
         }
         let tool = identifier(message.get("toolId")).and_then(|id| self.questions.tools.get(id));
         if let Some(content) = message.get_mut("content")

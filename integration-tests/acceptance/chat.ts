@@ -17,8 +17,10 @@ export async function seed(fixture: ChromiumFixture, content: string): Promise<s
   return chatId;
 }
 
-export function holdReply({ integration }: Pick<ChromiumFixture, 'integration'>, prompt: string) {
-  const held = integration.fakeProviders.openAi.holdNext({ lastUserText: prompt });
+export function holdReply({ integration }: Pick<ChromiumFixture, 'integration'>, prompt: string | ((text: string) => boolean)) {
+  const held = integration.fakeProviders.openAi.holdNext(
+    typeof prompt === 'string' ? { lastUserText: prompt } : { matchesLastUserText: prompt },
+  );
   return Object.assign(held, { [Symbol.dispose]: () => held.releaseEcho() });
 }
 

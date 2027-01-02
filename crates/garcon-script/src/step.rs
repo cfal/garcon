@@ -423,12 +423,29 @@ fn finish(
             },
             PassOutput::Interactive {
                 silent,
+                fallthrough,
                 value,
                 chat_data,
             },
-        ) if initial.is_some() == chat_data.is_some() && (!silent || value.is_null()) => {
+        ) if initial.is_some() == chat_data.is_some()
+            && (!(silent || fallthrough) || value.is_null())
+            && !(silent && fallthrough) =>
+        {
             let result = if silent {
                 ScriptReturn::Silent
+            } else if fallthrough {
+                if request.answers.iter().all(|answer| {
+                    matches!(
+                        answer.outcome,
+                        ScriptOutcome::Success(
+                            ScriptCallResult::SendMessage { .. } | ScriptCallResult::ReplyParent(_)
+                        )
+                    )
+                }) {
+                    ScriptReturn::Silent
+                } else {
+                    ScriptReturn::Empty
+                }
             } else if value.is_null() {
                 ScriptReturn::Null
             } else {
@@ -520,6 +537,7 @@ mod tests {
         let done = Event::Finished {
             output: Box::new(PassOutput::Interactive {
                 silent: false,
+                fallthrough: false,
                 value: json!(true),
                 chat_data: Some(json!({"saved":true})),
             }),
@@ -768,6 +786,7 @@ mod tests {
                     vec![Ok(Event::Finished {
                         output: Box::new(PassOutput::Interactive {
                             silent,
+                            fallthrough: false,
                             value,
                             chat_data
                         })

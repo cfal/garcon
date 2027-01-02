@@ -58,8 +58,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 169835,
-          "sha256": "746ee9cf97fd6fc3547388f0429ddce15f1e4dce19790faa60967ebcdac548a3"
+          "length": 170436,
+          "sha256": "c6491d2a8ec0f7f6ec79385b8202f8aa73771a1a53847f1b8e2091583de43020"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -80,8 +80,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 169615,
-          "sha256": "8ab437364375e220b66117c9388d9213f998e5bb5da9c40fe55f6efa69d9f949"
+          "length": 170216,
+          "sha256": "d969e42e9e28ca0087858b42e52e5c8a1f2a9c6e90c89e694a47bac56cb309e2"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -102,8 +102,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 169836,
-          "sha256": "80599660362d50882773286bd37d4a2d11027de2432a299d012c99b5ff8216eb"
+          "length": 170437,
+          "sha256": "814c226e2b26a89f242c62161b3ebfffeabeb28005903cc413ec1a3026e2ec09"
         },
         "headers": {
           "content-encoding": "gzip",

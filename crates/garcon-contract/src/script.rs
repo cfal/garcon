@@ -112,7 +112,7 @@ impl ScriptStepRequest {
                                 && value.depth_is_valid(0)
                                 && script_fits_encoded(result, SCRIPT_MAX_VALUE_BYTES)
                         }
-                        ScriptReturn::Silent | ScriptReturn::Null => true,
+                        ScriptReturn::Silent | ScriptReturn::Empty | ScriptReturn::Null => true,
                     }
             }
             (ScriptProfile::EmitOnly, ScriptStepReply::Emitted { items }) => {
@@ -438,6 +438,7 @@ impl ScriptFailureDetail {
 )]
 pub enum ScriptReturn {
     Silent,
+    Empty,
     Null,
     Value(ScriptValue),
 }
@@ -446,6 +447,7 @@ pub enum ScriptReturn {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum ScriptReturnInput {
     Silent {},
+    Empty {},
     Null {},
     Value {
         #[serde(deserialize_with = "value::returned_value")]
@@ -458,6 +460,7 @@ impl From<ScriptReturnInput> for ScriptReturn {
         match input {
             ScriptReturnInput::Silent {} => Self::Silent,
             ScriptReturnInput::Null {} => Self::Null,
+            ScriptReturnInput::Empty {} => Self::Empty,
             ScriptReturnInput::Value { value } => Self::Value(value),
         }
     }

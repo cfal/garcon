@@ -1009,7 +1009,7 @@ impl ScriptInvocations {
                 active.delivering = true;
             }
             if fifo.reply_required && matches!(result, Ok(ScriptReturn::Silent)) {
-                result = Ok(ScriptReturn::Null);
+                result = Ok(ScriptReturn::Empty);
             }
         }
         let result = match result {
@@ -1153,6 +1153,77 @@ impl ScriptInvocations {
         snapshots
     }
 
+    fn check_step_access(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        signal: &CancellationToken,
+        evidence: &HostEvidence,
+    ) -> Result<(), ScriptResultError> {
+        if signal.is_cancelled() || origin.lifetime.is_cancelled() || !self.ports.is_current(origin)
+        {
+            return Err(diagnostic(
+                ScriptErrorPhase::Transport,
+                "CANCELLED",
+                "The script origin changed.",
+            ));
+        }
+        if !evidence.disclosed() {
+            return Err(disclosure_revoked());
+        }
+        Ok(())
+    }
+
+    async fn dispatch_step(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        request: &ScriptStepRequest,
+        evidence: &HostEvidence,
+        signal: CancellationToken,
+        deadline: Instant,
+    ) -> Result<ScriptStepReply, ScriptResultError> {
+        use garcon_interface::errors::{
+            AgentDeliveryOutcome, executor_disconnect::as_agent_call_error,
+        };
+
+        let mut pause = Duration::from_millis(50);
+        loop {
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis();
+            if remaining == 0 {
+                return Err(deadline_error());
+            }
+            let options = ExecutorCallOptions {
+                signal: Some(signal.clone()),
+                timeout_ms: Some(remaining as f64),
+                dispatch_deadline: None,
+            };
+            let error = match self.ports.step(origin, request.clone(), options).await {
+                Ok(reply) => return Ok(reply),
+                Err(error) => error,
+            };
+            if as_agent_call_error(&*error).is_some_and(|call| {
+                call.code == AgentIntegrationErrorCode::EXECUTOR_BUSY
+                    && call.outcome == AgentDeliveryOutcome::NotDispatched
+            }) {
+                tokio::time::sleep(pause).await;
+                self.check_step_access(origin, &signal, evidence)?;
+                pause = (pause * 2).min(Duration::from_secs(1));
+                continue;
+            }
+            if as_agent_integration_error(&*error)
+                .is_some_and(|error| error.code == AgentIntegrationErrorCode::TIMEOUT)
+            {
+                return Err(deadline_error());
+            }
+            return Err(diagnostic(
+                ScriptErrorPhase::Transport,
+                "STEP_UNAVAILABLE",
+                "The originating executor could not evaluate the script.",
+            ));
+        }
+    }
+
     async fn evaluate(
         &self,
         invocation: &ScriptInvocation,
@@ -1182,19 +1253,7 @@ impl ScriptInvocations {
         let mut snapshots = self.preamble_snapshots(&mut request.libraries).await;
         loop {
             let deadline = budget.deadline();
-            if signal.is_cancelled()
-                || origin.lifetime.is_cancelled()
-                || !self.ports.is_current(origin)
-            {
-                return Err(diagnostic(
-                    ScriptErrorPhase::Transport,
-                    "CANCELLED",
-                    "The script origin changed.",
-                ));
-            }
-            if !evidence.disclosed() {
-                return Err(disclosure_revoked());
-            }
+            self.check_step_access(origin, signal, evidence)?;
             if Instant::now() >= deadline {
                 return Err(deadline_error());
             }
@@ -1220,36 +1279,15 @@ impl ScriptInvocations {
             let request_bytes = script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES)
                 .ok_or_else(|| too_large("The script request exceeds its size limit."))?;
             let step_deadline = deadline.min(Instant::now() + STEP_TIMEOUT);
-            let timeout_ms = step_deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis();
-            if timeout_ms == 0 {
-                return Err(deadline_error());
-            }
             let step_signal = signal.child_token();
             let guard = step_signal.clone().drop_guard();
-            let step = self.ports.step(
-                origin,
-                request.clone(),
-                ExecutorCallOptions {
-                    signal: Some(step_signal),
-                    timeout_ms: Some(timeout_ms as f64),
-                    dispatch_deadline: None,
-                },
-            );
+            let step = self.dispatch_step(origin, &request, evidence, step_signal, step_deadline);
             let began = Instant::now();
             let reply = tokio::select! {
                 biased;
                 () = signal.cancelled() => Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script was cancelled.")),
                 () = origin.lifetime.cancelled() => Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script origin changed.")),
-                result = timeout_at(step_deadline, step) => result.map_err(|_| deadline_error())
-                    .and_then(|result| result.map_err(|error| if as_agent_integration_error(&*error)
-                        .is_some_and(|error| error.code == AgentIntegrationErrorCode::TIMEOUT)
-                    {
-                        deadline_error()
-                    } else {
-                        diagnostic(ScriptErrorPhase::Transport, "STEP_UNAVAILABLE", "The originating executor could not evaluate the script.")
-                    })),
+                result = timeout_at(step_deadline, step) => result.unwrap_or_else(|_| Err(deadline_error())),
             };
             let elapsed = began.elapsed();
             drop(guard);
@@ -1465,11 +1503,13 @@ fn invalid_reply() -> ScriptResultError {
     )
 }
 
+pub const SCRIPT_DEADLINE_MESSAGE: &str = "The script ran out of time. Earlier effects are kept. Use fewer calls, smaller pages and no long loops.";
+
 fn deadline_error() -> ScriptResultError {
     diagnostic(
         ScriptErrorPhase::Limit,
         "DEADLINE_EXCEEDED",
-        "The script exceeded its deadline.",
+        SCRIPT_DEADLINE_MESSAGE,
     )
 }
 
@@ -1705,7 +1745,7 @@ fn step_failure(
         (ScriptErrorCode::Syntax, _) => diagnostic(
             Phase::Compile,
             "SYNTAX",
-            "The script uses syntax that Garcon cannot run. Check the marked line for a typo or an unsupported construct.",
+            "The script uses syntax that Garcon cannot run. Check for an unclosed string, a typo or an unsupported construct near the marked line.",
         ),
         (ScriptErrorCode::Runtime, Some(ScriptFailureDetail::ScriptFailed { message })) => diagnostic(Phase::Runtime, "SCRIPT_FAILED", &message),
         (ScriptErrorCode::InvalidArgument, Some(Arguments { function })) if function == "fail" => invalid("Pass one nonblank string to `fail(message)`.".into()),
@@ -1790,9 +1830,12 @@ fn step_failure(
             "A script can make at most {SCRIPT_MAX_CALLS} calls. Split the work into several blocks."
         )),
         (ScriptErrorCode::InvalidArgument, Some(Arguments { function })) => {
-            let mut error = invalid(format!(
-                "The arguments of `{function}` are invalid. Check their names, order, types and allowed combinations in your instructions."
-            ));
+            let hint = if function == "create_schedule" {
+                "For after and every use durations like \"15m\", \"2h\" or \"1d\", without seconds."
+            } else {
+                "Check their names, order, types and allowed combinations in your instructions."
+            };
+            let mut error = invalid(format!("The arguments of `{function}` are invalid. {hint}"));
             error.function = Some(function.clone());
             error.call_index = u32::try_from(answered)
                 .ok()
@@ -1882,11 +1925,7 @@ fn step_failure(
             "DEPTH_LIMIT",
             "The script exceeded its nesting limit.",
         ),
-        (ScriptErrorCode::DeadlineExceeded, _) => diagnostic(
-            Phase::Limit,
-            "DEADLINE_EXCEEDED",
-            "The script ran out of time. Avoid long loops and split the work into smaller calls.",
-        ),
+        (ScriptErrorCode::DeadlineExceeded, _) => deadline_error(),
         (ScriptErrorCode::Cancelled, _) => diagnostic(
             Phase::Transport,
             "CANCELLED",

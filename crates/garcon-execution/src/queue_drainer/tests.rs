@@ -94,6 +94,7 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
     let chain = Rc::new(ScriptReplyChain::default());
     let input = DequeuedTurnInput::Control {
         entry: StoredControlInputEntry {
+            parent_reply: None,
             id: "synthetic-input".into(),
             input: StoredControlInput {
                 content: "Synthetic script result".into(),
@@ -130,6 +131,7 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
 fn queued_message_is_unattended_without_script_reply_handling() {
     let input = DequeuedTurnInput::Control {
         entry: StoredControlInputEntry {
+            parent_reply: None,
             id: "synthetic-message".into(),
             input: StoredControlInput {
                 content: "Synthetic message".into(),
@@ -166,6 +168,7 @@ struct Harness {
     replacement: RefCell<Option<ManagedStagedView>>,
     duplicate: bool,
     proof: RefCell<Option<(TranscriptViewId, TranscriptViewId)>>,
+    recorded_rows: Cell<Option<usize>>,
     dispatched: Cell<bool>,
     failed: Cell<bool>,
     _root: tempfile::TempDir,
@@ -199,7 +202,7 @@ impl QueueSelectionAdmission for Harness {
         _: &str,
         operation: SelectionAdmissionOperation<'_>,
     ) -> ExecutionOperationResult<Option<DequeuedTurn>> {
-        if self.replacement.borrow().is_none() {
+        if !self.started.get() && self.replacement.borrow().is_none() {
             assert!(
                 matches!(
                     self.store.pin_installed(&self.key),
@@ -242,8 +245,11 @@ impl QueueDispatchControls for Harness {
             return Ok(None);
         };
         let admitted = admit(&next)?;
-        current.entries.clear();
-        current.control_entries.clear();
+        if current.control_entries.is_empty() {
+            current.entries.remove(0);
+        } else {
+            current.control_entries.remove(0);
+        }
         Ok(Some(DequeuedTurn {
             input: next,
             control: current.clone(),
@@ -277,24 +283,23 @@ impl QueueDispatchCallbacks for Harness {
         false
     }
 
-    fn register_queued(
-        &self,
-        chat: &str,
-        content: &str,
-        options: &RunAgentTurnOptions,
-    ) -> ExecutionOperationResult<bool> {
-        Ok(self
-            .register_queued_with_view(chat, content, options)?
-            .inserted)
-    }
-
     fn register_queued_with_view(
         &self,
         chat: &str,
         content: &str,
         options: &RunAgentTurnOptions,
+        _presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
     ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
         assert!(self.locked.get());
+        if content == "Broken reply" {
+            return Err(DomainError::new(
+                garcon_contract::error_codes::ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+                "Broken snippets",
+                400,
+                false,
+            )
+            .into());
+        }
         let view = transcript_view_id(VIEW)?;
         let detail = input_detail(
             UserMessage {
@@ -338,6 +343,13 @@ impl QueueDispatchCallbacks for Harness {
     ) -> ExecutionOperationResult<()> {
         assert!(self.locked.get());
         append_control_receipt(self.transcript.as_ref(), chat, entry)?;
+        if matches!(
+            entry.parent_reply,
+            Some(crate::control_state::ParentReply::Recorded)
+        ) {
+            self.recorded_rows
+                .set(Some(self.store.current_rows(chat)?.len()));
+        }
         self.after_commit(entry.input.receipt.as_ref().map(|_| "notice"))
     }
 
@@ -369,7 +381,7 @@ impl QueueDispatchCallbacks for Harness {
         text: &str,
         _: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
-        assert_eq!(text, "stale prepared view");
+        assert!(text == "stale prepared view" || text == "Broken snippets");
         self.failed.set(true);
         Ok(())
     }
@@ -527,6 +539,7 @@ async fn managed_fixture(
         }),
         Input::Control { receipt, view } => control.control_entries.push(StoredControlInputEntry {
             id: "control-entry".into(),
+            parent_reply: None,
             script_guard: None,
             input: StoredControlInput {
                 content: "Synthetic control input".into(),
@@ -562,6 +575,7 @@ async fn managed_fixture(
         replacement: RefCell::new(replacement),
         duplicate,
         proof: RefCell::default(),
+        recorded_rows: Cell::default(),
         dispatched: Cell::default(),
         failed: Cell::default(),
         _root: root,
@@ -630,6 +644,41 @@ async fn assert_managed_commit_view(input: Input) {
                 assert_eq!(harness.dispatched.get(), !rotate);
                 assert_eq!(harness.failed.get(), rotate);
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn broken_parent_reply_is_reported_and_discarded() {
+    LocalSet::new()
+        .run_until(async {
+            let (harness, drainer, ledger) = managed_fixture(
+                Input::Control {
+                    receipt: false,
+                    view: VIEW,
+                },
+                false,
+                false,
+            )
+            .await;
+            {
+                let mut state = harness.control.borrow_mut();
+                let entry = &mut state.control_entries[0];
+                entry.input.content = "Broken reply".into();
+                entry.parent_reply = Some(crate::control_state::ParentReply::Pending(
+                    garcon_contract::user_message_presentation::UserMessagePresentation::Collapsed,
+                ));
+                let mut recorded = entry.clone();
+                recorded.id = "recorded".into();
+                recorded.input.content = "Already shown before steering".into();
+                recorded.parent_reply = Some(crate::control_state::ParentReply::Recorded);
+                state.control_entries.push(recorded);
+            }
+            drainer.run(CHAT, Some(&ledger)).await.unwrap();
+            assert!(harness.failed.get());
+            assert_eq!(harness.recorded_rows.get(), Some(0));
+            assert!(harness.dispatched.get());
+            assert!(!has_pending_turn_input(&harness.control.borrow()));
         })
         .await;
 }

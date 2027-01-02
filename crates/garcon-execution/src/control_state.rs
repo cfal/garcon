@@ -308,8 +308,16 @@ pub struct StoredControlInput {
     pub receipt: Option<StoredControlReceipt>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParentReply {
+    Pending(garcon_contract::user_message_presentation::UserMessagePresentation),
+    Recorded,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoredControlInputEntry {
+    #[serde(skip)]
+    pub parent_reply: Option<ParentReply>,
     pub id: String,
     #[serde(skip)]
     pub script_guard: Option<ScriptControlCheck>,

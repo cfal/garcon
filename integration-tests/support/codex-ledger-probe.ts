@@ -1,3 +1,7 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import type { IntegrationFixtureOptions } from './integration-fixture.js';
+import type { ScriptedCodexTestEnvironment } from './scripted-codex.js';
 import { Database } from 'bun:sqlite';
 import { appendFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,6 +72,13 @@ export async function runCodexLedgerProbe(binary: string, root: string): Promise
   process.on('SIGINT', () => child.kill('SIGINT'));
   const relay = async () => {
     for await (const line of reader) {
+      if (line && existsSync(join(root, 'refuse-steers'))) {
+        const { id, method } = JSON.parse(line);
+        if (method === 'turn/steer') {
+          console.log(JSON.stringify({ id, error: { code: -32602, message: 'Steering queue is full' } }));
+          continue;
+        }
+      }
       if (line && existsSync(address)) {
         const { method, params } = JSON.parse(line) as { method?: string; params?: { threadId?: string } };
         if (method && OBSERVED_METHODS.has(method)) {
@@ -86,4 +97,48 @@ export async function runCodexLedgerProbe(binary: string, root: string): Promise
     reader.close();
     if (child.exitCode === null) child.kill('SIGTERM');
   }
+}
+
+const PROBE_MODULE = fileURLToPath(import.meta.url);
+
+export function codexLedgerProbe(environment: ScriptedCodexTestEnvironment) {
+  const binary = environment.serverEnvironment.GARCON_CODEX_CLI;
+  if (!binary) throw new Error('Scripted Codex did not resolve the pinned CLI.');
+  let root = '';
+  const options: IntegrationFixtureOptions = {
+    serverEnvironment: environment.serverEnvironment,
+    resolveServerEnvironment(directories) {
+      root = join(directories.root, 'codex-ledger-probe');
+      return { GARCON_CODEX_CLI: join(root, 'codex') };
+    },
+    async prepareWorkspace(directories) {
+      await environment.prepareWorkspace(directories);
+      await mkdir(root);
+      await writeFile(join(root, 'codex'), [
+        `#!${process.execPath}`,
+        `import { runCodexLedgerProbe } from ${JSON.stringify(PROBE_MODULE)};`,
+        `process.exit(await runCodexLedgerProbe(${JSON.stringify(binary)}, ${JSON.stringify(root)}));`,
+        '',
+      ].join('\n'), { mode: 0o700 });
+    },
+  };
+  return {
+    options,
+    refuseSteers() {
+      return writeFile(join(root, 'refuse-steers'), '');
+    },
+    setLedger(path: string) {
+      return writeFile(join(root, 'ledger-address'), path);
+    },
+    async failNextAppServerStart() {
+      const home = join(root, 'invalid-codex-home');
+      await mkdir(home);
+      await writeFile(join(home, 'config.toml'), 'synthetic_invalid_toml = [\n');
+      await writeFile(join(root, 'fail-next-app-server'), home);
+    },
+    async observed(): Promise<CodexLedgerObservation[]> {
+      return (await readFile(join(root, 'ledger-observations.jsonl'), 'utf8'))
+        .trim().split('\n').map(line => JSON.parse(line) as CodexLedgerObservation);
+    },
+  };
 }

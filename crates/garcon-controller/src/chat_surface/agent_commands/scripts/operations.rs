@@ -594,18 +594,7 @@ impl Operations {
                 recipients: successful,
             })
         } else {
-            let (code, message) = if status == ScriptEffectStatus::Unknown {
-                (
-                    "DELIVERY_UNKNOWN",
-                    "A recipient may have received the message.",
-                )
-            } else {
-                (
-                    "DELIVERY_REFUSED",
-                    "One or more recipients did not receive the message.",
-                )
-            };
-            Err(error(request.index, "send_message", code, message))
+            Err(message_failure(request.index, status, &effects))
         };
         Ok(ScriptHostOutcome {
             answer,
@@ -1012,7 +1001,7 @@ fn selection_error(
 
 const DEADLINE_EXCEEDED: (&str, &str) = (
     "DEADLINE_EXCEEDED",
-    "The script operation exceeded its deadline.",
+    garcon_chats::script_invocations::SCRIPT_DEADLINE_MESSAGE,
 );
 
 pub(super) fn map_read_deadline_error(error: &mut ScriptResultError, deadline: Instant) {
@@ -1020,6 +1009,35 @@ pub(super) fn map_read_deadline_error(error: &mut ScriptResultError, deadline: I
         error.code = DEADLINE_EXCEEDED.0.into();
         error.message = DEADLINE_EXCEEDED.1.into();
     }
+}
+
+fn message_failure(
+    index: u32,
+    status: ScriptEffectStatus,
+    effects: &[ScriptMessageEffect],
+) -> ScriptResultError {
+    let (code, message) = if status == ScriptEffectStatus::Unknown {
+        (
+            "DELIVERY_UNKNOWN",
+            "A recipient may have received the message.",
+        )
+    } else {
+        (
+            "DELIVERY_REFUSED",
+            "One or more recipients did not receive the message.",
+        )
+    };
+    let mut failure = error(index, "send_message", code, message);
+    for effect in effects {
+        if effect.status == ScriptMessageEffectStatus::Rejected
+            && let Some(reason) = &effect.reason
+        {
+            failure
+                .message
+                .push_str(&format!(" {}: {reason}.", effect.chat_id));
+        }
+    }
+    failure
 }
 
 pub(super) fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {

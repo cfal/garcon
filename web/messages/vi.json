@@ -3570,7 +3570,7 @@
 	"script_tool_running": "Đang chạy",
 	"script_tool_waiting": "Đang chờ phê duyệt",
 	"script_tool_returned": "Đã trả về giá trị",
-	"script_tool_none": "Đã trả về None",
+	"script_tool_none": "Không có giá trị trả về",
 	"script_tool_unknown_effects_warning": "Các tác động có thể đã xảy ra.",
 	"script_tool_count": "Số lượng: {count}",
 	"script_tool_silent": "Đã chạy mà không xuất kết quả",

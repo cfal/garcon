@@ -114,10 +114,19 @@ export const scenarios: readonly AcceptanceScenario[] = [
     areas: ['new-chat', 'model', 'provider', 'agents', 'generation', 'agent-auth', 'agent-direct'],
   },
   {
+    id: 'scripts',
+    title: 'Let an agent work with helpers',
+    expectation: 'A helper reports while the agent is busy. Its report should appear once, under its name, after the agent answers.',
+    areas: [
+      'script', 'agent-command', 'inter-agent', 'garcon-task', 'garcon-command', 'garcon-agent-result',
+      'user-message-presentation', 'delegated', 'delegation', 'monty-worker', 'eval-(?:client|protocol)',
+    ],
+  },
+  {
     id: 'snippets',
     title: 'Use text and script snippets',
     expectation: 'Enable the workflow script for new chats, then expand and send a text snippet by alias.',
-    areas: ['snippet', 'preamble', 'script', 'prompt-editor', 'refine', 'monty-worker', 'eval-(?:client|protocol)'],
+    areas: ['snippet', 'preamble', 'prompt-editor', 'refine'],
   },
   {
     id: 'workflows',

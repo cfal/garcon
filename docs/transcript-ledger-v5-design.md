@@ -1134,8 +1134,8 @@ private submission and presentation fields never cross the ledger boundary.
 
 ### 3.3.2 Garcon Script rows
 
-Script results report changes to the chat dictionary in `chatDataStatus`.
-The result reader also accepts the previous field name in saved transcripts.
+Live agent replies omit request identifiers. Imported echoes mark activity only.
+The reader still accepts earlier JSON envelopes with `chatDataStatus`.
 
 A committed assistant script frame becomes one ledger-private `script-request`
 notice in the same batch, with surrounding prose retained as separate rows in
@@ -1155,7 +1155,9 @@ with `{unavailable: 'unavailable'}`.
 
 Each live completion appends one `script-outcome` notice with `invocationId`,
 `requestViewId`, `requestOrdinal`, `status`, `returnKind`, `effectCount`, and
-optional bounded `code`, `line`, `denialCause` and `executorId`. `status` is
+optional bounded `code`, `line`, `denialCause`, `executorId`, error `message` and
+`effects`. The ledger keeps effect receipts and the bounded error message,
+never the return value. Earlier rows may have only the count. `status` is
 `ok`, `error` or `unknown`. `returnKind` is `silent`, `value` or `none`, and
 older rows without `returnKind` project as `historical`. `denialCause` appears
 only on a proven policy denial and is one of `workspace-disabled`,
@@ -1188,7 +1190,7 @@ Requests are `tool-calls` entries, and outcomes and updates are `tool-results`
 entries. Projection is read-only.
 
 `PresentationAudience` defaults to `Redacted`. Redacted projection replaces
-every script source with `{unavailable: 'redacted'}` and omits `executorId`,
+every script source with `{unavailable: 'redacted'}` and omits `executorId`, `message` and `effects` from script outcomes,
 including nested script permission request tools. Only authenticated
 interactive browser reads, live broadcasts, reload and reconnect replay use
 `InteractiveBrowser` projection. Private CLI, delegated CLI, read-window,

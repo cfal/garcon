@@ -190,7 +190,7 @@ test('concurrent creates from separate chats never replace a saved workflow', as
     const afterIndex = client.markEvents();
     await Promise.all(pending.map(body => client.post(`${route}/decision`, body)));
     await Promise.all(pending.map(({ chatId }) => client.waitForTurnTerminal(chatId, undefined, { afterIndex })));
-    const results = openAi.requests().filter(r => r.lastUserText.startsWith('<garcon-script-result>'))
+    const results = openAi.requests().filter(r => r.lastUserText.startsWith('<garcon-script-result'))
       .map(r => resultFromModelInput(r.lastUserText));
     expect(results.map(r => r.status).sort()).toEqual(['error', 'ok']);
     const run = directScriptRunner(fixture, fixture.newChatId(), 'list');

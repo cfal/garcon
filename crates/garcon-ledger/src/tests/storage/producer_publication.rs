@@ -767,6 +767,17 @@ async fn imported_script_child_failure_projects_standalone_row_keyed_update_afte
 }
 
 #[tokio::test]
+async fn imported_workflow_report_keeps_the_run_link() {
+    let drafts = import_commands([command_user(
+        "<garcon-message from-run=\"1796000000000001\">\nFinished\n</garcon-message>".into(),
+    )])
+    .await;
+    let detail = notice_detail(&drafts[0].data);
+    assert_eq!(detail.get("fromChatId"), Some(&Value::Null));
+    assert_eq!(detail["fromRunId"], "1796000000000001");
+}
+
+#[tokio::test]
 async fn imported_script_results_preserve_original_correlation_without_private_data() {
     LocalSet::new()
         .run_until(async {
@@ -863,10 +874,15 @@ async fn imported_watch_and_primary_echoes_stay_watermark_evidence_without_orpha
                 command_assistant("<garcon-script>return watch_child_turns([])</garcon-script>"),
                 command_user(frame(primary)),
                 command_user(frame(watch)),
+                command_user("<garcon-script-result status=\"ok\">\n\"synthetic-private-value\"\n</garcon-script-result>".into()),
+                command_user("<garcon-script-result status=\"ok\" />".into()),
             ])
             .await;
-            assert_eq!(drafts.len(), 3);
-            for echo in &drafts[1..] {
+            assert_eq!(drafts.len(), 5);
+            for echo in &drafts[3..] {
+                assert_eq!(notice_detail(&echo.data), &json!({"type": "script-outcome", "nativeResultInput": true, "status":"ok"}));
+            }
+            for echo in &drafts[1..3] {
                 let detail = notice_detail(&echo.data);
                 assert_eq!(detail["type"], "script-outcome");
                 assert_eq!(detail["nativeResultInput"], true);
@@ -892,7 +908,12 @@ async fn imported_watch_and_primary_echoes_stay_watermark_evidence_without_orpha
                 .unwrap()
                 .provider_watermark
                 .unwrap();
-            assert_eq!((watermark.ordinal, watermark.at.as_str()), (3, LATER));
+            assert_eq!((watermark.ordinal, watermark.at.as_str()), (5, LATER));
+            let fork=crate::projection::frozen_conversation_drafts(&ledger.store.current_rows(CHAT).unwrap(), &transcript_view_id("fork-view").unwrap());
+            assert_eq!(fork.len(),drafts.len());
+            for (source,copy) in drafts[3..].iter().zip(&fork[3..]) {
+                assert_eq!(notice_detail(&source.data),notice_detail(&copy.data));
+            }
             assert_eq!(ledger.dispatched.get(), 0);
         })
         .await;

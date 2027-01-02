@@ -138,7 +138,9 @@ impl Operations {
         let result = self.apply_metadata(&chat, change, guard).await;
         let (answer, status) = match result {
             Ok(true) => (
-                Ok(receipt(ScriptMetadataResult { chat_id: chat })),
+                Ok(receipt(ScriptMetadataResult {
+                    chat_id: chat.clone(),
+                })),
                 ScriptEffectStatus::Accepted,
             ),
             Err(_) if admitted.get() => (
@@ -156,7 +158,12 @@ impl Operations {
             answer,
             disclosure: Some(disclosure),
             after_result: None,
-            effect: Some(workspace_effect(index, function, status)),
+            effect: Some(workspace_effect(
+                index,
+                function,
+                status,
+                Some(chat.to_string()),
+            )),
         })
     }
 

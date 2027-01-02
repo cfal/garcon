@@ -133,6 +133,7 @@ impl Operations {
             disclosure: Some(disclosure),
             after_result: None,
             effect: Some(ScriptEffect::Workspace {
+                target_id: Some(chat.to_string()),
                 run_id: None,
                 call_index: request.index,
                 operation: request.call.function(),

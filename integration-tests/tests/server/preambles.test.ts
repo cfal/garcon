@@ -221,7 +221,8 @@ describe('preambles', () => {
 
       const after = await turn('return catalog()');
       expect(after.result).toMatchObject({ status: 'ok' });
-      expect(after.lastUserText).toContain("Act as the user's Garcon control room");
+      expect(after.lastUserText).toContain('# Garcon Captain');
+      expect(after.lastUserText).toContain('catalog()');
     }, { prepareControllerWorkspace: prepareScriptWorkspace() });
   });
 

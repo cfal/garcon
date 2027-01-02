@@ -80,13 +80,23 @@ fn chat_id_returns_need_and_then_done_from_the_recorded_answer() {
 }
 
 #[test]
-fn returning_nothing_is_not_returning_none_or_false() {
+fn explicit_none_is_silent_but_false_returns_a_value() {
+    assert!(matches!(
+        step(
+            &empty_chat_data_request("return chat_data.get('missing')"),
+            &Interrupt::new()
+        ),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Null,
+            ..
+        }
+    ));
     let array = |items: &[ScriptValue]| ScriptValue::Array(items.to_vec());
     for (source, result) in [
         ("", ScriptReturn::Silent),
         ("return", ScriptReturn::Silent),
         ("def f():\n    return\nreturn f()", ScriptReturn::Null),
-        ("return None", ScriptReturn::Null),
+        ("return None", ScriptReturn::Silent),
         (
             "return False",
             ScriptReturn::Value(ScriptValue::Bool(false)),
@@ -385,7 +395,7 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
     assert_eq!(
         step(&script, &Interrupt::new()),
         ScriptStepReply::Done {
-            result: ScriptReturn::Silent,
+            result: ScriptReturn::Empty,
             chat_data: None
         }
     );

@@ -134,23 +134,13 @@ pub trait QueueDispatchCallbacks {
         true
     }
     fn is_shutting_down(&self) -> bool;
-    fn register_queued(
-        &self,
-        chat_id: &str,
-        content: &str,
-        options: &RunAgentTurnOptions,
-    ) -> ExecutionOperationResult<bool>;
     fn register_queued_with_view(
         &self,
         chat_id: &str,
         content: &str,
         options: &RunAgentTurnOptions,
-    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
-        Ok(QueuedInputTranscriptResult {
-            inserted: self.register_queued(chat_id, content, options)?,
-            view: None,
-        })
-    }
+        presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult>;
     fn append_control_receipt(
         &self,
         chat_id: &str,
@@ -478,7 +468,7 @@ impl QueueDrainer {
                 continue;
             }
             let client_message_id = options.client_message_id.clone();
-            let user_input = matches!(result.input, DequeuedTurnInput::User { .. });
+            let user_input = admission.input_inserted;
             let discard_after_panic = defer(|| {
                 if user_input {
                     self.discard_after_panic(chat_id, client_message_id.as_deref());
@@ -537,7 +527,7 @@ impl QueueDrainer {
             chat_id,
             turn.turn_id.as_deref().expect("dequeue assigned a turn id"),
         )?;
-        match input {
+        let (content, presentation) = match input {
             DequeuedTurnInput::Control { entry } => {
                 if entry
                     .script_guard
@@ -563,9 +553,14 @@ impl QueueDrainer {
                     ));
                     return Ok(DequeuedTurnAdmission::Discarded);
                 }
-                callbacks.append_control_receipt(chat_id, entry)?;
-                admission.input_inserted = true;
-                Ok(DequeuedTurnAdmission::Inserted)
+                if let Some(crate::control_state::ParentReply::Pending(presentation)) =
+                    &entry.parent_reply
+                {
+                    (&entry.input.content, Some(presentation.clone()))
+                } else {
+                    callbacks.append_control_receipt(chat_id, entry)?;
+                    return Ok(DequeuedTurnAdmission::Inserted);
+                }
             }
             DequeuedTurnInput::User { entry } => {
                 admission.validation_entry_id = Some(entry.id.clone());
@@ -587,23 +582,24 @@ impl QueueDrainer {
                         .assert_supported(chat_id, &entry.images)?;
                 }
                 admission.validation_entry_id = None;
-                match callbacks.register_queued_with_view(chat_id, &entry.content, turn) {
-                    Ok(result) => {
-                        admission.input_inserted = result.inserted;
-                        admission.view = result.view;
-                        Ok(if result.inserted {
-                            DequeuedTurnAdmission::Inserted
-                        } else {
-                            DequeuedTurnAdmission::AlreadyCommitted
-                        })
-                    }
-                    Err(error) if is_recoverable_preamble_admission_error(error.as_ref()) => {
-                        admission.failure = Some(error);
-                        Ok(DequeuedTurnAdmission::Discarded)
-                    }
-                    Err(error) => Err(error),
-                }
+                (&entry.content, None)
             }
+        };
+        match callbacks.register_queued_with_view(chat_id, content, turn, presentation) {
+            Ok(result) => {
+                admission.input_inserted = result.inserted;
+                admission.view = result.view;
+                Ok(if result.inserted {
+                    DequeuedTurnAdmission::Inserted
+                } else {
+                    DequeuedTurnAdmission::AlreadyCommitted
+                })
+            }
+            Err(error) if is_recoverable_preamble_admission_error(error.as_ref()) => {
+                admission.failure = Some(error);
+                Ok(DequeuedTurnAdmission::Discarded)
+            }
+            Err(error) => Err(error),
         }
     }
 

@@ -136,7 +136,7 @@ describe('GarconScriptResultRow', () => {
       },
     });
     expect(container.querySelector('[data-script-result-status]')?.textContent).toBe('Completed');
-    expect(container.textContent).not.toContain('Returned none');
+    expect(container.textContent).not.toContain('No return value');
     expect(container.textContent).not.toContain('Ran silently');
   });
 

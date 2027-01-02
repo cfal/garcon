@@ -3,7 +3,7 @@ use std::cell::Cell;
 use super::{ChatExecutionCoordinator, ErrorCode};
 use crate::{
     accepted_input_handler::AcceptedSteerDelivery, command_support::assert_content,
-    control_input_delivery::is_definitive_control_non_delivery, control_state::ScriptControlCheck,
+    control_input_delivery::steer_refused, control_state::ScriptControlCheck,
     execution_errors::execution_domain_error, session_types::AgentSteerOptions,
 };
 use garcon_chats::agent_resume_controller::AgentResumeRequest;
@@ -13,6 +13,7 @@ pub enum ScriptSteerFailure {
     Busy,
     Paused,
     Refused,
+    Recorded,
     Unknown,
 }
 
@@ -66,13 +67,27 @@ impl ChatExecutionCoordinator {
             )
             .await
             .map_err(|error| {
-                if !admitted.get()
-                    && execution_domain_error(error.as_ref())
-                        .is_some_and(|domain| domain.code == ErrorCode::SESSION_BUSY)
-                    && !self.options.host.queue_settings_current(chat)
+                let code = execution_domain_error(error.as_ref()).map(|domain| domain.code);
+                if code == Some(ErrorCode::VALIDATION_FAILED) {
+                    Refused
+                } else if admitted.get() {
+                    if steer_refused(error.as_ref()) {
+                        ScriptSteerFailure::Recorded
+                    } else {
+                        Unknown
+                    }
+                } else if matches!(
+                    code,
+                    Some(ErrorCode::STEER_TURN_CHANGED | ErrorCode::STEER_TURN_UNAVAILABLE)
+                ) || (code == Some(ErrorCode::SESSION_BUSY)
+                    && !self.options.host.queue_settings_current(chat))
                 {
                     Busy
-                } else if is_definitive_control_non_delivery(error.as_ref()) {
+                } else if steer_refused(error.as_ref())
+                    || crate::execution_errors::is_recoverable_preamble_admission_error(
+                        error.as_ref(),
+                    )
+                {
                     Refused
                 } else {
                     Unknown

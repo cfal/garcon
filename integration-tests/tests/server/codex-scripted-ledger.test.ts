@@ -1,22 +1,19 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { CommandAcceptedResponse, CompactCommandRequest } from '../../../contract/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatActivityUpdatedMessage } from '../../../contract/ws-events.js';
 import {
-  type CodexLedgerObservation, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger, readCodexLedgerViewId,
+  codexLedgerProbe as probe, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger, readCodexLedgerViewId,
 } from '../../support/codex-ledger-probe.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
-import { type IntegrationFixtureOptions, withIntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, reloadUntilNativeContains } from '../../support/live-agent.js';
 import { createLiveCodexProtocolProbe } from '../../support/live-codex-protocol-probe.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
 import { waitForPersistedChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { type ScriptedCodexTestEnvironment, startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
+import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const FIRST_INPUT = 'Synthetic initial Codex ledger input';
@@ -26,47 +23,7 @@ const FIRST_REPLY = 'Synthetic initial Codex reply';
 const RESUME_REPLY = 'Synthetic resumed Codex reply';
 const STEER_REPLY = 'Synthetic Codex steer reply';
 const COMMAND = 'printf %s synthetic-cts-tool';
-const PROBE_MODULE = fileURLToPath(new URL('../../support/codex-ledger-probe.ts', import.meta.url));
 const OCCURRENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function probe(environment: ScriptedCodexTestEnvironment) {
-  const binary = environment.serverEnvironment.GARCON_CODEX_CLI;
-  if (!binary) throw new Error('Scripted Codex did not resolve the pinned CLI.');
-  let root = '';
-  const options: IntegrationFixtureOptions = {
-    serverEnvironment: environment.serverEnvironment,
-    resolveServerEnvironment(directories) {
-      root = join(directories.root, 'codex-ledger-probe');
-      return { GARCON_CODEX_CLI: join(root, 'codex') };
-    },
-    async prepareWorkspace(directories) {
-      await environment.prepareWorkspace(directories);
-      await mkdir(root);
-      await writeFile(join(root, 'codex'), [
-        `#!${process.execPath}`,
-        `import { runCodexLedgerProbe } from ${JSON.stringify(PROBE_MODULE)};`,
-        `process.exit(await runCodexLedgerProbe(${JSON.stringify(binary)}, ${JSON.stringify(root)}));`,
-        '',
-      ].join('\n'), { mode: 0o700 });
-    },
-  };
-  return {
-    options,
-    setLedger(path: string) {
-      return writeFile(join(root, 'ledger-address'), path);
-    },
-    async failNextAppServerStart() {
-      const home = join(root, 'invalid-codex-home');
-      await mkdir(home);
-      await writeFile(join(home, 'config.toml'), 'synthetic_invalid_toml = [\n');
-      await writeFile(join(root, 'fail-next-app-server'), home);
-    },
-    async observed(): Promise<CodexLedgerObservation[]> {
-      return (await readFile(join(root, 'ledger-observations.jsonl'), 'utf8'))
-        .trim().split('\n').map(line => JSON.parse(line) as CodexLedgerObservation);
-    },
-  };
-}
 
 function assertCommittedInput(rows: CodexStoredRow[], id: string, content: string, steer: boolean): CodexStoredRow {
   const matches = rows.filter(row => row.clientMessageId === id);

@@ -135,22 +135,12 @@ impl AcceptedInputTranscript {
             .inserted)
     }
 
-    pub fn register_queued(
+    pub fn register_queued_with_view(
         &self,
         chat_id: &str,
         content: &str,
         options: &UserInputAdmissionOptions,
-    ) -> ExecutionOperationResult<bool> {
-        Ok(self
-            .register_queued_with_view(chat_id, content, options)?
-            .inserted)
-    }
-
-    pub(crate) fn register_queued_with_view(
-        &self,
-        chat_id: &str,
-        content: &str,
-        options: &UserInputAdmissionOptions,
+        presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
     ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
         if is_empty_input(content, options) {
             return Ok(AcceptedInputTranscriptResult { inserted: true }.into());
@@ -162,7 +152,7 @@ impl AcceptedInputTranscript {
             content: content.into(),
             images,
             metadata: None,
-            presentation: None,
+            presentation,
         };
         self.transcript
             .admit_queued_input_with_view(chat_id, message, identified)

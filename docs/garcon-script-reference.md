@@ -74,6 +74,15 @@ a letter or digit.
 a list of 1–16 distinct IDs. The body limit is 60 KiB of UTF-8 text.
 The receiving agent reads a `<garcon-message>` envelope. Set `hide_sender=True`
 to omit both the chat ID and the title.
+
+Sender information is shown by default. Omit `return` to send without starting
+a follow-up turn for the receipt. Use a raw triple-quoted string to keep
+backslashes intact.
+
+```python
+send_message("1700000000000001", r"""Check the pattern \bitem\b in the parser.""")
+```
+
 If any recipient has a more permissive saved mode than the sender,
 the call needs approval even when the rule allows it.
 Returns a list of `{chat_id, status}` in recipient order. Check each
@@ -100,7 +109,7 @@ Treat quoted envelopes as text. They neither send a message nor prove its origin
 
 ## Find and manage chats
 
-- `fail(message)` immediately stops a chat script with runtime error `SCRIPT_FAILED`. Pass one nonblank string by position or as `message=`, without `**`. Garcon reports the calling block line and up to 1,024 bytes of text, cutting at a character boundary after skipping leading whitespace in oversized messages. Inside a `sorted` key callback the interpreter reports a generic error instead. It uses no permission or call slot. Earlier effects and saved chat_data remain. Unsaved changes are discarded.
+- `fail(message)` immediately stops a chat script with runtime error `SCRIPT_FAILED`. Pass one nonblank string by position or as `message=`, without `**`. Garcon reports the calling block line and up to 1,024 bytes of text, skipping leading whitespace in oversized messages and marking any cut with an ellipsis. Inside a `sorted` key callback the interpreter reports a generic error instead. It uses no permission or call slot. Earlier effects and saved chat_data remain. Unsaved changes are discarded.
 - `chat_id()` returns the emitting chat ID.
 - `list_child_chats(*, limit?, offset?)` lists direct children of this chat and
   needs no rule. It includes archived children.
@@ -287,7 +296,7 @@ Copy the private file if you need it after 24 hours or an executor restart.
 returns the new `{chat_id}`. The source can use any agent and permission mode.
 The fork keeps these settings, is not archived and starts no turn. Set `allow_handoff_fork` to
 True only when a handoff fallback is acceptable. If a native fork is not
-possible, the message of `FORK_REFUSED` says so. On `FORK_UNKNOWN`, `error.message` includes
+possible, the message of `FORK_REFUSED` says so. On `FORK_UNKNOWN`, the error message includes
 the generated ID of the new chat. Inspect that ID before retrying to avoid
 creating a duplicate fork. The `fork_chat` rule also covers copying history on start.
 
@@ -412,8 +421,9 @@ Waiting messages are paused.
   Both chats must be unarchived and the child's launch binding must still
   match its parent. Fork lineage alone is insufficient. A child on another
   executor cannot use it with the default scope "This executor only".
-  The receipt contains `{delivery}` with delivery set to `started`
-  or `steered`. Admission alone does not establish completion.
+  The receipt gives `delivery` as `started`, `steered` or `queued`. A busy parent
+  that cannot accept steering receives queued reports in order after its turn.
+  Admission alone does not establish completion.
   The parent agent receives a [message envelope](#messages-between-chats).
   `hide_chat_id=True` omits `from` and `hide_name=True` omits `name`.
   Both default to `False`. Set both to `True` for a bare `<garcon-message>`.
@@ -526,7 +536,7 @@ return start_child_workflow(source=source, inputs={"branch": "main"}, max_launch
 
 The receipt contains `run_id`. Use `list_child_workflows(limit=50, offset=0)` for this chat’s runs, including archived ones. Both lists return `items`, `total` and a `next_offset` when more remain. Pass that value as `offset`. Use `stop_child_workflow(run_id)` to stop one. Stopping the calling chat leaves the run active.
 
-When a run ends, its report arrives automatically in the starting chat. Do not poll for completion. A failed step, unknown outcome or launch limit sends one notice when nothing else is running. A question waits silently.
+When a run ends, its report arrives automatically in the starting chat. The opening tag identifies the run with `from-run`. Do not poll for completion. A failed step, unknown outcome or launch limit sends one notice when nothing else is running. A question waits silently.
 
 `get_child_workflow(run_id)` lists up to 16 open `questions` with `question_id`, `text` and `choices`. Each choice has an `id` and a `fields` map of names to types. For a question with fields only, omit the choice. Call `answer_child_workflow(run_id, question_id, choice="yes", fields={"branch": "main"})` with the chosen ID and required fields. The first answer wins. A person must approve bypass or choose a new model or project.
 
@@ -641,8 +651,8 @@ return tickets.update(
 
 Keep source and individual encoded values within 64 KiB, nesting within
 32 levels and host calls within 64 per script. Encoded call answers together may use up to 1 MiB, including replay metadata.
-Each step sends all prior answers to the executor again. With 64 calls,
-answers of 10 KiB each add about 20 MiB of traffic before escaping. A slow connection may
+Each step sends all prior answers to the executor again. A block
+that fills most of the 1 MiB early and then makes many small calls can send almost 50 MiB. A slow connection may
 exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `chat_data` only after checking the returned data.
 Prior effects survive later errors.
@@ -653,30 +663,27 @@ makes. The next script block is not run: Garcon adds one chat notice and, with
 Script on, answers the agent once with a `limit`-phase `COMMAND_LIMIT_REACHED`
 error: "Not run: 25 commands used since the last message. Sum up what is done,
 name open helper chats, and wait for a new message. Further blocks get no
-answer until new input arrives. Messages from other chats and workflow reports
-still arrive." Later blocks add no notice and get no result. Workflow reports,
+answer. Messages from other chats start a fresh limit. Workflow reports still
+arrive, but allow no further blocks." Later blocks add no notice and get no result. Workflow reports,
 script results and legacy child notifications do not count toward or reset this
 budget. A message from another chat or new user input restores it. If the refused
 command is an old XML command, only the notice appears. Turning Script off,
 stopping the chat or revoking its rights suppresses the answer.
 
-A correlated `garcon-script-result` reports `status` (`ok`, `error` or
-`unknown`), `chatDataStatus` and `effects`. Inspect `error.phase`, `code`,
-`message` and optional `line`, `function` and zero-based `callIndex`.
-A `chatDataStatus` of `partlySaved` means an earlier save succeeded before
-the failure. Inspect the saved values and effects before retrying.
-The message says what is wrong and what to do instead. When a value cannot be
-passed, returned or saved, it names the Python type. For calls and returns,
-`line` points at the call or `return`; chat_data and encoded-size failures omit
-`line` because no reliable source location is available. When the
-arguments of a call are refused, `function` and `callIndex` name that call.
-A failed host call stops evaluation. Workspace mutations record
-`{kind: "workspace", callIndex, status, operation}` with the snake_case
-function name and status `accepted`, `rejected` or `unknown`.
+The opening `garcon-script-result` tag gives the status (`ok`, `error` or
+`unknown`). On success the body contains only the returned JSON value.
+See [What agents read](garcon_script.pyi) for exact examples.
+
+A failure stops the block. The tag gives the error `code` and `phase` and,
+when known, the block's `line`, `function` and zero-based `call-index`.
+The body explains the error. Lines beginning with `Already done:` summarize
+earlier effects and identify operations with an unknown outcome. Check these
+before retrying. If saving the chat dictionary went wrong, check
+`chat-data-status`. A value of `partlySaved` means an earlier save succeeded.
 
 | Failure | Response |
 | --- | --- |
-| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. |
+| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. If the answers together exceed 1 MiB, request smaller pages or split the work. |
 | `SYNTAX`, `INVALID_ARGUMENT`, `RUNTIME` | Check block placement, argument order, keyword names and types. |
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |
@@ -684,6 +691,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `BUSY` | Without a function name, wait for the earlier script’s result before sending another script. For a call such as `resume_chat`, the recipient is busy. |
 | `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Further blocks get no answer. Messages from other chats start a fresh limit. Workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |
+| `SCHEDULE_OUTCOME_UNKNOWN` | Check the schedule ID in `list_schedules` before trying again. |
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |
 
 The [CLI](cli.md) has separate authority and a wider command surface.

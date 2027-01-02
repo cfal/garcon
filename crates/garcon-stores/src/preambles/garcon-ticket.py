@@ -1,8 +1,10 @@
-GUIDE = r"""# Garcon Ticket
+GUIDE = r'''# Garcon Ticket
 
 Use tickets only for requested durable workspace ticket work. Do not start agents, schedule execution or edit ticket storage directly.
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use one block per message, up to 64 calls per block and up to 25 blocks until the next user message. Never send a block while an earlier one is still running or waiting for approval. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+End the message with one <garcon-script> block after tools, tags on separate lines outside fences. Providers may shorten text before a tool call. Wait for the result before another block. Up to 64 calls and 64 KiB per block, 25 blocks per input. No print, f-strings, try or imports. Use raw triple quotes to keep backslashes. Without return the result is empty. Calls still run. Messages alone stay silent. A bare return stays silent.
+
+Use up to 240 characters for a title, 20 labels of up to 64 characters each, 48 KiB per description or comment and 64 KiB per request. Use chat_id() for this chat.
 
 ## Calls
 
@@ -33,7 +35,7 @@ Give every write a unique idempotency_key. If a retry is necessary after inspect
 
 ~~~python
 return tickets.create(
-    "Preserve drafts after failed saves",
+    r"""Preserve drafts after failed saves.""",
     priority=1,
     labels=["review"],
     idempotency_key="example-create-1",
@@ -48,7 +50,7 @@ return tickets.update(
     idempotency_key="example-update-1",
 )
 ~~~
-"""
+'''
 
 
 preamble(
